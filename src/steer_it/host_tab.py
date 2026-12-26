@@ -103,7 +103,8 @@ def unsent(session_id: str, attach_id: str, name: str, pid: int, listed: Iterabl
         if not hosting.socket.exists() or not hosting.running():
             return ""
         known = processes.every()
-        others = {entry.get("pid") for entry in listed if entry.get("kind") == "interactive" and entry.get("sessionId") != session_id}
+        others = [entry for entry in listed if entry.get("sessionId") != session_id]
+        names, running = {entry.get("name") for entry in others}, {entry.get("pid") for entry in others if entry.get("kind") == "interactive"}
         for pane in hosting.panes():
             programs = _views(pane, known) if attach_id else {}
             can = [words for words in programs.values() if _can_show(words, name, session_id)]
@@ -111,7 +112,7 @@ def unsent(session_id: str, attach_id: str, name: str, pid: int, listed: Iterabl
             if not tab:
                 continue
             text, across, down = hosting.drawn(pane.id)
-            if _typed(text, across, down, tab, name) and (can or not attach_id or not _is_of_another(text, name, not others.isdisjoint(programs))):
+            if _typed(text, across, down, tab, name) and (can or not attach_id or not _is_of_another(text, name, names, tab.program in running)):
                 return holds(tab, HOLDS)
     except FAILED as error:
         raise SourceError(f"STEER-IT cannot see if a tab of STEER-IT shows it ({error})") from None
@@ -299,10 +300,12 @@ def _frame(text: str, name: str) -> tuple[list[str], int, re.Match[str] | None, 
     return plain, top, frame, lines[top + 1].partition("❯")[2]
 
 
-def _is_of_another(text: str, name: str, runs_there: bool) -> bool:
-    frame = _frame(text, name)[2]
+def _is_of_another(text: str, name: str, names: set[object], runs_there: bool) -> bool:
+    plain, top, frame, _ = _frame(text, name)
     shown = (frame["name"] or "") if frame else ""
-    return not (shown == name or (shown.endswith("…") and name.startswith(shown[:-1]))) if shown else runs_there
+    shown = shown if plain[top].endswith(f" {shown} ─") else ""
+    is_own = shown == name or (shown.endswith("…") and name.startswith(shown[:-1]))
+    return not is_own and (runs_there or shown in names)
 
 
 def _is_placeholder(line: str) -> bool:

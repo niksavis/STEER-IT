@@ -444,9 +444,21 @@ class InATab(Asking):
             self.is_text(window)
             other.unlink()
 
+    def test_text_in_a_view_beside_another_listed_session_in_the_same_shell_ends_nothing(self):
+        window = super().background()
+        self.draws()
+        with self.viewed("attach", "pear", first=f"{shlex.quote(str(self.root / 'view' / 'claude'))} --name apple & "):
+            pane = next(each for each in self.hosting.panes() if each.id == self.pane)
+            beside = [pid for pid, words in host_tab._views(pane, processes.every()).items() if "apple" in words]
+            self.assertEqual(len(beside), 1)
+            other = self.lists(beside[0], "apple")
+            self.sees("half a thought", text="half a thought", rule=f"{RULE * 3} History 96/100 {RULE * 20}")
+            self.is_text(window)
+            other.unlink()
+
     def test_a_shell_command_and_a_cut_name_in_a_view_opened_with_an_older_name_end_nothing(self):
         window = super().background()
-        for drawn in ({"line": "! make deploy"}, {"text": "make deploy", "name": "pl\N{HORIZONTAL ELLIPSIS}"}):
+        for drawn in ({"line": "! make deploy"}, {"text": "make deploy", "name": "pl\N{HORIZONTAL ELLIPSIS}"}, {"text": "make deploy", "rule": f"{RULE * 3} Search 3/9 {RULE * 20}"}):
             self.draws()
             with self.subTest(drawn), self.viewed("attach", "pear"):
                 self.sees("make deploy", **drawn)
@@ -458,12 +470,15 @@ class InATab(Asking):
         self.is_text(window)
 
     def test_text_in_a_view_of_a_session_with_no_part_of_its_name_does_not_count(self):
-        super().background()
+        window = super().background()
         self.draws()
         with self.viewed("attach", "pear"):
             self.sees("half a thought", text="half a thought", name="pear")
+            self.is_text(window)
+            other = self.lists(os.getpid())
             self.assertEqual(self.run_it("y")[0], 0)
             self.assertEqual(len(self.calls()), 1)
+            other.unlink()
 
     def test_text_that_is_longer_than_its_frame_ends_nothing_in_a_view_too(self):
         window = super().background()
