@@ -1,20 +1,22 @@
 import re
 import time
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from steer_it import goal, needs
+from steer_it import bundle, goal, needs
 from steer_it.needs import visible
 from steer_it.session import SourceError
 
 RECORD = re.compile(r"\b[a-z][a-z0-9_]*-[a-z0-9]+(?:\.[a-z0-9]+)*")
+NAMED = re.compile(r"(?<![\w.-])[a-z][a-z0-9_]*(?:-[a-z0-9_]+)+(?:\.\d+)*(?![\w-])")
 PARENT = "parent-child"
 COMPLETED = ("completed", "", None)
 KEPT = 86400
+NONE_FREE = "the goal has no free record"
 
 
 @dataclass(frozen=True)
@@ -49,14 +51,21 @@ def midnight(now: float) -> float:
     return time.mktime((*time.localtime(now)[:3], 0, 0, 0, 0, 0, -1))
 
 
-def read(root: Path, records: list[dict], words: dict[str, str]) -> Progress:
-    folders = {folder.name: folder for folder in (root, *(root / path for path in needs.projects_of(root))) if (folder / needs.VAULT).is_file()}
+def read(root: Path, records: list[dict], words: dict[str, str], goals: dict[str, str], unread: Collection[str] | None = ()) -> Progress:
+    places = {folder.name: folder for folder in (root, *(root / path for path in needs.projects_of(root)))}
+    folders = {name: folder for name, folder in places.items() if (folder / needs.VAULT).is_file()}
     if not folders:
         return Progress(is_read=True)
     with ThreadPoolExecutor(max_workers=len(folders)) as pool:
         every = dict(zip(folders, pool.map(_entries, folders.values()), strict=True))
+        apart = {name: _entries(folder) for name, folder in places.items() if name not in folders and (folder / bundle.LEDGER).is_dir()}
     ledgers = {name: entries for name, entries in every.items() if entries is not None}
     holders = {str(entry.get("id")): needs.held_by(entry) for entry in records}
+    known = {str(entry.get("record")): entry for entries in ledgers.values() for entry in entries}
+    created = {record: _moment(entry, "created") or 0.0 for record, entry in known.items()}
+    beyond = [entry for entries in apart.values() for entry in entries or ()]
+    unsure = tuple({str(entry.get("record")).rpartition("-")[0] + "-" for entry in beyond})
+    is_whole = unread is not None and not unread and None not in (*every.values(), *apart.values())
     done, finished, following, start = {}, [], {}, midnight(time.time())
     for name, entries in ledgers.items():
         prefix = needs.prefix_of(folders[name])
@@ -71,8 +80,15 @@ def read(root: Path, records: list[dict], words: dict[str, str]) -> Progress:
                     continue
                 record = str(entry.get("record"))
                 finished.append(Finished(at, holders.get(record, ""), titles[record], name, record))
-        if first := _first(records, prefix, under, {str(entry.get("record")): _moment(entry, "created") or 0.0 for entry in entries}):
-            following[name] = titles.get(first, "")
+    for name in places:
+        if not (aim := goals.get(name)) and name not in ledgers:
+            continue
+        said, home = set(NAMED.findall(aim or "")), name if name in folders else root.name
+        wanted = said | _under([*known.values(), *beyond], said) if aim else None
+        if first := _first([entry for entry in records if entry.get("id") in known and (entry.get("project") == needs.prefix_of(places[name]) if wanted is None else entry.get("id") in wanted)], created):
+            following[name] = _title(known[first])
+        elif aim and is_whole and home in ledgers and name not in apart and not any(record.startswith(unsure) for record in wanted):
+            following[name] = NONE_FREE
     return Progress(done, sorted(finished, key=lambda one: -one.at), following, True, tuple(name for name in every if name not in ledgers))
 
 
@@ -122,9 +138,8 @@ def _under(entries: list[dict], anchors: set[str]) -> set[str]:
     return under - anchors
 
 
-def _first(records: list[dict], prefix: str, under: set[str], created: dict[str, float]) -> str:
-    ready = [entry for entry in records if entry.get("project") == prefix and entry.get("ready") is True and entry.get("status") == "open" and needs.held_by(entry) == "-"]
-    ready = [entry for entry in ready if str(entry.get("id")) in under] or ready
+def _first(records: list[dict], created: dict[str, float]) -> str:
+    ready = [entry for entry in records if entry.get("ready") is True and entry.get("status") == "open" and needs.held_by(entry) == "-"]
 
     def rank(entry: dict) -> tuple[int, float]:
         priority = entry.get("priority")
