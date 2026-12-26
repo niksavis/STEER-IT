@@ -3,13 +3,15 @@ import io
 import json
 import os
 import signal
+import socket
 import subprocess
+import tempfile
 import time
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import aside, beside, caller, claude, delivery, entries, guard, herdr, move, own_tab, ready, restart, role_holder, seat, status, take_over
+from steer_it import aside, beside, caller, claude, cockpit_reach, cockpit_state, cockpit_words, delivery, entries, guard, herdr, move, own_tab, ready, restart, role_holder, seat, status, take_over
 from steer_it.session import Group, Session, SourceError
 from tests import tool_settings
 from tests.test_move import IDENTITY
@@ -76,6 +78,53 @@ class TakeOver(OwnTab):
         self.assertEqual(settings["env"]["BASICLY_TRACKER_SESSION"], "plum")
         self.assertTrue({"SessionStart", "UserPromptSubmit", "Stop", "PreToolUse"} <= settings["hooks"].keys())
         self.assertNotIn(entry["key"] or "no key", " ".join(words))
+
+    def cockpit(self):
+        run = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": run}))
+        listener = cockpit_state.Listener()
+        self.addCleanup(listener.close)
+        self.enterContext(mock.patch.object(listener.actions, "ask", return_value={"chosen": "plum"}))
+        return listener
+
+    def asks_the_cockpit(self, listener):
+        pid, began = (entries.read("plum")["process"][field] for field in ("pid", "began"))
+        listener.publish({"page": "list"}, [Session(Group.IDLE, "claude", "plum", "", "", None, id=IDENTITY, pid=pid)])
+        told = []
+        for line in (cockpit_state.LINE, b'{"op": "choose", "name": "plum"}\n'):
+            with mock.patch.object(caller, "of", return_value=caller.Caller(process=(pid, began))), socket.socket(socket.AF_UNIX) as own:
+                own.settimeout(10)
+                own.connect(str(cockpit_reach.place() / "socket"))
+                own.sendall(line)
+                told.append(json.loads(own.makefile("rb").readline()))
+        return told
+
+    def test_an_orchestrator_reads_the_screen_and_chooses_a_row_after_a_takeover_and_a_restart(self):
+        self.taken()
+        listener = self.cockpit()
+        self.assertEqual(self.asks_the_cockpit(listener), [{"screen": {"page": "list"}}, {"chosen": "plum"}])
+        code, out, err = self.run_it("y")
+        self.assertEqual((code, err), (0, ""), out + self.tab.text)
+        self.assertEqual(self.asks_the_cockpit(listener), [{"screen": {"page": "list"}}, {"chosen": "plum"}])
+
+    def test_an_overseer_reads_the_screen_after_a_takeover_only_while_it_has_the_seat(self):
+        self.pid = self.window_in_tab()
+        code, out, err = self.take("y", role="overseer")
+        self.assertEqual((code, err), (0, ""), out + self.tab.text)
+        pid = entries.read("plum")["process"]["pid"]
+        listener = self.cockpit()
+        refused = [{"code": cockpit_words.ONLY}, {"code": cockpit_words.ONLY_LEAD}]
+        self.assertEqual(self.asks_the_cockpit(listener), refused)
+        held = {"session": IDENTITY, "host": seat.here(), "lease_until": (seat._now() + seat.RENEW).isoformat(), "pid": pid, "pid_start": seat.started(pid)}
+        seat._put(held)
+        self.assertEqual(self.asks_the_cockpit(listener), [{"screen": {"page": "list"}}, {"code": cockpit_words.ONLY_LEAD}])
+        seat._put(held | {"session": "another"})
+        self.assertEqual(self.asks_the_cockpit(listener), refused)
+
+    def test_a_worker_reads_no_screen_and_chooses_no_row_after_a_takeover(self):
+        pid = self.taken(role="worker")["process"]["pid"]
+        seat._put({"session": IDENTITY, "host": seat.here(), "lease_until": (seat._now() + seat.RENEW).isoformat(), "pid": pid, "pid_start": seat.started(pid)})
+        self.assertEqual(self.asks_the_cockpit(self.cockpit()), [{"code": cockpit_words.ONLY}, {"code": cockpit_words.ONLY_LEAD}])
 
     def test_only_the_proven_orchestrator_takes_over_and_never_another_orchestrator(self):
         self.pid = self.window_in_tab()

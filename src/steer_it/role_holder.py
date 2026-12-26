@@ -120,24 +120,34 @@ def _unread(place: Path) -> SourceError:
     return SourceError(f"STEER-IT cannot read {place}, so it does not know who has which role, and it ends and opens nothing. Look at the file, and move it away when it is damaged")
 
 
-def holds(process: tuple[int, int], entries: Iterable[dict]) -> bool:
-    listed = {str(entry["sessionId"]) for entry in entries if entry.get("sessionId") and entry.get("pid") == process[0]}
-    if len(listed) != 1:
+def holds(process: tuple[int, int], listed: Iterable[dict]) -> bool:
+    if not (own := _own(process, listed)):
         return False
-    (own,) = listed
-    if _leads(own, process):
+    known = _known(process)
+    if _leads(own, process, known):
         return True
     held = seat.read()
     in_seat = held.get("session") == own and held.get("host") == seat.here() and seat.holder(held, seat._now()) == seat.RUNS
-    return in_seat and _older_counts(seen.OVERSEER) and any(_is(session, kept, own, process) for session, kept in seen.read(_overseers()).items())
+    return in_seat and (known == seen.OVERSEER.casefold() if known else _older_counts(seen.OVERSEER) and any(_is(session, kept, own, process) for session, kept in seen.read(_overseers()).items()))
 
 
-def leads(process: tuple[int, int], entries: Iterable[dict]) -> bool:
-    listed = {str(entry["sessionId"]) for entry in entries if entry.get("sessionId") and entry.get("pid") == process[0]}
-    return len(listed) == 1 and _leads(*listed, process)
+def leads(process: tuple[int, int], listed: Iterable[dict]) -> bool:
+    own = _own(process, listed)
+    return bool(own) and _leads(own, process, _known(process))
 
 
-def _leads(own: str, process: tuple[int, int]) -> bool:
+def _own(process: tuple[int, int], listed: Iterable[dict]) -> str:
+    found = {str(entry["sessionId"]) for entry in listed if entry.get("sessionId") and entry.get("pid") == process[0]}
+    return found.pop() if len(found) == 1 else ""
+
+
+def _known(process: tuple[int, int]) -> str:
+    return str((who(process) or {}).get("role") or "")
+
+
+def _leads(own: str, process: tuple[int, int], known: str) -> bool:
+    if known:
+        return known == seen.ORCHESTRATOR.casefold()
     orchestrator = seen.read(_place())
     return bool(orchestrator) and _older_counts(seen.ORCHESTRATOR) and _is(orchestrator.get("id"), orchestrator.get("process"), own, process)
 
