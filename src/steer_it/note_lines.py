@@ -10,7 +10,7 @@ SHORT = re.compile(r"[0-9a-f]{4}")
 TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z", re.ASCII)
 DAY = re.compile(r"\d{4}-\d\d-\d\d", re.ASCII)
 AHEAD = timedelta(days=1)
-TEXT = ("kind", "source", "text", "date", "review")
+TEXT = ("kind", "source", "text", "date", "review", "by")
 MOST_TEXTS = 2000
 
 
@@ -62,7 +62,7 @@ def join(held: Iterable[Event]) -> dict[str, dict]:
             continue
         note["newest"] = event.at
         if isinstance(event.fields.get("removed"), bool):
-            note["removed"] = event.fields["removed"]
+            note["removed"], note["removed_by"] = event.fields["removed"], event.fields.get("by")
         if "review" in event.fields:
             note["review"] = event.fields["review"]
     return dict(sorted(known.items(), key=lambda each: (each[1]["at"], each[0])))
