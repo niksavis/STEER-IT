@@ -1423,6 +1423,28 @@ class Detached(unittest.TestCase):
                 opener.refresh()
                 self.assertEqual(opener.detached([plum], time.monotonic() + 1), [plum] if named else [])
 
+    def test_a_session_that_starts_again_under_the_name_of_an_ended_one_is_named_only_for_its_own_window(self):
+        with subprocess.Popen(["/bin/true"]) as process:
+            process.wait()
+        old, new = replace(live("plum"), pid=process.pid), replace(live("plum"), id="id-new", pid=os.getpid())
+        for listed, in_a_window in ((True, True), (True, False), (False, True)):
+            with self.subTest(old_row_listed=listed, in_a_window=in_a_window):
+                hosting = mock.Mock()
+                opener = opening.Opener(hosting)
+
+                def look(handle, *sessions, hosting=hosting, opener=opener):
+                    hosting.windows.return_value = [watch.engine.Window(watch.engine.Handle(handle), "plum", False, None, None, "claude:name:plum")] if handle else []
+                    opener.know(list(sessions))
+                    opener.read_at = None
+                    opener.refresh()
+                    return opener.detached(list(sessions), time.monotonic() + 1)
+
+                self.assertEqual(look("@3", old), [])
+                self.assertEqual(look("", *([old] if listed else [])), [])
+                self.assertEqual(look("@4" if in_a_window else "", new), [])
+                self.assertEqual(look("@4", new), [])
+                self.assertEqual(look("", new), [new])
+
     def test_a_window_of_a_stopped_session_is_not_named(self):
         hosting = mock.Mock()
         hosting.windows.return_value = [watch.engine.Window(watch.engine.Handle("@3"), "plum", False, None, None, "claude:name:plum")]
