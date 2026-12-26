@@ -128,10 +128,19 @@ class Killed(test_restart.Restarting):
                     for each in (self.identity, "other"):
                         control._write(log, "start", "claude", each, kind)
                 self.killed(restart, "_still_ended", dies).wait(5)
-                other = Session(Group.IDLE, "claude", "pear", "", "", None, id="other", place=str(work), pid=os.getpid())
-                with mock.patch.object(role, "_live", return_value=[other]):
-                    self.refuses("STEER-IT did not open plum again", "pear" if kind == "worker" else "a live Orchestrator session holds that role (other)", "The conversation is saved. Try again with: steer restart plum")
-                self.assertEqual(self.run_it()[0], 0)
+                (place,) = self.notes()
+                note = seen.read(place)
+                with subprocess.Popen(["sleep", "60"]) as pear:
+                    other = Session(Group.IDLE, "claude", "pear", "", "", None, id="other", place=str(work), pid=pear.pid)
+                    with mock.patch.object(role, "_live", return_value=[other]):
+                        seen._replace(place, note | {"at": note["at"] - 30})
+                        self.refuses("STEER-IT did not open plum again", "pear" if kind == "worker" else "a live Orchestrator session holds that role (other)", "The conversation is saved. Try again later (steer restart plum)", f"claude --resume {self.identity}")
+                        seen._replace(place, note)
+                        if kind == "worker":
+                            self.assertEqual(self.run_it()[0], 0)
+                    pear.kill()
+                if kind == "orchestrator":
+                    self.assertEqual(self.run_it()[0], 0)
                 self.assertEqual((len(self.running()), self.notes(), [*state_folder().glob("*-start*.json")]), (1, [], []))
                 self.end_all()
 
@@ -190,6 +199,23 @@ class Killed(test_restart.Restarting):
             stopper.kill()
             stopper.wait()
         self.opens_once()
+
+    def test_two_sessions_of_one_repository_that_ran_side_by_side_still_do(self):
+        work = self.root / "work"
+        (work / ".git").mkdir(exist_ok=True)
+        self.killed(restart, "_still_ended", dies).wait(5)
+        with subprocess.Popen(["sleep", "60"]) as beside:
+            other = Session(Group.IDLE, "claude", "work-b", "", "", None, id="other", place=str(work), pid=beside.pid)
+            with mock.patch.object(role, "_live", return_value=[other]), mock.patch.object(role.needs, "role_of", return_value="worker"):
+                self.opens_once()
+            beside.kill()
+
+    def test_a_folder_that_is_gone_names_the_note_to_delete(self):
+        self.killed_before_the_start()
+        (place,) = self.notes()
+        gone = str(self.root / "gone")
+        seen._replace(place, seen.read(place) | {"place": gone})
+        self.refuses(f"its folder {gone} is gone", "The conversation is saved", f"delete {place}")
 
     def test_a_second_kill_at_the_new_start_still_ends_with_one_session(self):
         self.killed_before_the_start()
@@ -275,7 +301,8 @@ class Killed(test_restart.Restarting):
         code, _, err = self.run_it()
         self.assertEqual((code, len(self.notes())), (1, 1))
         self.assertIn("no room for a session", err)
-        self.assertIn("steer restart plum", err)
+        self.assertIn("Try again later (steer restart plum)", err)
+        self.assertIn(f"claude --resume {self.identity}", err)
         (self.root / "refuses").unlink()
         self.refuses("Try again in")
 

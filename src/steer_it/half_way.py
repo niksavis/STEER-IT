@@ -21,6 +21,7 @@ class Background:
     opens_in: str
     pid: int
     began: str
+    at: float
     given: float | None
     below: tuple[tuple[int, int, str], ...]
 
@@ -34,15 +35,15 @@ def notes() -> list[tuple[Path, dict]]:
 
 
 def background(held: dict) -> Background | None:
-    kept, process, given = held.get("background"), held.get("process"), held.get("given")
-    if not isinstance(kept, dict) or not isinstance(process, list) or len(process) != 2 or not isinstance(given, int | float | None):
+    kept, process, at, given = held.get("background"), held.get("process"), held.get("at"), held.get("given")
+    if not isinstance(kept, dict) or not isinstance(process, list) or len(process) != 2 or not isinstance(at, int | float) or not isinstance(given, int | float | None):
         return None
     attach_id, opens_in, below, (pid, began) = kept.get("id"), kept.get("opens_in"), kept.get("below"), process
     if not all(isinstance(each, str) and each for each in (attach_id, opens_in, began, held.get("place"))) or type(pid) is not int or not began.isdecimal():
         return None
     if not isinstance(below, list) or not all(isinstance(each, list) and [type(part) for part in each] == [int, int, str] for each in below):
         return None
-    return Background(attach_id, opens_in, pid, began, given, tuple((number, start, program) for number, start, program in below))
+    return Background(attach_id, opens_in, pid, began, at, given, tuple((number, start, program) for number, start, program in below))
 
 
 def waiting(sessions: list[Session]) -> list[Session]:

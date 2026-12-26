@@ -245,7 +245,7 @@ def one_start(kind: str | None, in_cockpit: bool = False, agent: str | None = No
 
 
 @contextlib.contextmanager
-def kept(session: Session, ended: bool = False) -> Iterator[None]:
+def kept(session: Session, ended_at: float | None = None) -> Iterator[None]:
     place = _place_of(session)
     if place is None:
         yield
@@ -253,10 +253,10 @@ def kept(session: Session, ended: bool = False) -> Iterator[None]:
     with _start_lock(place):
         if _holder(place) not in (None, session.pid):
             raise SourceError(f"{session.name} did not restart: another session starts now in its role. Look at the sessions first: steer needs")
-        if ended and place == _place():
+        if ended_at is not None and place == _place():
             _one_orchestrator()
-        elif ended:
-            _one_worker(decide_repo.repo_root(Path(session.place)))
+        elif ended_at is not None:
+            _no_later_worker(decide_repo.repo_root(Path(session.place)), ended_at)
         _hold(place)
     try:
         yield
@@ -379,6 +379,14 @@ def _one_worker(repo: Path, in_cockpit: bool = False) -> None:
         raise SecondWorker(needs.visible(SECOND_WORKER.format(repo=name, names=", ".join(privacy.name_of(session) if in_cockpit else session.name for session in held))), held)
     if _starts_now(_place(home)):
         raise SourceError(needs.visible(WORKER_STARTS.format(repo=name)))
+
+
+def _no_later_worker(repo: Path, moment: float) -> None:
+    try:
+        _one_worker(repo)
+    except SecondWorker as error:
+        if not all(session.pid and lifecycle.started_by(session.pid, moment) for session in error.held):
+            raise
 
 
 def _role_of(session: Session, start: dict, projects: list[str]) -> str | None:

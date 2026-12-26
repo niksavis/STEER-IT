@@ -792,12 +792,12 @@ def _given(write: Callable[[], None], name: str, then: str) -> None:
 
 
 @contextlib.contextmanager
-def _role_free(held: Session, then: str) -> Iterator[None]:
+def _role_free(held: Session, ended_at: float, then: str) -> Iterator[None]:
     with contextlib.ExitStack() as stack:
         try:
-            stack.enter_context(role.kept(held, ended=True))
+            stack.enter_context(role.kept(held, ended_at))
         except SourceError as error:
-            raise SourceError(f"STEER-IT did not open {held.name} again, because another session has its role or can have it. {str(error).rstrip('.')}. The conversation is saved. {then}") from None
+            raise SourceError(f"STEER-IT did not open {held.name} again, because another session has its role or can have it. {str(error).rstrip('.')}. {then}") from None
         yield
 
 
@@ -817,10 +817,10 @@ def _left_open(name: str) -> tuple[Path, dict] | None:
 def _open_left(place: Path, note: dict) -> list[str]:
     name, session_id, folder, left = note["name"], note["id"], note["place"], half_way.background(note)
     again = f"steer restart {shlex.quote(name)}"
-    try_again = f"Try again with: {again}"
-    then = f"The conversation is saved. {try_again}"
+    then = f"The conversation is saved. Try again with: {again}"
+    by_hand = f"The conversation is saved. Try again later ({again}), or do it by hand. {_goes_on(note)}"
     held = Session(Group.IDLE, "claude", name, "", "", None, id=session_id, place=folder, pid=left.pid)
-    with move._one_move(), _role_free(held, try_again):
+    with move._one_move(), _role_free(held, left.at, by_hand):
         if seen.read(place) != note:
             raise SourceError(f"{name} changed in the meantime. Run the command again")
         if (runs := seat.runs(left.pid, int(left.began))) == seat.UNKNOWN:
@@ -836,14 +836,14 @@ def _open_left(place: Path, note: dict) -> list[str]:
         if pid := half_way.saved_pid(session_id) or _with_words(lambda words: any(word == session_id or word.endswith(f"={session_id}") for word in words)):
             raise SourceError(f"{name} runs again or starts now in the process {pid}, and Claude Code does not list it, so STEER-IT opened nothing. The conversation is saved. Try again when that process ended ({again}). If it holds another conversation: {_goes_on(note)}")
         if not Path(folder).is_dir():
-            raise _refused(name, "its folder is gone")
+            raise SourceError(f"STEER-IT did not open {name} again: its folder {shlex.quote(folder)} is gone. The conversation is saved. Put the folder back and try again ({again}), or forget it: delete {shlex.quote(str(place))}")
         session = move.Offer(session_id, name, folder, left.pid, left.began, _saved_options(left.attach_id), left.opens_in, left.opens_in != UNKNOWN, "", keeps=True)
         _still_ended(session, then)
         before = move._ids()
         if (wakes := _opens_in(left.attach_id, folder)) != left.opens_in:
             raise SourceError(f"{name} ended in a restart that stopped half way, and STEER-IT opened nothing, because the mode in which Claude Code would open it changed since then, from {left.opens_in} mode to {wakes} mode. The conversation is saved. {_goes_on(note)}")
         _given(lambda: seen._replace(place, note | {"given": _clock()}), name, then)
-        opened = move._go_on(session, before, "", then)
+        opened = move._go_on(session, before, "", by_hand)
         place.unlink(missing_ok=True)
         more = _came_back(session)
         if (wakes := _opens_in(opened, folder)) != left.opens_in:
