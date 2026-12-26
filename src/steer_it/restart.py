@@ -577,21 +577,22 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
         then = _later(name, session.id, session.folder)
     held = Session(Group.IDLE, "claude", name, "", "", None, id=session.id, place=session.folder, pid=session.pid)
     gone = f"The conversation is saved. Open it in a tab, without the other options of its start: {_by_resume(name, session.id, session.folder)}" if offer.role else then
-    with move._one_move(), _process(session, gone) as handle, role.kept(held):
+    with move._one_move(), _process(session, gone) as handle, role.kept(held, known=(single := role.single(held))):
+        beside = role.beside(held, single) if offer.attach_id else []
         now = look(name, autocompact, person, offer.role)
         if changed := _changed(offer, now, hard):
             raise _refused(name, f"{changed} since you read this. Run the command again to read the new state")
-        beside = role.beside(held) if offer.attach_id else []
-        with _listed_as(offer, session) as ticket, _note(way, person, _kept_open(offer, offer.below if hard else (), beside) if offer.attach_id else None) as marks:
-            late = _end(offer, handle, hard)
-            if late and hard and offer.attach_id:
-                with contextlib.suppress(OSError):
-                    marks(background=_kept_open(offer, {*offer.below, *late}, beside))
+        with _listed_as(offer, session) as ticket, _note(way, person, _kept_open(offer, offer.below if hard else (), beside, single) if offer.attach_id else None) as marks:
+
+            def saves(below: Iterable[Program]) -> None:
+                if hard and offer.attach_id:
+                    with contextlib.suppress(OSError):
+                        marks(background=_kept_open(offer, below, beside, single))
+
+            late = _end(offer, handle, hard, lambda new: saves({*offer.below, *new}))
             left = _clear(offer, late) if hard else _left(offer, late)
             if left and hard:
-                if offer.attach_id:
-                    with contextlib.suppress(OSError):
-                        marks(background=_kept_open(offer, left, beside))
+                saves(left)
                 raise SourceError(f"{name} ended, and STEER-IT opened nothing, because this still runs: {_listed(map(_shown, left))}. End it yourself: kill {' '.join(str(program.pid) for program in left)}. {then}")
             tab = now.tab if now.tab == offer.tab else None
             why = _in_its_tab(tab, session, then, lambda: marks(tab=True), ticket) if tab and not offer.attach_id else NO_TAB
@@ -780,8 +781,8 @@ def _surely_runs(session_id: str) -> bool:
         return False
 
 
-def _kept_open(offer: Offer, below: Iterable[Program], beside: list[str]) -> dict:
-    return {"id": offer.attach_id, "opens_in": offer.opens_in, "below": [[program.pid, program.began, program.name] for program in below], "beside": beside}
+def _kept_open(offer: Offer, below: Iterable[Program], beside: list[str], single: str) -> dict:
+    return {"id": offer.attach_id, "opens_in": offer.opens_in, "below": [[program.pid, program.began, program.name] for program in below], "beside": beside, "role": single}
 
 
 def _clock() -> float:
@@ -796,10 +797,10 @@ def _given(write: Callable[[], None], name: str, then: str) -> None:
 
 
 @contextlib.contextmanager
-def _role_free(held: Session, before: tuple[str, ...], then: str) -> Iterator[None]:
+def _role_free(held: Session, left: half_way.Background, then: str) -> Iterator[None]:
     with contextlib.ExitStack() as stack:
         try:
-            stack.enter_context(role.kept(held, again=True, before=before))
+            stack.enter_context(role.kept(held, again=True, before=left.beside, known=left.role))
         except SourceError as error:
             raise SourceError(f"STEER-IT did not open {held.name} again, because another session has its role or can have it. {str(error).rstrip('.')}. {then}") from None
         yield
@@ -824,7 +825,7 @@ def _open_left(place: Path, note: dict) -> list[str]:
     then = f"The conversation is saved. Try again with: {again}"
     by_hand = f"The conversation is saved. Try again later ({again}), or do it by hand. {_goes_on(note)}"
     held = Session(Group.IDLE, "claude", name, "", "", None, id=session_id, place=folder, pid=left.pid)
-    with move._one_move(), _role_free(held, left.beside, by_hand):
+    with move._one_move(), _role_free(held, left, by_hand):
         if seen.read(place) != note:
             raise SourceError(f"{name} changed in the meantime. Run the command again")
         if (runs := seat.runs(left.pid, int(left.began))) == seat.UNKNOWN:
@@ -846,7 +847,7 @@ def _open_left(place: Path, note: dict) -> list[str]:
         before = move._ids()
         if (wakes := _opens_in(left.attach_id, folder)) != left.opens_in:
             raise SourceError(f"{name} ended in a restart that stopped half way, and STEER-IT opened nothing, because the mode in which Claude Code would open it changed since then, from {left.opens_in} mode to {wakes} mode. The conversation is saved. {_goes_on(note)}")
-        _given(lambda: seen._replace(place, note | {"given": _clock()}), name, then)
+        _given(lambda: seen._replace(place, note | {"given": _clock(), "by": half_way.by_this_one()}), name, then)
         opened = move._go_on(session, before, "", by_hand)
         place.unlink(missing_ok=True)
         more = _came_back(session)
@@ -898,19 +899,19 @@ def _half_way(name: str, person: bool, besides: str = "") -> list[str]:
     return [f"An earlier restart of another session with the name {name} stopped half way. Its conversation is saved. {more}{then}" for then, more in zip(nexts, forget, strict=True)]
 
 
-def _end(offer: Offer, handle: int, hard: bool) -> set[Program]:
+def _end(offer: Offer, handle: int, hard: bool, saves: Callable[[set[Program]], None]) -> set[Program]:
     session, late, stopper = offer.session, set(), None
     try:
         if offer.attach_id:
             stopper = subprocess.Popen(["claude", "stop", offer.attach_id], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=environment())
         else:
             signal.pidfd_send_signal(handle, signal.SIGTERM)
-        if _gone(offer, handle, move.ENDS_WITHIN, late):
+        if _gone(offer, handle, move.ENDS_WITHIN, late, saves):
             return late
         if not hard:
             raise SourceError(f"{session.name} did not restart: it was told to end and still runs after {move.ENDS_WITHIN:.0f} seconds. STEER-IT opened nothing. A person can end it at once in a terminal: steer restart {session.name} --hard")
         signal.pidfd_send_signal(handle, signal.SIGKILL)
-        if _gone(offer, handle, STOPS_WITHIN, late):
+        if _gone(offer, handle, STOPS_WITHIN, late, saves):
             return late
         raise _refused(session.name, f"its process {session.pid} still runs after a hard end, and STEER-IT opened nothing")
     except ProcessLookupError:
@@ -924,12 +925,18 @@ def _end(offer: Offer, handle: int, hard: bool) -> set[Program]:
                 stopper.wait()
 
 
-def _gone(offer: Offer, handle: int, within: float, late: set[Program]) -> bool:
+def _gone(offer: Offer, handle: int, within: float, late: set[Program], saves: Callable[[set[Program]], None]) -> bool:
     until = time.monotonic() + within
+
+    def finds(*more: int) -> None:
+        if new := _new(offer, late, more) - late:
+            late.update(new)
+            saves(late)
+
     while True:
-        late |= _new(offer, late, (offer.session.pid,))
+        finds(offer.session.pid)
         if select.select([handle], [], [], LOOKS_EACH)[0]:
-            late |= _new(offer, late)
+            finds()
             return True
         if time.monotonic() > until:
             return False
