@@ -5,7 +5,7 @@ from itertools import product
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, counts, frames, scene, session, spotlight
+from steer_it import cockpit, counts, frames, scene, session, signs, spotlight
 from steer_it.cockpit import View
 from steer_it.progress import Finished, Progress
 from steer_it.session import Group, Kind, Session
@@ -141,6 +141,72 @@ class OtherSteerIt(unittest.TestCase):
                 with self.subTest(case=case, size=(columns, rows), board=as_board):
                     self.assertIn(said, first)
                     self.assertNotIn("nobody", first.lower())
+
+    def page(self, view: View, columns: int, rows: int) -> str:
+        return " ".join(" ".join(line.text.strip("│┃ ") for line in scene.draw(view, [], crowds.NOW, columns, rows, [cockpit.Line("")], crowds.feed_of(View())).lines).split())
+
+    def test_a_wait_in_a_second_steer_it_says_who_waits_and_where_and_how_to_open_it(self):
+        home = str(Path.home())
+        for (tool, place, attach, folder, way), here, (columns, rows), as_board in product(
+            (("claude", f"{home}/orchard/far", "1a2b3c4d", "~/orchard/far", "Open it: claude attach 1a2b3c4d"), ("claude", "/far/orchard", "", "/far/orchard", "Answer it in its own window"), ("codex", "/far/orchard", "1a2b3c4d", "/far/orchard", "Answer it in its own window")),
+            (Group.WORKING, Group.WAITING),
+            ((170, 55), (150, 46), (120, 40), (80, 24)),
+            (False, True),
+        ):
+            view = self.view({11: "/run/ours", 12: "/run/scratch"}, only=12, group=Group.WAITING, tool=tool, place=place, attach_id=attach)
+            view.rows = [replace(row, session=replace(row.session, group=here)) for row in view.rows]
+            view.board = as_board
+            with self.subTest(way=way, here=here, size=(columns, rows), board=as_board):
+                said = self.page(view, columns, rows)
+                self.assertIn(f"worker-12 waits in another STEER-IT, in {folder}. {way}.", said)
+                if here is Group.WORKING and columns == 170:
+                    self.assertRegex(said, r"worker-12 waits there\. The last lines say how to open.*\bit\.")
+
+    def test_a_wait_in_a_trial_under_the_temporary_folder_is_quiet_and_has_a_name(self):
+        saved = {"question": "north or south?", "asked_at": crowds.NOW - 60, "open": True}
+        for folder, (told, changes), (columns, rows), as_board in product(
+            (f"{tempfile.gettempdir()}/scratch/run", "/tmp/scratch", "/var/tmp/scratch"),
+            ((saved, {"group": Group.WORKING}), ({}, {"group": Group.IDLE, "text": "Shall I go north?"}), ({}, {"group": Group.WAITING}), ({}, {"group": Group.WORKING, "prompted": True})),
+            ((170, 55), (120, 40), (80, 24)),
+            (False, True),
+        ):
+            view = self.view({11: "/run/ours", 12: folder}, told=told, only=12, **changes)
+            view.board = as_board
+            with self.subTest(folder=folder, changes=changes, size=(columns, rows), board=as_board):
+                self.assertEqual((view.elsewhere, view.waits_elsewhere, view.asked_elsewhere), (1, 0, 0))
+                self.assertEqual((signs.words(view), signs.tone(view), signs.known(view)), (signs.NOTHING, frames.SOFT, 0))
+                said = self.page(view, columns, rows)
+                self.assertIn("1 trial session waits: worker-12.", said)
+                self.assertNotIn("1 waiting", said)
+
+    def test_a_trial_that_gives_no_signal_is_not_counted_as_not_checked(self):
+        for folder, silent in (("/tmp/scratch", 0), ("/run/scratch", 1)):
+            with self.subTest(folder=folder):
+                self.assertEqual(len(self.view({11: "/run/ours", 12: folder}, only=12, group=Group.UNKNOWN).unchecked()), silent)
+
+    def test_a_wait_in_a_real_second_steer_it_still_counts_beside_a_trial(self):
+        for folder in ("/run/scratch", "/tmpfs/run", "tmp/run", "/run/tmp"):
+            view = self.view({11: "/run/ours", 12: folder, 13: "/tmp/scratch", 14: "/tmp/other"}, group=Group.WAITING, text="", place="/far")
+            view.rows = [replace(row, session=replace(row.session, group=Group.WORKING)) for row in view.rows]
+            with self.subTest(folder=folder):
+                self.assertEqual((view.waits_elsewhere, signs.words(view), signs.tone(view)), (1, "1 waiting in another STEER-IT", cockpit.ASKED))
+                said = self.page(view, 170, 55)
+                self.assertIn("worker-12 waits in another STEER-IT, in /far.", said)
+                self.assertIn("2 trial sessions wait: worker-13, worker-14.", said)
+
+    def test_many_waits_in_a_second_steer_it_are_counted_when_they_have_no_room(self):
+        view = self.view({pid: "/run/scratch" for pid in range(12, 17)}, group=Group.WAITING, place="/far")
+        self.assertEqual(view.waits_elsewhere, 5)
+        self.assertIn("worker-12 waits in another STEER-IT, in /far. Answer it in its own window. Also there: worker-13, worker-14, worker-15 and 1 more.", self.page(view, 170, 55))
+
+    def test_a_name_and_a_folder_of_another_steer_it_are_cleaned_before_they_show(self):
+        for folder in ("/run/scratch", "/tmp/scratch"):
+            view = self.view({11: "/run/ours", 12: folder}, only=12, group=Group.WAITING, name="wor\x1b]0;planted\x07ker", place="/far\x1b[2J\n/away", attach_id="1a; rm")
+            with self.subTest(folder=folder):
+                said = "".join(line.text for line in scene.draw(view, [], crowds.NOW, 170, 55, [cockpit.Line("")], crowds.feed_of(View())).lines)
+                self.assertFalse([letter for letter in said if ord(letter) < 32 or 127 <= ord(letter) < 160])
+                self.assertNotIn("claude attach", said)
+                self.assertIn("ker", said)
 
     def test_a_session_with_a_tab_in_this_cockpit_is_never_taken_for_another_one(self):
         view = self.view({12: "/run/scratch"}, tab=1)
