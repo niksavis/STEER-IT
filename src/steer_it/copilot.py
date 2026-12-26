@@ -62,6 +62,10 @@ def saved(talk: str) -> bool:
     return (_home() / "session-state" / talk / "events.jsonl").is_file()
 
 
+def known(talk: str) -> bool:
+    return os.path.lexists(_home() / "session-state" / talk / "workspace.yaml")
+
+
 def about(talk: str) -> tuple[float | None, str, str]:
     folder = _home() / "session-state" / talk
     try:

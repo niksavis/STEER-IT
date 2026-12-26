@@ -108,6 +108,36 @@ class Listed(unittest.TestCase):
                 self.assertEqual(entries.read("fig")["process"]["pid"], again.pid)
                 self.end(again)
 
+    def test_a_message_that_arrives_for_a_failed_start_goes_to_the_next_start(self) -> None:
+        self.claude("O1")
+        for number, program in enumerate((str(self.home / "gone"), ""), 1):
+            with self.subTest(program or "ended before Copilot saved the conversation"):
+                self.end(self.run_it("start", "fig", "", program))
+                self.assertEqual(self.mail("O1", "send", "fig", f"question {number}", True, None)[0], 0)
+                again, _ = self.begin()
+                self.assertEqual(entries.read("fig")["process"]["pid"], again.pid)
+                self.assertIsNone(mail._box("fig")["closed"])
+                self.end(again)
+        self.assertEqual([(message["text"], state) for message, state, _ in mail.states("O1")], [("question 1", "stored"), ("question 2", "stored")])
+
+    def test_open_messages_keep_the_name_of_a_session_that_copilot_saved_or_that_took_or_sent_one(self) -> None:
+        self.claude("O1")
+        for name in ("saved", "took", "sent"):
+            with self.subTest(name):
+                entries.give_up(entries.add(name, tool="copilot", folder="/work", conversation=f"of-{name}"))
+                mail.send("O1", name, mail.QUESTION, "which tree?")
+                mail.carry()
+                if name == "saved":
+                    self.save("of-saved")
+                elif name == "took":
+                    mail.take(name, 1, mail.NOBODY)
+                else:
+                    mail.send(name, "O1", mail.QUESTION, "may I?")
+                one = self.run_it("start", name)
+                said = one.communicate("\n", timeout=30)[1]
+                self.assertEqual(one.returncode, 1)
+                self.assertIn(f"the name {name} is not given again, because the box of the session that had it before holds", said)
+
     def test_a_start_refuses_the_name_of_a_running_session_of_claude_code(self) -> None:
         self.claude("fig")
         before = entries.place("fig").read_bytes(), sorted(path.name for path in (mail._boxes() / "fig").rglob("*"))

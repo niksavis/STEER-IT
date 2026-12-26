@@ -2,7 +2,7 @@ import os
 import sys
 from collections.abc import Callable
 
-from steer_it import copilot, entries, seen
+from steer_it import boxes, copilot, entries, seen
 from steer_it.session import SourceError, checked_name
 
 TOOL = "copilot"
@@ -15,7 +15,7 @@ def begin(name: str, conversation: str) -> None:
         _without(name, error)
         return
     close_ended()
-    _enter(name, conversation)
+    _enter(name, conversation, _never_began(name))
 
 
 def again(name: str) -> Callable[[str], None]:
@@ -57,8 +57,15 @@ def _listed() -> list[dict]:
     return [entry for entry in entries.every()[0] if entry["tool"] == TOOL]
 
 
-def _enter(name: str, conversation: str) -> None:
-    entries.enter(*entries.add(name, tool=TOOL, folder=os.getcwd(), conversation=conversation))
+def _never_began(name: str) -> str | None:
+    entry = entries.read(name)
+    if entry and entry["tool"] == TOOL and entry["conversation"] and not copilot.known(entry["conversation"]) and boxes.unused(name):
+        return entry["conversation"]
+    return None
+
+
+def _enter(name: str, conversation: str, instead: str | None = None) -> None:
+    entries.enter(*entries.add(name, tool=TOOL, folder=os.getcwd(), instead=instead, conversation=conversation))
 
 
 def _without(name: str, error: SourceError) -> None:

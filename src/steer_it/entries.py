@@ -32,14 +32,14 @@ class Ticket(NamedTuple):
     key: str
 
 
-def add(name: str, *, tool: str, folder: str, **given: object) -> Ticket:
+def add(name: str, *, tool: str, folder: str, instead: str | None = None, **given: object) -> Ticket:
     with _lock():
         old = read(name) or {}
         if why := old and busy(old):
             raise SourceError(why)
         if old.get("open"):
             raise SourceError(f"the name {name} belongs to a session that ended and was not opened again. Choose another name")
-        if not (old.get("conversation") and old["conversation"] == given.get("conversation")):
+        if not (old.get("conversation") and old["conversation"] in (given.get("conversation"), instead)):
             boxes.refusal(name)
         values = {**dict.fromkeys(GIVEN), **given, "tool": tool, "folder": folder}
         return _begin({**old, **values, "name": name, "number": old.get("number", 0) + 1})
