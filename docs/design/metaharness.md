@@ -113,7 +113,7 @@ The memory is the shared facts, with the command `steer-it facts`. Kinds, review
 
 The memory is not the tracker. Work items, their state and their history stay in the tracker (part 5). A memory entry can name a record id. Each vendor keeps its own memory too, and STEER-IT copies nothing from it.
 
-How it can fail: an agent writes a wrong entry with confidence. The entry carries its source and day, the first message says that entries can be wrong, and `steer facts remove` takes it out for every session.
+How it can fail: an agent writes a wrong entry with confidence. The entry carries its source, its day and the writer that STEER-IT saw, the first message says that entries can be wrong, and `steer facts remove` takes it out for every session.
 
 Privacy: the class is the folder, so the wall decides what a Codex or Copilot session can read. `facts.before` passes only the stores that are not private to Codex and Copilot (built, `codex.py` and `copilot.py`). A Codex or Copilot session cannot write the open or the private store.
 

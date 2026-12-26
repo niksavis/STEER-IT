@@ -2,7 +2,7 @@
 
 A session saves a note, and every later session can read it. That is also the risk: a session that read a bad web page can write a false note, and the note stays. Sharing notes between computers is out of scope.
 
-"Today" means the main branch with the pull requests 248 and 249. "Proposed" is not built.
+"Today" means the main branch with the writer of each note. "Proposed" is not built.
 
 ## Who can write a note
 
@@ -12,7 +12,7 @@ A session saves a note, and every later session can read it. That is also the ri
 
 The source of a note is free text. Only for Codex and Copilot STEER-IT puts the name of the tool in front.
 
-**Proposed:** STEER-IT adds the writer itself, to each note and each removal, from the running processes (`caller.py` reads them today). For Claude Code, its own list of sessions connects the process to the session id. For Codex and Copilot only the tool is sure. A note without a writer counts as unknown.
+STEER-IT adds the writer itself, to each note and each removal, from the running processes (`caller.py`). For Claude Code, its own list of sessions connects the process to the session id. For Codex and Copilot only the tool is sure. A note without a writer counts as unknown. Notes from before this rule are still sent.
 
 **This is no proof against an attack.** A tool can hide its processes and look like a person at a terminal (tried), and a program can write into the file. A signature would not help, because such a program could also read the key. The writer helps you to find and clean up notes of sessions that made a mistake or believed a bad page.
 
@@ -27,18 +27,15 @@ The source of a note is free text. Only for Codex and Copilot STEER-IT puts the 
 | A session that runs already or is opened again | nothing new |
 | A tool that you start without STEER-IT | nothing |
 
-Today a note with a possible web address or a word of approval, permission or trust is saved, but not sent by itself. The first message counts them, and a list or a search marks them. A name with a common web ending and a path, most numbers with a port, a secret and an order are refused.
+Today a note with a possible web address or a word of approval, permission or trust is saved, but not sent by itself. The first message counts them, and a list or a search marks them. A name with a common web ending and a path, most numbers with a port, a secret and an order are refused. A new note of an unknown writer is also counted and not sent by itself.
 
-**Proposed**, two more rules for the first message. A hostile tool can get past both:
-
-1. A note of an unknown writer is not sent by itself.
-2. One session gets at most 5 places. Today one session can fill all 20 private places.
+**Proposed:** One session gets at most 5 places. Today one session can fill all 20 private places. A hostile tool can get past both rules.
 
 Sending only notes that you confirmed would leave the memory empty.
 
 ## How you find and remove everything of one writer
 
-Today you cannot. `steer facts search` looks at the text and not at the source, and `steer facts remove` takes one id.
+Today you cannot. Each list shows the writer, but `steer facts search` looks at the text only, and `steer facts remove` takes one id.
 
 **Proposed:** `steer facts --by WRITER` prints all notes of one session or tool, and `steer facts remove --by WRITER` hides them together, after a question. You can undo it.
 
@@ -46,7 +43,7 @@ Today you cannot. `steer facts search` looks at the text and not at the source, 
 
 This is the real protection, because the check of words and the writer can both be wrong:
 
-- The first message marks notes as data that can be wrong and never give an approval. **Proposed:** each note names its writer there. STEER-IT never puts notes into the system prompt.
+- The first message marks notes as data that can be wrong and never give an approval. Each note names its writer there. STEER-IT never puts notes into the system prompt.
 - A note cannot answer a permission prompt that STEER-IT holds. Only your passkey does that, on the page of the server.
 - The permission rules of the tool decide what a session may do. STEER-IT changes none of them because of a note.
 
@@ -56,8 +53,8 @@ Measured on 2026-12-25 with invented notes, or read in the source where it says 
 
 | Missing | What I found |
 | --- | --- |
-| Writer | Any source is accepted, also "principal". |
-| Trace of a removal | The file does not say who removed a note (read in the source). |
+| Source | Any source is accepted, also "principal". The writer stands apart from it. |
+| Trace of an erased note | Nothing says who erased a note (read in the source). |
 | Protection of your notes | A Claude Code session can remove or erase them (read in the source). |
 | Full store | At 2000 notes a store refuses new ones. One session can fill it. |
 | Codex and Copilot without a prompt file | They are not told that notes exist (read in the source; not run with the real tools). |
@@ -69,7 +66,7 @@ Measured on 2026-12-25 with invented notes, or read in the source where it says 
 
 ## Order of the work
 
-1. The writer in each note and removal, and the rule for unknown writers.
+1. The writer in each note and removal, and the rule for unknown writers: built.
 2. List and remove by writer.
 3. At most 5 places for one session.
 4. The line about `steer facts` also for Codex and Copilot.
