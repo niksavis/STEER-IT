@@ -19,6 +19,15 @@ class Outside:
     def knows(self, name: str) -> bool:
         return mail.has_box(name)
 
+    def warning(self, to: str) -> str:
+        try:
+            entry = entries.read(to)
+        except SourceError:
+            return f"STEER-IT cannot see which coding tool {to} uses. Send it nothing private."
+        if entry and entry["tool"] == copilot_list.TOOL:
+            return f"{to} is a Copilot session, so this text goes to GitHub Copilot. Send it nothing private."
+        return ""
+
     def send(self, to: str, kind: str, text: str, **more: str | None) -> tuple[str, bool]:
         return mail.send(self.name, to, kind, text, **more)
 
@@ -124,6 +133,8 @@ def _store(box: Box, to: str, kind: str, text: str, **more: str | None) -> None:
     except OSError as error:
         raise SourceError(f"the message is not stored, because the box {box.name} cannot be read or written: {error.strerror or type(error).__name__}") from None
     print(f"{'Stored' if new else 'Not stored again, the first one is still open'}: {mail.code(key)}", flush=True)
+    if warning := box.warning(to):
+        print(warning if kind == mail.ANSWER else f"{warning} To take it back before it is read, run: steer mail withdraw {mail.code(key)}", flush=True)
     _carry(box)
     for message, state, reason in box.rows():
         if message["id"] == key and reason:

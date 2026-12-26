@@ -212,6 +212,26 @@ class Listed(unittest.TestCase):
                 self.assertIn(f"steer: {shown} has no box", err)
         self.assertEqual([message for message, state, _ in mail.states("O1") if state == "stored"], [])
 
+    def test_the_sender_sees_that_the_receiver_is_a_copilot_session(self) -> None:
+        self.claude("O1")
+        entries.give_up(entries.add("W1", tool="claude", folder="/work", conversation="two"))
+        self.begin()
+        line = "fig is a Copilot session, so this text goes to GitHub Copilot. Send it nothing private."
+        for kind in ({}, {"question": True}):
+            with self.subTest(kind=kind):
+                code, out, _ = self.mail("O1", "send", "fig", f"which tree? {kind}", kind.get("question", False), None)
+                self.assertEqual(code, 0)
+                self.assertRegex(out, rf"(?m)^{re.escape(line)} To take it back before it is read, run: steer mail withdraw \d-O1$")
+        mail.send("fig", "O1", mail.QUESTION, "may I?")
+        mail.send("W1", "O1", mail.QUESTION, "and I?")
+        mail.carry()
+        mail.take("O1", 1)
+        self.assertIn(f"{line}\n", self.mail("O1", "answer", "1-fig", "yes")[1])
+        self.assertNotIn("Copilot", self.mail("O1", "answer", "1-W1", "yes")[1])
+        self.assertNotIn("Copilot", self.mail("O1", "send", "W1", "a note", False, None)[1])
+        entries.place("W1").write_text("{")
+        self.assertIn("STEER-IT cannot see which coding tool W1 uses. Send it nothing private.", self.mail("O1", "send", "W1", "a second note", False, None)[1])
+
     def test_sent_shows_when_a_message_was_delivered_and_when_it_was_read(self) -> None:
         self.claude("O1")
         self.begin()

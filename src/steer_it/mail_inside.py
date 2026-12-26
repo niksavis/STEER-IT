@@ -21,6 +21,9 @@ class Inside:
     def knows(self, name: str) -> bool:
         return True
 
+    def warning(self, to: str) -> str:
+        return ""
+
     def send(self, to: str, kind: str, text: str, **more: str | None) -> tuple[str, bool]:
         return mail.send(self.name, to, kind, text, last=self.last, **more)
 
