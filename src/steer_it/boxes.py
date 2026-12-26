@@ -38,7 +38,7 @@ def free(name: str) -> Freed | None:
         return None
     with _reason(name), mail._lock():
         mail.repair(name, SESSION_ENDED)
-        _all_carried(name, mail._carried(mail.NOBODY, {}), answers=True)
+        _all_carried(name, mail._carried(mail.NOBODY, {}, name), answers=True)
         others, own = _open(name)
         kept = _move(name, others)
         mail._carried(mail.NOBODY, {})

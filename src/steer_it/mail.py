@@ -38,6 +38,7 @@ CODE = re.compile(rf"(0|[1-9][0-9]{{0,7}})-({NAME})")
 RECORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
 LONGEST = 8192
 LARGEST = 100_000
+LARGEST_BOX = 10_000_000
 FULL = 50
 OLDEST = 3
 STUCK_AFTER = 3
@@ -502,7 +503,7 @@ def _carry(rules: Rules) -> list[str]:
     return _told(_carried(rules, {}))
 
 
-def _carried(rules: Rules, held: Held) -> Wrong:
+def _carried(rules: Rules, held: Held, ends: str = "") -> Wrong:
     wrong: Wrong = {}
     boxes = _all(wrong)
     for box in boxes:
@@ -521,7 +522,7 @@ def _carried(rules: Rules, held: Held) -> Wrong:
         for entry in filter(EVENT.fullmatch, waits[box]):
             _try(wrong, box, entry, lambda box=box, entry=entry: _event(box, entry))
     for box in boxes:
-        for entry in _may_go(wrong, box, waits[box]):
+        for entry in _may_go(wrong, box, waits[box], box == ends):
             _try(wrong, box, entry, lambda box=box, entry=entry: _message(box, entry, rules, wrong, held))
     for box in boxes:
         _try(wrong, box, "", lambda box=box: _replaced(box, wrong))
@@ -529,14 +530,14 @@ def _carried(rules: Rules, held: Held) -> Wrong:
     return wrong
 
 
-def _may_go(wrong: Wrong, box: str, waits: list[str]) -> list[str]:
+def _may_go(wrong: Wrong, box: str, waits: list[str], is_ending: bool) -> list[str]:
     own = [entry for entry in waits if _is_from(entry, box)]
     if not own or not start(box):
         return own
     closed = None
     with contextlib.suppress(OSError):
         closed = (_box(box) or {}).get("closed")
-    if closed is None and sum("~" in key for key in _listed(wrong, box, "in")) > MOST_NOTICES:
+    if closed is None and not is_ending and sum("~" in key for key in _listed(wrong, box, "in")) > MOST_NOTICES:
         wrong.setdefault((box, f"more than {MOST_NOTICES} notices wait there to be read"), set()).update(own)
         return []
     return own[:MOST_OWN]
@@ -1078,12 +1079,16 @@ def _raw(path: Path) -> dict | None:
         os.close(handle)
         return None
     with open(handle, "rb") as opened:
-        raw = opened.read(LARGEST + 1)
+        raw = opened.read(_largest(path.name) + 1)
     try:
-        found = json.loads(raw) if len(raw) <= LARGEST else None
+        found = json.loads(raw) if len(raw) <= _largest(path.name) else None
     except (ValueError, RecursionError):
         return None
     return found if isinstance(found, dict) else None
+
+
+def _largest(name: str) -> int:
+    return LARGEST_BOX if name == "box.json" else LARGEST
 
 
 def _is_device(path: Path) -> bool:
@@ -1118,6 +1123,8 @@ def _put(folder: Path, name: str, data: dict) -> None:
 def _replace(folder: Path, data: dict, name: str = "box.json") -> None:
     part = _written(folder, data)
     try:
+        if part.stat().st_size > _largest(name):
+            raise OSError(errno.EFBIG, "File too large")
         os.replace(part, folder / name)
         _flush(folder)
     finally:

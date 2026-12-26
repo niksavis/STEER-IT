@@ -375,6 +375,28 @@ class HostileBox(unittest.TestCase):
             self.assertEqual(mail._last_before(name), count)
         self.assertLess(reads[1], 3 * reads[0])
 
+    def test_many_messages_of_walled_boxes_do_not_erase_what_another_session_is_owed(self) -> None:
+        for number in range(1, 61):
+            key = f"{number:08d}-fig"
+            (self.out / key).write_text(json.dumps({"id": key, "from": "fig", "to": "W1", "kind": mail.QUESTION, "text": "x"}))
+        key = mail.send("O1", "W1", mail.QUESTION, "which tree?")[0]
+        with mock.patch.object(mail, "LARGEST", 700):
+            with mock.patch.object(mail, "LARGEST_BOX", 700), self.assertRaisesRegex(mail.SourceError, "cannot be read or moved"):
+                boxes.free("W1")
+            self.assertEqual([state for _, state, _ in mail.states("O1")], ["stored"])
+            self.assertEqual(boxes.free("W1").ended, mail.FULL + 1)
+        self.assertEqual([(one["id"], state) for one, state, _ in mail.states("O1")], [(key, mail.REPLACED.format("W1"))])
+
+    def test_notices_that_nobody_will_read_do_not_keep_an_ended_box(self) -> None:
+        mail.send("fig", "W1", mail.QUESTION, "which tree?")
+        mail.carry()
+        boxes.free("W1")
+        self.note(2)
+        with mock.patch.object(mail, "MOST_NOTICES", 0):
+            self.assertEqual(mail.carry(), ["fig: 1 not carried (more than 0 notices wait there to be read)"])
+            self.assertIsNotNone(boxes.free("fig"))
+        self.assertEqual(self.arrived(), ["hello"])
+
     def test_a_process_that_is_left_behind_cannot_use_up_the_numbers_of_the_next_session(self) -> None:
         self.note(1)
         mail.carry()
