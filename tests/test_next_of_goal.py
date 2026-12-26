@@ -73,13 +73,43 @@ class NextOfTheGoal(unittest.TestCase):
         for unread, other in ((("shop",), [entry("corner-shop-c3")]), ((), None)):
             with self.subTest(unread=unread):
                 self.assertNotIn("grove", self.beside("Ship it (corner-shop-e5)", unread, other))
-                found = self.beside("Ship it (grove-a1)", unread, other)
-                self.assertEqual(found["grove"], "the goal has no free record")
-                self.assertNotIn("", found.values())
+                self.assertNotIn("", self.beside("Ship it (grove-a1)", unread, other).values())
+        self.assertEqual(self.beside("Ship it (corner-shop-e5)", (), [entry("corner-shop-c3")])["grove"], "the goal has no free record")
+
+    def test_a_free_child_in_a_tracker_that_was_not_read_is_not_hidden_behind_the_sentence(self):
+        child = entry("corner-shop-e5") | {"dependencies": [{"id": "grove-a1", "dependency_type": "parent-child"}]}
+        self.assertEqual(self.beside("Ship it (grove-a1)", (), [child])["grove"], "the goal has no free record")
+        self.assertNotIn("grove", self.beside("Ship it (grove-a1)", ("shop",), [child]))
+
+    def test_a_record_in_a_tracker_that_the_cockpit_does_not_read_is_not_called_not_free(self):
+        (self.root / "bare" / ".basicly" / "ledger").mkdir(parents=True)
+        kept = {"grove": [entry("grove-b2")], "bare": [entry("bare-b2") | {"dependencies": [{"id": "grove-b2", "dependency_type": "parent-child"}]}]}
+        cases = (("Ship the clean-up (bare-b2)", kept, None), ("Ship the clean-up (grove-a1)", kept, "the goal has no free record"), ("Ship it (grove-b2)", kept, None), ("Ship it (grove-a1)", kept | {"bare": None}, None))
+        for goal, entries, expected in cases:
+            with self.subTest(goal=goal), mock.patch.object(progress, "_entries", side_effect=lambda folder, entries=entries: entries[folder.name]), mock.patch.object(needs, "projects_of", return_value=["bare"]):
+                found = progress.read(self.root, [], {}, {"grove": goal, "bare": "Ship it"}).following
+                self.assertEqual(found.get("grove"), expected)
+                self.assertNotIn("bare", found)
+
+    def test_a_project_without_a_tracker_of_its_own_uses_the_one_of_the_workspace(self):
+        records, goals = [free("grove-old", 0), free("grove-b2")], {"bare": "Ship it (grove-b2)"}
+        for ready, unread, expected in ((records, (), "Title of grove-b2"), (records[:1], (), "the goal has no free record"), (records[:1], None, None), (records[:1], {str(self.root)}, None)):
+            with self.subTest(expected=expected, unread=unread), mock.patch.object(progress, "_entries", return_value=[entry("grove-b2"), entry("grove-old")]), mock.patch.object(needs, "projects_of", return_value=["bare", "idle"]):
+                found = progress.read(self.root, ready, {}, goals, unread).following
+                self.assertEqual(found.pop("bare", None), expected)
+                self.assertEqual(found, {"grove": "Title of grove-old"})
+
+    def test_a_goal_says_nothing_when_the_workspace_has_no_tracker(self):
+        (self.root / needs.VAULT).unlink()
+        found = self.beside("Ship it (corner-shop-d4)", other=[entry("corner-shop-d4")])
+        self.assertEqual(found, {"grove": "Title of corner-shop-d4", "shop": "Title of corner-shop-d4"})
+        self.assertNotIn("grove", self.beside("Ship it (corner-shop-e5)", other=[entry("corner-shop-d4")]))
 
     def test_a_record_id_in_a_goal_is_read_whole(self):
         self.assertEqual(self.next([free("grove-b2")], "Ship it (grove-b2-x1)"), "the goal has no free record")
-        self.assertEqual(self.next([free("grove-b2")], "Ship it: Grove-b2."), "Title of grove-b2")
+        for text in ("Ship it: grove-b2.", "Ship grove-b2.Then rest", "Ship **grove-b2**", "Ship grove-b2, now"):
+            with self.subTest(text=text):
+                self.assertEqual(self.next([free("grove-b2")], text), "Title of grove-b2")
 
     def test_without_a_goal_the_ready_list_decides(self):
         records = [free("grove-b2", 2), free("grove-old", 1)]

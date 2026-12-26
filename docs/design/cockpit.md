@@ -14,7 +14,7 @@ A person looks at the cockpit for a second, also from across the room, and knows
 | The sessions | One frame for each project in its own color. Each session has a number, name, tool, state, time in that state, task and last step. The time starts where the last unbroken bar of the timeline starts. The goal of the project stands after the word goal |
 | The timeline | One lane for each session on one axis, with the hours above and the legend beside it. The window is as short as the oldest bar allows, at most six hours |
 | The selected session | Its task, its last answer or calls, and when it worked |
-| Finished and next | What each project finished today, and its next task. With a goal of today, this is the first free record that the goal names or that is below a named one, by priority and then by age, also when it is in another project. When none is free, it says "the goal has no free record", but only when the trackers of these records were read. Without a goal, it is the first record that is ready to start |
+| Finished and next | What each project finished today, and its next task. With a goal of today, this is the first free record that the goal names or that is below a named one, by priority and then by age, also when it is in another project. A project without a tracker of its own uses the one of the workspace. When none is free, it says "the goal has no free record", but only when every tracker was read. Without a goal, it is the first record that is ready to start |
 | The usage | One bar for each limit of each tool, with a gap between the bars |
 | The last line | Only keys that work now |
 
