@@ -58,10 +58,10 @@ class Listed(unittest.TestCase):
         with contextlib.suppress(OSError, ValueError):
             one.communicate("\n", timeout=30)
 
-    def save(self, conversation: str) -> None:
+    def save(self, conversation: str, name: str = "") -> None:
         folder = self.home / "copilot" / "session-state" / conversation
         folder.mkdir(parents=True)
-        (folder / "workspace.yaml").write_text("cwd: /work\n")
+        (folder / "workspace.yaml").write_text(f"cwd: /work\nname: {name}\n" if name else "cwd: /work\n")
 
     def claude(self, name: str) -> None:
         entries.enter(*entries.add(name, tool="claude", folder="/work", role="worker", conversation="one"))
@@ -140,6 +140,24 @@ class Listed(unittest.TestCase):
                 said = one.communicate("\n", timeout=30)[1]
                 self.assertEqual(one.returncode, 1)
                 self.assertIn(f"the name {name} is not given again, because the box of the session that had it before holds", said)
+
+    def test_the_same_conversation_of_another_home_or_another_tool_gets_no_box(self) -> None:
+        self.claude("O1")
+        (self.home / ".config" / "steer-it").mkdir(parents=True)
+        (self.home / ".config" / "steer-it" / "config.toml").write_text("read_sessions = true\n")
+        for name, tool, start in (("home", "copilot", {"home": "/another"}), ("tool", "claude", None)):
+            with self.subTest(name):
+                ticket = entries.add(name, tool=tool, folder="/work", start=start, conversation=f"of-{name}")
+                entries.give_up(ticket)
+                mail.send("O1", name, mail.QUESTION, "which tree?")
+                mail.carry()
+                entries.close(name, ticket.number)
+                before = entries.place(name).read_bytes()
+                self.save(f"of-{name}", name)
+                one, _ = self.begin("attach", name)
+                said = one.communicate("\n", timeout=30)[1]
+                self.assertIn(f"steer: {name} has no box: the name {name} is not given again", said)
+                self.assertEqual(entries.place(name).read_bytes(), before)
 
     def test_a_start_refuses_the_name_of_a_running_session_of_claude_code(self) -> None:
         self.claude("fig")
