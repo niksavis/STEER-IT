@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cli, entries, mail, mail_command
+from steer_it import boxes, cli, entries, mail, mail_command
 from steer_it.session import SourceError
 from tests.test_boxes import OwnBoxes
 
@@ -87,7 +87,7 @@ class OtherVendor(OwnBoxes):
         shells = [shell for shell in ("bash", "zsh") if shutil.which(shell)]
         self.assertIn("bash", shells)
         commands = self.asked("fig")
-        for text in ("a\xa0b", "a" + chr(0x202F) + "b" + chr(0x3000) + "1", "one\ntwo\n", "one\r\ntwo", "it's \\ " + chr(0x1F468) + chr(0x200D) + chr(0x1F33E), "an\x1b[2Joak 'it", os.fsdecode(b"oak \xff7"), "=ls", "~", ""):
+        for text in ("a\xa0b", "a" + chr(0x202F) + "b" + chr(0x3000) + "1", "one\ntwo\n", "one\r\ntwo", "it's \\ " + chr(0x1F468) + chr(0x200D) + chr(0x1F33E), "an\x1b[2Joak 'it", os.fsdecode(b"oak \xff7"), "=ls", "~"):
             for work, words in commands.items():
                 err = self.said("O1", *words, text)[2]
                 self.assertTrue(all(each.isprintable() or each == "\n" for each in err))
@@ -166,9 +166,50 @@ class OtherVendor(OwnBoxes):
         self.assertEqual(entries.read("W1")["tool"], "copilot")
         self.assertEqual(self.arrived("W1"), [])
 
+    def test_a_late_answer_does_not_go_to_the_next_session_with_the_name_of_the_asker(self) -> None:
+        asked = mail.send("W1", "fig", mail.QUESTION, "may I?", tool="claude")[0]
+        self.assertEqual(self.arrived("fig"), ["may I?"])
+        old = mail._raw(mail._part("W1", "sent") / asked)
+        self.end("W1")
+        boxes.free("W1")
+        entries.add("W1", tool="copilot", folder="/work", conversation="other")
+        for number, false_question in enumerate((False, True)):
+            with self.subTest(false_question=false_question):
+                if false_question:
+                    mail._replace(mail._part("W1", "out"), old, asked)
+                key = mail.send("fig", "W1", mail.ANSWER, f"for the session before, {number}", of=asked, result="answered", tool="copilot")[0]
+                self.assertEqual(self.arrived("W1"), [])
+                self.assertEqual([state for message, state, _ in mail.states("fig") if message["id"] == key], [mail.REFUSED])
+
+    def test_open_messages_of_a_claude_code_session_never_reach_a_copilot_session_with_its_name(self) -> None:
+        keys = [mail.send("O1", "W1", mail.QUESTION, "private, carried", tool="claude")[0]]
+        self.assertEqual(mail.carry(ALL), [])
+        keys.append(mail.send("O1", "W1", mail.NOTE, "private, not carried", tool="claude")[0])
+        self.end("W1")
+        for gone in (False, True):
+            with self.subTest(entry_is_gone=gone):
+                if gone:
+                    entries.place("W1").unlink()
+                with self.assertRaisesRegex(SourceError, "the name W1 is not given again"):
+                    entries.add("W1", tool="copilot", folder="/work", conversation="other")
+        boxes.free("W1")
+        entries.add("W1", tool="copilot", folder="/work", conversation="other")
+        self.assertEqual(self.arrived("W1"), [])
+        self.assertNotIn("private", "".join(path.read_text() for path in (mail._boxes() / "W1").rglob("*") if path.is_file()))
+        self.assertEqual({one.message["id"].partition("~")[0] for one in mail.take("O1", 1, ALL)[0] if one.message["kind"] == mail.NOTICE}, set(keys))
+
+    def test_a_text_that_no_box_takes_is_refused_for_its_own_reason(self) -> None:
+        for words in self.asked("fig").values():
+            for text, why in ((" ", "the text is empty"), ("oak " * 2049, "the text is longer than 8192 bytes")):
+                with self.subTest(words=words, why=why):
+                    code, out, err = self.said("O1", *words, text)
+                    self.assertEqual((code, out), (1, ""))
+                    self.assertTrue(err.startswith(f"steer: {why}"), err[:200])
+        self.assertNotIn(TOKEN, self.said("O1", "send", TOKEN, "fig")[2])
+
     def test_each_message_names_the_coding_tool_of_its_sender(self) -> None:
         mail.send("fig", "O1", mail.QUESTION, "may I?", tool="claude")
-        mail._part("fig", "given").joinpath(mail.START).write_text('{"number": 1, "last": 0}')
+        mail._part("fig", "given").joinpath(mail.START).write_text("{")
         self.said("W1", "send", "O1", "and I?", "--question")
         mail.send("W2", "O1", mail.QUESTION, "and me?")
         for turn in ("new", "still open"):

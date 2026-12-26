@@ -170,6 +170,11 @@ class InTheWall(Workspace):
                     self.assertIn(reason, said)
                     self.assertNotIn(token, said)
                     self.assertEqual(sorted(os.listdir(mail._part("fig", "out"))), kept)
+        for name in (token, f"'{token} is the key'"):
+            with self.subTest(name=name):
+                code, said = self.inside(one, f"{STEER} send {name} O1")
+                self.assertEqual((code, sorted(os.listdir(mail._part("fig", "out")))), (1, kept))
+                self.assertNotIn(token, said)
         self.assertEqual(self.mail(one, "answer 3-O1 oak"), "Stored: your reply to 3-O1, as message 1-fig\n")
         self.assertEqual(self.mail(one, f"answer 1-O1 oak {ALLOWED}"), "Stored: your reply to 1-O1, as message 2-fig\n")
         self.assertEqual([state for _, state, _ in self.of("O1")], ["answered", "read", "answered"])

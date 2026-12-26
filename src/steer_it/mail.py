@@ -660,7 +660,7 @@ def _message(name: str, key: str, rules: Rules, wrong: Wrong, held: Held) -> Non
 
 def _from_out(name: str, key: str, raw: dict | None) -> dict:
     claimed = (raw or {}).get("tool")
-    return _sound(name, key, raw) | {"tool": WALLED if start(name) else next((tool for tool in TOOLS if tool == claimed), None)}
+    return _sound(name, key, raw) | {"tool": WALLED if _exists(_part(name, "given") / START) else next((tool for tool in TOOLS if tool == claimed), None)}
 
 
 def _deliver(message: dict, rules: Rules) -> None:
@@ -691,7 +691,7 @@ def _answer(message: dict) -> None:
     if not _held(name, asked):
         _end(message, REFUSED, NO_QUESTION)
         return
-    if not any(_exists(_part(asker, part) / asked) for part in ("sent", "out")):
+    if _is_before(asker, asked) or not any(_exists(_part(asker, part) / asked) for part in ("sent", "out")):
         _end(message, REFUSED, f"The session that asked is gone, and {asker} is another session now.")
         return
     first = _copy(name, asked)

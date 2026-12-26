@@ -126,9 +126,10 @@ def _permission(again: list[str], to: str, first: str, text: str, allowed: str |
     def may_go(tool: str | None) -> None:
         if tool == OWN_VENDOR:
             return
-        told = f"{to} is a Copilot session, so this text would go to GitHub Copilot" if tool == copilot_list.TOOL else f"STEER-IT cannot see which coding tool {to} uses, so this text could go to GitHub Copilot"
-        if any(masked(each) != each for each in (text, mail._plain(text), *again)):
-            raise SourceError(f"{told}. Nothing is stored, because the filter for secrets finds something in the text that looks like a password, a token or a key. Take it out. When it is no secret, use other words")
+        name = masked(to)
+        told = f"{name} is a Copilot session, so this text would go to GitHub Copilot" if tool == copilot_list.TOOL else f"STEER-IT cannot see which coding tool {name} uses, so this text could go to GitHub Copilot"
+        if any(masked(each) != each for each in (to, text, mail._plain(text), *again)):
+            raise SourceError(f"{told}. Nothing is stored, because the filter for secrets finds something in the command that looks like a password, a token or a key. Take it out. When it is no secret, use other words")
         if allowed == VENDOR:
             return
         words = " ".join(map(_quoted, ["steer", "mail", *again, ALLOW, VENDOR, *(["--"] if text.startswith("-") else []), first, text]))
@@ -146,13 +147,15 @@ def _quoted(text: str) -> str:
 def _send(box: Box, to: str, kind: str, text: str, order: str | None, may_go: Callable[[str | None], None]) -> None:
     if not box.knows(to):
         raise SourceError(
-            f"{seen.clean(to, 64)} has no box, because no session with this name is on the list of sessions of STEER-IT. Nothing is stored. "
+            f"{seen.clean(masked(to), 64)} has no box, because no session with this name is on the list of sessions of STEER-IT. Nothing is stored. "
             f"A Claude Code session gets a box with: steer move NAME --role worker. A Copilot session gets one when it starts with: steer start NAME --tool copilot. A Codex session cannot have one yet"
         )
     _store(box, to, kind, text, may_go, record=order)
 
 
 def _store(box: Box, to: str, kind: str, text: str, may_go: Callable[[str | None], None], **more: str | None) -> None:
+    if why := mail._wrong(to, kind, text, more.get("of"), more.get("result"), more.get("record")):
+        raise SourceError(why)
     try:
         try:
             key, new = box.send(to, kind, text, may_go, **more)
