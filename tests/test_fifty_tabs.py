@@ -53,7 +53,8 @@ class OneDock(Started):
 
     def test_a_selection_that_moves_on_each_key_repeat_does_not_rest_with_the_time_of_the_cockpit(self):
         rest = watch.Rest()
-        self.assertEqual([rest.settled(name, step * 0.05) for step, name in enumerate(NAMES)], [False] * SESSIONS)
+        looks = [(name, step * 0.05 + later) for step, name in enumerate(NAMES) for later in (0, 0.04)]
+        self.assertEqual([rest.settled(name, now) for name, now in looks], [False] * len(looks))
 
     def _sessions(self) -> list[engine.Handle]:
         listed = [{"pid": self.stand_in.pid, "sessionId": f"id-{name}", "name": name, "cwd": str(self.workspace), "status": "idle", "kind": "background", "id": name} for name in NAMES]
