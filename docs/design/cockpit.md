@@ -51,9 +51,9 @@ A session can hold several records. STEER-IT looks at the records in progress fi
 
 A test or a second installation can run its own STEER-IT with its own runtime folder. Its sessions get no number, card or lane here. The cockpit counts them in one line. When it cannot read where a session belongs, the session stays in view.
 
-When one of them waits, the sign counts it, the text at the sign gives its name, and a line above the last row says who waits, in which folder, and how to get there. The way is a command that works in any terminal, `claude attach` with the number of the session, or the window of the session itself. Further waits follow with their names.
+When one of them waits, the sign counts it, the text at the sign gives its name, and a line above the last row says who waits, how to get there, and in which folder. The folder comes last, so that a narrow window cuts it before the way. The way is a command that works in any terminal, `claude attach` with the number of the session, or the window of the session itself. Further waits follow with their names.
 
-A STEER-IT whose runtime folder lies below the temporary folder is a trial. Nobody has to answer a trial, so its waits and its missing signals leave the sign alone. One quiet line names the trial sessions that wait, so that nothing is hidden. A real STEER-IT with its runtime folder in the temporary folder counts as a trial too, because the cockpit knows only the folder.
+A STEER-IT whose runtime folder lies below the temporary folder is a trial. Nobody has to answer a trial, so its waits and its missing signals leave the sign alone. One quiet line names the trial sessions that wait, so that nothing is hidden. A low window gives its rows to the sessions of this cockpit: below 18 rows the quiet line goes, below 14 rows both go, and the first row still counts them. A real STEER-IT with its runtime folder in the temporary folder counts as a trial too, because the cockpit knows only the folder.
 
 ## What the person cannot do here yet
 

@@ -9,14 +9,14 @@ from steer_it.phrases import wrap
 
 NAME_ROOM, FOLDER_ROOM = 24, 40
 NAMED = 3
-TWO_LINES, ONE_LINE = 20, 10
+TWO_LINES, ONE_LINE = 18, 14
 
 
 def lines(view: View, columns: int, rows: int) -> list[Line]:
     most = 2 if rows >= TWO_LINES else 1 if rows >= ONE_LINE else 0
     if not most or columns < 3:
         return []
-    said = [(_waits(view.waiting_away()), ASKED, most), (_tried(view.waiting_away(trials=True)), GREY, 1)]
+    said = [(_waits(view.waiting_away()), ASKED, most), (_tried(view.waiting_away(trials=True)) if rows >= TWO_LINES else "", GREY, 1)]
     return [Line(f" {text}", style) for told, style, room in said if told for text in wrap(told, columns - 2, room)]
 
 
@@ -32,9 +32,9 @@ def _waits(rows: list[Row]) -> str:
     if not rows:
         return ""
     folder = _folder(rows[0])
-    where = f", in {folder}" if folder else ""
+    where = f" Folder: {folder}." if folder else ""
     more = f" Also there: {_names(rows[1:])}." if rows[1:] else ""
-    return f"{_name(rows[0])} waits in another STEER-IT{where}. {_way(rows[0])}{more}"
+    return f"{_name(rows[0])} waits in another STEER-IT. {_way(rows[0])}{where}{more}"
 
 
 def _tried(rows: list[Row]) -> str:

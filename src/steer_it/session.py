@@ -195,7 +195,15 @@ def lives_elsewhere(pid: int | None) -> bool:
 
 def in_a_trial(pid: int | None) -> bool:
     theirs = _runtime_of(pid)
-    return theirs.startswith("/") and any(Path(os.path.realpath(theirs)).is_relative_to(os.path.realpath(place)) for place in (tempfile.gettempdir(), TEMPORARY, TEMPORARY_ON_DISK))
+    if not theirs.startswith("/"):
+        return False
+    try:
+        ours = tempfile.gettempdir()
+    except OSError:
+        ours = TEMPORARY
+    real = os.path.realpath(theirs) + os.sep
+    places = {os.path.realpath(place) for place in (ours, TEMPORARY, TEMPORARY_ON_DISK)} - {os.sep}
+    return any(real.startswith(place + os.sep) for place in places)
 
 
 def state_folder() -> Path:
