@@ -1,5 +1,6 @@
 import contextlib
 import errno
+import json
 import os
 import signal
 import subprocess
@@ -12,16 +13,17 @@ from steer_it import control, half_way, move, needs, restart, role, seen
 from steer_it.session import Group, Session, SourceError, state_folder
 from tests import test_move, test_restart
 
-ATTACH = "c0c0c0c0"
+ATTACH = f"c{uuid.uuid4().hex[:7]}"
 
 
 def dies(*_, **__):
     os.kill(os.getpid(), signal.SIGKILL)
 
 
-class Killed(test_restart.Restarting):
+class Killing(test_restart.Restarting):
     def setUp(self):
         super().setUp()
+        self.about = {}
         self.identity = str(uuid.uuid4())
         for owner in (test_move, test_restart):
             self.patched(owner, "IDENTITY", new=self.identity)
@@ -29,7 +31,7 @@ class Killed(test_restart.Restarting):
     def background(self, mode="default"):
         window = self.session(f"--permission-mode={mode}", kind="background", id=ATTACH)
         self.job(ATTACH, f"--permission-mode={mode}", "--name=plum")
-        self.status(window.pid, move._began(window.pid), jobId=ATTACH)
+        self.status(window.pid, move._began(window.pid), jobId=ATTACH, **self.about)
         self.turn(window, mode)
         return window
 
@@ -86,6 +88,8 @@ class Killed(test_restart.Restarting):
         self.assertFalse((self.root / "copy").exists())
         return out
 
+
+class Killed(Killing):
     def test_the_next_restart_opens_it_once_and_the_one_after_asks_as_always(self):
         self.killed_before_the_start()
         out = self.opens_once()
@@ -186,9 +190,8 @@ class Killed(test_restart.Restarting):
     def test_a_command_that_appeared_during_a_hard_end_is_waited_for(self):
         with subprocess.Popen(["sleep", "60"]) as new:
             program = restart.Program(new.pid, int(move._began(new.pid)), "sleep")
-            real = restart._end
-            with mock.patch.object(restart, "_end", lambda *each: {*real(*each), program}):
-                self.killed(restart, "_clear", dies, hard=True).wait(5)
+            looks = iter([{program}])
+            self.killed(restart, "_new", lambda *_: next(looks, None) or dies(), hard=True).wait(5)
             self.refuses("because this still runs", f"End it yourself: kill {new.pid}")
             new.kill()
         self.opens_once()
@@ -258,6 +261,68 @@ class Killed(test_restart.Restarting):
                 self.refuses("work-b", f"claude --resume {self.identity}")
             with mock.patch.object(role, "_live", return_value=[]):
                 self.opens_once()
+
+    @contextlib.contextmanager
+    def forgotten(self, about, kind):
+        work = self.root / "work"
+        (work / ".git").mkdir(exist_ok=True)
+        with contextlib.chdir(work), control._event_log() as log:
+            control._write(log, "start", "claude", "other", kind)
+        self.about = about
+        window = self.killed_before_the_start()
+        (self.root / "home" / "sessions" / f"{window.pid}.json").unlink(missing_ok=True)
+        with mock.patch.object(role, "_live", return_value=[Session(Group.IDLE, "claude", "pear", "", "", None, id="other", place=str(work))]):
+            yield
+
+    def test_a_role_that_only_the_old_process_knew_is_not_taken_again(self):
+        for kind, said in (("worker", "pear"), ("orchestrator", "a live Orchestrator session holds that role (other)")):
+            with self.subTest(kind):
+                self.identity = str(uuid.uuid4())
+                for owner in (test_move, test_restart):
+                    self.patched(owner, "IDENTITY", new=self.identity)
+                with self.forgotten({"agent": kind}, kind):
+                    self.refuses("STEER-IT did not open plum again", said, f"claude --resume {self.identity}")
+                self.assertEqual((self.run_it()[0], self.notes(), len(self.running())), (0, [], 1))
+                self.end_all()
+                (self.root / "calls").unlink()
+
+    def test_a_name_that_claude_code_gave_is_no_role_after_the_end(self):
+        with mock.patch.object(role.needs, "role_of", return_value="worker"), self.forgotten({"nameSource": sorted(role.UNNAMED)[0]}, "worker"):
+            self.opens_once()
+
+    def test_a_repository_that_cannot_be_read_opens_no_role(self):
+        with self.forgotten({"agent": "worker"}, "worker"), mock.patch.object(role, "_git_folder_of", return_value=None):
+            self.refuses("STEER-IT cannot read the repository of plum", f"claude --resume {self.identity}")
+
+    def test_the_note_stays_while_the_next_restart_still_opens_it(self):
+        self.killed_before_the_start()
+        real, seen_there = move.run_tool, []
+
+        def fails(*words, **more):
+            if "--bg" not in words:
+                return real(*words, **more)
+            seen_there.append(half_way.waiting([Session(Group.IDLE, "claude", "plum", "", "", None, id=self.identity, pid=os.getpid())]))
+            half_way.forget(self.identity)
+            raise SourceError("it ended at once")
+
+        self.patched(move, "OPENS_WITHIN", new=0.1)
+        with mock.patch.object(move, "run_tool", fails):
+            self.assertEqual(self.run_it()[0], 1)
+        self.assertEqual((seen_there, len(self.notes())), ([[]], 1))
+
+    def test_a_turn_that_begins_while_the_other_workers_are_read_ends_nothing(self):
+        window = self.background()
+        offer = restart.look("plum")
+        entry = self.root / "listed" / f"{window.pid}.json"
+
+        def begins(*_):
+            entry.write_text(json.dumps(json.loads(entry.read_text()) | {"status": "busy"}))
+            return []
+
+        with mock.patch.object(role, "beside", begins), self.assertRaisesRegex(SourceError, "since you read this"):
+            restart.again(offer, offer.session.mode, None, False)
+        self.assertIsNone(window.poll())
+        self.assertEqual((self.calls(), self.notes()), ([], []))
 
     def test_a_folder_that_is_gone_names_the_note_to_delete(self):
         self.killed_before_the_start()

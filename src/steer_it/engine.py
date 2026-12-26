@@ -2,6 +2,7 @@ import contextlib
 import fcntl
 import os
 import re
+import secrets
 import signal
 import stat
 import string
@@ -35,6 +36,8 @@ NO_NAME = "session"
 DEAD_LINE = "Pane is dead ("
 LAUNCHER = ("env", "-u", "TMUX", "-u", "TMUX_PANE")
 KEY_OPTION = "@steer_key"
+RESTARTS = "@steer_restarts"
+LOCKS = "@steer_locks"
 DOCKED = "@docked"
 RUNS = "@steer_runs"
 ENDS = "@steer_ends"
@@ -52,6 +55,7 @@ DOCK_SHARE = "60%"
 HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP; exec tail -f /dev/null")
 PANE_FIELDS = "#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
 WINDOW_FIELDS = f"#{{window_id}}\t{PANE_FIELDS}\t#{{{KEY_OPTION}}}\t#{{pane_pid}}\t#{{window_name}}"
+PANES = f"#{{pane_id}}\t#{{window_id}}\t#{{{RESTARTS}}}\t#{{pane_dead}}\t#{{pane_pid}}"
 WAITING_STYLE = "fg=colour209,bold"
 WAITS_HERE, WAITS, SAYS = "@waits_here", "@waits", "@says"
 CONFIG = """\
@@ -199,6 +203,14 @@ class Window:
 
 
 @dataclass(frozen=True)
+class Pane:
+    id: str
+    window: Handle
+    pid: int | None
+    mark: str
+
+
+@dataclass(frozen=True)
 class Ended:
     handle: Handle
     exit_code: int | None
@@ -284,6 +296,13 @@ def parse_version(text: str) -> tuple[int, int] | None:
 
 def _moved_to(place: Path) -> list[str]:
     return ["env", "-C", os.path.join(os.fspath(place.absolute()), "")]
+
+
+def _launched(argv: list[str], place: Path | None) -> list[str]:
+    folder = _moved_to(place) if place is not None else []
+    known = environment() if argv[0] == "claude" else None
+    first = ["-u", beside.VARIABLE, f"PATH={known['PATH']}"] if known else []
+    return [*folder, *LAUNCHER, *first, *argv]
 
 
 def _literal(name: str) -> str:
@@ -534,10 +553,7 @@ class TmuxEngine:
         if key and not KEY.fullmatch(key):
             raise EngineError(f"the window key {key!r} needs 1 to 120 letters, digits, dots, colons, dashes or underscores")
         values = [part for variable, value in env.items() for part in ("-e", f"{variable}={value}")]
-        folder = _moved_to(place) if place is not None else []
-        known = environment() if argv[0] == "claude" else None
-        first = ["-u", beside.VARIABLE, f"PATH={known['PATH']}"] if known else []
-        words = [_literal(printable(name) or NO_NAME), *values, "--", *folder, *LAUNCHER, *first, *argv]
+        words = [_literal(printable(name) or NO_NAME), *values, "--", *_launched(argv, place)]
         made = self._must("new-window", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-t", f"={SESSION}:", "-n", *map(_one_word, words))
         window, _, pane = made.partition(" ")
         handle = self._window_id(window)
@@ -740,6 +756,38 @@ class TmuxEngine:
             if pane in panes:
                 yield Ended(Handle(panes[pane]), _number(code), _number(signal))
         self._seen = len(ended)
+
+    def panes(self) -> list[Pane]:
+        docked, home = self._docked_pane(), self.docked()
+        found = []
+        for line in self._must("list-panes", "-a", "-F", PANES).splitlines():
+            pane, window, mark, dead, pid = line.split("\t")
+            found.append(Pane(pane, home if home and pane == docked else Handle(window), None if dead == "1" else _number(pid), mark))
+        return found
+
+    def screen(self, pane: str) -> str:
+        return self._must("capture-pane", "-e", "-p", "-t", pane)
+
+    def lock(self, pane: str, seconds: int) -> None:
+        turn = secrets.token_hex(8)
+        opens = f"if-shell -F -t {pane} '##{{==:##{{{LOCKS}}},{turn}}}' 'select-pane -e -t {pane}'"
+        self._must("run-shell", "-b", "-d", str(seconds), "-C", opens, ";", "set", "-p", "-t", pane, LOCKS, turn, ";", "select-pane", "-d", "-t", pane)
+
+    def unlock(self, pane: str) -> None:
+        self._must("select-pane", "-e", "-t", pane, ";", "set", "-pu", "-t", pane, LOCKS, ";", "set", "-pu", "-t", pane, RESTARTS)
+
+    def hold(self, pane: str, window: Handle, mark: str, key: str, argv: list[str]) -> None:
+        if not KEY.fullmatch(mark) or not KEY.fullmatch(key):
+            raise EngineError(f"{mark!r} or {key!r} is no window key")
+        docked = self._option(DOCKED).split()
+        again = [";", "set", "-g", DOCKED, " ".join([*docked[:3], key])] if len(docked) == 4 and docked[1] == pane else []
+        self._must("set", "-p", "-t", pane, RESTARTS, mark, ";", "set", "-w", "-t", window, KEY_OPTION, key, *again, ";", "respawn-pane", "-k", "-t", pane, "--", *map(_one_word, _launched(argv, None)), ";", "select-pane", "-e", "-t", pane)
+
+    def give_back(self, pane: str, mark: str, argv: list[str], place: Path) -> bool:
+        if not any(each.id == pane and each.mark == mark for each in self.panes()):
+            return False
+        self._must("respawn-pane", "-k", "-t", pane, "--", *map(_one_word, _launched(argv, place)), ";", "set", "-pu", "-t", pane, RESTARTS)
+        return True
 
     def _own_folder(self) -> None:
         for place in beside.steps(self.folder.parent):

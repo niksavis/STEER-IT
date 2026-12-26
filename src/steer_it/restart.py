@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from steer_it import asked, boxes, caller, claude, delivery, entries, half_way, idle, lifecycle, move, own_tab, processes, ready, resolver, role, role_holder, seat, seen, start_values, take_over, turn_end
+from steer_it import asked, boxes, caller, claude, delivery, entries, half_way, host_tab, idle, lifecycle, move, own_tab, processes, ready, resolver, role, role_holder, seat, seen, start_values, take_over, turn_end
 from steer_it.session import Group, Session, SourceError, environment, state_folder, tokens
 
 FOLDER = half_way.FOLDER
@@ -35,6 +35,7 @@ SETTLES_WITHIN = 1.0
 LOOKS_EACH = 0.1
 SEEN_WITHIN = 20.0
 LISTED_WITHIN = 60
+DETACHES_WITHIN = 5.0
 NO_TAB = "STEER-IT does not find its tab any more"
 LOOK_FIRST = "Look at its tab first: Claude Code can wait there with a question. Use the command only when it does not, because two windows would write one conversation. "
 NOT_COUNTED = "background tasks, subagents and timers"
@@ -73,6 +74,7 @@ class Offer:
     last: str = ""
     role: str = ""
     entry: dict | None = None
+    host: host_tab.Tab | None = None
 
 
 def run(name: str, autocompact: str | None = None, hard: bool = False, role: str = "") -> int:
@@ -103,7 +105,9 @@ def run(name: str, autocompact: str | None = None, hard: bool = False, role: str
         offer = look(name, autocompact, person, role)
         if role and offer.tab is None:
             raise _into_a_tab(offer.session, "STEER-IT finds no tab in which it could open it again", "End it, then run in a free tab, without the other options of its start: ", person, offer.ends, offer.unknown)
-        if offer.entry and (offer.attach_id or offer.tab is None):
+        if offer.entry and offer.attach_id:
+            raise SourceError(f"{name} did not restart: it runs in the background, and there STEER-IT cannot keep the role that the list has for it. Nothing changed")
+        if offer.entry and offer.tab is None:
             raise SourceError(f"{name} did not restart: STEER-IT finds no tab in which it could open it again. Nothing changed")
         if not person and not _ready(offer, answer):
             return 1
@@ -272,7 +276,9 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
     except ValueError as error:
         raise _refused(name, f"it was started with {error}, which STEER-IT cannot take along") from None
     commands, stamp = _commands(pid, began, below, known), _stamp(session_id, pid, began)
-    screen, still = _screen(name, session_id)
+    tab = own_tab.of(session_id, pid, attach_id)
+    host = _host(name, session_id, attach_id) if attach_id and tab is None and not kind else None
+    screen, still = _screen_there(host, name) if host else _screen(name, session_id)
     shown = _on_screen(screen)
     last = _named(stamp.get("mode")) or (shown or move.MANUAL if kind and shown is not None else "")
     mode, why = _mode(_named(started), last, shown, _default(folder if attach_id else ""))
@@ -281,7 +287,7 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
     tasks, timers, due = _background(stamp.get("background"))
     ends, unknown = _losses(kept, entry, commands, tasks, due, still)
     window, opens_in = kept, _opens_in(attach_id, folder) if attach_id else mode
-    tab, held = own_tab.of(session_id, pid, attach_id), _entry(name, pid, began)
+    held = _entry(name, pid, began)
     if kind:
         _keeps_its_role(name, session_id, (pid, int(began)), kind)
         _own_name(name, session_id)
@@ -312,7 +318,7 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
     elif attach_id and tracked != saved.get("tracker", ""):
         ends = (*ends, f"its tracker session name {seen.clean(tracked, 128)}")
     inner = tuple(str(each.get("name") or "a session without a name") for each in listed if each["pid"] in {process.pid for process in below})
-    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()), opens_in, window, tab, timers - due, last, kind, held)
+    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()), opens_in, window, tab, timers - due, last, kind, held, host)
 
 
 def _keeps_its_role(name: str, session_id: str, process: tuple[int, int], kind: str) -> None:
@@ -455,6 +461,20 @@ def _screen(name: str, session_id: str) -> tuple[str | None, bool]:
         return None, False
 
 
+def _host(name: str, session_id: str, attach_id: str) -> host_tab.Tab | None:
+    try:
+        return host_tab.of(session_id, attach_id, name)
+    except SourceError as error:
+        raise _refused(name, str(error)) from None
+
+
+def _screen_there(host: host_tab.Tab, name: str) -> tuple[str | None, bool]:
+    shown = host_tab.read(host, name)
+    if not shown.empty:
+        raise _refused(name, host_tab.HOLDS)
+    return shown.text, shown.calm
+
+
 def _on_screen(screen: str | None) -> str | None:
     lines = (screen or "").splitlines()
     rules = [at for at, line in enumerate(lines) if delivery.RULE.fullmatch(line.strip())]
@@ -550,6 +570,10 @@ def says(offer: Offer, hard: bool) -> list[str]:
 
 
 def _place(offer: Offer) -> str:
+    if offer.host and offer.host.in_shell:
+        return "in the background, and its tab stays open without it"
+    if offer.host:
+        return "in the background, and its tab shows it again"
     if offer.tab is None:
         return "in the background"
     if offer.attach_id:
@@ -583,26 +607,29 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
         then = _later(name, session.id, session.folder)
     held = Session(Group.IDLE, "claude", name, "", "", None, id=session.id, place=session.folder, pid=session.pid)
     gone = f"The conversation is saved. Open it in a tab, without the other options of its start: {_by_resume(name, session.id, session.folder)}" if offer.role else then
-    with move._one_move(), _process(session, gone) as handle, role.kept(held):
+    with move._one_move(), _process(session, gone) as handle, role.kept(held, known=(single := role.single(held))):
+        beside = role.beside(held, single) if offer.attach_id else []
         now = look(name, autocompact, person, offer.role)
         if changed := _changed(offer, now, hard):
             raise _refused(name, f"{changed} since you read this. Run the command again to read the new state")
-        beside = role.beside(held) if offer.attach_id else []
-        with _listed_as(offer, session) as ticket, _note(way, person, _kept_open(offer, offer.below if hard else (), beside) if offer.attach_id else None) as marks:
-            late = _end(offer, handle, hard)
-            if late and hard and offer.attach_id:
-                with contextlib.suppress(OSError):
-                    marks(background=_kept_open(offer, {*offer.below, *late}, beside))
+        with _held(now, session) as sent, _listed_as(offer, session) as ticket, _note(way, person, _kept_open(offer, offer.below if hard else (), beside, single) if offer.attach_id else None) as marks:
+
+            def saves(below: Iterable[Program]) -> None:
+                if hard and offer.attach_id:
+                    with contextlib.suppress(OSError):
+                        marks(background=_kept_open(offer, below, beside, single))
+
+            late = _end(offer, handle, hard, lambda new: saves({*offer.below, *new}), sent)
             left = _clear(offer, late) if hard else _left(offer, late)
             if left and hard:
-                if offer.attach_id:
-                    with contextlib.suppress(OSError):
-                        marks(background=_kept_open(offer, left, beside))
+                saves(left)
                 raise SourceError(f"{name} ended, and STEER-IT opened nothing, because this still runs: {_listed(map(_shown, left))}. End it yourself: kill {' '.join(str(program.pid) for program in left)}. {then}")
             tab = now.tab if now.tab == offer.tab else None
             why = _in_its_tab(tab, session, then, lambda: marks(tab=True), ticket) if tab and not offer.attach_id else NO_TAB
             if why and ticket:
                 raise SourceError(f"{name} ended, and STEER-IT opened nothing: {why}. {then}")
+            if offer.attach_id:
+                _detached(session, then)
             if why:
                 _still_ended(session, then)
             before = move._ids() if why else None
@@ -616,12 +643,48 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
         more = [*([f"This still runs after the end: {_listed(map(_shown, left))}."] if left else []), *_came_back(session)]
         if offer.attach_id and (wakes := _opens_in(opened, session.folder)) != offer.opens_in:
             raise _other_mode(name, offer.opens_in, wakes, more)
-    return [f"{name} goes on with the same conversation in {mode} mode, {_opened(offer, tab, opened, why)}", f"{session.size}.", *more]
+    return [f"{name} goes on with the same conversation in {mode} mode, {_opened(offer, tab, now.host, opened, why)}", f"{session.size}.", *more]
 
 
-def _opened(offer: Offer, tab: own_tab.Tab | None, opened: str, why: str) -> str:
+@contextlib.contextmanager
+def _held(offer: Offer, session: move.Offer) -> Iterator[Callable[[], None]]:
+    host, sent = offer.host, []
+    if host is None:
+        yield lambda: None
+        return
+    if why := host_tab.quiet(host, session.name) or ("" if host.in_shell else host_tab.hold(host, session.name, offer.attach_id)):
+        raise _refused(session.name, why)
+    try:
+        yield lambda: sent.append(True)
+    except BaseException:
+        if not sent and not host.in_shell:
+            host_tab.show(host, session.id, offer.attach_id, offer.attach_id, session.folder)
+        raise
+    finally:
+        if host.in_shell:
+            host_tab.unlock(host)
+
+
+def _detached(session: move.Offer, then: str) -> None:
+    until = time.monotonic() + DETACHES_WITHIN
+    while pid := _with_words(lambda words: host_tab.attaches(words[:-1], session.id)):
+        if time.monotonic() > until:
+            raise SourceError(f"{session.name} ended, and STEER-IT opened nothing, because the process {pid} still shows it and could start it again. Close its window. {then}")
+        time.sleep(LOOKS_EACH)
+
+
+def _shows_there(host: host_tab.Tab, name: str, session_id: str, held: str, opened: str, folder: str) -> str:
+    why = host_tab.show(host, session_id, held, opened, folder)
+    return f"in the background, but its tab does not show it: {why}. Open it: steer attach {shlex.quote(name)}" if why else "in the background, and its tab shows it again."
+
+
+def _opened(offer: Offer, tab: own_tab.Tab | None, host: host_tab.Tab | None, opened: str, why: str) -> str:
     if not why:
         return "in its tab."
+    if host and host.in_shell:
+        return f"in the background, and its tab stays open without it. Open it: steer attach {shlex.quote(offer.session.name)}"
+    if host:
+        return _shows_there(host, offer.session.name, offer.session.id, offer.attach_id, opened, offer.session.folder)
     if offer.tab and offer.attach_id:
         why = own_tab.show(tab, offer.session.id, opened) if tab else NO_TAB
         if not why:
@@ -757,7 +820,7 @@ def _process(session: move.Offer, then: str) -> Iterator[int]:
 def _changed(offer: Offer, now: Offer, hard: bool) -> str:
     if (now.session, now.attach_id, now.opens_in) != (offer.session, offer.attach_id, offer.opens_in):
         return "it changed"
-    if (offer.role or offer.entry) and now.tab != offer.tab:
+    if ((offer.role or offer.entry) and now.tab != offer.tab) or now.host != offer.host:
         return "its tab changed"
     before, after = (offer.below, now.below) if hard else (offer.commands, now.commands)
     if new := sorted({*after} - {*before}):
@@ -786,8 +849,8 @@ def _surely_runs(session_id: str) -> bool:
         return False
 
 
-def _kept_open(offer: Offer, below: Iterable[Program], beside: list[str]) -> dict:
-    return {"id": offer.attach_id, "opens_in": offer.opens_in, "below": [[program.pid, program.began, program.name] for program in below], "beside": beside}
+def _kept_open(offer: Offer, below: Iterable[Program], beside: list[str], single: str) -> dict:
+    return {"id": offer.attach_id, "opens_in": offer.opens_in, "below": [[program.pid, program.began, program.name] for program in below], "beside": beside, "role": single}
 
 
 def _clock() -> float:
@@ -802,10 +865,10 @@ def _given(write: Callable[[], None], name: str, then: str) -> None:
 
 
 @contextlib.contextmanager
-def _role_free(held: Session, before: tuple[str, ...], then: str) -> Iterator[None]:
+def _role_free(held: Session, left: half_way.Background, then: str) -> Iterator[None]:
     with contextlib.ExitStack() as stack:
         try:
-            stack.enter_context(role.kept(held, again=True, before=before))
+            stack.enter_context(role.kept(held, again=True, before=left.beside, known=left.role))
         except SourceError as error:
             raise SourceError(f"STEER-IT did not open {held.name} again, because another session has its role or can have it. {str(error).rstrip('.')}. {then}") from None
         yield
@@ -830,7 +893,7 @@ def _open_left(place: Path, note: dict) -> list[str]:
     then = f"The conversation is saved. Try again with: {again}"
     by_hand = f"The conversation is saved. Try again later ({again}), or do it by hand. {_goes_on(note)}"
     held = Session(Group.IDLE, "claude", name, "", "", None, id=session_id, place=folder, pid=left.pid)
-    with move._one_move(), _role_free(held, left.beside, by_hand):
+    with move._one_move(), _role_free(held, left, by_hand):
         if seen.read(place) != note:
             raise SourceError(f"{name} changed in the meantime. Run the command again")
         if (runs := seat.runs(left.pid, int(left.began))) == seat.UNKNOWN:
@@ -845,20 +908,26 @@ def _open_left(place: Path, note: dict) -> list[str]:
             raise SourceError(f"{name} was started {int(since)} seconds ago, and Claude Code does not list it yet, so STEER-IT did not start it a second time. Try again in {int(LISTED_WITHIN - since) + 1} seconds: {again}")
         if pid := half_way.saved_pid(session_id) or _with_words(lambda words: any(word == session_id or word.endswith(f"={session_id}") for word in words)):
             raise SourceError(f"{name} runs again or starts now in the process {pid}, and Claude Code does not list it, so STEER-IT opened nothing. The conversation is saved. Try again when that process ended ({again}). If it holds another conversation: {_goes_on(note)}")
+        try:
+            host = host_tab.of(session_id, left.attach_id, name)
+        except SourceError as error:
+            raise SourceError(f"STEER-IT did not open {name} again: {error}. {then}") from None
         if not Path(folder).is_dir():
             raise SourceError(f"STEER-IT did not open {name} again: its folder {shlex.quote(folder)} is gone. The conversation is saved. Put the folder back and try again ({again}), or forget it: delete {shlex.quote(str(place))}")
         session = move.Offer(session_id, name, folder, left.pid, left.began, _saved_options(left.attach_id), left.opens_in, left.opens_in != UNKNOWN, "", keeps=True)
+        _detached(session, then)
         _still_ended(session, then)
         before = move._ids()
         if (wakes := _opens_in(left.attach_id, folder)) != left.opens_in:
             raise SourceError(f"{name} ended in a restart that stopped half way, and STEER-IT opened nothing, because the mode in which Claude Code would open it changed since then, from {left.opens_in} mode to {wakes} mode. The conversation is saved. {_goes_on(note)}")
-        _given(lambda: seen._replace(place, note | {"given": _clock()}), name, then)
+        _given(lambda: seen._replace(place, note | {"given": _clock(), "by": half_way.by_this_one()}), name, then)
         opened = move._go_on(session, before, "", by_hand)
         place.unlink(missing_ok=True)
         more = _came_back(session)
         if (wakes := _opens_in(opened, folder)) != left.opens_in:
             raise _other_mode(name, left.opens_in, wakes, more)
-    return [f"{name} had ended in a restart that stopped half way. It goes on now with the same conversation in {left.opens_in} mode, in the background. Open it: steer attach {shlex.quote(name)}", *more]
+    there = _shows_there(host, name, session_id, left.attach_id, opened, folder) if host and not host.in_shell else f"in the background. Open it: steer attach {shlex.quote(name)}"
+    return [f"{name} had ended in a restart that stopped half way. It goes on now with the same conversation in {left.opens_in} mode, {there}", *more]
 
 
 def _saved_options(attach_id: str) -> tuple[str, ...]:
@@ -904,19 +973,20 @@ def _half_way(name: str, person: bool, besides: str = "") -> list[str]:
     return [f"An earlier restart of another session with the name {name} stopped half way. Its conversation is saved. {more}{then}" for then, more in zip(nexts, forget, strict=True)]
 
 
-def _end(offer: Offer, handle: int, hard: bool) -> set[Program]:
+def _end(offer: Offer, handle: int, hard: bool, saves: Callable[[set[Program]], None], sent: Callable[[], None]) -> set[Program]:
     session, late, stopper = offer.session, set(), None
     try:
         if offer.attach_id:
             stopper = subprocess.Popen(["claude", "stop", offer.attach_id], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=environment())
+            sent()
         else:
             signal.pidfd_send_signal(handle, signal.SIGTERM)
-        if _gone(offer, handle, move.ENDS_WITHIN, late):
+        if _gone(offer, handle, move.ENDS_WITHIN, late, saves):
             return late
         if not hard:
             raise SourceError(f"{session.name} did not restart: it was told to end and still runs after {move.ENDS_WITHIN:.0f} seconds. STEER-IT opened nothing. A person can end it at once in a terminal: steer restart {session.name} --hard")
         signal.pidfd_send_signal(handle, signal.SIGKILL)
-        if _gone(offer, handle, STOPS_WITHIN, late):
+        if _gone(offer, handle, STOPS_WITHIN, late, saves):
             return late
         raise _refused(session.name, f"its process {session.pid} still runs after a hard end, and STEER-IT opened nothing")
     except ProcessLookupError:
@@ -930,12 +1000,18 @@ def _end(offer: Offer, handle: int, hard: bool) -> set[Program]:
                 stopper.wait()
 
 
-def _gone(offer: Offer, handle: int, within: float, late: set[Program]) -> bool:
+def _gone(offer: Offer, handle: int, within: float, late: set[Program], saves: Callable[[set[Program]], None]) -> bool:
     until = time.monotonic() + within
+
+    def finds(*more: int) -> None:
+        if new := _new(offer, late, more) - late:
+            late.update(new)
+            saves(late)
+
     while True:
-        late |= _new(offer, late, (offer.session.pid,))
+        finds(offer.session.pid)
         if select.select([handle], [], [], LOOKS_EACH)[0]:
-            late |= _new(offer, late)
+            finds()
             return True
         if time.monotonic() > until:
             return False
