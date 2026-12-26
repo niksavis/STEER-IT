@@ -2,6 +2,7 @@ import contextlib
 import os
 import shlex
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from steer_it import claude, herdr, seat, seen, turn_end
@@ -14,6 +15,15 @@ NAME_LIMIT = 60
 LIVES_ON = 60
 
 
+@dataclass(frozen=True)
+class Background:
+    attach_id: str
+    opens_in: str
+    pid: int
+    began: str
+    given: float | None
+
+
 def note(session_id: str, name: str, folder: str, process: list[object]) -> dict:
     return {"v": seen.FORMAT, "id": session_id, "name": name, "place": folder, "at": time.time(), "process": process, "by": [os.getpid(), seat.started(os.getpid())]}
 
@@ -22,13 +32,23 @@ def notes() -> list[tuple[Path, dict]]:
     return [(place, held) for place in sorted((state_folder() / FOLDER).glob("*.json")) if isinstance((held := seen.read(place)).get("id"), str) and held["id"]]
 
 
+def background(held: dict) -> Background | None:
+    kept, process, given = held.get("background"), held.get("process"), held.get("given")
+    if not isinstance(kept, dict) or not isinstance(process, list) or len(process) != 2 or not isinstance(given, int | float | None):
+        return None
+    attach_id, opens_in, (pid, began) = kept.get("id"), kept.get("opens_in"), process
+    if not all(isinstance(each, str) and each for each in (attach_id, opens_in, began, held.get("place"))) or type(pid) is not int or not began.isdecimal():
+        return None
+    return Background(attach_id, opens_in, pid, began, given)
+
+
 def waiting(sessions: list[Session]) -> list[Session]:
     listed = {session.id: session.pid for session in sessions if session.tool == "claude" and session.pid}
     found = []
     for place, held in notes():
         if _still_restarts(held):
             continue
-        pid = listed.get(held["id"]) or _saved_pid(held["id"])
+        pid = listed.get(held["id"]) or saved_pid(held["id"])
         began = seat.started(pid) if pid else None
         if (began is not None and held.get("process") != [pid, str(began)]) or _worked_after(held):
             with contextlib.suppress(OSError):
@@ -45,7 +65,7 @@ def forget(session_id: str) -> None:
                 place.unlink(missing_ok=True)
 
 
-def _saved_pid(session_id: str) -> int | None:
+def saved_pid(session_id: str) -> int | None:
     saved = claude.running(session_id) or {}
     pid = saved.get("pid")
     return pid if isinstance(pid, int) and str(saved.get("procStart")) == str(seat.started(pid)) else None
@@ -83,5 +103,6 @@ def _entry(held: dict) -> Session:
     name, place, at = str(held.get("name") or held["id"]), str(held.get("place") or "?"), held.get("at")
     command = f"{AGAIN}{shlex.quote(name)}"
     first = TAB_FIRST if held.get("tab") else ""
-    text = f"{first}{command} in a terminal shows how to go on: a restart stopped half way, and the conversation is saved"
+    then = "opens it again" if background(held) else "shows how to go on"
+    text = f"{first}{command} in a terminal {then}: a restart stopped half way, and the conversation is saved"
     return Session(Group.WAITING, "claude", name, Path(place).name, text, at if isinstance(at, int | float) else None, id=str(held["id"]), place=place, resume_with=command)
