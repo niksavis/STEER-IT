@@ -33,7 +33,7 @@ STEER-IT brings its tracker with it, which stores goals and tasks. You install n
 
 2. For Claude Code, run `claude` once in `mission` and once in `launch`. Sign in when it asks, answer yes when it asks if you trust the folder, then type `/exit`. Claude Code starts no background session in a folder that you have not trusted. It then says `Workspace not trusted`.
 3. In `mission`, run `steer`. When the cockpit asks about activity, press `a` to show more detail or `n` to skip it.
-4. Press `s`. In the field `Folder`, select the project. Then select an installed tool. Use `Tab` to move between fields and the arrow keys to change a choice. Choose a model and reasoning effort or leave both at `default`. You can type a model name. Press `Ctrl+R` to show the role and tracker record.
+4. Press `s`. In the field `Folder`, select the project. The panel starts with the project that you used last. Then select an installed tool. Use `Tab` to move between fields and the arrow keys to change a choice. Choose a model and reasoning effort or leave both at `default`. You can type a model name. Press `Ctrl+R` to show the role and tracker record.
 5. For the first message, try “List the files here without changing anything.” Press `Enter` to start. Press `F12` to see the list again.
 
 If the list says `did not start`, press `Enter` to read the reason in the tab and `x` to close it. If the tab is empty or shows only `Pane is dead`, run the same start in a plain terminal to read the reason, for example `steer start try --tool claude` in the folder of the project.
@@ -42,7 +42,7 @@ If the cockpit says `no signal`, the tool has not told STEER-IT whether it is bu
 
 ### Use the same tasks on a second computer
 
-Make an empty private Git repository and run `steer setup FOLDER --share ADDRESS` on each computer. FOLDER is your workspace and ADDRESS is the repository. STEER-IT says what it will send and asks first. Let no agent write tasks while it sends them. Later tasks go there as they are written, with your Git name and your email address. See [one workspace on two computers](tracker.md#use-one-workspace-on-two-computers).
+Make an empty private Git repository and run `steer setup FOLDER --share ADDRESS` on each computer. FOLDER is your workspace and ADDRESS is the repository. STEER-IT says what it will send and asks first. Let no agent write tasks while it sends them. Later tasks go there as they are written, with your Git name and your email address. When everyone can read the repository, STEER-IT sends no more tasks there and [tells you](tracker.md#when-the-repository-becomes-public-later). See [one workspace on two computers](tracker.md#use-one-workspace-on-two-computers).
 
 ### Choose a model
 
@@ -191,7 +191,7 @@ These reads happen only after your yes:
 | Folder | What it holds |
 | --- | --- |
 | `~/.config/steer-it/` | `config.toml` with your answer and the page port, and your registered passkeys |
-| `~/.local/state/steer-it/` | the sessions that STEER-IT saw, with name, folder, process id, state times and the path of the Claude conversation file; the history of the live view; the notes that sessions share; usage stops; the gate log; the tracker folders; the messages between sessions with their text, in `mail`; the place of the cockpit; the build caches of Codex and Copilot sessions and the cleaned copies of your settings for them |
+| `~/.local/state/steer-it/` | the sessions that STEER-IT saw, with name, folder, process id, state times and the path of the Claude conversation file; the history of the live view; the notes that sessions share; usage stops; the gate log; the tracker folders; the messages between sessions with their text, in `mail`; the place of the cockpit; for each workspace the project that you used last in the New session panel; the build caches of Codex and Copilot sessions and the cleaned copies of your settings for them |
 | `~/.local/state/basicly-briefs/` | the briefs of sessions that STEER-IT started |
 | `$XDG_RUNTIME_DIR/steer-it/` and `$XDG_RUNTIME_DIR/steer-it-verifier/` | open permission requests with the tool input, the server socket and the socket of the cockpit. These folders are in memory, and they are gone after you log out |
 

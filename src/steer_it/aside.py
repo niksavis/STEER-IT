@@ -1,0 +1,46 @@
+import shlex
+import sys
+
+from steer_it import caller, entries, restart, seen
+from steer_it.session import SourceError
+
+
+def run(name: str) -> int:
+    try:
+        who = caller.find()
+        if not (who.person and sys.stdin is not None and sys.stdin.isatty()):
+            raise SourceError(f"only a person in a terminal can take a session off the list of STEER-IT. Run it in a terminal yourself: steer set-aside {shlex.quote(name)}")
+        entry = _open(name)
+        if entry is None or entries.state(entry) == entries.ENDED:
+            _gone(name, entry)
+        if entry:
+            entries.close(name, entry["number"])
+            print(f"{name} is off the list of STEER-IT. Its conversation is saved: cd {shlex.quote(entry['folder'])} && claude --resume {entry['conversation']}")
+            return 0
+        kept = entries.set_aside(name)
+    except (SourceError, OSError, ValueError) as error:
+        print(f"steer: {error}", file=sys.stderr)
+        return 1
+    print(f"The damaged entry is kept here: {kept}\nSTEER-IT does not know which session it belonged to, and that session may still run under another name. Look at steer status before you open a session with the name {name} again.")
+    return 0
+
+
+def _open(name: str) -> dict | None:
+    try:
+        entry = entries.read(name)
+    except SourceError:
+        return None
+    return entry if entry and entry["open"] else None
+
+
+def _gone(name: str, entry: dict | None) -> None:
+    known = shlex.quote(name)
+    try:
+        shown = restart.shown_as(entry or {"conversation": "", "name": name})
+    except (SourceError, OSError) as error:
+        raise SourceError(f"nothing changed, because the list of Claude Code cannot be read, so STEER-IT cannot see if {name} runs. {error} When Claude Code answers again, run: steer set-aside {known}") from None
+    if shown is None:
+        return
+    same = bool(entry and entry["conversation"]) and shown.get("sessionId") == entry["conversation"]
+    back = f"Bring it back under STEER-IT: steer move {known} --role {entry['role']}. Or end" if same and shown.get("name") == name and entry["role"] else "End"
+    raise SourceError(f"nothing changed, because Claude Code shows a running session with the {'conversation' if same else 'name'} of {name} ({seen.clean(str(shown.get('name') or ''), 64)}, process {shown['pid']}). {back} it in its tab, then run: steer set-aside {known}")

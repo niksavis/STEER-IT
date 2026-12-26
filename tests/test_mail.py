@@ -910,8 +910,12 @@ class Command(Boxes):
         ticket = entries.add("W1", tool="claude", folder="/work")
         entry = entries.enter(*ticket)
         process = (entry["process"]["pid"], entry["process"]["began"])
-        with mock.patch.object(mail_command.caller, "find", return_value=mail_command.caller.Caller(process=process)):
+        with mock.patch.object(mail_command.caller, "find", return_value=mail_command.caller.Caller(process=process)), mock.patch.object(entries, "used_by", return_value=True) as own:
             self.assertEqual(mail_command.me(), ("W1", 1))
+            own.return_value = False
+            with self.assertRaisesRegex(SourceError, "not in the list of sessions"):
+                mail_command.me()
+            own.return_value = True
             for wrong in ({"open": False}, {"process": {**entry["process"], "began": 1}}, {"process": {**entry["process"], "boot": "other"}}):
                 entries._write({**entry, **wrong})
                 with self.subTest(wrong), self.assertRaisesRegex(SourceError, "not in the list of sessions"):

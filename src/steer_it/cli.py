@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, beside, beside_build, beside_run, brief, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, mail_command, migration, move, needs, overseer, own_tab, pace, prompts, question, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
+from steer_it import answer, aside, beside, beside_build, beside_run, brief, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, mail_command, migration, move, needs, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -290,6 +290,12 @@ def main() -> int:
     command.add_argument("name", type=_name)
     command.add_argument("--autocompact", metavar="SIZE", help="the autocompact size after the restart, such as 200k; the size of its start when not given")
     command.add_argument("--hard", action="store_true", help="only for a person: end the session at once when it does not end within 10 seconds, then stop the programs below it that still run")
+    command = commands.add_parser("ready", help="a session that will be restarted says with this command that its work is saved")
+    command.set_defaults(run=ready.answer)
+    command.add_argument("code", help="the code from the request")
+    command = commands.add_parser("set-aside", help="take a session that ended, or an entry that STEER-IT cannot read, off the session list; nothing is deleted")
+    command.set_defaults(run=aside.run)
+    command.add_argument("name", help="the name from the message")
     command = commands.add_parser("go-on")
     command.set_defaults(run=own_tab.go_on)
     command.add_argument("pipe", type=Path)
@@ -300,8 +306,10 @@ def main() -> int:
         command.add_argument(name, required=True)
     command.add_argument("ids", nargs="+")
     command = commands.add_parser("move", help="bring a Claude Code session that runs in another window into STEER-IT; it ends there first")
-    command.set_defaults(run=move.run)
+    command.set_defaults(run=restart.take)
     command.add_argument("name", type=_name, nargs="?", help="the name of the session")
+    command.add_argument("--role", help="worker: open the session again in its own tab as a worker, so that STEER-IT knows it from then on and can restart it; a session that runs already gets no other role")
+    command.add_argument("--autocompact", metavar="SIZE", help="with --role: the autocompact size after it, such as 200k")
     command.add_argument("--setting", dest="choice", choices=(move.ASK, move.ALWAYS), help="always: move without a question when nothing that STEER-IT can see would be lost; ask is the default")
     command = commands.add_parser("up", help="start each session of a file that does not run yet")
     command.set_defaults(run=up.run)

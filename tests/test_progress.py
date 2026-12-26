@@ -31,7 +31,7 @@ class OneRule(unittest.TestCase):
 
     def counts(self, words: str = "Ship it (grove-a1)") -> tuple[tuple[int, int] | None, int]:
         with mock.patch.object(progress, "_entries", return_value=list(self.entries.values())), mock.patch.object(needs, "projects_of", return_value=[]):
-            found = progress.read(self.root, [], {"grove": words})
+            found = progress.read(self.root, [], {"grove": words}, {})
         return found.done.get("grove"), found.since(self.start)["grove"]
 
     def close(self, name: str, **fields: str) -> None:
@@ -54,7 +54,7 @@ class OneRule(unittest.TestCase):
 
     def test_a_tracker_that_cannot_be_read_is_named_and_is_not_an_empty_one(self):
         with mock.patch.object(goal.Ledger, "every", side_effect=OSError("gone")), mock.patch.object(needs, "projects_of", return_value=[]):
-            found = progress.read(self.root, [], {})
+            found = progress.read(self.root, [], {}, {})
         self.assertEqual(found.empty("nothing yet"), "not read: grove")
         self.assertEqual(progress.Progress().empty("nothing yet"), "not read yet")
         self.assertEqual(progress.Progress(is_read=True).empty("nothing yet"), "nothing yet")

@@ -89,8 +89,10 @@ else:
         if (root / "asks").exists():
             time.sleep(60)
         began = Path("/proc/self/stat").read_text().rpartition(")")[2].split()[19]
-        (root / "home" / "sessions" / f"{os.getpid()}.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": words[1], "procStart": began}))
-        entry = {"pid": os.getpid(), "sessionId": words[1], "name": "plum", "kind": "interactive", "status": "idle", "cwd": os.getcwd()}
+        shown = "copy" if (root / "copies").exists() else words[1]
+        agent = {"agent": words[words.index("--agent") + 1]} if "--agent" in words else {}
+        (root / "home" / "sessions" / f"{os.getpid()}.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": shown, "procStart": began, **agent}))
+        entry = {"pid": os.getpid(), "sessionId": shown, **agent, "name": "plum", "kind": "interactive", "status": "idle", "cwd": os.getcwd()}
         (root / "listed" / f"{os.getpid()}.json").write_text(json.dumps(entry))
     (root / "ready").write_text(str(os.getpid()))
     if (root / "hook").exists():
@@ -126,8 +128,7 @@ class Window(unittest.TestCase):
     def session(self, *options, before=(), **about):
         (self.root / "ready").unlink(missing_ok=True)
         window = subprocess.Popen([*before, str(self.program), *options], cwd=self.root / "work", start_new_session=True)
-        self.addCleanup(window.wait)
-        self.addCleanup(window.kill)
+        self.addCleanup(self.end_with_its_children, window)
         until = time.monotonic() + 10
         while not (pid := self.started()) and time.monotonic() < until:
             time.sleep(0.01)
@@ -135,6 +136,11 @@ class Window(unittest.TestCase):
         (self.root / "listed" / f"{pid}.json").write_text(json.dumps(entry))
         self.status(pid, move._began(pid))
         return window
+
+    def end_with_its_children(self, window):
+        if window.poll() is None:
+            os.killpg(window.pid, signal.SIGKILL)
+        window.wait()
 
     def started(self):
         try:

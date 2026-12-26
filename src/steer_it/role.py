@@ -169,9 +169,9 @@ def task(tool: str, given: dict, cwd: Path | None = None) -> dict:
     here = Path(cwd or os.getcwd())
     if tool == "claude" and str(role or given.get("agent") or "").casefold() == ORCHESTRATOR:
         guard = _hook("orchestrator", "guard", f"--workspace={resolver.workspace(here)}")
-        state = {"hooks": [{"type": "command", "command": shlex.join([_program(), "hook", "--state"]), "timeout": HOOK_SECONDS}]}
         watch = {"hooks": [{"type": "command", "command": idle.hook(_program(), f"--workspace={resolver.workspace(here)}"), "asyncRewake": True, "timeout": WATCH_SECONDS}]}
-        rest["hooks"] = _quoted({"PreToolUse": [{"matcher": coordinator.MATCHER, "hooks": [guard]}], **{event: [state] for event in STATE_EVENTS}, "Stop": [state, watch]})
+        state = state_hooks()
+        rest["hooks"] = _quoted({"PreToolUse": [{"matcher": coordinator.MATCHER, "hooks": [guard]}], **state, "Stop": [*state["Stop"], watch]})
     if not role:
         return rest
     repo = decide_repo.repo_root(here)
@@ -185,6 +185,11 @@ def task(tool: str, given: dict, cwd: Path | None = None) -> dict:
     if tool == "codex":
         return {**rest, "instructions": _quoted(text)}
     return {**rest, **_overseer(text)} if role.casefold() == OVERSEER else {**rest, "system": text}
+
+
+def state_hooks() -> dict[str, list[dict]]:
+    state = {"hooks": [{"type": "command", "command": shlex.join([_program(), "hook", "--state"]), "timeout": HOOK_SECONDS}]}
+    return {event: [state] for event in STATE_EVENTS}
 
 
 def shipped_parts(folder: Path) -> dict[str, list[str]]:
@@ -297,9 +302,12 @@ def _holder(place: Path) -> int | None:
     try:
         held = json.loads(place.read_text(encoding="utf-8"))
         pid = int(held["pid"])
-        return pid if held["pid_start"] is not None and seat.started(pid) == held["pid_start"] else None
+        found = seat.runs(pid, held["pid_start"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
+    if found == seat.UNKNOWN:
+        raise SourceError(f"STEER-IT cannot tell if the last start in this role still goes on (process {pid}), so it starts nothing. Look at the sessions first: steer needs")
+    return pid if found == seat.RUNS else None
 
 
 def _one_orchestrator(in_cockpit: bool = False) -> None:

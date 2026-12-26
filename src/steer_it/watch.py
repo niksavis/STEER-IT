@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, signs, spotlight, start_panel, tab_screen, team, terminal
+from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
 from steer_it.cockpit_rules import Place
 from steer_it.needs import collect, visible
 from steer_it.question import open_by, stamp
@@ -34,6 +34,7 @@ LATEST_EVERY = 5
 CONTEXT_EVERY = 30
 CLAIMS_EVERY = 60
 PROGRESS_EVERY = 120
+NEWS_EVERY = 60
 NOTICE_LINES, QUESTION_LINES = 2, 8
 NOTICE_AT_LEAST = 8
 TAB_ROOM = 32
@@ -150,6 +151,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     gate = held.Held()
     gate.start()
     notice = passkey_notice.Notice()
+    news = visibility.News()
     mice = mouse.Mouse()
     pasting = Pasting()
     sys.stdout.write(mice.mode() + PASTE_ON)
@@ -204,6 +206,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         columns, rows = size.columns or 80, size.lines or 24
         view.roomy = spotlight.fits(columns, rows)
         notice.refresh(CHECK_EVERY)
+        starter.hear(news)
         noticed, confirmable = notice.shown(partial(_fits, columns)) if rows >= NOTICE_AT_LEAST else ("", [])
         if noticed and starter.told == passkey_notice.CONFIRMED:
             starter.told = ""
@@ -901,6 +904,10 @@ class Starter:
         facts = (f"Session  {session.name or session.id or missing}", f"Tool     {session.tool}", f"Folder   {session.place or session.folder or missing}")
         self.told, self.popup = "", ("Cannot go there", *facts, "", result.why, "")
 
+    def hear(self, news: visibility.News) -> None:
+        if not (self.told or self.mode or self.popup or (self.running is not None and self.running.is_alive())) and (text := news.take(tracker.vaults(), NEWS_EVERY)):
+            self.popup = ("Your shared tasks", text, "")
+
     def fade(self, room: int, now: float) -> None:
         since = self.told_at
         if since is None:
@@ -1225,6 +1232,7 @@ class Known:
         self.claims.refresh()
         if self.claims.records is not None and led is not None:
             self.progress.records, self.progress.words = self.claims.records, self.goals.words
+            self.progress.goals, self.progress.unread = aims, self.claims.silent
             self.progress.refresh()
         held, missed = self.claims.result
         self.goals_unread = led is None and self.result.projects is not None
@@ -1296,10 +1304,12 @@ class Progresses(Beside):
         self.result = progress.Progress()
         self.records: list[dict] = []
         self.words: dict[str, str] = {}
+        self.goals: dict[str, str] = {}
+        self.unread: set[str] | None = set()
 
     def _read(self) -> None:
         root = needs.tracked(needs.workspace_of(Path.cwd()))
-        self.result = progress.read(root, self.records, self.words) if root else progress.Progress(is_read=True)
+        self.result = progress.read(root, self.records, self.words, self.goals, self.unread) if root else progress.Progress(is_read=True)
 
     def _failed(self, why: str) -> None:
         self.result = replace(self.result, is_read=True, failed=("the tracker",))

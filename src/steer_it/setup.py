@@ -93,7 +93,7 @@ def _set_up(folder: Path, share: str) -> int:
                 print(f"The tasks here are then those of {joins.address}: {joins.there} so far. {shared.LATER.format(address=joins.address)}")
                 if not joins.tested:
                     print(shared.UNTESTED)
-            if not _yes("Write this?"):
+            if (joins and not joins.tested and not _yes(shared.IS_PRIVATE)) or not _yes("Write this?"):
                 print("Nothing was written.")
                 if missing:
                     return 0
@@ -122,7 +122,7 @@ def _set_up(folder: Path, share: str) -> int:
 
 def _send(root: Path, plan: shared.Plan, sending: shared.Sending) -> bool:
     print(f"\n{shared.told(root, plan)}")
-    if not _yes("Send the tasks?"):
+    if (not plan.tested and not _yes(shared.IS_PRIVATE)) or not _yes("Send the tasks?"):
         print("Nothing was sent now. Your tasks stay on this computer.")
         return False
     print("Sending the tasks. This can take a minute.")

@@ -92,11 +92,11 @@ def claims_of(root: Path | None) -> tuple[dict[str, dict[str, str]], list[str]]:
 def records_of(root: Path | None) -> tuple[list[dict], list[str], set[str] | None]:
     if root is None:
         return [], [], set()
-    folders = list({_vault(folder): folder for folder in reversed([root, *(root / path for path in projects_of(root) if (root / path / VAULT).is_file())])}.values())
+    folders = list({vault_of(folder): folder for folder in reversed([root, *(root / path for path in projects_of(root) if (root / path / VAULT).is_file())])}.values())
     with ThreadPoolExecutor(max_workers=len(folders)) as pool:
         reads = list(pool.map(_held_in, folders))
     unique = {str(entry["id"]): entry for records, _ in reads for entry in records if isinstance(entry.get("id"), str)}
-    unread = {_vault(folder) for folder, (_, notes) in zip(folders, reads, strict=True) if notes and tracked(folder, below=False)}
+    unread = {vault_of(folder) for folder, (_, notes) in zip(folders, reads, strict=True) if notes and tracked(folder, below=False)}
     return list(unique.values()), [note for _, notes in reads for note in notes], unread if any(not notes for _, notes in reads) else None
 
 
@@ -140,7 +140,7 @@ def _holder(entry: dict) -> str | None:
 def blocks(root: Path, aims: dict[str, str], records: list[dict], unread: Collection[str] = ()) -> list[tuple[str, str | None, list[dict] | None, list[dict]]]:
     found = []
     for name, folder in [(root.name, root), *((path, root / path) for path in projects_of(root))]:
-        if _vault(folder if (folder / VAULT).is_file() else root) in unread:
+        if vault_of(folder if (folder / VAULT).is_file() else root) in unread:
             found.append((name, aims.get(name), None, []))
             continue
         prefix = prefix_of(folder)
@@ -159,7 +159,7 @@ def prefix_of(folder: Path) -> str:
     return named if isinstance(named, str) and named else folder.name
 
 
-def _vault(folder: Path) -> str:
+def vault_of(folder: Path) -> str:
     try:
         named = tomllib.loads((folder / VAULT).read_text(encoding="utf-8")).get("vault")
     except (OSError, tomllib.TOMLDecodeError):
