@@ -2390,7 +2390,7 @@ esac""",
         if {"codex", "copilot"} & set(arguments):
             changes.setdefault("CLAUDE_CONFIG_DIR", str(self.root / ".claude"))
         command = [sys.executable, "-B", "-m", "steer_it", *arguments]
-        if arguments[0] == "stop" or arguments[:2] == ("facts", "add"):
+        if arguments[0] == "stop" or arguments[:2] in (("facts", "add"), ("facts", "restore")):
             return person.InATerminal(*command, cwd=self.desk, env=self.environment(**changes))
         return subprocess.Popen(
             command,
