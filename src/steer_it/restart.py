@@ -104,12 +104,14 @@ def run(name: str, autocompact: str | None = None, hard: bool = False, role: str
             print(_open_again(kept, person))
             return 0
         offer = look(name, autocompact, person, role)
+        if not hard and _is_stopped(offer):
+            raise _stopped(name, role)
         if role and offer.tab is None:
             raise _into_a_tab(offer.session, f"STEER-IT finds no tab in which it could open it again{'. ' + _unseen(offer.doubt) if offer.doubt else ''}", "End it, then run in a free tab, without the other options of its start: ", person, offer.ends, offer.unknown)
         if offer.entry and offer.attach_id:
             raise SourceError(f"{name} did not restart: it runs in the background, and there STEER-IT cannot keep the role that the list has for it. Nothing changed")
         if offer.entry and offer.tab is None:
-            raise SourceError(f"{name} did not restart: STEER-IT finds no tab in which it could open it again. Nothing changed")
+            raise SourceError(f"{name} did not restart: STEER-IT finds no tab in which it could open it again{'. ' + _unseen(offer.doubt) if offer.doubt else ''}. Nothing changed")
         if not person and not _ready(offer, answer):
             return 1
         print("\n".join([*told, *says(offer, hard)]))
@@ -134,6 +136,16 @@ def take(name: str | None, choice: str | None = None, role: str | None = None, a
         print(f"steer: nothing changed. A session that runs already can only get the role {WORKER}. For the role {seen.clean(role, 64)}, end this session and start a new one: steer start {shlex.quote(name)} --role {shlex.quote(role)}", file=sys.stderr)
         return 1
     return run(name, autocompact, role=role)
+
+
+def _is_stopped(offer: Offer) -> bool:
+    known = None if offer.attach_id else processes.every().get(offer.session.pid)
+    return bool(known and known.state in processes.STOPPED)
+
+
+def _stopped(name: str, role: str | None) -> SourceError:
+    did, _ = _named_as(name, "restart", role or "")
+    return SourceError(f"{did}: it is stopped, and a stopped session cannot end. Let it go on in its tab, for example with fg, then run the command again. Nothing changed")
 
 
 def _asked(offer: Offer) -> str:
@@ -626,6 +638,8 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
         now = look(name, autocompact, person, offer.role)
         if changed := _changed(offer, now, hard):
             raise _refused(name, f"{changed} since you read this. Run the command again to read the new state")
+        if not hard and _is_stopped(now):
+            raise _stopped(name, offer.role)
         with _held(now, session) as sent, _listed_as(offer, session) as ticket, _note(way, person, _kept_open(offer, offer.below if hard else (), beside, single) if offer.attach_id else None) as marks:
 
             def saves(below: Iterable[Program]) -> None:

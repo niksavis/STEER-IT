@@ -45,7 +45,8 @@ NOT_SEEN = "STEER-IT does not see it there"
 RUNS_A_SCRIPT = re.compile(r"node|bun|deno|python[\d.]*")
 STASH = re.compile(r"\s{4,}draft stashed")
 HINT = re.compile(r"\s*(?:\x1b\[[0-9;]*m)*\x1b\[2m(?:\x1b\[[1-9][0-9;]*m)*(?P<words>[^\x1b]*)(?:\x1b\[[0-9;]*m)*\s*")
-FRAME = re.compile(r"─+(?: (?P<name>.+) ─+)?")
+FRAME = re.compile(r"─+(?: (?P<mark>(?:↑ \d+ more|History \d+/\d+)[^─]*) ─+)?(?: (?P<name>.+) ─+)?")
+FRAME_END = re.compile(r"─+(?: [^─]*↓ \d+ more[^─]* ─+)?")
 
 
 @dataclass(frozen=True)
@@ -237,9 +238,15 @@ def _can_show(words: list[str], name: str, session_id: str) -> bool:
 
 
 def _framed(text: str) -> str | None:
-    plain = [delivery.COLOR.sub("", line).rstrip() for line in delivery._box(text)]
-    frames = [found["name"] or "" for line, below in itertools.pairwise(plain[:-1]) if below.startswith("❯") and (found := FRAME.fullmatch(line))]
-    return frames[-1] if frames else None
+    plain = [delivery.COLOR.sub("", line).rstrip() for line in _box(text)]
+    frames = [found for line, below in itertools.pairwise(plain[:-1]) if (found := FRAME.fullmatch(line)) and (found["mark"] or below.startswith("❯"))]
+    return frames[-1]["name"] or (None if frames[-1]["mark"] else "") if frames else None
+
+
+def _box(text: str) -> list[str]:
+    lines = [line.rstrip("\r") for line in text.split("\n")]
+    ends = [at for at, line in enumerate(lines) if FRAME_END.fullmatch(delivery.COLOR.sub("", line).rstrip())]
+    return lines[: ends[-1] + 1] if ends else lines
 
 
 def _of_claude(words: list[str]) -> list[str]:
@@ -248,16 +255,18 @@ def _of_claude(words: list[str]) -> list[str]:
 
 
 def _input(text: str, across: int, down: int, tab: Tab, name: str) -> tuple[str, str]:
-    lines = delivery._box(text)
+    lines = _box(text)
     plain = [delivery.COLOR.sub("", line).rstrip() for line in lines]
     last = len(plain) - 1
-    top = next((at for at in range(last - 1, -1, -1) if FRAME.fullmatch(plain[at])), None)
+    top, frame = next(((at, found) for at in range(last - 1, -1, -1) if (found := FRAME.fullmatch(plain[at]))), (0, None))
     missing = UNCLEAR.format(title=_title(tab), view=tab.unclear or "agents") if tab.unclear or tab.stays else NO_LINE
-    if top is None or not delivery.RULE.fullmatch(plain[last]) or not plain[top + 1].startswith(("❯", "!")):
+    if frame is None or not FRAME_END.fullmatch(plain[last]) or not (frame["mark"] or plain[top + 1].startswith(("❯", "!"))):
         return "", missing
-    framed = FRAME.fullmatch(plain[top])["name"]
-    if framed != name and (framed or tab.program != tab.session):
+    framed, clear = frame["name"], not (tab.unclear or tab.stays)
+    if framed != name and (framed or not (tab.program == tab.session or (frame["mark"] and clear))):
         return "", missing
+    if frame["mark"] or "↓" in plain[last]:
+        return HOLDS, ""
     rest = lines[top + 1].partition("❯")[2]
     hint = HINT.fullmatch(rest)
     if top + 2 != last or plain[top + 1].startswith("!") or not (hint or not delivery.COLOR.sub("", rest).strip()):

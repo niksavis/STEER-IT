@@ -105,11 +105,11 @@ class InATab(Asking):
         os.close(its)
         return window
 
-    def draws(self, text="", name="plum", above="Ready.", line=None, cursor=None):
+    def draws(self, text="", name="plum", above="Ready.", line=None, cursor=None, before=RULE * 40):
         across, down = cursor or (3 + len(text), 3 + above.count("\n"))
         line = f"{PROMPT}{text}" if line is None else line
         drawn = self.root / "drawn"
-        drawn.write_text(f"{above}\r\n{RULE * 40} {name} {RULE}\r\n{line}\r\n{RULE * 40}\r\n  manual mode on\033[{down};{across}H")
+        drawn.write_text(f"{above}\r\n{before} {name} {RULE}\r\n{line}\r\n{RULE * 40}\r\n  manual mode on\033[{down};{across}H")
         drawn.rename(self.root / "screen")
 
     def background(self, mode="default"):
@@ -328,6 +328,15 @@ class InATab(Asking):
                     for hard in (False, True):
                         self.ends_nothing(window, "its input line in its tab of STEER-IT holds text", *(['The tab is "shell" and runs claude agents'] if words[0] == "agents" else []), hard=hard)
                     self.assertEqual(self.asked, [])
+
+    def test_text_that_is_longer_than_its_frame_ends_nothing_in_a_view_too(self):
+        window = super().background()
+        for words in (["attach", ATTACH], ["attach", "LU"], ["agents"]):
+            self.draws()
+            with self.subTest(words), self.viewed(*words):
+                self.sees("16 more", before=f"{RULE * 3} ↑ 16 more {RULE * 20}", line="  line 17\r\n  line 18")
+                self.ends_nothing(window, "its input line in its tab of STEER-IT holds text")
+                self.assertEqual(self.asked, [])
 
     def test_a_view_that_can_show_it_and_has_no_input_line_ends_nothing(self):
         window = super().background()
