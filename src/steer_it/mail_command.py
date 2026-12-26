@@ -1,8 +1,9 @@
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from steer_it import caller, copilot_list, entries, mail, role_holder, seen
+from steer_it import caller, copilot_list, entries, mail, mail_inside, role_holder, seen
 from steer_it.session import SourceError
 
 ENDED_SHOWN = 20
@@ -10,9 +11,41 @@ BOXES_NAMED = 3
 RULES = mail.NOBODY
 
 
+@dataclass(frozen=True)
+class Outside:
+    name: str
+    number: int
+
+    def knows(self, name: str) -> bool:
+        return mail.has_box(name)
+
+    def send(self, to: str, kind: str, text: str, **more: str | None) -> tuple[str, bool]:
+        return mail.send(self.name, to, kind, text, **more)
+
+    def carry(self) -> list[str]:
+        return mail.carry(RULES)
+
+    def rows(self) -> list[tuple[dict, str, str]]:
+        return mail.states(self.name)
+
+    def withdraw(self, code: str) -> tuple[str, list[str]]:
+        return mail.withdraw(self.name, code, RULES)
+
+    def take(self) -> tuple[list[mail.Handed], list[str], list[mail.Handed]]:
+        return mail.take(self.name, self.number, RULES)
+
+    def read(self, handed: list[mail.Handed]) -> None:
+        for one in handed:
+            if not one.was_read:
+                mail.tell(self.name, one.message["id"], mail.READ)
+
+
+Box = Outside | mail_inside.Inside
+
+
 def send(to: str, text: str, question: bool, order: str | None) -> int:
     kind = mail.ORDER if order else mail.QUESTION if question else mail.NOTE
-    return _run(lambda name, number: _send(name, to, kind, text, order))
+    return _run(lambda box: _send(box, to, kind, text, order))
 
 
 def read() -> int:
@@ -20,23 +53,23 @@ def read() -> int:
 
 
 def accept(code: str) -> int:
-    return _run(lambda name, number: _accept(name, code))
+    return _run(lambda box: _accept(box, code))
 
 
 def decline(code: str, reason: str) -> int:
-    return _run(lambda name, number: _reply(name, code, "declined", reason))
+    return _run(lambda box: _reply(box, code, "declined", reason))
 
 
 def done(code: str, result: str) -> int:
-    return _run(lambda name, number: _reply(name, code, "done", result))
+    return _run(lambda box: _reply(box, code, "done", result))
 
 
 def answer(code: str, text: str) -> int:
-    return _run(lambda name, number: _reply(name, code, "answered", text))
+    return _run(lambda box: _reply(box, code, "answered", text))
 
 
 def withdraw(code: str) -> int:
-    return _run(lambda name, number: _withdraw(name, code))
+    return _run(lambda box: _withdraw(box, code))
 
 
 def sent() -> int:
@@ -46,7 +79,7 @@ def sent() -> int:
 def me() -> tuple[str, int]:
     asks = caller.find()
     if asks.codex_or_copilot:
-        raise SourceError("steer mail does not run in a Codex or Copilot session yet")
+        raise SourceError("steer mail does not run in a Codex or Copilot session yet, except in a Copilot session that has a box. It gets one when it starts with: steer start NAME --tool copilot")
     entry = role_holder.who(asks.process) if asks.process else None
     if entry:
         return entry["name"], entry["number"]
@@ -55,12 +88,14 @@ def me() -> tuple[str, int]:
     raise SourceError("this session is not in the list of sessions of STEER-IT, so it has no box")
 
 
-def _run(work: Callable[[str, int], None]) -> int:
+def _run(work: Callable[[Box], None]) -> int:
     try:
-        name, number = me()
-        copilot_list.close_ended()
-        entries.mend()
-        work(name, number)
+        box: Box | None = mail_inside.find()
+        if box is None:
+            box = Outside(*me())
+            copilot_list.close_ended()
+            entries.mend()
+        work(box)
     except SourceError as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
@@ -70,66 +105,64 @@ def _run(work: Callable[[str, int], None]) -> int:
     return 0
 
 
-def _send(name: str, to: str, kind: str, text: str, order: str | None) -> None:
-    if not mail.has_box(to):
+def _send(box: Box, to: str, kind: str, text: str, order: str | None) -> None:
+    if not box.knows(to):
         raise SourceError(
             f"{seen.clean(to, 64)} has no box, because no session with this name is on the list of sessions of STEER-IT. Nothing is stored. "
             f"A Claude Code session gets a box with: steer move NAME --role worker. A Copilot session gets one when it starts with: steer start NAME --tool copilot. A Codex session cannot have one yet"
         )
-    _store(name, to, kind, text, record=order)
+    _store(box, to, kind, text, record=order)
 
 
-def _store(name: str, to: str, kind: str, text: str, **more: str | None) -> None:
+def _store(box: Box, to: str, kind: str, text: str, **more: str | None) -> None:
     try:
         try:
-            key, new = mail.send(name, to, kind, text, **more)
+            key, new = box.send(to, kind, text, **more)
         except SourceError:
-            _carry()
-            key, new = mail.send(name, to, kind, text, **more)
+            _carry(box)
+            key, new = box.send(to, kind, text, **more)
     except OSError as error:
-        raise SourceError(f"the message is not stored, because the box {name} cannot be read or written: {error.strerror or type(error).__name__}") from None
+        raise SourceError(f"the message is not stored, because the box {box.name} cannot be read or written: {error.strerror or type(error).__name__}") from None
     print(f"{'Stored' if new else 'Not stored again, the first one is still open'}: {mail.code(key)}", flush=True)
-    _carry()
-    for message, state, reason in mail.states(name):
+    _carry(box)
+    for message, state, reason in box.rows():
         if message["id"] == key and reason:
             print(f"{mail.code(key)}: {state} ({reason})")
 
 
-def _reply(name: str, code: str, result: str, text: str) -> None:
-    asked = mail.find(name, code)
+def _reply(box: Box, code: str, result: str, text: str) -> None:
+    asked = mail.find(box.name, code)
     if result not in mail.RESULTS.get(asked["kind"], ()):
         fits = {mail.ORDER: "accept, done or decline", mail.QUESTION: "answer or decline"}.get(asked["kind"], "no reply")
         raise SourceError(f"message {code} is a {asked['kind']} and takes {fits}")
-    _store(name, asked["from"], mail.ANSWER, text, of=asked["id"], result=result)
+    _store(box, asked["from"], mail.ANSWER, text, of=asked["id"], result=result)
 
 
-def _accept(name: str, code: str) -> None:
-    asked = mail.find(name, code)
+def _accept(box: Box, code: str) -> None:
+    asked = mail.find(box.name, code)
     if asked["kind"] not in mail.RESULTS:
         raise SourceError(f"message {code} is a {asked['kind']} and needs no answer")
-    mail.tell(name, asked["id"], mail.ACCEPTED)
+    mail.tell(box.name, asked["id"], mail.ACCEPTED)
     print(f"Accepted: {code}", flush=True)
-    _carry()
+    _carry(box)
 
 
-def _withdraw(name: str, code: str) -> None:
-    reason, wrong = mail.withdraw(name, code, RULES)
+def _withdraw(box: Box, code: str) -> None:
+    reason, wrong = box.withdraw(code)
     print(f"Withdrawn: {code}{f'. {reason}' if reason else ''}", flush=True)
     _warn(wrong)
 
 
-def _read(name: str, number: int) -> None:
-    handed, wrong, left = mail.take(name, number, RULES)
+def _read(box: Box) -> None:
+    handed, wrong, left = box.take()
     print(mail.together(handed) or "No open message.", flush=True)
     if left:
         new = sum(one.how != mail.STILL_OPEN or not one.was_read for one in left)
         known = f"{new} of them new to this session" if new else "and this session had all of them already"
         print(f"\nNot shown: {len(left)} {'message' if len(left) == 1 else 'messages'}, {known}. The next ones come with: steer mail read", flush=True)
-    for one in handed:
-        if not one.was_read:
-            mail.tell(name, one.message["id"], mail.READ)
+    box.read(handed)
     try:
-        wrong += mail.carry(RULES)
+        wrong += box.carry()
     except OSError as error:
         wrong.append(error.strerror or type(error).__name__)
     each = list(dict.fromkeys(wrong))
@@ -138,9 +171,9 @@ def _read(name: str, number: int) -> None:
         print(f"steer: the same is true for {more} more {'box' if more == 1 else 'boxes'}", file=sys.stderr)
 
 
-def _sent(name: str, number: int) -> None:
-    _carry()
-    rows = mail.states(name)
+def _sent(box: Box) -> None:
+    _carry(box)
+    name, rows = box.name, box.rows()
     ended = [message["id"] for message, state, reason in rows if mail.is_over(name, message["id"])]
     left_out = set(ended[:-ENDED_SHOWN])
     gone = {entry["name"] for entry in entries.every()[0] if entries.state(entry) == entries.ENDED}
@@ -161,9 +194,9 @@ def _shown(at: float) -> str:
     return f"{datetime.fromtimestamp(at, UTC).replace(tzinfo=None).isoformat(' ', 'milliseconds')} UTC"
 
 
-def _carry() -> None:
+def _carry(box: Box) -> None:
     try:
-        _warn(mail.carry(RULES))
+        _warn(box.carry())
     except OSError as error:
         _warn([error.strerror or type(error).__name__])
 

@@ -82,7 +82,7 @@ def waiting(name: str) -> int | None:
 
 def unused(name: str) -> bool:
     try:
-        return not any(mail._names(mail._part(name, part)) for part in ("out", "sent", "given"))
+        return not any(mail.MESSAGE.match(entry) for part in ("out", "sent", "given") for entry in mail._names(mail._part(name, part)))
     except OSError:
         return False
 
@@ -106,7 +106,7 @@ def _in_use(name: str) -> bool:
 
 def _open(name: str) -> tuple[list[str], list[str]]:
     others = {key for key in mail._names(mail._part(name, "in")) if mail.MESSAGE.fullmatch(key)}
-    own = {key for part in ("out", "sent") for key in mail._own(mail._part(name, part), name)}
+    own = {*mail._own_out(name), *mail._own(mail._part(name, "sent"), name)}
     return sorted(others | _waiting(name)), sorted(key for key in own if _is_open(name, key) and _needs_an_end(name, key))
 
 
@@ -114,7 +114,7 @@ def _waiting(name: str) -> set[str]:
     found = set()
     for sender in mail._names(mail._boxes()):
         with contextlib.suppress(SourceError, OSError):
-            for key in mail._own(mail._part(sender, "out"), sender):
+            for key in mail._own_out(sender):
                 message = mail._mine(sender, key)
                 if message and message["to"] == name and _is_open(sender, key):
                     found.add(key)
@@ -137,7 +137,7 @@ def _needs_an_end(name: str, key: str) -> bool:
 
 
 def _all_carried(name: str, wrong: mail.Wrong, answers: bool = False) -> None:
-    left = [each for each in mail._names(mail._part(name, "out")) if mail.EVENT.fullmatch(each) or mail._is_from(each, name)]
+    left = [each for each in mail._out(name) if mail.EVENT.fullmatch(each) or mail.HANDED.fullmatch(each) or mail._is_from(each, name)]
     if answers:
         left = [each for each in left if each not in _open(name)[1]]
     if left:

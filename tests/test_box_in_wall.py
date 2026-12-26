@@ -1,0 +1,315 @@
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from steer_it import boxes, entries, facts, mail, mail_inside, wall
+from tests.test_wall import Workspace
+
+SOURCE = Path(__file__).resolve().parents[1] / "src"
+COPILOT = """#!/bin/sh
+while read -r line; do
+  sh -c "$line" 2>&1
+  echo "ended $?"
+done
+"""
+STARTS = """
+import sys
+from pathlib import Path
+from unittest import mock
+from steer_it import control, wall
+temporary, login, work, name = sys.argv[1:]
+with mock.patch.object(wall, "check"), mock.patch.object(wall, "TEMPORARY", Path(temporary)), mock.patch.object(wall, "LOGIN", Path(login)):
+    sys.exit(control.start(name, "copilot", None, True) if work == "start" else control.attach(name, "copilot", None))
+"""
+STEER = f"{sys.executable} -m steer_it mail"
+
+
+@unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
+class InTheWall(Workspace):
+    def setUp(self) -> None:
+        super().setUp()
+        programs = Path.cwd() / "programs"
+        programs.mkdir()
+        for name in ("copilot", "codex"):
+            (programs / name).write_text(COPILOT)
+            (programs / name).chmod(0o755)
+        self.kept = {key: value for key, value in os.environ.items() if not key.startswith(("HERDR", "GIT_", "COPILOT", "STEER", "CLAUDE", "CODEX", "AI_AGENT"))}
+        self.kept |= {"PATH": f"{programs}:{Path(shutil.which('bwrap')).parent}:/usr/bin:/bin", "PYTHONPATH": str(SOURCE), "TMPDIR": str(self.temporary)}
+        self.state = Path(os.environ["XDG_STATE_HOME"])
+        mail.make("O1")
+
+    def begin(self, name: str = "fig", work: str = "start") -> subprocess.Popen:
+        words = [sys.executable, "-c", STARTS, str(self.temporary), str(self.login), work, name]
+        one = subprocess.Popen(words, env=self.kept, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(self.end, one)
+        self.inside(one, "true")
+        return one
+
+    def end(self, one: subprocess.Popen) -> str:
+        return "" if one.stdin.closed else one.communicate(timeout=60)[1]
+
+    def save(self, name: str) -> None:
+        saved = self.home / ".copilot" / "session-state" / entries.read(name)["conversation"]
+        saved.mkdir(parents=True, exist_ok=True)
+        (saved / "workspace.yaml").write_text("cwd: /work\n")
+
+    def inside(self, one: subprocess.Popen, line: str) -> tuple[int, str]:
+        one.stdin.write(f"{line}\n")
+        one.stdin.flush()
+        said = []
+        while not (heard := one.stdout.readline()).startswith("ended "):
+            if not heard:
+                self.fail(one.stderr.read())
+            said.append(heard)
+        return int(heard.split()[1]), "".join(said)
+
+    def mail(self, one: subprocess.Popen, words: str) -> str:
+        code, said = self.inside(one, f"{STEER} {words}")
+        self.assertEqual(code, 0, said)
+        return said
+
+    def of(self, name: str) -> list[tuple[str, str, str]]:
+        self.assertEqual(mail.carry(), [])
+        return [(message["text"], state, reason) for message, state, reason in mail.states(name)]
+
+    def test_one_exchange_goes_in_both_directions_with_its_receipts(self) -> None:
+        one = self.begin()
+        self.assertEqual(self.mail(one, "read"), "No open message.\n")
+        asked = mail.send("O1", "fig", mail.QUESTION, "which tree?")[0]
+        self.assertEqual(self.of("O1"), [("which tree?", "stored", "")])
+        said = self.mail(one, "read")
+        self.assertIn("STEER-IT message 1-O1. From: O1.", said)
+        self.assertIn("> which tree?", said)
+        self.assertEqual(self.of("O1"), [("which tree?", "read", "")])
+        delivered, read = (at for _, at in mail.times("O1", asked))
+        self.assertLessEqual(delivered, read)
+        self.assertIn("You had this already. It is still open.", self.mail(one, "read"))
+        self.assertEqual(self.mail(one, "accept 1-O1"), "Accepted: 1-O1\n")
+        self.assertEqual(self.of("O1"), [("which tree?", "accepted", "")])
+        self.assertEqual(self.mail(one, "answer 1-O1 orchard"), "Stored: 1-fig\n")
+        self.assertEqual(self.mail(one, "read"), "No open message.\n")
+        self.assertEqual(self.of("O1"), [("which tree?", "answered", "")])
+        self.assertEqual(self.mail(one, "send O1 'may I?' --question"), "Stored: 2-fig\n")
+        self.assertEqual(self.of("fig")[1], ("may I?", "stored", ""))
+        handed = mail.take("O1", 1)[0]
+        self.assertEqual([(each.message["text"], each.message["of"]) for each in handed], [("orchard", "00000001-O1"), ("may I?", None)])
+        self.assertRegex(self.mail(one, "sent"), "2-fig  question to O1: delivered .not known if read.. Delivered: ")
+        mail.send("O1", "fig", mail.ANSWER, "yes", of="00000002-fig", result="answered")
+        self.assertEqual(self.of("fig")[1], ("may I?", "answered", ""))
+        self.assertIn("It is an answer to message 2-fig: answered.", self.mail(one, "read"))
+        self.assertIn("2-fig  question to O1: answered", self.mail(one, "sent"))
+        self.assertEqual(self.of("O1")[1], ("yes", "read", ""))
+
+    def test_the_wall_opens_out_for_writing_the_rest_of_the_box_for_reading_and_nothing_else(self) -> None:
+        network, own = self.state / "steer-it" / "network", mail._boxes() / "fig"
+        (self.state / "steer-it" / "private.json").write_text("private")
+        one = self.begin()
+        self.mail(one, "read")
+        self.assertTrue(entries.place("fig").is_file())
+        mail._aside().mkdir()
+        (mail._aside() / "old").write_text("private")
+        for path in (entries.place("fig"), network / "lock", mail._boxes().parent / "lock", mail._aside(), mail._aside() / "old", mail._boxes() / "O1", mail._boxes() / "O1" / "box.json", own / "box.json", self.state / "steer-it" / "private.json"):
+            with self.subTest(path.relative_to(self.state)):
+                self.assertTrue(path.exists())
+                self.assertNotEqual(self.inside(one, f"test -e {path}")[0], 0)
+                self.assertNotEqual(self.inside(one, f"echo planted >> {path}")[0], 0)
+                self.assertNotEqual(self.inside(one, f"mkdir -p {path}")[0], 0)
+        self.assertEqual(self.inside(one, f"ls {mail._boxes()}; ls {own}")[1].split(), ["fig", *sorted(mail.PARTS)])
+        for part in mail.PARTS:
+            with self.subTest(part):
+                code, said = self.inside(one, f"echo planted > {own / part}/planted")
+                self.assertEqual((code == 0, (own / part / "planted").exists()), (part == "out", part == "out"), said)
+                self.assertNotEqual(self.inside(one, f"mv {own / part} {own}/moved")[0], 0)
+        self.assertNotEqual(self.inside(one, f"mount -o remount,rw,bind {own}/in")[0], 0)
+        self.assertNotEqual(self.inside(one, f"echo planted > {own}/box.json")[0], 0)
+        self.assertNotEqual(self.inside(one, f"ln {own}/given/start.json {own}/out/start")[0], 0)
+
+    def test_a_session_without_a_box_sees_no_part_of_the_store(self) -> None:
+        one = self.begin("my fig")
+        self.assertNotEqual(self.inside(one, f"test -e {mail._boxes().parent}")[0], 0)
+        code, said = self.inside(one, f"{STEER} read")
+        self.assertEqual(code, 1)
+        self.assertIn("steer mail does not run in a Codex or Copilot session yet, except in a Copilot session that has a box", said)
+
+    def test_no_variable_and_no_other_tool_gives_a_box(self) -> None:
+        mail.make("W1")
+        mail.begins("W1", 1)
+        other = self.root / "other"
+        shutil.copytree(self.state, other)
+        one = self.begin()
+        for words in (f"XDG_STATE_HOME={other} {STEER} read", f"STEER_IT_NAME=O1 XDG_STATE_HOME={other} {STEER} send O1 hello", f"echo '{STEER} read' | codex"):
+            with self.subTest(words):
+                self.assertIn("steer mail does not run in a Codex or Copilot session yet", self.inside(one, words)[1])
+        self.assertEqual(mail.carry(), [])
+        self.assertEqual(mail.states("fig"), [])
+
+    def test_a_message_cannot_be_taken_back_from_inside(self) -> None:
+        one = self.begin()
+        self.mail(one, "send O1 hello")
+        code, said = self.inside(one, f"{STEER} withdraw 1-fig")
+        self.assertEqual((code, said), (1, f"steer: {mail_inside.NO_WITHDRAW}\n"))
+
+    def test_a_link_in_the_place_of_a_part_opens_nothing_and_the_start_says_so(self) -> None:
+        self.end(self.begin())
+        self.save("fig")
+        shutil.move(mail._part("fig", "in"), self.root / "moved")
+        mail._part("fig", "in").symlink_to(self.root / "moved")
+        one = self.begin(work="attach")
+        self.assertNotEqual(self.inside(one, f"test -e {mail._boxes()}")[0], 0)
+        self.assertIn("steer: the wall opens no box for fig, so steer mail does not work in this session: Not a directory", self.end(one))
+
+    def test_a_session_that_is_opened_again_goes_on_with_its_numbers_and_gets_open_messages_again(self) -> None:
+        one = self.begin()
+        mail.send("O1", "fig", mail.QUESTION, "which tree?")
+        mail.carry()
+        self.mail(one, "read")
+        self.mail(one, "send O1 first")
+        self.end(one)
+        self.save("fig")
+        again = self.begin(work="attach")
+        self.assertIn("You may have seen this. The session was started again.", self.mail(again, "read"))
+        self.assertEqual(self.mail(again, "send O1 second"), "Stored: 2-fig\n")
+        self.assertEqual(self.of("fig"), [("first", "stored", ""), ("second", "stored", "")])
+
+    def test_a_wall_without_an_entry_and_the_wall_of_codex_open_nothing(self) -> None:
+        with mock.patch.object(wall, "check"):
+            for own in (facts.FROM_CODEX, facts.FROM_COPILOT):
+                self.assertNotIn(str(mail._boxes()), " ".join(wall.around("sh", "dash", own)))
+
+
+class HostileBox(unittest.TestCase):
+    def setUp(self) -> None:
+        place = tempfile.TemporaryDirectory(prefix="steer-it-box-")
+        self.addCleanup(place.cleanup)
+        there = mock.patch.dict(os.environ, {"XDG_STATE_HOME": place.name})
+        there.start()
+        self.addCleanup(there.stop)
+        for name in ("O1", "W1", "fig"):
+            mail.make(name)
+        mail.begins("fig", 2)
+        self.out = mail._part("fig", "out")
+
+    def note(self, number: int, text: str = "hello", sender: str = "fig") -> str:
+        key = f"{number:08d}-{sender}"
+        (self.out / key).write_text(json.dumps({"id": key, "from": sender, "to": "O1", "kind": mail.NOTE, "text": text}))
+        return key
+
+    def arrived(self, name: str = "O1") -> list[str]:
+        return [mail._load(mail._part(name, "in") / key)["text"] for key in mail._names(mail._part(name, "in")) if mail.MESSAGE.fullmatch(key)]
+
+    def event(self, key: str, number: int, name: str = "fig", at: float | None = None) -> Path:
+        place = self.out / f"{key}~{mail.DELIVERED}~{number}-{name}"
+        place.write_text(json.dumps({"at": time.time() if at is None else at}))
+        return place
+
+    def test_a_link_a_pipe_a_socket_and_a_folder_are_not_followed_and_stop_nothing(self) -> None:
+        private = Path(os.environ["XDG_STATE_HOME"]) / "private"
+        private.write_text(json.dumps({"id": "00000001-fig", "from": "fig", "to": "O1", "kind": mail.NOTE, "text": "private"}))
+        (self.out / "00000001-fig").symlink_to(private)
+        os.mkfifo(self.out / "00000002-fig")
+        with socket.socket(socket.AF_UNIX) as one:
+            one.bind(str(self.out / "00000003-fig"))
+        (self.out / "00000004-fig").symlink_to("/dev/zero")
+        (self.out / "00000005-fig").mkdir()
+        self.note(6)
+        began = time.monotonic()
+        self.assertEqual(mail.carry(), [])
+        self.assertLess(time.monotonic() - began, 10)
+        self.assertEqual(self.arrived(), ["hello"])
+        self.assertEqual([(state, reason) for _, state, reason in mail.states("fig")][:4], [(mail.REFUSED, "The message cannot be read.")] * 4)
+        self.assertEqual(os.listdir(self.out), ["00000005-fig"])
+        self.assertTrue(private.exists())
+        for number, name in enumerate(("link", "pipe", "folder")):
+            key = mail.send("O1", "fig", mail.QUESTION, name)[0]
+            mail.carry()
+            place = self.event(key, 2)
+            place.unlink()
+            [lambda: place.symlink_to(private), lambda: os.mkfifo(place), place.mkdir][number]()
+            with self.subTest(name):
+                self.assertEqual(mail.carry(), [])
+                self.assertEqual(mail.states("O1")[number][1], "stored" if name == "folder" else "delivered")
+
+    def test_a_forged_sender_and_a_forged_receipt_change_nothing(self) -> None:
+        self.note(1, "from W1", "W1")
+        (self.out / "00000002-fig").write_text(json.dumps({"id": "00000002-fig", "from": "W1", "to": "O1", "kind": mail.NOTE, "text": "from W1"}))
+        asked = mail.send("O1", "fig", mail.QUESTION, "which tree?")[0]
+        other = mail.send("O1", "W1", mail.QUESTION, "for W1")[0]
+        mail.carry()
+        for key, number, name in ((asked, 2, "W1"), (asked, 3, "fig"), (other, 2, "fig"), (other, 2, "W1")):
+            place = self.event(key, number, name)
+            with self.subTest(place.name):
+                self.assertEqual(mail.carry(), [])
+                self.assertFalse(place.exists())
+        self.assertEqual(self.arrived(), [])
+        self.assertEqual([state for _, state, _ in mail.states("O1")], ["stored", "stored"])
+        self.assertEqual([mail._given(name, key) for name, key in (("fig", asked), ("W1", other))], [[], []])
+
+    def test_a_time_before_the_arrival_or_after_now_is_not_taken(self) -> None:
+        for at in (1.0, time.time() + 1000, mail.LAST_TIME * 10, "now"):
+            with self.subTest(at):
+                began = time.time() - 1
+                key = mail.send("O1", "fig", mail.QUESTION, f"asked {at}")[0]
+                mail.carry()
+                self.event(key, 2, at=at)
+                self.assertEqual(mail.carry(), [])
+                (what, found), = mail.times("O1", key)
+                self.assertTrue(began <= found <= time.time(), found)
+
+    def test_a_message_that_was_withdrawn_meanwhile_brings_the_word_to_stop(self) -> None:
+        key = mail.send("O1", "fig", mail.QUESTION, "which tree?")[0]
+        mail.carry()
+        mail.withdraw("O1", mail.code(key))
+        self.assertEqual(mail._names(mail._part("fig", "in")), [])
+        self.event(key, 2)
+        self.assertEqual(mail.carry(), [])
+        self.assertEqual(mail._names(mail._part("fig", "in")), [f"{key}~{mail.WITHDRAWN}"])
+
+    def test_one_box_carries_a_hundred_messages_in_a_run_and_every_receipt(self) -> None:
+        asked = [mail.send("O1", "fig", mail.QUESTION, f"question {number}")[0] for number in range(3)]
+        mail.carry()
+        for number in range(1, 121):
+            self.note(number, f"text {number}")
+        for key in asked:
+            self.event(key, 2)
+        mail.carry()
+        self.assertEqual({state for _, state, _ in mail.states("O1")}, {"delivered"})
+        self.assertEqual(len(mail._own_out("fig")), 20)
+        mail.carry()
+        self.assertEqual(mail._own_out("fig"), [])
+
+    def test_a_box_with_too_many_files_or_notices_waits_and_the_other_boxes_go_on(self) -> None:
+        for number in range(1, 102):
+            key = f"{number:08d}-fig~{mail.END}"
+            mail._put(mail._part("fig", "in"), key, {"id": key, "kind": mail.NOTICE, "about": mail.NOTE, "sender": "fig", "receiver": "O1", "state": "", "reason": "", "text": "x"})
+        self.note(500, "waits")
+        mail.send("W1", "O1", mail.NOTE, "goes on")
+        self.assertEqual(mail.carry(), ["fig: 1 not carried (more than 100 notices wait there to be read)"])
+        self.assertEqual(self.arrived(), ["goes on"])
+        mail.close("fig", boxes.SESSION_ENDED)
+        self.assertEqual(mail.carry(), [])
+        self.assertEqual(self.arrived(), ["goes on", "waits"])
+        for number in range(mail.MOST_FILES + 1):
+            (self.out / f".{number}").touch()
+        self.note(501, "too many")
+        mail.send("W1", "O1", mail.NOTE, "goes on too")
+        self.assertEqual(mail.carry(), ["fig: 1 not carried (more than 1000 files in its folder out)"])
+        self.assertEqual(self.arrived(), ["goes on", "goes on too", "waits"])
+
+    def test_a_name_is_not_given_again_while_a_receipt_waits(self) -> None:
+        key = mail.send("O1", "fig", mail.QUESTION, "which tree?")[0]
+        mail.carry()
+        self.event(key, 2)
+        with mock.patch.object(mail, "_handed", side_effect=OSError(5, "Input/output error")), self.assertRaisesRegex(mail.SourceError, "1 message of fig could not be carried to O1 yet"):
+            boxes.free("fig")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -218,11 +218,10 @@ def _start_one(name: str | None, tool: str, sandbox: str | None, task: dict[str,
     conversation = ""
     with _event_log() as log:
 
-        def started(session: str) -> None:
+        def started(session: str) -> tuple[str, int] | None:
             nonlocal conversation
             conversation = session
-            if tool == "copilot" and name:
-                copilot_list.begin(name, session)
+            listed = copilot_list.begin(name, session) if tool == "copilot" and name else None
             _write(log, "start", tool, session, kind, name)
             if tool == "claude":
                 role_holder.begins(kind, session)
@@ -230,6 +229,7 @@ def _start_one(name: str | None, tool: str, sandbox: str | None, task: dict[str,
                 start_values.started(name, session, given, task)
             _end_kept(prompt)
             began()
+            return listed
 
         begin(name, sandbox, started, **task)
     if tool == "claude" and name:
