@@ -219,7 +219,7 @@ When an ended Copilot session has the name of an entry, `steer up` opens it agai
 
 ## Send messages between sessions
 
-`steer mail` stores a message for another session on the disk and shows what became of it. Version 0.0.6 does not have it. It works only for a session in the list of sessions that STEER-IT keeps, and only when that session has a box. No command makes a box yet, so for now STEER-IT stores and hands over no message, and each `steer mail` command ends with an error. It does not run in a Codex or Copilot session yet.
+`steer mail` stores a message for another session on the disk and shows what became of it. The version after 0.0.7 has it first. It works only for a session in the list of sessions that STEER-IT keeps, and only when that session has a box. No command makes a box yet, so for now STEER-IT stores and hands over no message, and each `steer mail` command ends with an error. It does not run in a Codex or Copilot session yet.
 
 - `steer mail send NAME TEXT` stores a note. With `--question`, the text needs an answer. With `--order RECORD`, it is an order about that record. An order is refused when the session has no right to give it, and the sender is told why. A text has at most 8,192 bytes.
 - `steer mail read` prints each open message for this session. A session that was started again gets an open message again with the line "You may have seen this".
