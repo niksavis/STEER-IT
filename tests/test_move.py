@@ -90,8 +90,9 @@ else:
             time.sleep(60)
         began = Path("/proc/self/stat").read_text().rpartition(")")[2].split()[19]
         shown = "copy" if (root / "copies").exists() else words[1]
-        (root / "home" / "sessions" / f"{os.getpid()}.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": shown, "procStart": began}))
-        entry = {"pid": os.getpid(), "sessionId": shown, "name": "plum", "kind": "interactive", "status": "idle", "cwd": os.getcwd()}
+        agent = {"agent": words[words.index("--agent") + 1]} if "--agent" in words else {}
+        (root / "home" / "sessions" / f"{os.getpid()}.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": shown, "procStart": began, **agent}))
+        entry = {"pid": os.getpid(), "sessionId": shown, **agent, "name": "plum", "kind": "interactive", "status": "idle", "cwd": os.getcwd()}
         (root / "listed" / f"{os.getpid()}.json").write_text(json.dumps(entry))
     (root / "ready").write_text(str(os.getpid()))
     if (root / "hook").exists():

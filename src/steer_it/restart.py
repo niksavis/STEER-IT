@@ -15,6 +15,7 @@ from steer_it import asked, caller, claude, delivery, entries, half_way, idle, l
 from steer_it.session import Group, Session, SourceError, environment, state_folder, tokens
 
 FOLDER = half_way.FOLDER
+WORKER = role.WORKER
 UNSENT = "text that was typed and not sent"
 BY_AGENTS = "restarted.json"
 AGAIN_AFTER = 1800
@@ -90,7 +91,6 @@ def run(name: str, autocompact: str | None = None, hard: bool = False, role: str
         offer = look(name, autocompact, person, role)
         if (role or offer.entry) and (offer.attach_id or offer.tab is None):
             raise SourceError(f"{name} did not {'move' if role else 'restart'}: STEER-IT finds no tab in which it could open it again. Nothing changed")
-        entries.sound_for(role or (offer.entry or {}).get("role"))
         if not person and not _ready(offer, answer):
             return 1
         print("\n".join([*told, *says(offer, hard)]))
@@ -109,7 +109,10 @@ def take(name: str | None, choice: str | None = None, role: str | None = None, a
     if role is None and autocompact is None:
         return move.run(name, choice)
     if not name or not role or choice:
-        print("steer: a session gets a role with: steer move NAME --role ROLE [--autocompact SIZE]", file=sys.stderr)
+        print(f"steer: STEER-IT takes over a session with: steer move NAME --role {WORKER} [--autocompact SIZE]", file=sys.stderr)
+        return 1
+    if role != WORKER:
+        print(f"steer: nothing changed. A session that runs already can only get the role {WORKER}. For the role {seen.clean(role, 64)}, end this session and start a new one: steer start {shlex.quote(name)} --role {shlex.quote(role)}", file=sys.stderr)
         return 1
     return run(name, autocompact, role=role)
 
@@ -124,15 +127,8 @@ def _asked(offer: Offer) -> str:
 def _caller(name: str, who: caller.Caller, verb: str = "restart") -> None:
     if who.codex_or_copilot:
         raise SourceError(f"steer {verb} does not run in a Codex or Copilot session")
-    listed = claude._entries(move.QUICK_SECONDS) if who.process and not _leads(who.process) else []
-    if who.process is None or not (_leads(who.process) or role_holder.holds(who.process, listed)):
-        repair = next((f". Of this session: {why}" for entry in listed if entry.get("pid") == who.process[0] and (why := role_holder.not_proven(str(entry.get("sessionId") or ""), who.process[0]) or role_holder.not_counted(str(entry.get("sessionId") or ""), who.process))), "") if who.process else ""
-        raise SourceError(f"only a person in a terminal, the Orchestrator or the Overseer can {verb} a session, and {NOT_KNOWN}{repair}. Run it in a terminal yourself: steer {verb} {name}")
-
-
-def _leads(process: tuple[int, int]) -> bool:
-    held = role_holder.who(process)
-    return held is not None and held["role"] in entries.LEADS
+    if who.process is None or not role_holder.holds(who.process, claude._entries(move.QUICK_SECONDS)):
+        raise SourceError(f"only a person in a terminal, the Orchestrator or the Overseer can {verb} a session, and {NOT_KNOWN}. Run it in a terminal yourself: steer {verb} {name}")
 
 
 def _ready(offer: Offer, answer: dict) -> bool:
@@ -257,7 +253,6 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
     if kind:
         _keeps_its_role(name, session_id, (pid, int(began)), kind)
         _own_name(name, session_id)
-        _one_lead(name, session_id, (pid, int(began)), kind, listed)
     only_in_its_tab = tab and (kind or held)
     if not attach_id and not only_in_its_tab and move.was_in_background(session_id):
         raise _in_terminal(kept, move.WOULD_COPY, "End it in its window, then run: ", person, ends, unknown)
@@ -296,22 +291,14 @@ def _own_name(name: str, session_id: str) -> None:
         raise _refused(name, f"the list of STEER-IT has this name for another conversation, which ended. End this session in its tab, then run: steer set-aside {shlex.quote(name)}. Then open this conversation again in the tab with claude --resume {shlex.quote(session_id)} and run this command again")
 
 
-def _one_lead(name: str, session_id: str, process: tuple[int, int], kind: str, listed: list[dict]) -> None:
-    if kind not in entries.LEADS:
-        return
-    if held := entries.lead(kind, name):
-        raise _refused(name, entries.held_by(held))
-    if older := role_holder.older_lead(kind, listed, (session_id, process)):
-        raise _refused(name, older)
-    if kind == role.ORCHESTRATOR and (other := role.live_orchestrator(role._live(kind), process[0])):
-        raise _refused(name, f"a live session holds the role {kind} already ({other.tool} {other.id[:8]}). End it first, then run this command again")
-
-
 def _entry(name: str, pid: int, began: str) -> dict | None:
     held = role_holder.who((pid, int(began)))
     if held is None and _known(name, kept := entries.read(name)) == entries.RUNS and kept["process"]["pid"] == pid:
         raise SourceError(f"{name} did not restart: its process {pid} does not show the conversation {kept['conversation']}, so it holds no role. End it in its tab first, then run: steer restart {shlex.quote(name)}")
-    return held if held and held["name"] == name else None
+    if held and held["name"] != name:
+        known = shlex.quote(held["name"])
+        raise SourceError(f"{name} did not restart: the list of STEER-IT has this session under the name {held['name']}. Give it that name again with /rename {known} in its tab, then run: steer restart {known}")
+    return held
 
 
 def _known(name: str, kept: dict | None) -> str:
@@ -336,21 +323,26 @@ def _open_again(kept: dict, person: bool) -> str:
     name, given = kept["name"], kept["tab"]
     if not person:
         _allowed(name, kept["folder"], (), ())
-    then = f"The conversation is saved. Try again with: steer restart {shlex.quote(name)}"
+    then = _later(name, kept["conversation"], kept["folder"])
     try:
         tab = own_tab.Tab(str(given["pane"]), int(given["shell"]), str(given["began"]))
         words = [str(word) for word in kept["start"]]
     except (KeyError, TypeError, ValueError):
         raise SourceError(f"{name} ended and was not opened again, and its entry names no tab. {then}") from None
     held = Session(Group.IDLE, "claude", name, "", "", None, id=kept["conversation"], place=kept["folder"])
-    with move._one_move(), role.kept(held, kept["role"]):
+    with move._one_move(), role.kept(held):
         if _ended(name) != kept:
             raise SourceError(f"{name} changed in the meantime. Run the command again")
         if why := own_tab.not_free(tab):
             raise SourceError(f"{name} ended and was not opened again: {why}. {then}")
         _start_in_tab(tab, name, kept["conversation"], kept["folder"], words, entries.again(name), then)
         (state_folder() / FOLDER / seen.path("", "claude", kept["conversation"]).name).unlink(missing_ok=True)
-    return f"{name} had ended and was not opened again. It goes on now with the same conversation in its tab."
+    return f"{name} had ended and was not opened again. It goes on now in its tab with the conversation that the list of STEER-IT has: {kept['conversation']}. When it had begun a later one with /clear, that one is saved too. Find it with: claude --resume"
+
+
+def _later(name: str, conversation: str, folder: str) -> str:
+    known = shlex.quote(name)
+    return f"The conversation is saved. Try again with: steer restart {known}. When its tab is closed, open it in a new tab, without the other options of its start: cd {shlex.quote(folder)} && claude --resume {shlex.quote(conversation)} --name {known}. Then run in another terminal: steer move {known} --role {WORKER}"
 
 
 def _named(mode: object) -> str:
@@ -520,9 +512,9 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
     way = offer.window if offer.attach_id else session
     then = move._go_on_by_hand(way) if person else f"The conversation is saved. {_by_person(name)}"
     if offer.role or offer.entry:
-        then = f"The conversation is saved. Try again with: steer restart {shlex.quote(name)}"
+        then = _later(name, session.id, session.folder)
     held = Session(Group.IDLE, "claude", name, "", "", None, id=session.id, place=session.folder, pid=session.pid)
-    with move._one_move(), _process(session, then) as handle, role.kept(held, offer.role or (offer.entry or {}).get("role")):
+    with move._one_move(), _process(session, then) as handle, role.kept(held):
         now = look(name, autocompact, person, offer.role)
         if changed := _changed(offer, now, hard):
             raise _refused(name, f"{changed} since you read this. Run the command again to read the new state")
@@ -575,13 +567,13 @@ def _listed_as(offer: Offer, session: move.Offer) -> Iterator[Callable[[], entri
     if not (offer.role or offer.entry):
         yield None
         return
-    entries.sound_for(offer.role or (offer.entry or {}).get("role"))
     values = {"conversation": session.id, "folder": session.folder, "start": move._told(session), "tab": asdict(offer.tab) if offer.tab else None}
     if offer.entry:
         yield lambda: entries.again(session.name, **values)
         return
     old = entries.read(session.name)
-    if old and old["open"] and old["conversation"] == session.id:
+    known = bool(old and old["open"] and old["conversation"] == session.id)
+    if known:
         ticket = entries.again(session.name, **values, role=offer.role)
     else:
         ticket = entries.add(session.name, tool="claude", role=offer.role, **values)
@@ -589,9 +581,13 @@ def _listed_as(offer: Offer, session: move.Offer) -> Iterator[Callable[[], entri
         start_values.taken(session.id, [session.pid, session.began], offer.role, list(session.options))
         yield lambda: ticket
     except BaseException:
-        entries.give_up(ticket)
-        if seat.runs(session.pid, int(session.began)) != seat.ENDED:
-            entries.close(session.name, ticket.number)
+        ended = seat.runs(session.pid, int(session.began)) == seat.ENDED
+        if known and not ended:
+            entries.put_back(ticket, old)
+        else:
+            entries.give_up(ticket)
+            if not ended:
+                entries.close(session.name, ticket.number)
         raise
 
 

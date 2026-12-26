@@ -89,7 +89,6 @@ class Choices(Workspace):
     @contextlib.contextmanager
     def tools(self, running=(), herdr=False):
         listed, calls = [*running], []
-        (state_folder() / role_holder.FILE).unlink(missing_ok=True)
 
         def run(*words):
             calls.append(words)

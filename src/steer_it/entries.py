@@ -22,7 +22,6 @@ RUNS, ENDED, UNKNOWN = seat.RUNS, "ended, not opened again", seat.UNKNOWN
 PROCESS = {"pid": int, "began": int, "boot": str}
 GIVEN = ("tool", "role", "parent", "conversation", "folder", "start", "tab")
 TEXTS = ("role", "parent", "conversation", "key")
-LEADS = ("orchestrator", "overseer")
 FIELDS = {"name", "number", "open", "process", "starter", "key", *GIVEN}
 LARGEST = 1_000_000
 
@@ -41,7 +40,6 @@ def add(name: str, *, tool: str, folder: str, **given: object) -> Ticket:
         if old.get("open"):
             raise SourceError(f"the name {name} belongs to a session that ended and was not opened again. Choose another name")
         values = {**dict.fromkeys(GIVEN), **given, "tool": tool, "folder": folder}
-        _one_lead(name, values["role"])
         return _begin({**old, **values, "name": name, "number": old.get("number", 0) + 1})
 
 
@@ -52,7 +50,6 @@ def again(name: str, **changes: object) -> Ticket:
             raise SourceError(f"STEER-IT keeps no open session with the name {name}")
         if why := _busy(old):
             raise SourceError(why)
-        _one_lead(name, changes.get("role", old["role"]))
         return _begin({**old, **changes, "number": old["number"] + 1})
 
 
@@ -76,6 +73,13 @@ def give_up(ticket: Ticket) -> None:
         entry = read(ticket.name)
         if entry and entry["number"] == ticket.number and not entry["process"]:
             _write(entry | {"starter": None, "key": None})
+
+
+def put_back(ticket: Ticket, old: dict) -> None:
+    with _lock():
+        entry = read(ticket.name)
+        if entry and entry["number"] == ticket.number and not entry["process"]:
+            _write(old | {"number": ticket.number, "starter": None, "key": None})
 
 
 def saw(ticket: Ticket) -> None:
@@ -156,21 +160,6 @@ def every() -> tuple[list[dict], list[SourceError]]:
         except SourceError as error:
             wrong.append(error)
     return found, wrong
-
-
-def lead(role: object, but: str = "") -> dict | None:
-    return next((entry for entry in every()[0] if entry["open"] and entry["role"] == role and entry["name"] != but), None) if role in LEADS else None
-
-
-def held_by(entry: dict) -> str:
-    name = shlex.quote(entry["name"])
-    aside = f". Or take it off the list, its conversation stays saved: steer set-aside {name}" if state(entry) == ENDED else ""
-    return f"{entry['name']} holds the role {entry['role']} already. Open it again or go on with it: steer restart {name}{aside}"
-
-
-def sound_for(role: object) -> None:
-    if role in LEADS and (wrong := every()[1]):
-        raise wrong[0]
 
 
 def set_aside(name: str) -> Path:
@@ -264,16 +253,8 @@ def _busy(entry: dict) -> str:
     }.get(found, "")
 
 
-def _one_lead(name: str, role: object) -> None:
-    if role not in LEADS:
-        return
-    sound_for(role)
-    if other := lead(role, name):
-        raise SourceError(held_by(other))
-
-
 def _damaged(file: Path) -> SourceError:
-    return SourceError(f"STEER-IT cannot read its entry of the session {file.stem}, so it treats the session as running and starts nothing. Look at the file: {file}. This moves it aside and keeps it: steer set-aside {shlex.quote(file.stem)}")
+    return SourceError(f"STEER-IT cannot read its entry of the session {file.stem}, so it treats the session as running and starts nothing. Look at the file: {file}. A person moves it aside in a terminal, and it is kept: steer set-aside {shlex.quote(file.stem)}")
 
 
 def _begin(entry: dict) -> Ticket:

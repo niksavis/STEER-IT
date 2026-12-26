@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, aside, beside, beside_build, beside_run, brief, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, migration, move, needs, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, take_over, tracker, up, update, verifier, version, wake, watch, workspace
+from steer_it import answer, aside, beside, beside_build, beside_run, brief, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, migration, move, needs, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -286,7 +286,7 @@ def main() -> int:
     command = commands.add_parser("move", help="bring a Claude Code session that runs in another window into STEER-IT; it ends there first")
     command.set_defaults(run=restart.take)
     command.add_argument("name", type=_name, nargs="?", help="the name of the session")
-    command.add_argument("--role", choices=take_over.ROLES, help="open the session again in its own tab with this role, so that STEER-IT knows from then on which session holds it")
+    command.add_argument("--role", help="worker: open the session again in its own tab as a worker, so that STEER-IT knows it from then on and can restart it; a session that runs already gets no other role")
     command.add_argument("--autocompact", metavar="SIZE", help="with --role: the autocompact size after it, such as 200k")
     command.add_argument("--setting", dest="choice", choices=(move.ASK, move.ALWAYS), help="always: move without a question when nothing that STEER-IT can see would be lost; ask is the default")
     command = commands.add_parser("up", help="start each session of a file that does not run yet")

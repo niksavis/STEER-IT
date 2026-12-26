@@ -90,17 +90,12 @@ class Choose(test_cockpit_state.InAWorkspace):
                 entries.enter(*ticket)
         return agent
 
-    def test_the_roles_in_the_list_of_steer_it_decide_who_sees_and_who_chooses(self):
-        self.lead, overseer, worker = (self.listed(*each) for each in (("Orchestrator", "orchestrator"), ("watcher", "overseer"), ("plum", "worker")))
+    def test_the_list_of_steer_it_gives_nobody_the_right_of_a_lead(self):
+        agents = [self.listed(*each) for each in (("first", "orchestrator"), ("watcher", "overseer"), ("plum", "worker"))]
         cockpit = test_cockpit_state.Cockpit(self)
         self.until(lambda: b"plum" in cockpit.shown and b"watcher" in cockpit.shown, "the cockpit does not list the sessions")
-        self.until(lambda: json.loads(self.lead.run(*STATE)[0])["screen"], "the Orchestrator does not see the screen")
-        self.assertEqual(self.when_quiet(lambda: self.by_the_leader("plum"))["code"], "box")
-        for agent in (overseer, worker):
+        for agent in agents:
             self.assertEqual(json.loads(agent.run(*STATE)[0])["screen_missing"], cockpit_words.WORDS[cockpit_words.ONLY])
-        self.assertIn("held by id-watch", overseer.run(*STEER, "seat", "claim")[0])
-        self.until(lambda: json.loads(overseer.run(*STATE)[0])["screen"], "the Overseer does not see the screen")
-        for agent in (overseer, worker):
             self.assertEqual(self.told(*agent.run(*CHOOSE, "plum"))["code"], cockpit_words.ONLY_LEAD)
 
     def test_without_a_cockpit_the_command_says_so(self):

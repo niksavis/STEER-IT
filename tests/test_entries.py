@@ -452,11 +452,10 @@ class Entries(unittest.TestCase):
             file.write_text("{", encoding="utf-8")
             with self.subTest(name):
                 with self.assertRaisesRegex(SourceError, f"steer set-aside '?{name}'?$"):
-                    entries.sound_for("overseer")
-                entries.sound_for("worker")
+                    raise entries.every()[1][0]
                 self.assertEqual("{", entries.set_aside(name).read_text(encoding="utf-8"))
                 self.assertFalse(file.exists())
-                entries.sound_for("overseer")
+                self.assertEqual([], entries.every()[1])
         for name in ("W3", "W2", "../sessions/W3"):
             with self.subTest(name), self.assertRaises((SourceError, ValueError)):
                 entries.set_aside(name)

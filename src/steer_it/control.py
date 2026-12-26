@@ -198,7 +198,7 @@ def _start(
     name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None,
     *, in_cockpit: bool = False, began: Callable[[], None] | None = None,
 ) -> None:
-    with role.one_start(task.get("role"), in_cockpit, task.get("agent"), name):
+    with role.one_start(task.get("role"), in_cockpit, task.get("agent")):
         _start_one(name, tool, sandbox, task, folder, began=began or _nothing)
 
 
