@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from steer_it import boxes, cli, entries, mail, mail_command
+from steer_it.masking import masked
 from steer_it.session import SourceError
 from tests.test_boxes import OwnBoxes
 
@@ -119,6 +120,18 @@ class OtherVendor(OwnBoxes):
                 self.assertIn("Stored: ", out)
         self.assertEqual(sorted(self.arrived("fig")), ["an oak, answer", "an oak, decline", "an oak, done", "an oak, send"])
 
+    def test_a_name_that_looks_like_a_secret_keeps_no_text_back(self) -> None:
+        for name in ("ReviewerForRelease2026", "sk-learn-port"):
+            self.assertNotEqual(masked(name), name)
+            entries.add(name, tool="copilot", folder="/work", conversation=name)
+            for work, words in self.asked(name).items():
+                with self.subTest(name=name, work=work):
+                    code, out, err = self.said("O1", *words, f"an oak, {work}")
+                    self.assertEqual((code, out), (1, ""))
+                    self.assertIn(f"steer: {name} is a Copilot session", err)
+                    self.assertEqual(self.said("O1", *shlex.split(err.partition("run: ")[2])[2:])[::2], (0, ""))
+            self.assertEqual(sorted(self.arrived(name)), ["an oak, answer", "an oak, decline", "an oak, done", "an oak, send"])
+
     def test_a_claude_code_session_gets_its_text_without_the_option(self) -> None:
         for work, words in self.asked("W1").items():
             with self.subTest(work):
@@ -206,6 +219,9 @@ class OtherVendor(OwnBoxes):
                     self.assertEqual((code, out), (1, ""))
                     self.assertTrue(err.startswith(f"steer: {why}"), err[:200])
         self.assertNotIn(TOKEN, self.said("O1", "send", TOKEN, "fig")[2])
+        err = self.said("O1", "send", "fig", "an oak", "--order", TOKEN, *ALLOWED)[2]
+        self.assertIn("finds something in the id of the record", err)
+        self.assertNotIn(TOKEN, err)
 
     def test_each_message_names_the_coding_tool_of_its_sender(self) -> None:
         mail.send("fig", "O1", mail.QUESTION, "may I?", tool="claude")

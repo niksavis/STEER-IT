@@ -126,10 +126,9 @@ def _permission(again: list[str], to: str, first: str, text: str, allowed: str |
     def may_go(tool: str | None) -> None:
         if tool == OWN_VENDOR:
             return
-        name = masked(to)
-        told = f"{name} is a Copilot session, so this text would go to GitHub Copilot" if tool == copilot_list.TOOL else f"STEER-IT cannot see which coding tool {name} uses, so this text could go to GitHub Copilot"
-        if any(masked(each) != each for each in (to, text, mail._plain(text), *again)):
-            raise SourceError(f"{told}. Nothing is stored, because the filter for secrets finds something in the command that looks like a password, a token or a key. Take it out. When it is no secret, use other words")
+        told = f"{to} is a Copilot session, so this text would go to GitHub Copilot" if tool == copilot_list.TOOL else f"STEER-IT cannot see which coding tool {to} uses, so this text could go to GitHub Copilot"
+        if found := next((where for where, each in (("the text", text), ("the text", mail._plain(text)), *(("the id of the record", one) for one in again)) if masked(each) != each), ""):
+            raise SourceError(f"{told}. Nothing is stored, because the filter for secrets finds something in {found} that looks like a password, a token or a key. Take it out. When it is no secret, use other words")
         if allowed == VENDOR:
             return
         words = " ".join(map(_quoted, ["steer", "mail", *again, ALLOW, VENDOR, *(["--"] if text.startswith("-") else []), first, text]))
