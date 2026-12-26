@@ -11,7 +11,7 @@ from fnmatch import fnmatch
 from functools import cache, cached_property
 from pathlib import Path
 
-from steer_it import beside, beside_build, facts, home_view, migration, reach, repository, resolver, tracker
+from steer_it import beside, beside_build, facts, home_view, mail, migration, reach, repository, resolver, tracker
 from steer_it.session import SourceError, state_folder
 
 HOMES = {"claude": ("CLAUDE_CONFIG_DIR", ".claude"), "codex": ("CODEX_HOME", ".codex"), "copilot": ("COPILOT_HOME", ".copilot")}
@@ -242,9 +242,13 @@ class Mount:
 def _mounts() -> list[Mount]:
     found = []
     for line in MOUNTS.read_text().splitlines():
-        number, above, device, inner, target = (re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), part) for part in line.split()[:5])
+        number, above, device, inner, target = map(unescaped, line.split()[:5])
         found.append(Mount(number, above, device, Path(inner), Path(target)))
     return [mount for mount in found if _on_top(str(mount.target), found) is mount]
+
+
+def unescaped(part: str) -> str:
+    return re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), part)
 
 
 def _on_top(place: str, table: list[Mount]) -> Mount:
@@ -575,6 +579,16 @@ def _read_only(folders: list[Path], own: str, mounts: list[Mount]) -> list[str]:
     places |= dict.fromkeys(writable, "--bind")
     needless = {place for place, option in places.items() if option == "--ro-bind" == next((places[above] for above in place.parents if above in places), "")}
     return [part for place in sorted(places.keys() - needless) for part in (places[place], str(place), str(place))]
+
+
+def with_box(command: list[str], place: Path) -> list[str]:
+    if "--remount-ro" not in command:
+        return command
+    place, at = place.resolve(), command.index("--remount-ro")
+    binds = [part for each in mail.PARTS for part in ("--bind" if each == "out" else "--ro-bind", str(place / each), str(place / each))]
+    if len(command) + len(binds) > MOST_ARGUMENTS:
+        raise SourceError(f"bubblewrap takes {MOST_ARGUMENTS} arguments, and the wall uses {len(command)} already")
+    return [*command[:at], *binds, *command[at:]]
 
 
 def around(program: str, package: str, own: str, folders: Iterable[Path] = (), fixed: Iterable[Path] = ()) -> list[str]:

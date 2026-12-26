@@ -8,25 +8,26 @@ from steer_it.session import SourceError, checked_name
 TOOL = "copilot"
 
 
-def begin(name: str, conversation: str) -> None:
+def begin(name: str, conversation: str) -> tuple[str, int] | None:
     try:
         checked_name(name)
     except SourceError as error:
         _without(name, error)
-        return
+        return None
     close_ended()
-    _enter(name, conversation, _never_began(name))
+    return _enter(name, conversation, _never_began(name))
 
 
-def again(name: str) -> Callable[[str], None]:
-    def opens(conversation: str) -> None:
+def again(name: str) -> Callable[[str], tuple[str, int] | None]:
+    def opens(conversation: str) -> tuple[str, int] | None:
         known = copilot.first_name(conversation) or name
         try:
             close_ended()
             known = next((entry["name"] for entry in _listed() if entry["conversation"] == conversation), known)
-            _enter(known, conversation)
+            return _enter(known, conversation)
         except SourceError as error:
             _without(known, error)
+            return None
 
     return opens
 
@@ -64,8 +65,9 @@ def _never_began(name: str) -> str | None:
     return None
 
 
-def _enter(name: str, conversation: str, instead: str | None = None) -> None:
-    entries.enter(*entries.add(name, tool=TOOL, folder=os.getcwd(), instead=instead, start=_here(), conversation=conversation))
+def _enter(name: str, conversation: str, instead: str | None = None) -> tuple[str, int]:
+    entry = entries.enter(*entries.add(name, tool=TOOL, folder=os.getcwd(), instead=instead, start=_here(), conversation=conversation))
+    return entry["name"], entry["number"]
 
 
 def _here() -> dict[str, str]:

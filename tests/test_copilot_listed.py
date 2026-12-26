@@ -58,10 +58,10 @@ class Listed(unittest.TestCase):
         with contextlib.suppress(OSError, ValueError):
             one.communicate("\n", timeout=30)
 
-    def save(self, conversation: str) -> None:
+    def save(self, conversation: str, name: str = "") -> None:
         folder = self.home / "copilot" / "session-state" / conversation
         folder.mkdir(parents=True)
-        (folder / "workspace.yaml").write_text("cwd: /work\n")
+        (folder / "workspace.yaml").write_text(f"cwd: /work\nname: {name}\n" if name else "cwd: /work\n")
 
     def claude(self, name: str) -> None:
         entries.enter(*entries.add(name, tool="claude", folder="/work", role="worker", conversation="one"))
@@ -141,6 +141,24 @@ class Listed(unittest.TestCase):
                 self.assertEqual(one.returncode, 1)
                 self.assertIn(f"the name {name} is not given again, because the box of the session that had it before holds", said)
 
+    def test_the_same_conversation_of_another_home_or_another_tool_gets_no_box(self) -> None:
+        self.claude("O1")
+        (self.home / ".config" / "steer-it").mkdir(parents=True)
+        (self.home / ".config" / "steer-it" / "config.toml").write_text("read_sessions = true\n")
+        for name, tool, start in (("home", "copilot", {"home": "/another"}), ("tool", "claude", None)):
+            with self.subTest(name):
+                ticket = entries.add(name, tool=tool, folder="/work", start=start, conversation=f"of-{name}")
+                entries.give_up(ticket)
+                mail.send("O1", name, mail.QUESTION, "which tree?")
+                mail.carry()
+                entries.close(name, ticket.number)
+                before = entries.place(name).read_bytes()
+                self.save(f"of-{name}", name)
+                one, _ = self.begin("attach", name)
+                said = one.communicate("\n", timeout=30)[1]
+                self.assertIn(f"steer: {name} has no box: the name {name} is not given again", said)
+                self.assertEqual(entries.place(name).read_bytes(), before)
+
     def test_a_start_refuses_the_name_of_a_running_session_of_claude_code(self) -> None:
         self.claude("fig")
         before = entries.place("fig").read_bytes(), sorted(path.name for path in (mail._boxes() / "fig").rglob("*"))
@@ -193,6 +211,28 @@ class Listed(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn(f"steer: {shown} has no box", err)
         self.assertEqual([message for message, state, _ in mail.states("O1") if state == "stored"], [])
+
+    def test_the_sender_sees_that_the_receiver_is_a_copilot_session(self) -> None:
+        self.claude("O1")
+        entries.give_up(entries.add("W1", tool="claude", folder="/work", conversation="two"))
+        self.begin()
+        line = "fig is a Copilot session, so this text goes to GitHub Copilot. Send it nothing private."
+        for kind in ({}, {"question": True}):
+            with self.subTest(kind=kind):
+                code, out, _ = self.mail("O1", "send", "fig", f"which tree? {kind}", kind.get("question", False), None)
+                self.assertEqual(code, 0)
+                self.assertRegex(out, rf"(?m)^{re.escape(line)} To take it back before it is read, run: steer mail withdraw \d-O1$")
+        mail.send("fig", "O1", mail.QUESTION, "may I?")
+        mail.send("W1", "O1", mail.QUESTION, "and I?")
+        mail.carry()
+        mail.take("O1", 1)
+        self.assertIn(f"{line}\n", self.mail("O1", "answer", "1-fig", "yes")[1])
+        self.assertNotIn("Copilot", self.mail("O1", "answer", "1-W1", "yes")[1])
+        self.assertNotIn("Copilot", self.mail("O1", "send", "W1", "a note", False, None)[1])
+        entries.place("fig").unlink()
+        self.assertIn(line, self.mail("O1", "send", "fig", "a note", False, None)[1])
+        entries.place("W1").write_text("{")
+        self.assertIn("STEER-IT cannot see which coding tool W1 uses. Send it nothing private.", self.mail("O1", "send", "W1", "a second note", False, None)[1])
 
     def test_sent_shows_when_a_message_was_delivered_and_when_it_was_read(self) -> None:
         self.claude("O1")

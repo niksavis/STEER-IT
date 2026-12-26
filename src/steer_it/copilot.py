@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
 
-from steer_it import consent, facts, herdr, wall
+from steer_it import consent, facts, herdr, mail, seen, wall
 from steer_it.session import EVENTS, FULL_ACCESS, ROLES, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, state_folder
 from steer_it.transcript import newest_records, part, shown_line, time_of
 
@@ -124,7 +124,7 @@ def check(
 def start(
     name: str | None,
     sandbox: str | None,
-    started: Callable[[str], None],
+    started: Callable[[str], tuple[str, int] | None],
     prompt: str | None = None,
     agent: str | None = None,
     model: str | None = None,
@@ -143,18 +143,18 @@ def start(
     session = str(uuid.uuid4())
     if not model:
         print(f"steer: {DEFAULT_MODEL}", file=sys.stderr, flush=True)
-    started(session)
+    command = _with_box(command, started(session), is_new=True)
     _open(command, sandbox, f"--session-id={session}", f"--name={name}", *chosen, *told)
 
 
-def attach(name: str, sandbox: str | None, fixed: Iterable[Path] = (), opens: Callable[[str], None] | None = None) -> None:
+def attach(name: str, sandbox: str | None, fixed: Iterable[Path] = (), opens: Callable[[str], tuple[str, int] | None] | None = None) -> None:
     _refuse_sandbox(sandbox)
     folder = _one(name)
     if _processes(folder):
         raise SourceError(f"{name} runs in another window. Use that window, or run: steer stop {name} --tool copilot")
     command = _hidden_from_copilot(fixed)
     if opens:
-        opens(folder.name)
+        command = _with_box(command, opens(folder.name))
     _open(command, sandbox, f"--plugin-dir={ROLES}", f"--resume={folder.name}")
 
 
@@ -232,6 +232,17 @@ def _processes(folder: Path) -> list[int]:
 
 def _hidden_from_copilot(fixed: Iterable[Path] = ()) -> list[str]:
     return wall.around("copilot", PACKAGE, facts.FROM_COPILOT, (*wall.other_homes("copilot"), *herdr.folders()), fixed)
+
+
+def _with_box(command: list[str], listed: tuple[str, int] | None, is_new: bool = False) -> list[str]:
+    if not listed:
+        return command
+    try:
+        return wall.with_box(command, mail.begins(*listed, is_new))
+    except (SourceError, OSError) as error:
+        why = error if isinstance(error, SourceError) else error.strerror or type(error).__name__
+        print(f"steer: the wall opens no box for {seen.clean(listed[0], 64)}, so steer mail does not work in this session: {why}", file=sys.stderr, flush=True)
+        return command
 
 
 def _open(command: list[str], sandbox: str | None, *arguments: str) -> None:

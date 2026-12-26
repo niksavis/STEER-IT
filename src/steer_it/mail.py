@@ -11,7 +11,9 @@ import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
+from typing import NamedTuple
 
 from steer_it.session import SourceError, checked_name, private, state_folder
 
@@ -31,10 +33,12 @@ MESSAGE = re.compile(KEY)
 INSIDE = re.compile(rf"{KEY}(?:~(?:{END}|{GONE}|{WITHDRAWN}|{STUCK}))?")
 GIVEN = re.compile(rf"{INSIDE.pattern}~[0-9]+-{NAME}")
 EVENT = re.compile(rf"({KEY}(?:~(?:{END}|{GONE}|{WITHDRAWN}|{STUCK}))?)~({READ}|{ACCEPTED})")
+HANDED = re.compile(rf"({INSIDE.pattern})~{DELIVERED}~([0-9]+)-({NAME})")
 CODE = re.compile(rf"(0|[1-9][0-9]{{0,7}})-({NAME})")
 RECORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
 LONGEST = 8192
 LARGEST = 100_000
+LARGEST_BOX = 10_000_000
 FULL = 50
 OLDEST = 3
 STUCK_AFTER = 3
@@ -43,6 +47,10 @@ ANSWER_SECONDS = 120
 MOST_BYTES = 9_000
 MOST_LINES = 240
 LAST_TIME = 100_000_000_000
+START = "start.json"
+MOST_FILES = 1000
+MOST_OWN = 100
+MOST_NOTICES = 100
 NO_MESSAGE = "The file holds no message"
 FREE = "No session has this name now."
 REPLACED = "{} was replaced, no answer"
@@ -60,6 +68,11 @@ class Handed:
     message: dict
     how: str
     was_read: bool = False
+
+
+class Start(NamedTuple):
+    number: int
+    last: int
 
 
 class NotWhole(OSError):
@@ -83,6 +96,63 @@ def make(name: str) -> None:
                 return
             raise SourceError(f"the name {name} was given before, and a name is given once")
         _new(name, None)
+
+
+def begins(name: str, number: int, is_new: bool = False) -> Path:
+    place = _boxes() / checked_name(name)
+    with _lock():
+        for folder in (_boxes().parent, _boxes(), place):
+            _check_folder(folder)
+        _finish(name)
+        for part in PARTS:
+            if is_new:
+                _renew(place, part)
+            _check_folder(place / part)
+        _replace(place / "given", {"number": number, "last": _last_before(name)}, START)
+    return place
+
+
+def _check_folder(folder: Path) -> None:
+    if not _is_folder(folder):
+        raise NotADirectoryError(errno.ENOTDIR, "Not a directory")
+
+
+def _finish(name: str) -> None:
+    place = _boxes() / name
+    for part in PARTS:
+        if _exists(place / f"{part}.before"):
+            _renew(place, part)
+
+
+def _renew(place: Path, part: str) -> None:
+    here, before = place / part, place / f"{part}.before"
+    if not _exists(before):
+        _check_folder(here)
+        os.rename(here, before)
+    here.mkdir(mode=0o700, exist_ok=True)
+    if part != "out":
+        for each in os.listdir(before):
+            os.rename(before / each, here / each)
+    _flush(here)
+    try:
+        (before / ".lock").unlink(missing_ok=True)
+        before.rmdir()
+    except OSError:
+        _keep(before)
+    _flush(place)
+
+
+def start(name: str) -> Start | None:
+    return _started(_part(name, "given"))
+
+
+def _started(given: Path) -> Start | None:
+    found = None
+    with contextlib.suppress(OSError):
+        found = _raw(given / START)
+    if found and type(found.get("number")) is type(found.get("last")) is int:
+        return Start(found["number"], found["last"])
+    return None
 
 
 def _new(name: str, closed: str | None) -> None:
@@ -122,6 +192,10 @@ def repair(name: str, reason: str) -> None:
             _keep(part)
         part.mkdir(mode=0o700, exist_ok=True)
         os.chmod(part, 0o700)
+    for before in (place / f"{part}.before" for part in PARTS):
+        if _exists(before):
+            os.chmod(before, 0o700) if _is_folder(before) else _keep(before)
+    _finish(name)
     with contextlib.suppress(OSError):
         if _box(name):
             return
@@ -140,7 +214,7 @@ def _keep(path: Path) -> None:
 
 def _last(sender: str) -> int | None:
     try:
-        return max((int(key[:8]) for part in ("out", "sent") for key in _own(_part(sender, part), sender)), default=0)
+        return max((int(key[:8]) for key in (*_own_out(sender), *_own(_part(sender, "sent"), sender))), default=0)
     except OSError:
         return None
 
@@ -183,10 +257,10 @@ def _set(name: str, closed: str | None) -> None:
             _flush(_boxes() / name)
 
 
-def send(sender: str, receiver: str, kind: str, text: str, of: str | None = None, result: str | None = None, record: str | None = None) -> tuple[str, bool]:
+def send(sender: str, receiver: str, kind: str, text: str, of: str | None = None, result: str | None = None, record: str | None = None, last: int | None = None) -> tuple[str, bool]:
     if why := _wrong(receiver, kind, text, of, result, record):
         raise SourceError(why)
-    if kind != ANSWER:
+    if kind != ANSWER and last is None:
         _open_box(sender)
     message = {"from": sender, "to": receiver, "kind": kind, "text": text, "of": of, "result": result, "record": record}
     _set_bound(receiver, sender)
@@ -211,9 +285,9 @@ def send(sender: str, receiver: str, kind: str, text: str, of: str | None = None
                     raise SourceError(f"an answer to message {code(of)} is stored already and waits, so this one is not stored")
         if len(still_open) >= FULL and kind != ANSWER:
             raise SourceError(
-                f"{len(still_open)} messages from {sender} to {receiver} are open, so this one is not stored. The oldest are {', '.join(still_open[:OLDEST])}. To take one back, run: steer mail withdraw {still_open[0]}"
+                f"{len(still_open)} messages from {sender} to {receiver} are open, so this one is not stored. The oldest are {', '.join(still_open[:OLDEST])}{f'. To take one back, run: steer mail withdraw {still_open[0]}' if last is None else ''}"
             )
-        number = int(there[-1][:8]) + 1 if there else _last_before(sender) + 1
+        number = int(there[-1][:8]) + 1 if there else (_last_before(sender) if last is None else last) + 1
         if number > LAST_NUMBER:
             raise SourceError("this box has no number left")
         key = f"{number:08d}-{sender}"
@@ -222,7 +296,17 @@ def send(sender: str, receiver: str, kind: str, text: str, of: str | None = None
 
 
 def _last_before(name: str) -> int:
-    return max((int(key[:8]) for box in _set_aside(name) for part in ("out", "sent") for key in _own(box / part, name)), default=0)
+    return max((_ended_at(box, name) for box in _set_aside(name)), default=0)
+
+
+def _ended_at(box: Path, name: str) -> int:
+    last, parts = 0, ["out", "sent"]
+    if _started(box / "given"):
+        with contextlib.suppress(OSError):
+            found = (_raw(box / "box.json") or {}).get("next")
+            if isinstance(found, dict) and _has_bounds(found) and type(found.get("before", {}).get(name)) is int:
+                last, parts = found["before"][name], ["sent"]
+    return max(last, *(int(key[:8]) for part in parts for key in _own(box / part, name)), 0)
 
 
 def _set_aside(name: str) -> list[Path]:
@@ -362,17 +446,21 @@ def _too_late(message: dict) -> str:
 def states(sender: str) -> list[tuple[dict, str, str]]:
     if _box(sender) is None:
         raise SourceError(f"{sender} has no open box")
+    return rows(sender)
+
+
+def rows(sender: str) -> list[tuple[dict, str, str]]:
     for part in ("out", "receipt"):
         _flush(_part(sender, part))
-    rows = []
+    found = []
     for key in sorted({*_own(_part(sender, "out"), sender), *_own(_part(sender, "sent"), sender)}):
         try:
             message = _mine(sender, key)
             if message is not None:
-                rows.append((message, *_state(sender, message)))
+                found.append((message, *_state(sender, message)))
         except OSError as error:
-            rows.append(({"id": key, "from": sender, "to": "an unknown session", "kind": "message", "text": "", "of": None}, NOT_READABLE, _why(error)))
-    return rows
+            found.append(({"id": key, "from": sender, "to": "an unknown session", "kind": "message", "text": "", "of": None}, NOT_READABLE, _why(error)))
+    return found
 
 
 def times(sender: str, key: str) -> list[tuple[str, float]]:
@@ -427,27 +515,69 @@ def _carry(rules: Rules) -> list[str]:
     return _told(_carried(rules, {}))
 
 
-def _carried(rules: Rules, held: Held) -> Wrong:
+def _carried(rules: Rules, held: Held, ends: str = "") -> Wrong:
     wrong: Wrong = {}
     boxes = _all(wrong)
     for box in boxes:
+        _try(wrong, box, "", lambda box=box: _finish(box))
         for part in PARTS[1:]:
             _try(wrong, box, part, lambda box=box, part=part: _sweep(_part(box, part)))
+    walled = [box for box in boxes if start(box)]
+    for box in walled:
+        _marks(wrong, box, _listed(wrong, box, "out"))
     for box in boxes:
         for key in filter(INSIDE.fullmatch, _listed(wrong, box, "in")):
             _try(wrong, box, key, lambda box=box, key=key: _settle(box, key))
     waits = {box: _listed(wrong, box, "out", True) for box in boxes}
+    for box in walled:
+        _marks(wrong, box, waits[box])
     for box in boxes:
         for entry in filter(EVENT.fullmatch, waits[box]):
             _try(wrong, box, entry, lambda box=box, entry=entry: _event(box, entry))
     for box in boxes:
-        for entry in waits[box]:
-            if _is_from(entry, box):
-                _try(wrong, box, entry, lambda box=box, entry=entry: _message(box, entry, rules, wrong, held))
+        for entry in _may_go(wrong, box, waits[box], box == ends):
+            _try(wrong, box, entry, lambda box=box, entry=entry: _message(box, entry, rules, wrong, held))
     for box in boxes:
         _try(wrong, box, "", lambda box=box: _replaced(box, wrong))
         _try(wrong, box, "", lambda box=box: _gone(box, wrong))
     return wrong
+
+
+def _may_go(wrong: Wrong, box: str, waits: list[str], is_ending: bool) -> list[str]:
+    own = [entry for entry in waits if _is_from(entry, box)]
+    if not own or not start(box):
+        return own
+    closed = None
+    with contextlib.suppress(OSError):
+        closed = (_box(box) or {}).get("closed")
+    if closed is None and not is_ending and sum("~" in key for key in _listed(wrong, box, "in")) > MOST_NOTICES:
+        wrong.setdefault((box, f"more than {MOST_NOTICES} notices wait there to be read"), set()).update(own)
+        return []
+    return own[:MOST_OWN]
+
+
+def _marks(wrong: Wrong, box: str, waits: list[str]) -> None:
+    for entry in filter(HANDED.fullmatch, waits):
+        _try(wrong, box, entry, lambda entry=entry: _handed(box, entry))
+
+
+def _handed(reader: str, entry: str) -> None:
+    key, number, name = HANDED.fullmatch(entry).groups()
+    begun, event = start(reader), _part(reader, "out") / entry
+    if begun and name == reader and number == str(int(number)) and 1 <= int(number) <= begun.number and _held(reader, key):
+        message = _copy(reader, key)
+        receipts, given, mark = _part(message.get("from", reader), "receipt"), _part(reader, "given"), f"{key}~{int(number)}-{reader}"
+        arrived = _changed(_part(reader, "in") / key) or _changed(receipts.parent / "sent" / key)
+        at = _time_of(event, arrived / 1e9)
+        _put(given, mark, {"at": at, "facts": None})
+        with contextlib.suppress(OSError):
+            last = max(at, min(_changed(event) / 1e9, time.time()))
+            os.utime(given / mark, (last, last))
+        if message["kind"] != NOTICE:
+            _put(receipts, f"{key}~{DELIVERED}", {"at": at})
+            if _there(receipts, f"{key}~{END}") and _load(receipts / f"{key}~{END}")["state"] == WITHDRAWN:
+                _tell_withdrawn(message)
+    os.unlink(event)
 
 
 def _try(wrong: Wrong, box: str, what: str, work: Callable[[], None]) -> None:
@@ -505,7 +635,7 @@ def _listed(wrong: Wrong, box: str, part: str, forced: bool = False) -> list[str
     found: list[str] = []
 
     def look() -> None:
-        names = _names(_part(box, part))
+        names = _out(box) if part == "out" else _names(_part(box, part))
         if names and forced:
             _flush(_part(box, part))
         found.extend(names)
@@ -576,8 +706,10 @@ def _event(reader: str, entry: str) -> None:
     key, _, what = entry.rpartition("~")
     if _there(_part(reader, "in"), key):
         message = _copy(reader, key)
+        if what == READ and message["kind"] in RESULTS and start(reader):
+            _put(_part(reader, "given"), entry, {"at": time.time(), "facts": None})
         if message["kind"] != NOTICE and (what == READ or message["kind"] in RESULTS):
-            _put(_part(message["from"], "receipt"), f"{key}~{what}", {"at": _time_of(message, _part(reader, "out") / entry), "by": reader})
+            _put(_part(message["from"], "receipt"), f"{key}~{what}", {"at": _time_of(_part(reader, "out") / entry, dict(times(message["from"], key)).get(DELIVERED) or _changed(_part(reader, "in") / key) / 1e9), "by": reader})
         if what == READ and message["kind"] not in RESULTS:
             if message["kind"] != NOTICE:
                 _end(message, READ, "", reader)
@@ -585,11 +717,11 @@ def _event(reader: str, entry: str) -> None:
     os.unlink(_part(reader, "out") / entry)
 
 
-def _time_of(message: dict, event: Path) -> float:
-    given, now = dict(times(message["from"], message["id"])).get(DELIVERED, 0), time.time()
+def _time_of(event: Path, least: float) -> float:
+    now = time.time()
     with contextlib.suppress(OSError):
         found = _raw(event) or {}
-        if _has_time(found) and given <= found["at"] <= now:
+        if _has_time(found) and least <= found["at"] <= now:
             return found["at"]
     return now
 
@@ -721,7 +853,7 @@ def _give(box: str, message: dict, mark: str, now: dict | None) -> None:
 def _left(name: str, asked: str) -> str:
     out, left = _part(name, "out"), ""
     try:
-        waiting = _own(out, name)
+        waiting = _own_out(name)
     except OSError:
         return MAYBE
     for key in waiting:
@@ -873,6 +1005,21 @@ def _own(folder: Path, name: str) -> list[str]:
     return [entry for entry in _names(folder) if _is_from(entry, name)]
 
 
+def _own_out(name: str) -> list[str]:
+    return [entry for entry in _out(name) if _is_from(entry, name)]
+
+
+def _out(name: str) -> list[str]:
+    folder = _part(name, "out")
+    if not start(name):
+        return _names(folder)
+    with os.scandir(folder) as entries:
+        found = list(islice(entries, MOST_FILES + 1))
+    if len(found) > MOST_FILES:
+        raise OSError(errno.EFBIG, f"more than {MOST_FILES} files in its folder out")
+    return sorted(each.name for each in found if not each.name.startswith(".") and not each.is_dir(follow_symlinks=False))
+
+
 def _is_from(key: str, name: str) -> bool:
     return MESSAGE.fullmatch(key) is not None and key[9:] == name
 
@@ -938,16 +1085,31 @@ def _raw(path: Path) -> dict | None:
     try:
         handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except OSError as error:
-        if error.errno == errno.ELOOP:
+        if error.errno in (errno.ELOOP, errno.ENXIO) or _is_device(path):
             return None
         raise
+    if not stat.S_ISREG(os.fstat(handle).st_mode):
+        os.close(handle)
+        return None
     with open(handle, "rb") as opened:
-        raw = opened.read(LARGEST + 1) if stat.S_ISREG(os.fstat(handle).st_mode) else b""
+        raw = opened.read(_largest(path.name) + 1)
     try:
-        found = json.loads(raw) if len(raw) <= LARGEST else None
+        found = json.loads(raw) if len(raw) <= _largest(path.name) else None
     except (ValueError, RecursionError):
         return None
     return found if isinstance(found, dict) else None
+
+
+def _largest(name: str) -> int:
+    return LARGEST_BOX if name == "box.json" else LARGEST
+
+
+def _is_device(path: Path) -> bool:
+    try:
+        mode = path.lstat().st_mode
+    except OSError:
+        return False
+    return stat.S_ISCHR(mode) or stat.S_ISBLK(mode)
 
 
 @contextlib.contextmanager
@@ -971,10 +1133,12 @@ def _put(folder: Path, name: str, data: dict) -> None:
         part.unlink(missing_ok=True)
 
 
-def _replace(folder: Path, data: dict) -> None:
+def _replace(folder: Path, data: dict, name: str = "box.json") -> None:
     part = _written(folder, data)
     try:
-        os.replace(part, folder / "box.json")
+        if part.stat().st_size > _largest(name):
+            raise OSError(errno.EFBIG, "File too large")
+        os.replace(part, folder / name)
         _flush(folder)
     finally:
         part.unlink(missing_ok=True)

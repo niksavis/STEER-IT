@@ -39,10 +39,16 @@ def add(name: str, *, tool: str, folder: str, instead: str | None = None, **give
             raise SourceError(why)
         if old.get("open"):
             raise SourceError(f"the name {name} belongs to a session that ended and was not opened again. Choose another name")
-        if not (old.get("conversation") and old["conversation"] in (given.get("conversation"), instead)):
-            boxes.refusal(name)
         values = {**dict.fromkeys(GIVEN), **given, "tool": tool, "folder": folder}
+        if not _goes_on(old, values, instead):
+            boxes.refusal(name)
         return _begin({**old, **values, "name": name, "number": old.get("number", 0) + 1})
+
+
+def _goes_on(old: dict, new: dict, instead: str | None) -> bool:
+    if not old.get("conversation") or old["conversation"] not in (new["conversation"], instead) or old["tool"] != new["tool"]:
+        return False
+    return not isinstance(old["start"], dict) or old["start"] == new["start"]
 
 
 def again(name: str, **changes: object) -> Ticket:
