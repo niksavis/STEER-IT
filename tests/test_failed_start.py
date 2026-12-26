@@ -187,6 +187,34 @@ class KeptList(Programs):
             with mock.patch.object(half_way, "waiting", return_value=found):
                 self.assertEqual(self.read()[0], names)
 
+    def test_a_listed_process_that_ended_makes_a_new_reading_also_when_its_file_stays(self):
+        plum = subprocess.Popen(["/bin/sleep", "600"])
+        self.addCleanup(plum.wait)
+        self.addCleanup(plum.kill)
+        self.lists("lime")
+        listed = [{"pid": plum.pid, "sessionId": "id-plum", "name": "plum", "cwd": "/work/orchard", "status": "idle"}]
+        self.put("claude", f"#!/bin/sh\necho '{json.dumps(listed)}'\n")
+        self.assertEqual(self.read(), (["plum"], []))
+        self.lists("fig")
+        self.assertEqual(self.read(), (["plum"], []))
+        plum.kill()
+        plum.wait()
+        self.assertEqual(self.read(), (["fig"], []))
+
+    def test_a_list_that_goes_on_naming_an_ended_process_is_not_read_again_all_the_time(self):
+        with subprocess.Popen(["/bin/true"]) as plum:
+            plum.wait()
+        listed = json.dumps([{"pid": plum.pid, "sessionId": "id-plum", "name": "plum", "cwd": "/work/orchard", "status": "idle"}])
+        count = self.root / "count"
+        self.put("claude", f"#!/bin/sh\necho one >> {count}\necho '{listed}'\n")
+        clock = mock.Mock(monotonic=mock.Mock(return_value=1000.0), strftime=mock.Mock(return_value="01:02:03"))
+        with mock.patch.object(watch, "time", clock):
+            for _ in range(20):
+                self.assertEqual(self.read()[0], ["plum"])
+                clock.monotonic.return_value += watch.CHECK_EVERY
+        self.assertLessEqual(len(count.read_text().splitlines()), watch.ENDED_FOR + 2)
+        self.assertGreater(len(count.read_text().splitlines()), 2)
+
     def test_the_line_fits_a_window_of_80_columns(self):
         self.lists("lime")
         self.read()

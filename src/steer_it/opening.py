@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import cells, codex, consent, copilot, dialog, engine, herdr, kept_tabs, privacy, tab_screen, terminal
+from steer_it import cells, codex, consent, copilot, dialog, engine, herdr, kept_tabs, privacy, seat, tab_screen, terminal
 from steer_it.session import DID_NOT_START, NAME, Group, Kind, Session, SourceError, visible
 
 READ_EVERY = 5.0
@@ -579,6 +579,10 @@ class Opener:
         for session in sessions:
             if session.group is Group.STOPPED:
                 continue
+            if session.pid and seat.gone(session.pid):
+                for key in (_key(session), started_key(session.tool, session.name)):
+                    self.gone.pop(key, None)
+                continue
             keys = [_key(session), *([key] if self.live_names[(session.tool, session.name)] == 1 and (key := started_key(session.tool, session.name)) else [])]
             gone = [key for key in keys if self.gone.get(key, read_at) < read_at]
             for key in gone:
@@ -608,6 +612,7 @@ class Opener:
         for key, window in self.windows.items():
             if not window.ended and (key not in now or now[key].ended):
                 self.gone[key] = time.monotonic()
+        self.gone = {key: at for key, at in self.gone.items() if key not in now or now[key].ended}
         self.order = [window.handle for window in hosted]
         self.windows = now
         return self.order
