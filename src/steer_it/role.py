@@ -245,7 +245,7 @@ def one_start(kind: str | None, in_cockpit: bool = False, agent: str | None = No
 
 
 @contextlib.contextmanager
-def kept(session: Session) -> Iterator[None]:
+def kept(session: Session, ended: bool = False) -> Iterator[None]:
     place = _place_of(session)
     if place is None:
         yield
@@ -253,6 +253,10 @@ def kept(session: Session) -> Iterator[None]:
     with _start_lock(place):
         if _holder(place) not in (None, session.pid):
             raise SourceError(f"{session.name} did not restart: another session starts now in its role. Look at the sessions first: steer needs")
+        if ended and place == _place():
+            _one_orchestrator()
+        elif ended:
+            _one_worker(decide_repo.repo_root(Path(session.place)))
         _hold(place)
     try:
         yield

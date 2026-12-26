@@ -1,4 +1,5 @@
 import contextlib
+import itertools
 import os
 import re
 import select
@@ -580,10 +581,13 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
         now = look(name, autocompact, person, offer.role)
         if changed := _changed(offer, now, hard):
             raise _refused(name, f"{changed} since you read this. Run the command again to read the new state")
-        with _listed_as(offer, session) as ticket, _note(way, person, {"id": offer.attach_id, "opens_in": offer.opens_in} if offer.attach_id else None) as marks:
+        with _listed_as(offer, session) as ticket, _note(way, person, _kept_open(offer, offer.below if hard else ()) if offer.attach_id else None) as marks:
             late = _end(offer, handle, hard)
             left = _clear(offer, late) if hard else _left(offer, late)
             if left and hard:
+                if offer.attach_id:
+                    with contextlib.suppress(OSError):
+                        marks(background=_kept_open(offer, left))
                 raise SourceError(f"{name} ended, and STEER-IT opened nothing, because this still runs: {_listed(map(_shown, left))}. End it yourself: kill {' '.join(str(program.pid) for program in left)}. {then}")
             tab = now.tab if now.tab == offer.tab else None
             why = _in_its_tab(tab, session, then, lambda: marks(tab=True), ticket) if tab and not offer.attach_id else NO_TAB
@@ -595,7 +599,7 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
             if offer.attach_id and (wakes := _opens_in(offer.attach_id, session.folder)) != offer.opens_in:
                 raise SourceError(f"{name} ended, and STEER-IT opened nothing, because the mode in which Claude Code would open it changed during the end, from {offer.opens_in} mode to {wakes} mode. {then}")
             if offer.attach_id:
-                marks(given=_clock())
+                _given(lambda: marks(given=_clock()), name, then)
             opened = move._go_on(session, before, "" if person else then, then) if why else ""
         if not person:
             _by_an_agent(session.id)
@@ -772,8 +776,29 @@ def _surely_runs(session_id: str) -> bool:
         return False
 
 
+def _kept_open(offer: Offer, below: Iterable[Program]) -> dict:
+    return {"id": offer.attach_id, "opens_in": offer.opens_in, "below": [[program.pid, program.began, program.name] for program in below]}
+
+
 def _clock() -> float:
     return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+def _given(write: Callable[[], None], name: str, then: str) -> None:
+    try:
+        write()
+    except OSError as error:
+        raise SourceError(f"{name} ended, and STEER-IT opened nothing, because it could not write its note ({error.strerror}). {then}") from None
+
+
+@contextlib.contextmanager
+def _role_free(held: Session, then: str) -> Iterator[None]:
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(role.kept(held, ended=True))
+        except SourceError as error:
+            raise SourceError(f"STEER-IT did not open {held.name} again, because another session has its role or can have it. {str(error).rstrip('.')}. The conversation is saved. {then}") from None
+        yield
 
 
 def _left_open(name: str) -> tuple[Path, dict] | None:
@@ -786,23 +811,30 @@ def _left_open(name: str) -> tuple[Path, dict] | None:
     if not ended or any(entry.get("name") == name for entry in running):
         return None
     newest = max(ended, key=lambda found: found[1].get("at") or 0)
-    return newest if half_way.background(newest[1]) else None
+    return newest if half_way.background(newest[1]) and not half_way.worked_after(newest[1]) else None
 
 
 def _open_left(place: Path, note: dict) -> list[str]:
     name, session_id, folder, left = note["name"], note["id"], note["place"], half_way.background(note)
     again = f"steer restart {shlex.quote(name)}"
-    then = f"The conversation is saved. Try again with: {again}"
+    try_again = f"Try again with: {again}"
+    then = f"The conversation is saved. {try_again}"
     held = Session(Group.IDLE, "claude", name, "", "", None, id=session_id, place=folder, pid=left.pid)
-    with move._one_move(), role.kept(held):
+    with move._one_move(), _role_free(held, try_again):
         if seen.read(place) != note:
             raise SourceError(f"{name} changed in the meantime. Run the command again")
-        if seat.runs(left.pid, int(left.began)) != seat.ENDED:
-            raise SourceError(f"the old process {left.pid} of {name} did not end yet, or STEER-IT cannot see its end, so STEER-IT opened nothing. {then}")
+        if (runs := seat.runs(left.pid, int(left.began))) == seat.UNKNOWN:
+            raise SourceError(f"STEER-IT cannot see if the old process {left.pid} of {name} ended, so STEER-IT opened nothing. The conversation is saved. {_goes_on(note)}")
+        if runs != seat.ENDED:
+            raise SourceError(f"the old process {left.pid} of {name} did not end yet, so STEER-IT opened nothing. If it does not end, end it yourself: kill {left.pid}. {then}")
+        if still := _living(Program(*each) for each in left.below):
+            raise SourceError(f"{name} ended, and STEER-IT opened nothing, because this still runs: {_listed(map(_shown, still))}. End it yourself: kill {' '.join(str(program.pid) for program in still)}. {then}")
+        if pid := _with_words(lambda words: ("stop", left.attach_id) in itertools.pairwise(words)):
+            raise SourceError(f"the process {pid} still stops {name} and could stop it again after a new start, so STEER-IT opened nothing. {then}")
         if left.given is not None and 0 <= (since := _clock() - left.given) < LISTED_WITHIN:
             raise SourceError(f"{name} was started {int(since)} seconds ago, and Claude Code does not list it yet, so STEER-IT did not start it a second time. Try again in {int(LISTED_WITHIN - since) + 1} seconds: {again}")
-        if pid := half_way.saved_pid(session_id) or _with_id(session_id):
-            raise SourceError(f"{name} runs again or starts now in the process {pid}, and Claude Code does not list it, so STEER-IT opened nothing. {then}")
+        if pid := half_way.saved_pid(session_id) or _with_words(lambda words: any(word == session_id or word.endswith(f"={session_id}") for word in words)):
+            raise SourceError(f"{name} runs again or starts now in the process {pid}, and Claude Code does not list it, so STEER-IT opened nothing. The conversation is saved. Try again when that process ended ({again}). If it holds another conversation: {_goes_on(note)}")
         if not Path(folder).is_dir():
             raise _refused(name, "its folder is gone")
         session = move.Offer(session_id, name, folder, left.pid, left.began, _saved_options(left.attach_id), left.opens_in, left.opens_in != UNKNOWN, "", keeps=True)
@@ -810,7 +842,7 @@ def _open_left(place: Path, note: dict) -> list[str]:
         before = move._ids()
         if (wakes := _opens_in(left.attach_id, folder)) != left.opens_in:
             raise SourceError(f"{name} ended in a restart that stopped half way, and STEER-IT opened nothing, because the mode in which Claude Code would open it changed since then, from {left.opens_in} mode to {wakes} mode. The conversation is saved. {_goes_on(note)}")
-        seen._replace(place, note | {"given": _clock()})
+        _given(lambda: seen._replace(place, note | {"given": _clock()}), name, then)
         opened = move._go_on(session, before, "", then)
         place.unlink(missing_ok=True)
         more = _came_back(session)
@@ -826,13 +858,13 @@ def _saved_options(attach_id: str) -> tuple[str, ...]:
         return ()
 
 
-def _with_id(session_id: str) -> int | None:
+def _with_words(fits: Callable[[list[str]], bool]) -> int | None:
     for place in processes.PROCESSES.glob("[0-9]*/cmdline"):
         try:
             words = place.read_bytes().decode("utf-8", "replace").split("\0")
         except OSError:
             continue
-        if any(word == session_id or word.endswith(f"={session_id}") for word in words):
+        if fits(words):
             return int(place.parent.name)
     return None
 

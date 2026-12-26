@@ -22,6 +22,7 @@ class Background:
     pid: int
     began: str
     given: float | None
+    below: tuple[tuple[int, int, str], ...]
 
 
 def note(session_id: str, name: str, folder: str, process: list[object]) -> dict:
@@ -36,10 +37,12 @@ def background(held: dict) -> Background | None:
     kept, process, given = held.get("background"), held.get("process"), held.get("given")
     if not isinstance(kept, dict) or not isinstance(process, list) or len(process) != 2 or not isinstance(given, int | float | None):
         return None
-    attach_id, opens_in, (pid, began) = kept.get("id"), kept.get("opens_in"), process
+    attach_id, opens_in, below, (pid, began) = kept.get("id"), kept.get("opens_in"), kept.get("below"), process
     if not all(isinstance(each, str) and each for each in (attach_id, opens_in, began, held.get("place"))) or type(pid) is not int or not began.isdecimal():
         return None
-    return Background(attach_id, opens_in, pid, began, given)
+    if not isinstance(below, list) or not all(isinstance(each, list) and [type(part) for part in each] == [int, int, str] for each in below):
+        return None
+    return Background(attach_id, opens_in, pid, began, given, tuple((number, start, program) for number, start, program in below))
 
 
 def waiting(sessions: list[Session]) -> list[Session]:
@@ -50,7 +53,7 @@ def waiting(sessions: list[Session]) -> list[Session]:
             continue
         pid = listed.get(held["id"]) or saved_pid(held["id"])
         began = seat.started(pid) if pid else None
-        if (began is not None and held.get("process") != [pid, str(began)]) or _worked_after(held):
+        if (began is not None and held.get("process") != [pid, str(began)]) or worked_after(held):
             with contextlib.suppress(OSError):
                 place.unlink(missing_ok=True)
         elif began is None:
@@ -71,7 +74,7 @@ def saved_pid(session_id: str) -> int | None:
     return pid if isinstance(pid, int) and str(saved.get("procStart")) == str(seat.started(pid)) else None
 
 
-def _worked_after(held: dict) -> bool:
+def worked_after(held: dict) -> bool:
     at = held.get("at")
     return isinstance(at, int | float) and turn_end.read("claude", held["id"]).get("at", 0) > at + LIVES_ON
 

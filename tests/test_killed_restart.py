@@ -1,3 +1,5 @@
+import contextlib
+import errno
 import os
 import signal
 import subprocess
@@ -5,8 +7,8 @@ import sys
 import uuid
 from unittest import mock
 
-from steer_it import half_way, move, needs, restart, seen
-from steer_it.session import SourceError
+from steer_it import control, half_way, move, needs, restart, role, seen
+from steer_it.session import Group, Session, SourceError, state_folder
 from tests import test_move, test_restart
 
 ATTACH = "c0c0c0c0"
@@ -30,13 +32,13 @@ class Killed(test_restart.Restarting):
         self.turn(window, mode)
         return window
 
-    def killed(self, owner, name, step):
+    def killed(self, owner, name, step, **options):
         window = self.background()
         child = os.fork()
         if not child:
             try:
                 with mock.patch.object(owner, name, step):
-                    self.run_it("y")
+                    self.run_it("y", **options)
             finally:
                 os._exit(1)
         self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]), -signal.SIGKILL)
@@ -114,6 +116,81 @@ class Killed(test_restart.Restarting):
         with mock.patch.object(restart.claude, "_entries", return_value=[]):
             self.refuses("plum runs again or starts now in the process")
 
+    def test_a_role_that_another_session_took_is_not_taken_again(self):
+        for kind in ("worker", "orchestrator"):
+            with self.subTest(kind):
+                self.identity = str(uuid.uuid4())
+                for owner in (test_move, test_restart):
+                    self.patched(owner, "IDENTITY", new=self.identity)
+                work = self.root / "work"
+                (work / ".git").mkdir(exist_ok=True)
+                with contextlib.chdir(work), control._event_log() as log:
+                    for each in (self.identity, "other"):
+                        control._write(log, "start", "claude", each, kind)
+                self.killed(restart, "_still_ended", dies).wait(5)
+                other = Session(Group.IDLE, "claude", "pear", "", "", None, id="other", place=str(work), pid=os.getpid())
+                with mock.patch.object(role, "_live", return_value=[other]):
+                    self.refuses("STEER-IT did not open plum again", "pear" if kind == "worker" else "a live Orchestrator session holds that role (other)", "The conversation is saved. Try again with: steer restart plum")
+                self.assertEqual(self.run_it()[0], 0)
+                self.assertEqual((len(self.running()), self.notes(), [*state_folder().glob("*-start*.json")]), (1, [], []))
+                self.end_all()
+
+    def test_a_conversation_that_went_on_by_hand_and_ended_is_not_opened(self):
+        self.killed_before_the_start()
+        (place,) = self.notes()
+        with mock.patch.object(half_way.turn_end, "read", return_value={"at": seen.read(place)["at"] + half_way.LIVES_ON + 1}):
+            self.refuses("a restart of plum stopped half way", f"claude --resume {self.identity}")
+
+    def test_a_note_that_cannot_be_written_names_the_next_step(self):
+        real = seen._replace
+
+        def full(place, held):
+            if held.get("given") is not None:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            real(place, held)
+
+        self.background()
+        with mock.patch.object(seen, "_replace", full):
+            code, _, err = self.run_it("y")
+            self.assertEqual((code, self.calls(), len(self.notes())), (1, [], 1))
+            for part in ("plum ended, and STEER-IT opened nothing, because it could not write its note (No space left on device)", "The conversation is saved"):
+                self.assertIn(part, err)
+            self.refuses("STEER-IT opened nothing, because it could not write its note (No space left on device)", "Try again with: steer restart plum")
+        self.opens_once()
+
+    def test_a_command_that_outlives_a_hard_end_is_waited_for(self):
+        for step in ("killed", "refused"):
+            with self.subTest(step):
+                self.touch("stubborn")
+                if step == "killed":
+                    self.killed(restart, "_clear", dies, hard=True).wait(5)
+                else:
+                    self.background()
+                    with mock.patch.object(restart, "_tell"):
+                        self.assertEqual(self.run_it("y", hard=True)[0], 1)
+                (place,) = self.notes()
+                left = [restart.Program(*each) for each in half_way.background(seen.read(place)).below]
+                self.assertTrue(restart._living(left))
+                numbers = " ".join(str(each.pid) for each in restart._living(left))
+                self.refuses("plum ended, and STEER-IT opened nothing, because this still runs", f"End it yourself: kill {numbers}", "steer restart plum")
+                for each in left:
+                    restart._tell(each, signal.SIGKILL)
+                self.assertEqual(self.run_it()[0], 0)
+                self.assertEqual((len(self.running()), self.notes()), (1, []))
+                self.end_all()
+
+    def test_a_stop_that_still_runs_is_waited_for(self):
+        self.killed_before_the_start()
+        stopper = subprocess.Popen([sys.executable, "-c", "import time; print(flush=True); time.sleep(60)", "stop", ATTACH], stdout=subprocess.PIPE)
+        self.addCleanup(stopper.stdout.close)
+        stopper.stdout.readline()
+        try:
+            self.refuses(f"the process {stopper.pid} still stops plum")
+        finally:
+            stopper.kill()
+            stopper.wait()
+        self.opens_once()
+
     def test_a_second_kill_at_the_new_start_still_ends_with_one_session(self):
         self.killed_before_the_start()
         real, child = move.run_tool, os.fork()
@@ -146,7 +223,7 @@ class Killed(test_restart.Restarting):
             self.addCleanup(starter.stdout.close)
             starter.stdout.readline()
             try:
-                self.refuses(f"plum runs again or starts now in the process {starter.pid}")
+                self.refuses(f"plum runs again or starts now in the process {starter.pid}", "steer restart plum", f"claude --resume {self.identity}")
             finally:
                 starter.kill()
                 starter.wait()
@@ -159,7 +236,9 @@ class Killed(test_restart.Restarting):
         living = subprocess.Popen(["sleep", "60"])
         try:
             seen._replace(place, note | {"process": [living.pid, move._began(living.pid)]})
-            self.refuses(f"the old process {living.pid} of plum did not end yet", "steer restart plum")
+            self.refuses(f"the old process {living.pid} of plum did not end yet", f"kill {living.pid}", "steer restart plum")
+            with mock.patch.object(restart.seat, "runs", return_value=restart.seat.UNKNOWN):
+                self.refuses(f"cannot see if the old process {living.pid} of plum ended", f"claude --resume {self.identity}")
         finally:
             living.kill()
             living.wait()
