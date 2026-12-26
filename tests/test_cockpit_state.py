@@ -363,7 +363,7 @@ class StateOfTheCockpit(InAWorkspace):
     def test_no_text_of_a_session_or_of_a_person_crosses_the_socket(self):
         planted = "hunter2-planted"
         Agent(self, planted)
-        (entry,) = self.until(lambda: [each for each in (self.root / "listed").glob("*.json") if each.stat().st_size], "no session is listed")
+        (entry,) = self.until(lambda: list((self.root / "listed").glob("*.json")), "no session is listed")
         entry.write_text(json.dumps(json.loads(entry.read_text()) | {"sessionId": "id-pear", "status": "waiting", "waitingFor": planted}))
         cockpit = Cockpit(self)
         self.until(lambda: planted.encode() in cockpit.shown, "the cockpit does not show the planted text")

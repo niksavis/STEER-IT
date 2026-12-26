@@ -22,7 +22,9 @@ root, words = Path({root!r}), sys.argv[1:]
 if words[0] == "agents":
     print(json.dumps([json.loads(each.read_text()) for each in (root / "listed").glob("*.json")]))
 elif words[0] == "session":
-    (root / "listed" / f"{{os.getpid()}}.json").write_text(json.dumps({{"pid": os.getpid(), "sessionId": words[1], "name": words[2], "kind": "interactive", "status": "busy", "cwd": str(root)}}))
+    beside = root / f"listed-{{os.getpid()}}"
+    beside.write_text(json.dumps({{"pid": os.getpid(), "sessionId": words[1], "name": words[2], "kind": "interactive", "status": "busy", "cwd": str(root)}}))
+    beside.replace(root / "listed" / f"{{os.getpid()}}.json")
     sys.exit(subprocess.run(words[3:]).returncode)
 else:
     with (root / "calls").open("a") as out:
