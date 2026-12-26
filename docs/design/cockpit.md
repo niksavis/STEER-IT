@@ -38,6 +38,7 @@ The state that a person chose (view, selected session, open panel) is apart from
 - **No key allows a command.** `y` only opens the page where the passkey allows it.
 - **A number belongs to its session.** It stays when others end and after a restart of the cockpit. Ten minutes after its session ended, it is free again. When numbers moved less than 0.4 seconds ago, a typed digit means the session that the person saw.
 - **Nothing is guessed.** The cockpit never says that no session needs the person, because it cannot find each question in free text. A state that the tool does not report is `no signal`. A value that was not read yet says so. A time stands only where STEER-IT measured it.
+- **An ended session does not stay as a running one.** STEER-IT reads the list of Claude Code again when a session file changes, when the process of a listed session is gone, and at least every 30 seconds. "Still runs in the background" stands only for a session whose process is not known to be gone. The closed tab of an ended session does not count for a new session of the same name that has a tab of its own.
 - **Nothing is dropped.** What does not fit is counted, with the way to reach it.
 - **The view never moves by itself.** A session that starts to wait changes the top, not the place of the others.
 - **The terminal keeps its colors.** STEER-IT sets text colors only.
