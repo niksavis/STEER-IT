@@ -130,7 +130,8 @@ def _answered(record: dict) -> bool:
     if record.get("tool") != "claude" or record.get("state") != "needs-you" or not record.get("waiting"):
         return False
     moment = asked_at(record)
-    return moment is not None and consent.read_answers() and CONVERSATIONS.typed_after(str(record.get("id")), moment + 1)
+    identity = str(record.get("id"))
+    return moment is not None and IDENTITY.fullmatch(identity) is not None and consent.read_answers() and CONVERSATIONS.typed_after(identity, moment + 1)
 
 
 def reported() -> dict[tuple[str, str], dict]:

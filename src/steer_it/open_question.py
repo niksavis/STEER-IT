@@ -6,8 +6,8 @@ from pathlib import Path
 from steer_it import own_text
 from steer_it.transcript import TAIL_BYTES, claude_folder, conversation, newest_records, part, shown_question, time_of
 
-OTHERS = ("peer", "task-notification")
-COMMANDS = ("<command-name>", "<local-command-")
+OTHERS = ("peer", "task-notification", "auto-continuation")
+NO_MESSAGE = ("<command-", "<local-command-", "<bash-", "[Request interrupted by user")
 
 
 @dataclass
@@ -116,7 +116,7 @@ def _said(prompt: object) -> str:
 
 
 def _by_the_person(record: dict, queued: dict, said: str) -> bool:
-    if own_text.typed(said) or said.startswith(COMMANDS):
+    if own_text.typed(said) or said.lstrip().startswith(NO_MESSAGE):
         return False
     about = queued or record
     kind = part(about, "origin").get("kind")

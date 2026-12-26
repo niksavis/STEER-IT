@@ -57,7 +57,7 @@ class Register(unittest.TestCase):
     def test_the_current_item_comes_from_the_reported_state_of_the_newest_session_with_that_name(self):
         entries = [{"name": "pear", "sessionId": "old", "startedAt": 1}, {"name": "pear", "sessionId": "new", "startedAt": 2}]
         reported = {("claude", "new"): {"item": "plum-7 building"}, ("claude", "old"): {"item": "plum-1"}}
-        with mock.patch.object(register.claude, "_entries", return_value=entries), mock.patch.object(register.status, "reported", return_value=reported):
+        with mock.patch.object(register.claude, "_entries", return_value=entries), mock.patch.object(register.saved_state, "as_saved", return_value=reported):
             self.assertEqual(register.current("pear"), "plum-7")
             self.assertEqual(register.current("fig"), "")
 

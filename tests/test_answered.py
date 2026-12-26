@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import consent, idle, keepalive, needs, overseer, state, status, transcript, watch
+from steer_it import consent, idle, keepalive, needs, overseer, register, state, status, transcript, watch
 from steer_it.open_question import OpenQuestions
 from steer_it.session import Group, Session
 
@@ -24,6 +24,11 @@ NO_ANSWER = {
     "a line that STEER-IT types": {"text": keepalive.TEXT, **HUMAN},
     "a command": {"text": COMPACT},
     "the output of a command": {"text": "<local-command-stdout>Compacted</local-command-stdout>"},
+    "a command of a skill": {"text": "<command-message>tidy</command-message>\n<command-name>/tidy</command-name>", "origin": {"kind": "human"}},
+    "a shell command": {"text": "<bash-input>ls</bash-input>"},
+    "the output of a shell command": {"text": "<bash-stdout>shed</bash-stdout><bash-stderr></bash-stderr>"},
+    "a prompt that Claude Code sends itself": {"text": "Continue from where you left off.", "origin": {"kind": "auto-continuation"}, "promptSource": "system", "isMeta": True},
+    "the Escape key": {"text": "[Request interrupted by user]"},
 }
 
 
@@ -132,6 +137,19 @@ class Answered(unittest.TestCase):
         self.allow(True)
         self.path.unlink()
         self.assertEqual(self.open_since(), ASKED)
+
+    def test_an_identity_that_names_another_folder_opens_no_conversation(self):
+        self.ask()
+        self.typed(ASKED + 600, **HUMAN)
+        outside = self.root / "claude" / "outside.jsonl"
+        self.path.rename(outside)
+        record = state.as_saved()[("claude", "plum")] | {"id": "../../outside"}
+        self.assertEqual(state.still_open({("claude", "plum"): record}), {("claude", "plum"): record})
+
+    def test_the_task_of_a_session_is_found_without_its_conversation(self):
+        self.ask()
+        with mock.patch.object(OpenQuestions, "typed_after", side_effect=AssertionError("a conversation was opened")), mock.patch.object(register.claude, "_entries", return_value=[{"name": "orchard", "sessionId": "plum"}]):
+            self.assertEqual(register.current("orchard"), "plum-7")
 
     def test_an_old_question_stays_open_and_its_answer_is_found_behind_a_long_turn(self):
         long_ago = ASKED - 30 * 86400
