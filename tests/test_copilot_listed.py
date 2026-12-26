@@ -229,6 +229,8 @@ class Listed(unittest.TestCase):
         self.assertIn(f"{line}\n", self.mail("O1", "answer", "1-fig", "yes")[1])
         self.assertNotIn("Copilot", self.mail("O1", "answer", "1-W1", "yes")[1])
         self.assertNotIn("Copilot", self.mail("O1", "send", "W1", "a note", False, None)[1])
+        entries.place("fig").unlink()
+        self.assertIn(line, self.mail("O1", "send", "fig", "a note", False, None)[1])
         entries.place("W1").write_text("{")
         self.assertIn("STEER-IT cannot see which coding tool W1 uses. Send it nothing private.", self.mail("O1", "send", "W1", "a second note", False, None)[1])
 

@@ -1,3 +1,4 @@
+import contextlib
 import os
 import time
 from collections import Counter
@@ -53,17 +54,19 @@ class Inside:
             event = f"{mail.DELIVERED}~{self.number}-{self.name}"
             mail.tell(self.name, one.message["id"], event)
             now = time.time()
-            os.utime(mail._part(self.name, WRITES) / f"{one.message['id']}~{event}", (now, now))
+            with contextlib.suppress(OSError):
+                os.utime(mail._part(self.name, WRITES) / f"{one.message['id']}~{event}", (now, now))
         return sorted(handed, key=mail._place), mail._told(wrong), left
 
     def read(self, handed: list[mail.Handed]) -> None:
         for one in handed:
-            mail.tell(self.name, one.message["id"], mail.READ)
+            if not one.was_read:
+                mail.tell(self.name, one.message["id"], mail.READ)
 
     def _shown(self) -> dict[str, dict[int, int]]:
         found: dict[str, dict[int, int]] = {}
         given, out = mail._part(self.name, "given"), mail._part(self.name, WRITES)
-        for place, entry, mark in (*((given, each, each) for each in mail._names(given)), *((out, each, each.replace(MARK, "~")) for each in mail._out(self.name) if MARK in each)):
+        for place, entry, mark in (*((out, each, each.replace(MARK, "~")) for each in mail._out(self.name) if MARK in each), *((given, each, each) for each in mail._names(given))):
             if mail.GIVEN.fullmatch(mark):
                 key, _, start = mark.rpartition("~")
                 number, times = int(start.partition("-")[0]), found.setdefault(key, {})
@@ -81,12 +84,17 @@ class Inside:
             key, times = message["id"], shown.get(message["id"], {})
             if not self._waits(message, bool(times)):
                 continue
-            group, sender = 2 if self.number in times else 1 if times else 0, _sender(key)
+            was_read, sender = self._has_read(message), _sender(key)
+            group = 0 if not was_read else 2 if self.number in times else 1
             turns[group, sender] += 1
-            place = (group, 0, times[self.number], key) if group == 2 else (group, turns[group, sender], served.get(sender, 0), key)
-            how = mail.STILL_OPEN if group == 2 else mail.NEW if group == 0 else mail.IS_IT_DONE if message["kind"] == mail.ORDER else mail.AGAIN
-            order.append((place, mail.Handed(message, how, group == 2)))
+            place = (group, 0, times[self.number], key) if group == 2 else (group, turns[group, sender], served.get(sender, 0), mail._changed(mail._part(self.name, "in") / key), key)
+            how = mail.STILL_OPEN if self.number in times else mail.NEW if not times else mail.IS_IT_DONE if message["kind"] == mail.ORDER else mail.AGAIN
+            order.append((place, mail.Handed(message, how, was_read)))
         return [one for _, one in sorted(order, key=lambda each: each[0])]
+
+    def _has_read(self, message: dict) -> bool:
+        event = f"{message['id']}~{mail.READ}"
+        return message["kind"] != mail.NOTICE and any(mail._exists(mail._part(self.name, part) / event) for part in (WRITES, "given"))
 
     def _waits(self, message: dict, was_shown: bool) -> bool:
         if mail._was_read(self.name, message) or message["kind"] == mail.NOTICE and mail._is_late(self.name, message):

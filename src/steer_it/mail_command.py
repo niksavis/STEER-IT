@@ -24,7 +24,7 @@ class Outside:
             entry = entries.read(to)
         except SourceError:
             return f"STEER-IT cannot see which coding tool {to} uses. Send it nothing private."
-        if entry and entry["tool"] == copilot_list.TOOL:
+        if entry and entry["tool"] == copilot_list.TOOL or mail.start(to):
             return f"{to} is a Copilot session, so this text goes to GitHub Copilot. Send it nothing private."
         return ""
 

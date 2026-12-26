@@ -1,7 +1,8 @@
 import json
 import os
+import re
 import shutil
-import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -179,6 +180,42 @@ class InTheWall(Workspace):
         self.assertEqual(self.mail(again, "send O1 second"), "Stored: 2-fig\n")
         self.assertEqual(self.of("fig"), [("first", "stored", ""), ("second", "stored", "")])
 
+    def test_messages_come_in_the_same_order_as_in_a_session_without_a_wall(self) -> None:
+        mail.make("O2")
+        for name, twin, carried in (("fig", "W1", ()), ("plum", "W2", range(6)), ("pear", "W3", (5,))):
+            mail.make(twin)
+            one, inside, outside = self.begin(name), [], []
+            for number in range(15):
+                for to in (name, twin):
+                    mail.send("O2" if number % 5 == 4 else "O1", to, mail.QUESTION, f"q{number:02d} {'x' * 1700}")
+            mail.carry()
+            for turn in range(6):
+                if turn in carried:
+                    self.assertEqual(mail.carry(), [])
+                code, said = self.inside(one, f"{STEER} read{' > /dev/full' if turn == 0 else ''}")
+                self.assertEqual(code != 0, turn == 0, said)
+                inside.append(re.findall(r"q\d\d", said))
+            self.end(one)
+            for turn in range(6):
+                handed = mail.take(twin, 1)[0]
+                outside.append([each.message["text"][:3] for each in handed if turn])
+                for each in handed if turn else ():
+                    mail.tell(twin, each.message["id"], mail.READ)
+            with self.subTest(name):
+                self.assertEqual(inside, outside)
+
+    def test_a_message_that_could_not_be_printed_comes_before_its_correction_and_is_told_as_read(self) -> None:
+        one = self.begin()
+        mail.send("O1", "fig", mail.QUESTION, "which tree?")
+        mail.carry()
+        self.assertNotEqual(self.inside(one, f"{STEER} read > /dev/full")[0], 0)
+        self.assertEqual(self.of("O1"), [("which tree?", "delivered", "not known if read")])
+        mail.send("O1", "fig", mail.QUESTION, "I meant which bush?")
+        mail.carry()
+        said = self.mail(one, "read")
+        self.assertLess(said.index("which tree?"), said.index("I meant which bush?"))
+        self.assertEqual(self.of("O1"), [("which tree?", "read", ""), ("I meant which bush?", "read", "")])
+
     def test_a_wall_without_an_entry_and_the_wall_of_codex_open_nothing(self) -> None:
         with mock.patch.object(wall, "check"):
             for own in (facts.FROM_CODEX, facts.FROM_COPILOT):
@@ -205,34 +242,34 @@ class HostileBox(unittest.TestCase):
     def arrived(self, name: str = "O1") -> list[str]:
         return [mail._load(mail._part(name, "in") / key)["text"] for key in mail._names(mail._part(name, "in")) if mail.MESSAGE.fullmatch(key)]
 
-    def event(self, key: str, number: int, name: str = "fig", at: float | None = None) -> Path:
+    def event(self, key: str, number: int | str, name: str = "fig", at: float | None = None) -> Path:
         place = self.out / f"{key}~{mail.DELIVERED}~{number}-{name}"
         place.write_text(json.dumps({"at": time.time() if at is None else at}))
         return place
 
-    def test_a_link_a_pipe_a_socket_and_a_folder_are_not_followed_and_stop_nothing(self) -> None:
+    def test_a_link_a_pipe_a_socket_a_device_and_a_folder_are_not_followed_and_stop_nothing(self) -> None:
         private = Path(os.environ["XDG_STATE_HOME"]) / "private"
         private.write_text(json.dumps({"id": "00000001-fig", "from": "fig", "to": "O1", "kind": mail.NOTE, "text": "private"}))
         (self.out / "00000001-fig").symlink_to(private)
         os.mkfifo(self.out / "00000002-fig")
-        with socket.socket(socket.AF_UNIX) as one:
-            one.bind(str(self.out / "00000003-fig"))
+        os.mknod(self.out / "00000003-fig", stat.S_IFSOCK | 0o600)
         (self.out / "00000004-fig").symlink_to("/dev/zero")
-        (self.out / "00000005-fig").mkdir()
-        self.note(6)
+        os.mknod(self.out / "00000005-fig", stat.S_IFCHR | 0o600, os.makedev(0, 0))
+        (self.out / "00000006-fig").mkdir()
+        self.note(7)
         began = time.monotonic()
         self.assertEqual(mail.carry(), [])
         self.assertLess(time.monotonic() - began, 10)
         self.assertEqual(self.arrived(), ["hello"])
-        self.assertEqual([(state, reason) for _, state, reason in mail.states("fig")][:4], [(mail.REFUSED, "The message cannot be read.")] * 4)
-        self.assertEqual(os.listdir(self.out), ["00000005-fig"])
+        self.assertEqual([(state, reason) for _, state, reason in mail.states("fig")][:5], [(mail.REFUSED, "The message cannot be read.")] * 5)
+        self.assertEqual(os.listdir(self.out), ["00000006-fig"])
         self.assertTrue(private.exists())
-        for number, name in enumerate(("link", "pipe", "folder")):
+        for number, name in enumerate(("link", "pipe", "device", "folder")):
             key = mail.send("O1", "fig", mail.QUESTION, name)[0]
             mail.carry()
             place = self.event(key, 2)
             place.unlink()
-            [lambda: place.symlink_to(private), lambda: os.mkfifo(place), place.mkdir][number]()
+            [lambda: place.symlink_to(private), lambda: os.mkfifo(place), lambda: os.mknod(place, stat.S_IFCHR | 0o600, os.makedev(0, 0)), place.mkdir][number]()
             with self.subTest(name):
                 self.assertEqual(mail.carry(), [])
                 self.assertEqual(mail.states("O1")[number][1], "stored" if name == "folder" else "delivered")
@@ -243,7 +280,7 @@ class HostileBox(unittest.TestCase):
         asked = mail.send("O1", "fig", mail.QUESTION, "which tree?")[0]
         other = mail.send("O1", "W1", mail.QUESTION, "for W1")[0]
         mail.carry()
-        for key, number, name in ((asked, 2, "W1"), (asked, 3, "fig"), (other, 2, "fig"), (other, 2, "W1")):
+        for key, number, name in ((asked, 2, "W1"), (asked, 3, "fig"), (asked, "02", "fig"), (other, 2, "fig"), (other, 2, "W1")):
             place = self.event(key, number, name)
             with self.subTest(place.name):
                 self.assertEqual(mail.carry(), [])

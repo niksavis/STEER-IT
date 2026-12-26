@@ -510,14 +510,15 @@ def _marks(wrong: Wrong, box: str, waits: list[str]) -> None:
 def _handed(reader: str, entry: str) -> None:
     key, number, name = HANDED.fullmatch(entry).groups()
     begun, event = start(reader), _part(reader, "out") / entry
-    if begun and name == reader and int(number) <= begun.number and _held(reader, key):
+    if begun and name == reader and number == str(int(number)) and int(number) <= begun.number and _held(reader, key):
         message = _copy(reader, key)
         receipts, given, mark = _part(message.get("from", reader), "receipt"), _part(reader, "given"), f"{key}~{int(number)}-{reader}"
         arrived = _changed(_part(reader, "in") / key) or _changed(receipts.parent / "sent" / key)
         at = _time_of(event, arrived / 1e9)
         _put(given, mark, {"at": at, "facts": None})
         with contextlib.suppress(OSError):
-            os.utime(given / mark, (at, at))
+            last = max(at, min(_changed(event) / 1e9, time.time()))
+            os.utime(given / mark, (last, last))
         if message["kind"] != NOTICE:
             _put(receipts, f"{key}~{DELIVERED}", {"at": at})
             if _there(receipts, f"{key}~{END}") and _load(receipts / f"{key}~{END}")["state"] == WITHDRAWN:
@@ -651,6 +652,8 @@ def _event(reader: str, entry: str) -> None:
     key, _, what = entry.rpartition("~")
     if _there(_part(reader, "in"), key):
         message = _copy(reader, key)
+        if what == READ and message["kind"] in RESULTS and start(reader):
+            _put(_part(reader, "given"), entry, {"at": time.time(), "facts": None})
         if message["kind"] != NOTICE and (what == READ or message["kind"] in RESULTS):
             _put(_part(message["from"], "receipt"), f"{key}~{what}", {"at": _time_of(_part(reader, "out") / entry, dict(times(message["from"], key)).get(DELIVERED, 0)), "by": reader})
         if what == READ and message["kind"] not in RESULTS:
@@ -1028,7 +1031,7 @@ def _raw(path: Path) -> dict | None:
     try:
         handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except OSError as error:
-        if error.errno in (errno.ELOOP, errno.ENXIO):
+        if error.errno in (errno.ELOOP, errno.ENXIO) or _is_device(path):
             return None
         raise
     if not stat.S_ISREG(os.fstat(handle).st_mode):
@@ -1041,6 +1044,14 @@ def _raw(path: Path) -> dict | None:
     except (ValueError, RecursionError):
         return None
     return found if isinstance(found, dict) else None
+
+
+def _is_device(path: Path) -> bool:
+    try:
+        mode = path.lstat().st_mode
+    except OSError:
+        return False
+    return stat.S_ISCHR(mode) or stat.S_ISBLK(mode)
 
 
 @contextlib.contextmanager
