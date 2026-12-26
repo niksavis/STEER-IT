@@ -4,7 +4,8 @@ import re
 import shlex
 import subprocess
 import time
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from steer_it import delivery, engine, processes, seen
@@ -14,17 +15,38 @@ LOCKED_FOR = 10
 SETTLES = 0.3
 SHOWN_WITHIN = 5.0
 LOOKS_EACH = 0.1
+INPUT_BEGINS = 2
+STASHED_WITHIN = 3
 STAYS = 600
 NAME_LIMIT = 60
 FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
 NOTICE = ("sh", "-c", f"trap '' INT QUIT TSTP; stty -echo 2>/dev/null; printf '%s\\n' \"$1\"; exec sleep {STAYS}", "sh")
 WORDS = "STEER-IT restarts {name}. This tab shows it again in a moment. When it does not, run in another tab: steer restart {command}"
-HOLDS = "its input line in its tab of STEER-IT holds text, or STEER-IT cannot read that line. Send or clear the text and close an open question, then run the command again"
+UNSEEN = "STEER-IT cannot see if there is unsent text"
+HOLDS = "its input line in its tab of STEER-IT holds text. Send or clear the text, then run the command again"
+NOT_ONE = "it does not find exactly one program that shows the session in its tab. Open the session in a tab of its own"
+INSIDE = "the session runs in a terminal inside {other}, and that program draws the tab. Leave {other}, or end the session there with /exit and open its conversation again in the shell of the tab"
+BEHIND = "{other} is in front in its terminal, and the session waits behind it. Bring the session to the front in that tab, for example with fg"
+PAUSED = "the session is stopped. Let it go on in that tab, for example with fg"
+BESIDE = "the terminal of the session is also open in {other}, which can draw there. Close it, for example an editor that you opened in the session"
+UNREAD = "STEER-IT cannot read which terminal {other} uses. Close it"
+NO_TERMINAL = "the session has no terminal that STEER-IT can check. Look at its input line"
+NO_LINE = "its tab of STEER-IT shows no input line of the session with the cursor in it. Answer the question, or close the menu or the view that is open there"
+STASHED = "its tab of STEER-IT shows a stashed draft above the input line. Bring the draft back with Ctrl+S, send or clear it, then run the command again"
+MAYBE_STASHED = 'its tab of STEER-IT shows the word "stashed" near the input line. Look if a draft is stashed there'
+QUEUED = "messages wait in the queue of the session, and a restart can lose them. Let the session work through them, or take them back with the up arrow key"
+MARKED = "its tab of STEER-IT shows words that Claude Code uses in a question. Look at it, and answer a question that is open"
+HALF_WAY = "its tab of STEER-IT shows the note of a restart that did not come to its end"
+UNCLEAR = 'the tab "{title}" of STEER-IT runs claude {view} and can show the session, and STEER-IT finds no input line there. Answer the question that is open in that tab or leave that view'
+NAMED = '. The tab is "{title}" and runs claude {view}'
 CLOSED = "its tab closed"
 SILENT = "the engine of STEER-IT did not answer"
 NOT_SEEN = "STEER-IT does not see it there"
 RUNS_A_SCRIPT = re.compile(r"node|bun|deno|python[\d.]*")
-FRAME = re.compile(r"─+(?: (?P<name>.+) ─+)?")
+STASH = re.compile(r"\s{4,}draft stashed")
+HINT = re.compile(r"\s*(?:\x1b\[[0-9;]*m)*\x1b\[2m(?:\x1b\[[1-9][0-9;]*m)*(?P<words>[^\x1b]*)(?:\x1b\[[0-9;]*m)*\s*")
+FRAME = re.compile(r"─+(?: (?P<mark>(?:↑ \d+ more|History \d+/\d+)[^─]*) ─+)?(?: (?P<name>.+) ─+)?")
+FRAME_END = re.compile(r"─+(?: [^─]*↓ \d+ more[^─]* ─+)?")
 
 
 @dataclass(frozen=True)
@@ -34,68 +56,109 @@ class Tab:
     pid: int | None
     waits: bool
     in_shell: bool = False
+    session: int = 0
+    stays: bool = False
+    unclear: str = ""
+    program: int = 0
 
 
 @dataclass(frozen=True)
 class Screen:
     text: str | None
-    empty: bool
-    calm: bool
+    typed: str = ""
+    doubt: str = ""
 
 
-def of(session_id: str, attach_id: str, name: str) -> Tab | None:
+def of(session_id: str, attach_id: str, name: str, pid: int = 0) -> Tab | None:
     try:
-        hosting = _hosting()
+        hosting = own_engine()
         if not hosting.socket.exists() or not hosting.running():
             return None
         known = processes.every()
+        if not attach_id:
+            return _only([tab for pane in hosting.panes() if (tab := _around(pane, pid, known))])
         rest, panes = [], []
         for pane in hosting.panes():
-            tab = _tab(pane, session_id, attach_id, known)
+            tab = _tab(pane, session_id, attach_id, pid, known)
             (panes if tab else rest).append(tab or pane)
         views = [(pane, _framed(hosting.screen(pane.id)), views) for pane in rest if (views := _views(pane, known))]
-        panes += [_kept(pane) for pane, framed, _ in views if framed == name]
-        unclear = [_kept(pane) for pane, framed, words in views if framed is None and any(_can_show(each, name) for each in words)]
+        panes += [_kept(pane, programs, pid) for pane, framed, programs in views if framed == name]
+        unclear = [replace(_kept(pane, programs, pid), unclear=can[0][1]) for pane, framed, programs in views if framed is None and (can := [words for words in programs.values() if _can_show(words, name, session_id)])]
     except FAILED as error:
         raise SourceError(f"STEER-IT cannot see if a tab of STEER-IT shows it ({error})") from None
+    return _only(panes) or next(iter(unclear), None)
+
+
+def _only(panes: list[Tab]) -> Tab | None:
     if len(panes) > 1:
         raise SourceError(f"{len(panes)} tabs of STEER-IT show it. Close all but one of them")
-    return next(iter([*panes, *unclear]), None)
+    return next(iter(panes), None)
 
 
 def read(tab: Tab, name: str) -> Screen:
     if tab.waits:
-        return Screen(None, True, False)
+        return Screen(None, doubt=HALF_WAY)
     try:
-        text = _hosting().screen(tab.pane)
+        doubt = _shared(tab)
+        text, across, down = own_engine().drawn(tab.pane)
+        doubt = doubt or _shared(tab)
     except FAILED:
-        return Screen(None, False, False)
+        return Screen(None, doubt=SILENT)
     plain = delivery.COLOR.sub("", text)
+    typed, missing = _input(text, across, down, tab, name)
+    if typed:
+        return Screen(plain, typed)
+    if doubt:
+        return Screen(None, doubt=_named_tab(tab, doubt))
+    if missing:
+        return Screen(None, doubt=missing)
     try:
-        delivery._no_marker(name, plain)
+        delivery._no_marker(name, _from_frame(plain))
     except delivery.Refused:
-        return Screen(plain, _empty(text, name), False)
-    return Screen(plain, _empty(text, name), True)
+        return Screen(None, doubt=MARKED)
+    return Screen(plain)
 
 
-def quiet(tab: Tab, name: str) -> str:
+def quiet(tab: Tab, name: str, accepted: str = "") -> str:
     if tab.waits:
         return ""
-    hosting = _hosting()
+    why = SILENT
     with contextlib.suppress(*FAILED):
-        hosting.lock(tab.pane, LOCKED_FOR)
-        if _empty(hosting.screen(tab.pane), name):
+        own_engine().lock(tab.pane, LOCKED_FOR)
+        why = _stands(tab, name, accepted)
+        if not why:
             time.sleep(SETTLES)
-            if _empty(hosting.screen(tab.pane), name):
-                return ""
-    unlock(tab)
-    return HOLDS
+            why = _stands(tab, name, accepted)
+    if why:
+        unlock(tab)
+    return why
+
+
+def _stands(tab: Tab, name: str, accepted: str) -> str:
+    shown = read(tab, name)
+    if shown.typed:
+        return holds(tab, shown.typed)
+    return f"{UNSEEN}: {shown.doubt}" if shown.doubt and shown.doubt != accepted else ""
+
+
+def holds(tab: Tab, typed: str) -> str:
+    return _named_tab(tab, typed)
+
+
+def _named_tab(tab: Tab, why: str) -> str:
+    return why + NAMED.format(title=_title(tab), view=tab.unclear or "agents") if tab.unclear or tab.stays else why
+
+
+def _title(tab: Tab) -> str:
+    with contextlib.suppress(*FAILED):
+        return next((seen.clean(window.name, NAME_LIMIT) for window in own_engine().windows() if window.handle == tab.window), "?")
+    return "?"
 
 
 def hold(tab: Tab, name: str, attach_id: str) -> str:
     shown = seen.clean(name, NAME_LIMIT)
     try:
-        _hosting().hold(tab.pane, tab.window, attach_id, f"claude:{attach_id}", [*NOTICE, WORDS.format(name=shown, command=shlex.quote(shown))])
+        own_engine().hold(tab.pane, tab.window, attach_id, f"claude:{attach_id}", [*NOTICE, WORDS.format(name=shown, command=shlex.quote(shown))])
     except FAILED:
         unlock(tab)
         return SILENT
@@ -103,13 +166,13 @@ def hold(tab: Tab, name: str, attach_id: str) -> str:
 
 
 def show(tab: Tab, session_id: str, held: str, attach_id: str, folder: str) -> str:
-    hosting = _hosting()
+    hosting = own_engine()
     try:
         if not hosting.give_back(tab.pane, held, ["claude", "attach", attach_id], Path(folder)):
             return CLOSED
         until = time.monotonic() + SHOWN_WITHIN
         while time.monotonic() < until:
-            if any(pane.id == tab.pane and _shows(pane.pid, session_id) for pane in hosting.panes()):
+            if any(pane.id == tab.pane and shows(pane.pid, session_id) for pane in hosting.panes()):
                 return ""
             time.sleep(LOOKS_EACH)
     except FAILED:
@@ -121,40 +184,69 @@ def attaches(words: list[str], session_id: str) -> bool:
     return delivery._attaches(_of_claude(words), session_id)
 
 
+def can_open(words: list[str], session_id: str, name: str, listed: Callable[[], list[dict]], stopped: bool = False) -> bool:
+    of_claude = _of_claude(words)
+    word = next((each.casefold() for each in of_claude[2:] if not each.startswith("-")), "") if of_claude[1:2] == ["attach"] else ""
+    if not word or not (session_id.startswith(word) or word in name.casefold()):
+        return False
+    if word == name.casefold():
+        return True
+    others = [(str(entry.get("name") or "").casefold(), str(entry.get("sessionId") or "")) for entry in listed() if entry.get("sessionId") != session_id]
+    if any(word == other for other, _ in others):
+        return False
+    return stopped or not any(word in other or known.startswith(word) for other, known in others)
+
+
 def unlock(tab: Tab) -> None:
     with contextlib.suppress(*FAILED):
-        _hosting().unlock(tab.pane)
+        own_engine().unlock(tab.pane)
 
 
-def _hosting() -> engine.TmuxEngine:
+def own_engine() -> engine.TmuxEngine:
     return engine.TmuxEngine(engine.folder())
 
 
-def _tab(pane: engine.Pane, session_id: str, attach_id: str, known: dict[int, processes.Process]) -> Tab | None:
-    if pane.mark == attach_id or _shows(pane.pid, session_id):
-        return Tab(pane.id, pane.window, pane.pid, pane.mark == attach_id)
-    if pane.pid and any(_shows(each.pid, session_id) for each in processes.tree(pane.pid, known)[1:]):
-        return Tab(pane.id, pane.window, pane.pid, False, in_shell=True)
+def _tab(pane: engine.Pane, session_id: str, attach_id: str, pid: int, known: dict[int, processes.Process]) -> Tab | None:
+    showing = [each.pid for each in processes.tree(pane.pid, known) if shows(each.pid, session_id)] if pane.pid else []
+    if pane.mark != attach_id and not showing:
+        return None
+    waits = pane.mark == attach_id
+    return Tab(pane.id, pane.window, pane.pid, waits, in_shell=not waits and pane.pid not in showing, session=pid, program=_one(showing))
+
+
+def _around(pane: engine.Pane, pid: int, known: dict[int, processes.Process]) -> Tab | None:
+    if pane.pid and pid in {each.pid for each in processes.tree(pane.pid, known)}:
+        return Tab(pane.id, pane.window, pane.pid, False, in_shell=True, session=pid, program=pid)
     return None
 
 
-def _kept(pane: engine.Pane) -> Tab:
-    return Tab(pane.id, pane.window, pane.pid, False, in_shell=True)
+def _kept(pane: engine.Pane, programs: dict[int, list[str]], pid: int) -> Tab:
+    return Tab(pane.id, pane.window, pane.pid, False, in_shell=True, session=pid, stays=any(words[1:2] != ["attach"] for words in programs.values()), program=_one(list(programs)))
 
 
-def _views(pane: engine.Pane, known: dict[int, processes.Process]) -> list[list[str]]:
-    found = [_of_claude(_words(each.pid)) for each in processes.tree(pane.pid, known)] if pane.pid else []
-    return [words for words in found if words and "--json" not in words]
+def _one(found: list[int]) -> int:
+    return found[0] if len(found) == 1 else 0
 
 
-def _can_show(words: list[str], name: str) -> bool:
-    return words[1:2] == ["agents"] or (words[1:2] == ["attach"] and any(word.casefold() in name.casefold() for word in words[2:3]))
+def _views(pane: engine.Pane, known: dict[int, processes.Process]) -> dict[int, list[str]]:
+    found = {each.pid: _of_claude(_words(each.pid)) for each in processes.tree(pane.pid, known)} if pane.pid else {}
+    return {pid: words for pid, words in found.items() if words and "--json" not in words}
+
+
+def _can_show(words: list[str], name: str, session_id: str) -> bool:
+    return words[1:2] == ["agents"] or (words[1:2] == ["attach"] and any(word.casefold() in name.casefold() or session_id.startswith(word.casefold()) for word in words[2:3]))
 
 
 def _framed(text: str) -> str | None:
-    plain = [delivery.COLOR.sub("", line).rstrip() for line in delivery._box(text)]
-    frames = [found["name"] or "" for line, below in itertools.pairwise(plain[:-1]) if below.startswith("❯") and (found := FRAME.fullmatch(line))]
-    return frames[-1] if frames else None
+    plain = [delivery.COLOR.sub("", line).rstrip() for line in _box(text)]
+    frames = [found for line, below in itertools.pairwise(plain[:-1]) if (found := FRAME.fullmatch(line)) and (found["mark"] or below.startswith("❯"))]
+    return frames[-1]["name"] or (None if frames[-1]["mark"] else "") if frames else None
+
+
+def _box(text: str) -> list[str]:
+    lines = [line.rstrip("\r") for line in text.split("\n")]
+    ends = [at for at, line in enumerate(lines) if FRAME_END.fullmatch(delivery.COLOR.sub("", line).rstrip())]
+    return lines[: ends[-1] + 1] if ends else lines
 
 
 def _of_claude(words: list[str]) -> list[str]:
@@ -162,11 +254,87 @@ def _of_claude(words: list[str]) -> list[str]:
     return words[at:] if words and Path(words[at]).name == "claude" else []
 
 
-def _empty(text: str, name: str) -> bool:
-    return delivery._empty(delivery._box(text), name, True)
+def _input(text: str, across: int, down: int, tab: Tab, name: str) -> tuple[str, str]:
+    lines = _box(text)
+    plain = [delivery.COLOR.sub("", line).rstrip() for line in lines]
+    last = len(plain) - 1
+    top, frame = next(((at, found) for at in range(last - 1, -1, -1) if (found := FRAME.fullmatch(plain[at]))), (0, None))
+    missing = UNCLEAR.format(title=_title(tab), view=tab.unclear or "agents") if tab.unclear or tab.stays else NO_LINE
+    if frame is None or not FRAME_END.fullmatch(plain[last]) or not (frame["mark"] or plain[top + 1].startswith(("❯", "!"))):
+        return "", missing
+    framed, clear = frame["name"], not (tab.unclear or tab.stays)
+    if framed != name and (framed or not (tab.program == tab.session or (frame["mark"] and clear))):
+        return "", missing
+    if frame["mark"] or "↓" in plain[last]:
+        return HOLDS, ""
+    rest = lines[top + 1].partition("❯")[2]
+    hint = HINT.fullmatch(rest)
+    if top + 2 != last or plain[top + 1].startswith("!") or not (hint or not delivery.COLOR.sub("", rest).strip()):
+        return HOLDS, ""
+    if hint and "queued" in hint["words"]:
+        return "", QUEUED
+    if (across, down) != (INPUT_BEGINS, top + 1):
+        return "", missing
+    if top and STASH.fullmatch(plain[top - 1]):
+        return STASHED, ""
+    return "", MAYBE_STASHED if any("stashed" in line.casefold() for line in plain[max(0, top - STASHED_WITHIN) : top]) else ""
 
 
-def _shows(pid: int | None, session_id: str) -> bool:
+def _from_frame(plain: str) -> str:
+    lines = plain.split("\n")
+    rules = [at for at, line in enumerate(lines) if FRAME.fullmatch(line.rstrip())]
+    return "\n".join(lines[rules[-2] :]) if len(rules) > 1 else plain
+
+
+def _shared(tab: Tab) -> str:
+    known = processes.every()
+    program, first = known.get(tab.program), known.get(tab.pid or 0)
+    if not program or not first:
+        return NOT_ONE
+    if (why := _beside(program, first, known)) or program.pid == tab.session:
+        return why
+    session = known.get(tab.session)
+    return _beside(session, session, known) if session and session.terminal else NO_TERMINAL
+
+
+def _beside(program: processes.Process, first: processes.Process, known: dict[int, processes.Process]) -> str:
+    above = _above(program, first, known)
+    if not first.terminal:
+        return NO_TERMINAL
+    if program.terminal != first.terminal:
+        return INSIDE.format(other=_named(next((each for each in above if each.terminal == first.terminal), first)))
+    if program.group != program.front:
+        front = known.get(program.front) or next((each for each in known.values() if each.group == program.front), None)
+        return BEHIND.format(other=_named(front) if front else "another program")
+    if program.state in processes.STOPPED:
+        return PAUSED
+    holding, unread = processes.holders(first.terminal, known, {each.pid for each in processes.tree(first.pid, known)})
+    if unread:
+        return UNREAD.format(other=_all(unread, known))
+    if program.pid not in holding:
+        return NO_TERMINAL
+    others = holding - {program.pid} - {each.pid for each in above if each.name in processes.SHELLS}
+    if program.pid == first.pid and processes.gives(program.parent, first.terminal):
+        others.discard(program.parent)
+    return BESIDE.format(other=_all(others, known)) if others else ""
+
+
+def _above(program: processes.Process, first: processes.Process, known: dict[int, processes.Process]) -> list[processes.Process]:
+    found, at = [], program
+    while at.pid != first.pid and (at := known.get(at.parent)) and at not in found:
+        found.append(at)
+    return found
+
+
+def _all(pids: set[int], known: dict[int, processes.Process]) -> str:
+    return " and ".join(_named(known[pid]) for pid in sorted(pids))
+
+
+def _named(process: processes.Process) -> str:
+    return f"{seen.clean(process.name, NAME_LIMIT)} (process {process.pid})"
+
+
+def shows(pid: int | None, session_id: str) -> bool:
     return attaches(_words(pid), session_id)
 
 

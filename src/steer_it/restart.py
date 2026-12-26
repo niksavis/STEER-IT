@@ -75,6 +75,7 @@ class Offer:
     role: str = ""
     entry: dict | None = None
     host: host_tab.Tab | None = None
+    doubt: str = ""
 
 
 def run(name: str, autocompact: str | None = None, hard: bool = False, role: str = "") -> int:
@@ -103,12 +104,14 @@ def run(name: str, autocompact: str | None = None, hard: bool = False, role: str
             print(_open_again(kept, person))
             return 0
         offer = look(name, autocompact, person, role)
+        if not hard and _is_stopped(offer):
+            raise _stopped(name, role)
         if role and offer.tab is None:
-            raise _into_a_tab(offer.session, "STEER-IT finds no tab in which it could open it again", "End it, then run in a free tab, without the other options of its start: ", person, offer.ends, offer.unknown)
+            raise _into_a_tab(offer.session, f"STEER-IT finds no tab in which it could open it again{'. ' + _unseen(offer.doubt) if offer.doubt else ''}", "End it, then run in a free tab, without the other options of its start: ", person, offer.ends, offer.unknown)
         if offer.entry and offer.attach_id:
             raise SourceError(f"{name} did not restart: it runs in the background, and there STEER-IT cannot keep the role that the list has for it. Nothing changed")
         if offer.entry and offer.tab is None:
-            raise SourceError(f"{name} did not restart: STEER-IT finds no tab in which it could open it again. Nothing changed")
+            raise SourceError(f"{name} did not restart: STEER-IT finds no tab in which it could open it again{'. ' + _unseen(offer.doubt) if offer.doubt else ''}. Nothing changed{_without_that_tab(offer) if person and offer.doubt else ''}")
         if not person and not _ready(offer, answer):
             return 1
         print("\n".join([*told, *says(offer, hard)]))
@@ -135,6 +138,23 @@ def take(name: str | None, choice: str | None = None, role: str | None = None, a
     return run(name, autocompact, role=role)
 
 
+def _is_stopped(offer: Offer) -> bool:
+    known = None if offer.attach_id else processes.every().get(offer.session.pid)
+    return bool(known and known.state in processes.STOPPED)
+
+
+def _stopped(name: str, role: str | None) -> SourceError:
+    did, _ = _named_as(name, "restart", role or "")
+    return SourceError(f"{did}: it is stopped, and a stopped session cannot end. Let it go on in its tab, for example with fg, then run the command again. Nothing changed")
+
+
+def _without_that_tab(offer: Offer) -> str:
+    session = offer.session
+    if offer.entry["role"] != WORKER:
+        return ""
+    return f". When that is not possible, close the tab of {session.name}. That ends the session too, and unsent text in it is lost. The conversation stays saved. Then run in a new tab, without the other options of its start: {_by_resume(session.name, session.id, session.folder)}"
+
+
 def _asked(offer: Offer) -> str:
     keys = {mode[0]: mode for mode in offer.others}
     choices = "".join(f"  [{key}] yes, in {mode} mode" for key, mode in keys.items())
@@ -155,7 +175,7 @@ def _ready(offer: Offer, answer: dict) -> bool:
     if ready.given(answer, session.id, process):
         _may(replace(offer, unknown=tuple(each for each in offer.unknown if each != NO_COUNT)))
         return True
-    _may(replace(offer, ends=(), unknown=()))
+    _may(replace(offer, ends=(), unknown=(UNSENT,) if offer.doubt else ()))
     code = ready.ask(session.name, session.id, process)
     known = NO_COUNT not in offer.unknown
     lost = "" if known else f"STEER-IT cannot count your {NOT_COUNTED}. Each one that still runs ends with the restart and is lost. "
@@ -166,7 +186,7 @@ def _ready(offer: Offer, answer: dict) -> bool:
 
 def _may(offer: Offer) -> None:
     name, mode = offer.session.name, offer.session.mode
-    _allowed(name, offer.session.folder, offer.ends, offer.unknown, role=offer.role)
+    _allowed(name, offer.session.folder, offer.ends, offer.unknown, role=offer.role, doubt=offer.doubt)
     _may_open(name, offer.session.id, mode, offer.last, offer.role)
 
 
@@ -185,13 +205,13 @@ def _may_open(name: str, session_id: str, mode: str, last: str, role: str = "") 
         raise SourceError(f"{did}: an agent restarted it less than {AGAIN_AFTER // 60} minutes ago. A person can decide it in a terminal: {command}")
 
 
-def _allowed(name: str, folder: str, ends: Iterable[str], unknown: Iterable[str], verb: str = "restart", role: str = "") -> None:
+def _allowed(name: str, folder: str, ends: Iterable[str], unknown: Iterable[str], verb: str = "restart", role: str = "", doubt: str = "") -> None:
     did, command = _named_as(name, verb, role)
     if not Path(folder).resolve().is_relative_to(resolver.workspace(Path.cwd())):
         raise SourceError(f"{name} runs outside this workspace. Only a person in a terminal can {'take it over' if role else f'{verb} it'}: {command}")
     if ends or unknown:
         unseen = [each for each in unknown if each != UNSENT]
-        reasons = [*(["it would end " + _listed(ends)] if ends else []), *(["STEER-IT cannot see " + _listed(unseen)] if unseen else []), *([f"its input line holds {UNSENT}, or STEER-IT cannot read that line"] if UNSENT in unknown else [])]
+        reasons = [*(["it would end " + _listed(ends)] if ends else []), *(["STEER-IT cannot see " + _listed(unseen)] if unseen else []), *([_unseen(doubt) if doubt else f"its input line holds {UNSENT}, or STEER-IT cannot read that line"] if UNSENT in unknown else [])]
         raise SourceError(f"{did}: {', and '.join(reasons)}. A person can decide it in a terminal: {command}")
 
 
@@ -277,8 +297,13 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
         raise _refused(name, f"it was started with {error}, which STEER-IT cannot take along") from None
     commands, stamp = _commands(pid, began, below, known), _stamp(session_id, pid, began)
     tab = own_tab.of(session_id, pid, attach_id)
-    host = _host(name, session_id, attach_id) if attach_id and tab is None and not kind else None
-    screen, still = _screen_there(host, name) if host else _screen(name, session_id)
+    host = _host(name, session_id, attach_id, pid) if tab is None and not (attach_id and kind) else None
+    if host and host.in_shell and not host.stays:
+        tab = own_tab.within(host, 0 if attach_id else pid)
+    screen, unseen = _screen_there(host, name) if host else (None, "")
+    still = not unseen
+    if not host:
+        screen, still = _screen(name, session_id)
     shown = _on_screen(screen)
     last = _named(stamp.get("mode")) or (shown or move.MANUAL if kind and shown is not None else "")
     mode, why = _mode(_named(started), last, shown, _default(folder if attach_id else ""))
@@ -294,7 +319,7 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
         if doubt and not saved.get("agent") and start_values.options(options).get("agent"):
             unknown = (*unknown, doubt)
         if attach_id:
-            raise _into_a_tab(kept, "it runs in the background, and STEER-IT takes over a session only in a Herdr tab", f"Run in a free tab, without the other options of its start: claude stop {shlex.quote(attach_id)} && ", person, ends, unknown)
+            raise _into_a_tab(kept, "it runs in the background, and STEER-IT takes over only a session that runs in a tab itself", f"Run in a free tab, without the other options of its start: claude stop {shlex.quote(attach_id)} && ", person, ends, unknown)
     only_in_its_tab = tab and (kind or held)
     if not attach_id and not only_in_its_tab and move.was_in_background(session_id):
         raise _in_terminal(kept, move.WOULD_COPY, "End it in its window, then run: ", person, ends, unknown)
@@ -318,7 +343,7 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
     elif attach_id and tracked != saved.get("tracker", ""):
         ends = (*ends, f"its tracker session name {seen.clean(tracked, 128)}")
     inner = tuple(str(each.get("name") or "a session without a name") for each in listed if each["pid"] in {process.pid for process in below})
-    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()), opens_in, window, tab, timers - due, last, kind, held, host)
+    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()), opens_in, window, tab, timers - due, last, kind, held, host, unseen)
 
 
 def _keeps_its_role(name: str, session_id: str, process: tuple[int, int], kind: str) -> None:
@@ -377,7 +402,7 @@ def _open_again(kept: dict, person: bool) -> str:
         _may_open(name, kept["conversation"], mode, last)
     then = _later(name, kept["conversation"], kept["folder"])
     try:
-        tab = own_tab.Tab(str(given["pane"]), int(given["shell"]), str(given["began"]))
+        tab = own_tab.Tab(str(given["pane"]), int(given["shell"]), str(given["began"]), bool(given.get("hosted")))
         words = [str(word) for word in kept["start"]]
         at = next((at for at, word in enumerate(words) if word.startswith(MODE)), None)
         words[slice(0, 0) if at is None else slice(at, at + 1)] = [f"{MODE}{mode}"]
@@ -461,18 +486,22 @@ def _screen(name: str, session_id: str) -> tuple[str | None, bool]:
         return None, False
 
 
-def _host(name: str, session_id: str, attach_id: str) -> host_tab.Tab | None:
+def _host(name: str, session_id: str, attach_id: str, pid: int) -> host_tab.Tab | None:
     try:
-        return host_tab.of(session_id, attach_id, name)
+        return host_tab.of(session_id, attach_id, name, pid)
     except SourceError as error:
         raise _refused(name, str(error)) from None
 
 
-def _screen_there(host: host_tab.Tab, name: str) -> tuple[str | None, bool]:
+def _screen_there(host: host_tab.Tab, name: str) -> tuple[str | None, str]:
     shown = host_tab.read(host, name)
-    if not shown.empty:
-        raise _refused(name, host_tab.HOLDS)
-    return shown.text, shown.calm
+    if shown.typed:
+        raise _refused(name, host_tab.holds(host, shown.typed))
+    return shown.text, shown.doubt
+
+
+def _unseen(doubt: str) -> str:
+    return f"{host_tab.UNSEEN}: {doubt}"
 
 
 def _on_screen(screen: str | None) -> str | None:
@@ -564,15 +593,21 @@ def says(offer: Offer, hard: bool) -> list[str]:
     if offer.timers:
         lines.append(f"Claude Code brings back the {'timer' if offer.timers == 1 else f'{offer.timers} timers'} that it had when its last turn ended.")
     lines += [session.named] if session.named else []
+    if hard and _is_stopped(offer):
+        lines.append(f"{session.name} is stopped. With a yes it ends, and unsent text in it is lost.")
     if hard:
         lines.append(f"After the end STEER-IT stops each of these that still runs: {_listed(map(_shown, offer.below))}." if offer.below else "No program runs below it.")
-    return lines
+    return [*lines, f"{_unseen(offer.doubt)}."] if offer.doubt else lines
+
+
+def _stays_open(offer: Offer) -> bool:
+    return bool(offer.attach_id and offer.host and offer.host.in_shell and offer.tab is None)
 
 
 def _place(offer: Offer) -> str:
-    if offer.host and offer.host.in_shell:
+    if _stays_open(offer):
         return "in the background, and its tab stays open without it"
-    if offer.host:
+    if offer.host and not offer.host.in_shell:
         return "in the background, and its tab shows it again"
     if offer.tab is None:
         return "in the background"
@@ -612,6 +647,8 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
         now = look(name, autocompact, person, offer.role)
         if changed := _changed(offer, now, hard):
             raise _refused(name, f"{changed} since you read this. Run the command again to read the new state")
+        if not hard and _is_stopped(now):
+            raise _stopped(name, offer.role)
         with _held(now, session) as sent, _listed_as(offer, session) as ticket, _note(way, person, _kept_open(offer, offer.below if hard else (), beside, single) if offer.attach_id else None) as marks:
 
             def saves(below: Iterable[Program]) -> None:
@@ -652,7 +689,7 @@ def _held(offer: Offer, session: move.Offer) -> Iterator[Callable[[], None]]:
     if host is None:
         yield lambda: None
         return
-    if why := host_tab.quiet(host, session.name) or ("" if host.in_shell else host_tab.hold(host, session.name, offer.attach_id)):
+    if why := host_tab.quiet(host, session.name, offer.doubt) or ("" if host.in_shell else host_tab.hold(host, session.name, offer.attach_id)):
         raise _refused(session.name, why)
     try:
         yield lambda: sent.append(True)
@@ -667,10 +704,22 @@ def _held(offer: Offer, session: move.Offer) -> Iterator[Callable[[], None]]:
 
 def _detached(session: move.Offer, then: str) -> None:
     until = time.monotonic() + DETACHES_WITHIN
-    while pid := _with_words(lambda words: host_tab.attaches(words[:-1], session.id)):
+    while pid := _window(session):
         if time.monotonic() > until:
-            raise SourceError(f"{session.name} ended, and STEER-IT opened nothing, because the process {pid} still shows it and could start it again. Close its window. {then}")
+            raise SourceError(f"{session.name} ended, and STEER-IT opened nothing, because the process {pid} can still show it and could start it again. Close its window. {then}")
         time.sleep(LOOKS_EACH)
+
+
+def _window(session: move.Offer) -> int | None:
+    found = processes.every().values()
+    return next((each.pid for each in found if host_tab.can_open(host_tab._words(each.pid), session.id, session.name, _others, each.state in processes.STOPPED)), None)
+
+
+def _others() -> list[dict]:
+    try:
+        return claude._entries(move.QUICK_SECONDS)
+    except SourceError:
+        return []
 
 
 def _shows_there(host: host_tab.Tab, name: str, session_id: str, held: str, opened: str, folder: str) -> str:
@@ -681,9 +730,9 @@ def _shows_there(host: host_tab.Tab, name: str, session_id: str, held: str, open
 def _opened(offer: Offer, tab: own_tab.Tab | None, host: host_tab.Tab | None, opened: str, why: str) -> str:
     if not why:
         return "in its tab."
-    if host and host.in_shell:
+    if _stays_open(offer):
         return f"in the background, and its tab stays open without it. Open it: steer attach {shlex.quote(offer.session.name)}"
-    if host:
+    if host and not host.in_shell:
         return _shows_there(host, offer.session.name, offer.session.id, offer.attach_id, opened, offer.session.folder)
     if offer.tab and offer.attach_id:
         why = own_tab.show(tab, offer.session.id, opened) if tab else NO_TAB
@@ -825,7 +874,7 @@ def _changed(offer: Offer, now: Offer, hard: bool) -> str:
     before, after = (offer.below, now.below) if hard else (offer.commands, now.commands)
     if new := sorted({*after} - {*before}):
         return f"{_listed(map(_shown, new))} started"
-    return "what would get lost changed" if {*now.ends, *now.unknown} - {*offer.ends, *offer.unknown} else ""
+    return "what would get lost changed" if {*now.ends, *now.unknown} - {*offer.ends, *offer.unknown} or now.doubt not in ("", offer.doubt) else ""
 
 
 @contextlib.contextmanager

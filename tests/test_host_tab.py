@@ -1,19 +1,23 @@
 import contextlib
 import os
+import pty
 import shlex
+import signal
 import subprocess
 import sys
 import unittest
 import uuid
+from pathlib import Path
 from unittest import mock
 
-from steer_it import engine, half_way, host_tab, kept_tabs, move, restart, seen
+from steer_it import engine, half_way, host_tab, kept_tabs, move, own_tab, processes, restart, seen
 from tests import test_move, test_restart
 from tests.test_engine import wait_until
 from tests.test_killed_restart import ATTACH, Killing, dies
 
 RULE = "\N{BOX DRAWINGS LIGHT HORIZONTAL}"
 PROMPT = "\N{HEAVY RIGHT-POINTING ANGLE QUOTATION MARK ORNAMENT}\N{NO-BREAK SPACE}"
+SLEEPS = "    time.sleep(60)\n"
 OLD_ATTACH = """        (root / "attached").write_text(words[1])
         first = [entry["pid"] for entry in saved() if entry.get("id") == words[1]][-1]
         while alive(first):
@@ -30,6 +34,11 @@ NEW_ATTACH = """        first, drawn = next((entry["pid"] for entry in saved() i
             time.sleep(0.02)
 """
 
+STARTS_AN_EDITOR = """    if (root / "editor").exists():
+        subprocess.Popen(["sh", "-c", (root / "editor").read_text()])
+"""
+ON_ITS_OWN_TERMINAL = "import os, sys; end = os.open(sys.argv[1], os.O_RDWR); [os.dup2(end, each) for each in range(3)]; os.execv(sys.argv[2], sys.argv[2:])"
+
 VIEW = """#!{python}
 import sys, time
 from pathlib import Path
@@ -41,9 +50,33 @@ while True:
 """
 
 
-class InATab(Killing):
+class Asking(Killing):
+    def an_agent(self):
+        with mock.patch.object(restart, "_caller"), mock.patch.object(restart.entries, "used_by", return_value=True), mock.patch.object(restart.resolver, "workspace", return_value=self.root):
+            return self.run_it(person=False)
+
+    def is_not_proven(self, lives, *parts, **options):
+        code, out, err = self.run_it("n", **options)
+        self.assertEqual((code, err, len(self.asked), self.calls(), self.notes(), lives()), (0, "", 1, [], [], True), out)
+        for part in (host_tab.UNSEEN, *parts, "Nothing changed."):
+            self.assertIn(part, out)
+        if options:
+            return
+        code, out, err = self.an_agent()
+        self.assertEqual((code, self.asked, self.calls(), self.notes(), lives()), (1, [], [], [], True), out)
+        for part in ("plum did not restart", host_tab.UNSEEN, *parts, "A person can decide it in a terminal: steer restart plum"):
+            self.assertIn(part, err)
+
+    def is_proven(self):
+        code, _, err = self.an_agent()
+        self.assertEqual(code, 1)
+        self.assertIn("nothing ended yet. plum has to say first that it is ready", err)
+
+
+class InATab(Asking):
     def setUp(self):
         super().setUp()
+        self.kept = []
         self.assertTrue(os.environ["XDG_RUNTIME_DIR"].startswith(str(self.root)))
         os.environ["HERDR_ENV"] = ""
         self.identity = ATTACH + str(uuid.uuid4())[8:]
@@ -51,7 +84,8 @@ class InATab(Killing):
             self.patched(owner, "IDENTITY", new=self.identity)
         source = self.program.read_text()
         self.assertIn(OLD_ATTACH, source)
-        self.program.write_text(source.replace(OLD_ATTACH, NEW_ATTACH))
+        self.assertTrue(source.endswith(SLEEPS))
+        self.program.write_text(source.replace(OLD_ATTACH, NEW_ATTACH).removesuffix(SLEEPS) + STARTS_AN_EDITOR + SLEEPS)
         self.screen.side_effect = restart.delivery.Refused("Herdr shows no pane")
         self.hosting = engine.TmuxEngine(engine.folder())
         self.hosting.start(["sleep", "600"])
@@ -63,10 +97,19 @@ class InATab(Killing):
         self.hosting.stop()
         wait_until(lambda: not self.hosting.running(), "the engine to end")
 
-    def draws(self, text="", name="plum", above="Ready.", line=None):
+    def session(self, *options, **about):
+        ours, its = pty.openpty()
+        self.its = os.ttyname(its)
+        self.addCleanup(lambda: [os.close(each) for each in (ours, *self.kept)])
+        window = super().session(*options, before=[sys.executable, "-c", ON_ITS_OWN_TERMINAL, self.its], **about)
+        os.close(its)
+        return window
+
+    def draws(self, text="", name="plum", above="Ready.", line=None, cursor=None, before=RULE * 40):
+        across, down = cursor or (3 + len(text), 3 + above.count("\n"))
         line = f"{PROMPT}{text}" if line is None else line
         drawn = self.root / "drawn"
-        drawn.write_text(f"{above}\r\n{RULE * 40} {name} {RULE}\r\n{line}\r\n{RULE * 40}\r\n  manual mode on")
+        drawn.write_text(f"{above}\r\n{before} {name} {RULE}\r\n{line}\r\n{RULE * 40}\r\n  manual mode on\033[{down};{across}H")
         drawn.rename(self.root / "screen")
 
     def background(self, mode="default"):
@@ -119,23 +162,87 @@ class InATab(Killing):
         self.hosting.undock()
         self.shows_it()
 
-    def test_text_or_no_input_line_ends_nothing_also_for_a_person_and_with_hard(self):
+    def test_text_ends_nothing_also_for_a_person_and_with_hard(self):
         window = self.background()
-        for drawn in ({"text": "half a thought"}, {"line": "Do you want to go on?"}, {"name": "pear"}):
-            for hard in (False, True):
-                with self.subTest(drawn, hard=hard):
-                    self.draws(**drawn)
-                    word = next(iter(drawn.values()))
-                    wait_until(lambda word=word: word in self.text(), word)
-                    self.ends_nothing(window, "its input line in its tab of STEER-IT holds text", "Send or clear the text", hard=hard)
-                    self.assertEqual(self.asked, [])
+        self.sees("half a thought", text="half a thought")
+        for hard in (False, True):
+            with self.subTest(hard=hard):
+                self.ends_nothing(window, "its input line in its tab of STEER-IT holds text", "Send or clear the text", hard=hard)
+                self.assertEqual(self.asked, [])
 
-    def background_in_a_terminal_tab(self):
+    def test_text_ends_nothing_also_when_another_program_has_the_terminal_open(self):
+        (self.root / "editor").write_text("sleep 63")
+        window = self.background()
+        self.sees("half a thought", text="half a thought")
+        for hard in (False, True):
+            with self.subTest(hard=hard):
+                self.ends_nothing(window, "its input line in its tab of STEER-IT holds text", hard=hard)
+                self.assertEqual(self.asked, [])
+
+    def test_no_input_line_is_a_question_for_a_person_and_a_refusal_for_an_agent(self):
+        window = self.background()
+        for drawn in ({"line": "Do you want to go on?"}, {"name": "pear"}):
+            self.sees(next(iter(drawn.values())), **drawn)
+            for options in ({}, {"hard": True}):
+                with self.subTest(drawn, **options):
+                    self.is_not_proven(lambda: window.poll() is None, "shows no input line of the session", "Answer the question", **options)
+        self.assertEqual(self.run_it("y")[0], 0)
+        self.shows_it_after("pear")
+
+    def shows_it_after(self, name):
+        self.sees(name, name=name)
+        self.assertEqual((len(self.calls()), len(self.running()), self.notes()), (1, 1, []))
+
+    def test_a_program_on_the_terminal_of_the_session_is_named_though_its_tab_shows_an_empty_line(self):
+        (self.root / "editor").write_text("sleep 63")
+        window = self.background()
+        self.is_not_proven(lambda: window.poll() is None, " (process ", "is also open in", "Close it")
+
+    def test_the_program_that_gives_a_background_session_its_terminal_does_not_stand_in_the_way(self):
+        self.background()
+        self.kept.append(os.open(self.its, os.O_RDWR | os.O_NOCTTY))
+        self.is_proven()
+        with mock.patch.object(host_tab.processes, "gives", return_value=False):
+            self.assertIn("is also open in", restart.look("plum", person=True).doubt)
+
+    def test_an_empty_line_with_the_cursor_elsewhere_is_not_proven(self):
+        window = self.background()
+        for cursor in ((1, 5), (9, 3)):
+            self.draws(cursor=cursor)
+            wait_until(lambda cursor=cursor: self.asks_tmux("#{cursor_x} #{cursor_y}") == f"{cursor[0] - 1} {cursor[1] - 1}", "the cursor to move")
+            with self.subTest(cursor):
+                self.is_not_proven(lambda: window.poll() is None, "with the cursor in it")
+        self.draws()
+        wait_until(lambda: self.asks_tmux("#{cursor_x} #{cursor_y}") == "2 2", "the cursor to come back")
+        self.is_proven()
+
+    def test_the_line_of_a_busy_session_is_empty_and_a_queue_is_named(self):
+        window = self.background()
+        self.sees("busy", above="busy", line="\033[38;5;248m❯ \033[39m")
+        self.is_proven()
+        self.sees("a hint", line="\033[38;5;248m❯ \033[2m\033[39ma hint\033[0m", cursor=(3, 3))
+        self.is_proven()
+        self.sees("queued", line="\033[38;5;248m❯ \033[2m\033[39mPress up to edit queued messages\033[0m", cursor=(3, 3))
+        self.is_not_proven(lambda: window.poll() is None, "messages wait in the queue")
+        for typed in ("! ls", "\033[38;5;248m❯ \033[39mhalf a thought"):
+            self.sees(typed[-3:], line=typed, cursor=(3, 3))
+            self.ends_nothing(window, "holds text")
+
+    def test_a_stashed_draft_above_an_empty_line_counts_as_text(self):
+        window = self.background()
+        self.sees("stashed", above=f"Ready.\r\n{' ' * 30}draft stashed")
+        for hard in (False, True):
+            self.ends_nothing(window, "a stashed draft", "Ctrl+S", hard=hard)
+            self.assertEqual(self.asked, [])
+        self.sees("2 drafts", above=f"Ready.\r\n{' ' * 30}2 drafts stashed")
+        self.is_not_proven(lambda: window.poll() is None, 'the word "stashed"')
+
+    def background_in_a_terminal_tab(self, first="", then=""):
         window = super().background()
-        self.handle = self.hosting.open("shell", ["bash", "--norc", "--noprofile"], {"PS1": "ready> "}, "terminal:1")
+        self.handle = self.hosting.open("shell", ["bash", "--norc", "--noprofile"], {"PS1": "ready> ", "PATH": os.environ["PATH"]}, "terminal:1")
         self.pane = self.asks_tmux("#{pane_id}")
         self.shell = self.asks_tmux("#{pane_pid}")
-        self.types(f"{self.program} attach {ATTACH}")
+        self.types(f"{first}{self.program} attach {ATTACH}{then}")
         wait_until(lambda: "manual mode on" in self.text(), "the terminal tab to show the session")
         return window
 
@@ -163,8 +270,8 @@ class InATab(Killing):
         with mock.patch.object(restart, "_changed", typed):
             self.ends_nothing(window, "holds text")
 
-    def test_a_terminal_tab_keeps_its_shell_and_takes_keys_after_the_restart(self):
-        self.background_in_a_terminal_tab()
+    def test_a_terminal_tab_keeps_its_shell_and_shows_the_session_again(self):
+        self.background_in_a_terminal_tab(first="alias claude='claude --model other'; ")
         locked, real = [], move._go_on
 
         def opens(*words):
@@ -174,20 +281,31 @@ class InATab(Killing):
         with mock.patch.object(move, "_go_on", opens):
             code, out, err = self.run_it("y")
         self.assertEqual((code, err, locked), (0, "", ["1"]))
-        self.assertIn("in the background, and its tab stays open without it. Open it: steer attach plum", out)
+        self.assertIn("in the background, and its tab shows it again", out)
+        self.assertNotIn("Open it", out)
+        wait_until(lambda: "manual mode on" in self.text(), "the tab to show the session again")
         self.assertEqual(self.asks_tmux("#{pane_pid} #{pane_input_off} #{@steer_key}."), f"{self.shell} 0 terminal:1.")
         self.assertEqual((len(self.calls()), len(self.running()), self.notes()), (1, 1, []))
-        self.types("echo still-$((40 + 2))")
-        wait_until(lambda: "still-42" in self.text(), "the shell to answer")
+        self.assertFalse((self.root / "started by attach").exists())
+
+    def test_a_terminal_tab_that_is_not_free_keeps_its_shell_and_takes_keys(self):
+        self.background_in_a_terminal_tab(then="; cat")
+        self.patched(own_tab, "FREE_WITHIN", new=0.3)
+        code, out, err = self.run_it("y")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("in the background, but its tab does not show it: another program runs in its tab. Open it: steer attach plum", out)
+        self.assertEqual(self.asks_tmux("#{pane_pid} #{pane_input_off} #{@steer_key}."), f"{self.shell} 0 terminal:1.")
+        self.types("still here")
+        wait_until(lambda: self.text().count("still here") == 2, "the program to answer")
 
     @contextlib.contextmanager
-    def viewed(self, *words, shell=True):
+    def viewed(self, *words, shell=True, first=""):
         view = self.root / "view" / "claude"
         view.parent.mkdir(exist_ok=True)
         view.write_text(VIEW.format(python=sys.executable, root=str(self.root)))
         view.chmod(0o755)
         words = [str(view), *words]
-        self.handle = self.hosting.open("shell", ["bash", "--norc", "--noprofile", "-c", f"{shlex.join(words)}; exit"] if shell else words, {}, "terminal:1")
+        self.handle = self.hosting.open("shell", ["bash", "--norc", "--noprofile", "-c", f"{first}{shlex.join(words)}; exit"] if shell else words, {}, "terminal:1")
         self.pane = self.asks_tmux("#{pane_id}")
         wait_until(lambda: "manual mode on" in self.text(), "the tab to show the session")
         yield
@@ -208,19 +326,36 @@ class InATab(Killing):
                 with self.subTest(words, shell=shell), self.viewed(*words, shell=shell):
                     self.sees("half a thought", text="half a thought")
                     for hard in (False, True):
-                        self.ends_nothing(window, "its input line in its tab of STEER-IT holds text", hard=hard)
+                        self.ends_nothing(window, "its input line in its tab of STEER-IT holds text", *(['The tab is "shell" and runs claude agents'] if words[0] == "agents" else []), hard=hard)
                     self.assertEqual(self.asked, [])
+
+    def test_text_that_is_longer_than_its_frame_ends_nothing_in_a_view_too(self):
+        window = super().background()
+        for words in (["attach", ATTACH], ["attach", "LU"], ["agents"]):
+            self.draws()
+            with self.subTest(words), self.viewed(*words):
+                self.sees("16 more", before=f"{RULE * 3} ↑ 16 more {RULE * 20}", line="  line 17\r\n  line 18")
+                self.ends_nothing(window, "its input line in its tab of STEER-IT holds text")
+                self.assertEqual(self.asked, [])
 
     def test_a_view_that_can_show_it_and_has_no_input_line_ends_nothing(self):
         window = super().background()
-        for words, counts in ((["attach", "LU"], True), (["agents"], True), (["attach", "pear"], False), (["attach", "d0000000"], False), (["agents", "--json"], False)):
+        for words, counts in ((["attach", "LU"], True), (["attach", ATTACH.upper()], True), (["attach", ATTACH[:4]], True), (["agents"], True), (["attach", "pear"], False), (["attach", "d0000000"], False), (["agents", "--json"], False)):
             self.draws()
             with self.subTest(words), self.viewed(*words):
                 self.sees("Do you want", line="Do you want to go on?")
                 if counts:
-                    self.ends_nothing(window, "STEER-IT cannot read that line")
+                    self.is_not_proven(lambda: window.poll() is None, f'the tab "shell" of STEER-IT runs claude {words[0]} and can show the session', "Answer the question that is open in that tab")
                 else:
                     self.assertIsNone(self.found())
+
+    def test_a_view_that_can_show_it_is_named_also_when_another_program_has_its_terminal_open(self):
+        window = super().background()
+        for words in (["agents"], ["attach", "LU"]):
+            self.draws()
+            with self.subTest(words), self.viewed(*words, first="sleep 62 & "):
+                self.sees("Do you want", line="Do you want to go on?")
+                self.is_not_proven(lambda: window.poll() is None, "is also open in sleep (process ", f'The tab is "shell" and runs claude {words[0]}')
 
     def test_a_view_of_another_session_or_of_the_list_is_not_its_tab(self):
         super().background()
@@ -255,6 +390,13 @@ class InATab(Killing):
             self.assertEqual(self.asks_tmux("#{pane_pid} #{pane_input_off} #{@steer_key}."), f"{shell} 0 terminal:1.")
             self.assertEqual((len(self.calls()), len(self.running()), self.notes()), (1, 1, []))
 
+    def test_no_command_goes_into_the_list_of_a_shell_that_can_take_one(self):
+        super().background()
+        with self.viewed("agents"), mock.patch.object(own_tab, "within", side_effect=AssertionError("typed into the list")):
+            code, out, err = self.run_it("y")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("its tab stays open without it", out)
+
     def test_a_server_that_only_began_with_the_attach_does_not_stop_the_new_start(self):
         super().background()
         other = ["tmux", "-S", str(self.root / "other"), "-f", os.devnull]
@@ -283,12 +425,16 @@ class InATab(Killing):
         with mock.patch.object(restart, "_changed", typed):
             self.ends_nothing(window, "holds text")
 
-    def test_a_question_word_on_the_screen_is_named_and_a_person_decides(self):
-        self.background()
+    def test_a_question_word_at_the_input_line_is_named_and_one_in_the_conversation_is_not(self):
+        window = self.background()
+        self.sees("trust", above="I trust this plan. Do you want to go on?")
         self.assertNotIn(restart.UNSENT, restart.look("plum").unknown)
-        self.draws(above="I trust this plan.")
-        wait_until(lambda: "trust" in self.text(), "the new screen")
-        self.assertIn(restart.UNSENT, restart.look("plum").unknown)
+        self.is_proven()
+        self.draws()
+        drawn = (self.root / "screen").read_text()
+        (self.root / "screen").write_text(drawn.replace("manual mode on", "Esc to cancel"))
+        wait_until(lambda: "Esc to cancel" in self.text(), "the new screen")
+        self.is_not_proven(lambda: window.poll() is None, "words that Claude Code uses in a question")
 
     def test_two_tabs_with_the_session_end_nothing(self):
         window = self.background()
@@ -342,12 +488,50 @@ class InATab(Killing):
         with subprocess.Popen([str(self.program), "attach", ATTACH], stdout=subprocess.DEVNULL) as other:
             code, _, err = self.run_it("y")
             self.assertEqual((code, self.calls(), len(self.notes())), (1, [], 1))
-            self.assertIn(f"the process {other.pid} still shows it", err)
+            self.assertIn(f"the process {other.pid} can still show it", err)
             other.kill()
         window.wait(5)
         (self.root / "clings").unlink()
         self.assertEqual(self.run_it()[0], 0)
         self.shows_it()
+
+    def test_a_window_that_opened_it_by_another_word_stops_the_new_start_too(self):
+        super().background()
+        view = self.root / "view" / "claude"
+        view.parent.mkdir()
+        view.write_text(VIEW.format(python=sys.executable, root=str(self.root)))
+        view.chmod(0o755)
+        self.draws()
+        self.patched(restart, "DETACHES_WITHIN", new=0.3)
+        for sessions, stopped, opens in ((), False, False), (("plum-1",), False, True), (("plum-1",), True, False):
+            with self.subTest(sessions=sessions, stopped=stopped), mock.patch.object(restart, "_others", return_value=[{"name": name, "sessionId": name} for name in sessions]):
+                before = len(self.calls())
+                with subprocess.Popen([str(view), "attach", "LU"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL) as other:
+                    wait_until(lambda other=other: "LU" in Path(f"/proc/{other.pid}/cmdline").read_text(), "the other window")
+                    if stopped:
+                        other.send_signal(signal.SIGSTOP)
+                        wait_until(lambda other=other: processes.every()[other.pid].state in processes.STOPPED, "the other window to stop")
+                    code, _, err = self.run_it("y")
+                    other.kill()
+                if opens:
+                    self.assertEqual((code, err, len(self.calls()), self.notes()), (0, "", before + 1, []))
+                    continue
+                self.assertEqual((code, len(self.calls()), len(self.notes())), (1, before, 1), err)
+                self.assertIn(f"the process {other.pid} can still show it", err)
+                code, _, err = self.run_it()
+                self.assertEqual((code, err, len(self.calls()), len(self.running()), self.notes()), (0, "", before + 1, 1, []))
+
+    def test_each_word_that_can_open_it_counts_and_no_word_of_another_session(self):
+        others = [{"name": "pear"}, {"name": "plum"}, {"name": "lum-7"}, {"name": None}, {}, {"name": "kiwi", "sessionId": "2f00"}, {"name": "plum-2", "sessionId": self.identity}]
+        yes, no, only_stopped = (True, True), (False, False), (False, True)
+        for word, counts in (("plum-2", yes), ("PLUM", no), ("lu", only_stopped), ("M-2", yes), ("2", only_stopped), ("lum-7", no), (ATTACH, yes), (ATTACH.upper(), yes), (ATTACH[:5], yes), ("pear", no), ("d0000000", no), ("plum-22", no)):
+            for stopped in (False, True):
+                with self.subTest(word, stopped=stopped):
+                    self.assertEqual(host_tab.can_open(["/opt/bin/claude", "attach", word], self.identity, "plum-2", lambda: others, stopped), counts[stopped])
+        self.assertTrue(host_tab.can_open(["claude", "attach", "--debug", "lu"], self.identity, "plum-2", list))
+        self.assertTrue(host_tab.can_open(["claude", "attach", "plum"], self.identity, "plum", lambda: others))
+        for words in (["claude", "attach"], ["claude", "agents"], ["claude", "stop", "plum-2"], ["tmux", "new", "claude", "attach", "plum-2"], []):
+            self.assertFalse(host_tab.can_open(words, self.identity, "plum-2", list), words)
 
     def test_a_tab_that_comes_back_does_not_start_a_session_that_waits_for_a_restart(self):
         tab = kept_tabs.Tab("claude", "plum", f"claude:{ATTACH}", str(self.root / "work"), ATTACH)

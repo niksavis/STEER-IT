@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from steer_it import claude, delivery, entries, herdr, move, role
+from steer_it import claude, delivery, entries, herdr, host_tab, move, processes, role
 from steer_it.session import SourceError, state_folder
 
 FOLDER = "restarts"
@@ -23,6 +23,7 @@ SHOWN_WITHIN = 5.0
 LOOKS_EACH = 0.1
 ONLY_PROMPT = re.compile(r"-[ilf]+|--(?:login|interactive|norc|noprofile|no-rcs|no-config)")
 SILENT = "Herdr did not answer"
+FAILED = (SourceError, LookupError, TypeError, *host_tab.FAILED)
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,7 @@ class Tab:
     pane: str
     shell: int
     began: str
+    hosted: bool = False
 
 
 def of(session_id: str, pid: int, attach_id: str) -> Tab | None:
@@ -52,6 +54,14 @@ def of(session_id: str, pid: int, attach_id: str) -> Tab | None:
     if not began or not _prompts(shell) or not (attach_id or pid in front):
         return None
     return Tab(panes[0], shell, began)
+
+
+def within(host: host_tab.Tab, pid: int = 0) -> Tab | None:
+    shell = host.pid or 0
+    began = move._began(shell)
+    if not began or not _prompts(shell) or (pid and move._stat(pid)[2:3] != move._stat(shell)[5:6]):
+        return None
+    return Tab(host.pane, shell, began, hosted=True)
 
 
 def not_free(tab: Tab, within: float | None = None) -> str:
@@ -89,8 +99,8 @@ def show(tab: Tab, session_id: str, attach_id: str) -> str:
         return why
     until = time.monotonic() + SHOWN_WITHIN
     while time.monotonic() < until:
-        with contextlib.suppress(SourceError, OSError, KeyError, TypeError, ValueError):
-            if any(delivery._attaches(command, session_id) for command in herdr.commands(tab.pane)):
+        with contextlib.suppress(*FAILED):
+            if _shows(tab, session_id):
                 return ""
         time.sleep(LOOKS_EACH)
     return "STEER-IT does not see it there"
@@ -130,26 +140,42 @@ def _holds(tab: Tab) -> str:
     if move._began(tab.shell) != tab.began:
         return "its tab closed"
     try:
-        info = herdr.processes(tab.pane)
-        shell, group = int(info["shell_pid"]), int(info["foreground_process_group_id"])
-    except (SourceError, OSError, KeyError, TypeError, ValueError):
-        return SILENT
+        shell, group = _front(tab)
+    except FAILED:
+        return host_tab.SILENT if tab.hosted else SILENT
     if shell != tab.shell:
         return "its tab closed"
     return "another program runs in its tab" if group != shell or move._others(shell) else ""
 
 
+def _front(tab: Tab) -> tuple[int, int]:
+    if tab.hosted:
+        shell = next((pane.pid for pane in host_tab.own_engine().panes() if pane.id == tab.pane), None)
+        return shell or 0, int(move._stat(tab.shell)[5])
+    info = herdr.processes(tab.pane)
+    return int(info["shell_pid"]), int(info["foreground_process_group_id"])
+
+
+def _shows(tab: Tab, session_id: str) -> bool:
+    if tab.hosted:
+        return any(host_tab.shows(each.pid, session_id) for each in processes.tree(tab.shell, processes.every())[1:])
+    return any(delivery._attaches(command, session_id) for command in herdr.commands(tab.pane))
+
+
 def _type(tab: Tab, words: list[str]) -> str:
     try:
+        hosting = host_tab.own_engine() if tab.hosted else None
         if why := _holds(tab):
             return why
-        herdr.interrupt(tab.pane)
+        if hosting:
+            hosting.unlock(tab.pane)
+        (hosting or herdr).interrupt(tab.pane)
         _takes_the_interrupt(tab.shell)
         if why := not_free(tab, 1.0):
             return why
-        herdr.type_command(tab.pane, words)
-    except (SourceError, OSError):
-        return SILENT
+        (hosting or herdr).type_command(tab.pane, words)
+    except FAILED:
+        return host_tab.SILENT if tab.hosted else SILENT
     return ""
 
 
