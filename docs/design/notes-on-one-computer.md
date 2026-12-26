@@ -35,9 +35,7 @@ Sending only notes that you confirmed would leave the memory empty.
 
 ## How you find and remove everything of one writer
 
-Today you cannot. Each list shows the writer, but `steer facts search` looks at the text only, and `steer facts remove` takes one id.
-
-**Proposed:** `steer facts --by WRITER` prints all notes of one session or tool, and `steer facts remove --by WRITER` hides them together, after a question. You can undo it.
+`steer facts --by WRITER` prints all notes of one session, one tool or a person. `steer facts remove --by WRITER` hides them together, after a question that only a person at a terminal can answer. One command brings them back.
 
 ## What a note can never do
 
@@ -67,7 +65,7 @@ Measured on 2026-12-25 with invented notes, or read in the source where it says 
 ## Order of the work
 
 1. The writer in each note and removal, and the rule for unknown writers: built.
-2. List and remove by writer.
+2. List and remove by writer: built.
 3. At most 5 places for one session.
 4. The line about `steer facts` also for Codex and Copilot.
 5. A search that prints at most 50 notes and counts the rest: built.
