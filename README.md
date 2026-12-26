@@ -101,6 +101,8 @@ PYTHONPATH=src python3 -B scripts/run_tests.py
 
 This runs each test file in its own process. For one file, use `PYTHONPATH=src python3 -B -m unittest tests.test_NAME`. The tests get throwaway state and runtime folders. A test that reaches for your real ones fails at once.
 
+[docs/pack.md](docs/pack.md) says how the skills and agents that STEER-IT brings are made and checked.
+
 ## License
 
 Released under the [MIT License](LICENSE).
