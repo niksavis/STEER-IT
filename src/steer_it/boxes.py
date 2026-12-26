@@ -140,7 +140,8 @@ def _all_carried(name: str, wrong: mail.Wrong, answers: bool = False) -> None:
     walled = mail.start(name)
     left = [each for each in mail._out(name) if mail.EVENT.fullmatch(each) or walled and mail.HANDED.fullmatch(each) or mail._is_from(each, name)]
     if answers:
-        left = [each for each in left if each not in _open(name)[1]]
+        ends = set(_open(name)[1])
+        left = [each for each in left if each not in ends]
     if left:
         raise SourceError(f"{_messages(len(left), '')} of {name} could not be carried to {_receivers(name, left)} yet, so its box stays where it is. {'; '.join(mail._told(wrong))}. Run the same command again. A person can repair the box of {name} in a terminal: steer set-aside {name}. When the box of another session is damaged, end that session and set it aside first")
 

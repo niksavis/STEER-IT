@@ -134,9 +134,13 @@ def _renew(place: Path, part: str) -> None:
 
 
 def start(name: str) -> Start | None:
+    return _started(_part(name, "given"))
+
+
+def _started(given: Path) -> Start | None:
     found = None
     with contextlib.suppress(OSError):
-        found = _raw(_part(name, "given") / START)
+        found = _raw(given / START)
     if found and type(found.get("number")) is type(found.get("last")) is int:
         return Start(found["number"], found["last"])
     return None
@@ -279,7 +283,17 @@ def send(sender: str, receiver: str, kind: str, text: str, of: str | None = None
 
 
 def _last_before(name: str) -> int:
-    return max((int(key[:8]) for box in _set_aside(name) for part in ("out", "sent") for key in _own(box / part, name)), default=0)
+    return max((_ended_at(box, name) for box in _set_aside(name)), default=0)
+
+
+def _ended_at(box: Path, name: str) -> int:
+    last, parts = 0, ["out", "sent"]
+    if _started(box / "given"):
+        with contextlib.suppress(OSError):
+            found = (_raw(box / "box.json") or {}).get("next")
+            if isinstance(found, dict) and _has_bounds(found) and type(found.get("before", {}).get(name)) is int:
+                last, parts = found["before"][name], ["sent"]
+    return max(last, *(int(key[:8]) for part in parts for key in _own(box / part, name)), 0)
 
 
 def _set_aside(name: str) -> list[Path]:

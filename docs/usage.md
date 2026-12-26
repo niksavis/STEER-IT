@@ -243,7 +243,7 @@ At most 50 messages of one session to the same receiver can be open. The next on
 - A Copilot session cannot take a message back with `steer mail withdraw`, and it has no right to give an order.
 - A box is opened only at `steer start NAME --tool copilot` and `steer attach NAME --tool copilot`. When STEER-IT cannot open it, Copilot starts without it, and STEER-IT says why.
 - One run takes at most 100 messages from the box of a Copilot session. It takes no new message from there while more than 100 notices wait unread in that box, or while its folder `out` holds more than 1,000 files. Each `steer mail` command outside names that box, and the other boxes go on.
-- The wall does not keep Copilot sessions with the same Copilot home folder (`COPILOT_HOME`) apart. Each of them can read and change the settings, the hooks and the saved conversations of the others there.
+- The wall does not keep Copilot sessions with the same Copilot home folder (`COPILOT_HOME`) apart. Each of them can read and change the settings, the hooks and the saved conversations of the others there. A hook that one session writes there could run in another session and read its box.
 - A program that a session leaves running in the wall lives on after the session has ended. It can still read the box and answer in the name of that session, also when the same conversation is opened again. It gets nothing of a new conversation with the same name, because that one gets new folders.
 - "Delivered" and "read" of a Copilot session are its own word. It writes them itself, so a bad session can report them falsely.
 

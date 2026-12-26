@@ -361,6 +361,30 @@ class HostileBox(unittest.TestCase):
         self.assertEqual(mail.carry(), [])
         self.assertEqual(self.arrived(), [])
 
+    def test_the_work_to_set_a_box_aside_grows_only_with_the_number_of_its_messages(self) -> None:
+        reads = []
+        for count, name in ((120, "elm"), (240, "oak")):
+            mail.make(name)
+            mail.begins(name, 2)
+            for number in range(1, count + 1):
+                key = f"{number:08d}-{name}"
+                (mail._part(name, "out") / key).write_text(json.dumps({"id": key, "from": name, "to": "O1", "kind": mail.QUESTION, "text": "x"}))
+            with mock.patch.object(mail, "_raw", wraps=mail._raw) as read:
+                self.assertIsNotNone(boxes.free(name))
+            reads.append(read.call_count)
+            self.assertEqual(mail._last_before(name), count)
+        self.assertLess(reads[1], 3 * reads[0])
+
+    def test_a_process_that_is_left_behind_cannot_use_up_the_numbers_of_the_next_session(self) -> None:
+        self.note(1)
+        mail.carry()
+        self.out = boxes.free("fig").place / "out"
+        self.note(mail.LAST_NUMBER)
+        mail.reopen("fig")
+        self.assertEqual(mail.send("fig", "O1", mail.NOTE, "from the next one"), ("00000002-fig", True))
+        self.assertEqual(mail.begins("fig", 3).name, "fig")
+        self.assertEqual(mail.start("fig").last, 1)
+
     def test_a_time_before_the_arrival_or_after_now_is_not_taken(self) -> None:
         for at in (1.0, time.time() + 1000, mail.LAST_TIME * 10, "now"):
             with self.subTest(at):
