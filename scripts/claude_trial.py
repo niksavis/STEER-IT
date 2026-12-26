@@ -10,7 +10,6 @@ from pathlib import Path
 USAGE, REFUSED, NOT_FOUND, SIGNALLED = 2, 125, 127, 128
 DATA = "XDG_DATA_HOME"
 NO_UPDATES = "DISABLE_UPDATES"
-OPENS = {".py": "python3", ".sh": "sh", ".bash": "bash", "": "sh"}
 
 
 def other_data(env, home):
@@ -58,24 +57,20 @@ def signals_kept():
 
 def repair(place, old):
     if os.path.isabs(old) and os.path.exists(old) and os.path.realpath(old) == old:
-        return f"If the claude command now lies in a folder of the trial, put it back before you delete that folder:\nln -sfn {shlex.quote(old)} {shlex.quote(place)}"
+        return f"If this change came from the trial, put the claude command back now, before you delete a folder of the trial:\nln -sfn {shlex.quote(old)} {shlex.quote(place)}"
     if os.path.exists(place):
         return f"The claude command of this computer now lies in {os.path.dirname(os.path.realpath(place))}. Do not delete that folder before Claude Code is installed again"
     return "The claude command does not start any more. Install Claude Code again"
 
 
 def from_here(script, command):
-    name = command[0]
-    if os.path.isabs(name) or not os.path.isfile(name):
+    name, *words = command
+    if not os.path.isfile(name):
         return ""
-    try:
-        with open(name, "rb") as opened:
-            first = opened.readline().decode(errors="replace")
-    except OSError:
-        return ""
-    opens = first[2:].split() if first.startswith("#!") else [OPENS.get(os.path.splitext(name)[1], "PROGRAM")]
-    known = "Start it with:" if opens != ["PROGRAM"] else "Start it with this command, and put the program that runs it in the place of PROGRAM:"
-    return f"\nThis file is in the current folder. {known}\n" + shlex.join(["python3", script, "--", *opens, os.path.join(".", os.path.normpath(name)), *command[1:]])
+    here = os.path.join(".", os.path.normpath(name))
+    runs = "python3" if name.endswith(".py") else "sh"
+    direct = "" if os.path.dirname(name) else f"\nA program starts with ./ before its name:\n{shlex.join(['python3', script, '--', here, *words])}"
+    return f"\nThis file exists, but it does not start by this name.{direct}\nA script starts with the program that runs it. When that is not {runs}, put its name in the place of {runs}:\n{shlex.join(['python3', script, '--', runs, here, *words])}"
 
 
 def main(argv, env, home):

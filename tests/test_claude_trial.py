@@ -2,6 +2,8 @@ import contextlib
 import importlib.util
 import io
 import os
+import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -138,27 +140,34 @@ class ClaudeTrial(unittest.TestCase):
                     self.assertEqual(code, 127)
                     self.assertIn(f"python3 {SCRIPT} -- sh './try it.sh'", said.splitlines())
 
-    def test_the_command_for_a_file_of_the_current_folder_fits_the_file(self):
+    def test_the_commands_for_a_file_of_the_current_folder_start_it(self):
         self.trial.mkdir(exist_ok=True)
-        files = (
-            ("try.py", "", 0o644, "python3"),
-            ("try-py", "#!/usr/bin/env python3\n", 0o644, "/usr/bin/env python3"),
-            ("try-bash.sh", "#!/bin/bash\n", 0o644, "/bin/bash"),
-            ("try-windows.sh", "#!/bin/sh\r\n", 0o755, "/bin/sh"),
-            ("try-plain.sh", "exit 0\n", 0o755, "sh"),
-            ("try-plain", "exit 0\n", 0o755, "sh"),
-            ("try-here", "#!/bin/sh\n", 0o755, "/bin/sh"),
-            ("try.js", "", 0o644, "PROGRAM"),
-        )
+        program = shutil.which("true")
+        files = (("trial", None, 0o755), ("2.1.9", None, 0o755), ("try-here", "#!/bin/sh\n", 0o755), ("try-plain", "exit 0\n", 0o644), ("try.sh", "exit 0\n", 0o755), ("try.py", "", 0o644), ("no-program", "#!/no/such/program\n", 0o755))
         with contextlib.chdir(self.trial):
-            for name, text, mode, start in files:
-                Path(name).write_text(text, encoding="utf-8", newline="")
+            for name, text, mode in files:
+                if text is None:
+                    shutil.copy(program, name)
+                else:
+                    Path(name).write_text(text, encoding="utf-8")
                 Path(name).chmod(mode)
-                for word in (name,) if name == "try-here" else (name, f"./{name}"):
-                    with self.subTest(word=word):
-                        code, said = self.run_it("--", word, "a b")
-                        self.assertEqual(code, 127)
-                        self.assertIn(f"python3 {SCRIPT} -- {start} ./{name} 'a b'", said.splitlines())
+                runs = "python3" if name == "try.py" else "sh"
+                direct, through = f"python3 {SCRIPT} -- ./{name} 'a b'", f"python3 {SCRIPT} -- {runs} ./{name} 'a b'"
+                with self.subTest(name=name):
+                    code, said = self.run_it("--", name, "a b")
+                    self.assertEqual((code, [line for line in said.splitlines() if line.startswith("python3 ")]), (127, [direct, through]))
+                    works = direct if text is None or name == "try-here" else through
+                    self.assertEqual(self.run_it(*shlex.split(works)[2:]), (0, ""))
+
+    def test_a_file_that_was_named_with_its_folder_gets_only_the_command_with_a_program(self):
+        self.trial.mkdir(exist_ok=True)
+        script = self.trial / "try-plain"
+        script.write_text("exit 0\n", encoding="utf-8")
+        with contextlib.chdir(self.trial):
+            for word in ("./try-plain", str(script)):
+                with self.subTest(word=word):
+                    code, said = self.run_it("--", word)
+                    self.assertEqual((code, [line for line in said.splitlines() if line.startswith("python3 ")]), (127, [f"python3 {SCRIPT} -- sh {word}"]))
 
     def test_no_command_shows_the_usage(self):
         for words in ((), ("--",), ("--help",), ("true",)):
