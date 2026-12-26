@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
 
-from steer_it import claude, cockpit, codex, copilot, needs, privacy, role, role_choice, terminal
+from steer_it import claude, cockpit, codex, copilot, last_project, needs, privacy, role, role_choice, terminal
 from steer_it.cockpit import Line
 from steer_it.session import NAME, Session, SourceError, tokens
 
@@ -190,7 +190,8 @@ class Panel:
         self.tabs = tabs
         installed = [tool for tool in TOOLS if which(tool)]
         self.tools = [*(installed or [TOOLS[0]]), terminal.TERMINAL]
-        self.project = next((place for place, project in enumerate(self.projects) if near and near in (project, Path(project).name)), 0)
+        row = next((place for place, project in enumerate(self.projects) if near and near in (project, Path(project).name)), 0)
+        self.project = last_project.first(root, self.projects, row)
         self.typed: str | None = None
         self.tool = 0
         self.name: str | None = None
@@ -283,6 +284,8 @@ class Panel:
         if key == ESCAPE:
             return CANCEL
         if key in ENTER:
+            if ROLES[self.role] not in FIXED_NAMES:
+                last_project.keep(self.root, self.projects, self.folder()[0])
             return START
         self.starting = False
         if key in (TAB, BACK_TAB):
@@ -333,7 +336,8 @@ class Panel:
             return
         self.starting = False
         for character in text:
-            self.press(character)
+            if character not in ENTER:
+                self.press(character)
 
     def _offered(self) -> list[str]:
         return self.tools[:-1] if ROLES[self.role] in FIXED_NAMES else self.tools
