@@ -19,7 +19,7 @@ KILLED = """
 import os, sys
 from steer_it import boxes, entries, mail
 step, action = sys.argv[1:]
-real = {"entry": (entries, "_write"), "ends": (boxes, "_move"), "moved": (mail, "_new")}[step]
+real = {"entry": (entries, "_write"), "ends": (boxes, "_move"), "handed": (os, "rename"), "moved": (mail, "_new")}[step]
 def dies(*given):
     if step == "entry":
         kept(*given)
@@ -162,7 +162,7 @@ class Given(OwnBoxes):
         self.assertIn("The question from O1 to W1: W1 was replaced, no answer. W1 had this already. Look at the work before you give it to another session.", found)
         self.assertIn("1-O1  question to W1: W1 was replaced, no answer", self.run_as("O1", "sent")[1])
         self.assertIn("The note from W2 to W1: W1 was replaced, no answer.", self.read("W2"))
-        self.assertIn("> a note", self.read("W2") + self.kept_boxes()[0].joinpath("ended", "00000001-W2").read_text().replace('"text": "', "> "))
+        self.assertIn("> a note", self.read("W2") + self.kept_boxes()[0].joinpath("in", "00000001-W2").read_text().replace('"text": "', "> "))
 
     def test_a_replaced_name_takes_no_message(self) -> None:
         self.end("W1")
@@ -249,6 +249,143 @@ class SameName(OwnBoxes):
         self.assertEqual(self.run_as("W1", "sent"), (0, "This session sent no message.\n", ""))
 
 
+class OneHolder(OwnBoxes):
+    WHOLE = 0o700
+
+    def closed_part(self, name: str, part: str, mode: int = 0o500) -> Path:
+        place = mail._boxes() / name / part
+        place.chmod(mode)
+        self.addCleanup(self.opened, name, part)
+        return place
+
+    def opened(self, name: str, part: str) -> None:
+        for place in (mail._boxes() / name / part, *(box / part for box in self.kept_boxes())):
+            with contextlib.suppress(FileNotFoundError):
+                place.chmod(self.WHOLE)
+
+    def replaced(self, name: str, conversation: str) -> None:
+        self.assertEqual(self.put_aside(name)[::2], (0, ""))
+        self.start(name, conversation)
+
+    def test_what_an_old_session_wrote_is_not_shown_to_the_new_one(self) -> None:
+        for number, how in enumerate(("ends", "goes aside")):
+            self.note("W2", "W1", f"is it done, {how}?")
+            self.read("W1")
+            self.note("O1", "W1", "OLD NOTE", False)
+            self.note("W2", "O1", f"may I, {how}?")
+            self.read("O1")
+            self.assertEqual(self.run_as("O1", "answer", f"{2 * number + 2}-W2", "OLD ANSWER")[::2], (0, ""))
+            self.end("O1")
+            self.start("O1", f"another {how}")
+            self.end("W1")
+            self.end("W2")
+            with self.subTest(how, ended=True):
+                self.assertEqual(self.read("O1"), "No open message.\n")
+            if how == "goes aside":
+                self.replaced("W1", "another")
+                self.replaced("W2", "another")
+            else:
+                self.start("W1", "W1")
+                self.start("W2", "W2")
+            with self.subTest(how):
+                self.assertEqual(self.read("O1"), "No open message.\n")
+
+    def test_a_message_that_waited_for_the_old_session_ends_with_it(self) -> None:
+        for number, (box, part) in enumerate((("O1", "sent"), ("W1", "in"), ("W1", "box.json"))):
+            place = mail._boxes() / box / part
+            if part == "box.json":
+                place.write_text("{")
+            else:
+                self.closed_part(box, part)
+            self.assertEqual(self.run_as("O1", "send", "W1", f"FOR THE OLD ONE {part}", True, None)[0], 0)
+            self.end("W1")
+            with self.subTest(part):
+                self.assertIn("holds 1 open message.", self.refusal("W1"))
+                code, out, err = self.put_aside("W1")
+                self.assertEqual((code, err), (0, ""))
+                self.assertIn("Open messages from other sessions that ended with it: 1.", out)
+                self.start("W1", f"another {number}")
+                self.opened(box, part)
+                self.assertEqual(self.read("W1"), "No open message.\n")
+                self.assertIn(f"{number + 1}-O1  question to W1: W1 was replaced, no answer", self.run_as("O1", "sent")[1])
+                self.assertIn("W1 was replaced, no answer", self.read("O1"))
+        self.note("O1", "W1", "for the new one")
+        self.assertIn("> for the new one", self.read("W1"))
+
+    def test_a_box_that_nobody_can_list_gives_its_waiting_message_to_no_new_session(self) -> None:
+        self.closed_part("O1", "sent")
+        self.assertEqual(self.run_as("O1", "send", "W1", "FOR THE OLD ONE", True, None)[0], 0)
+        self.closed_part("O1", "out", 0)
+        self.end("W1")
+        self.start("W1", "another")
+        for part in ("out", "sent"):
+            self.opened("O1", part)
+        self.assertEqual(self.read("W1"), "No open message.\n")
+        self.assertIn("W1 was replaced, no answer", self.read("O1"))
+        self.note("O1", "W1", "for the new one")
+        self.assertIn("> for the new one", self.read("W1"))
+
+    def test_a_damaged_box_of_a_sender_keeps_no_other_name(self) -> None:
+        self.note("O1", "W1", "which tree?")
+        self.read("W1")
+        self.end("W1")
+        self.closed_part("O1", "receipt")
+        self.replaced("W1", "another")
+        self.assertEqual(self.read_past_damage("W1"), "No open message.\n")
+        self.end("W1")
+        self.start("W1", "a third one")
+        self.opened("O1", "receipt")
+        self.assertIn("The question from O1 to W1: W1 was replaced, no answer. W1 had this already.", self.read("O1"))
+
+    def test_a_damaged_box_can_go_aside_itself(self) -> None:
+        self.note("O1", "W1", "which tree?")
+        self.end("W1")
+        receipts = mail._boxes() / "O1" / "receipt"
+        receipts.rename(receipts.with_name("receipt-before"))
+        receipts.write_text("")
+        self.replaced("W1", "another")
+        self.end("O1")
+        self.replaced("O1", "another")
+        self.assertEqual((self.read("O1"), self.read("W1")), ("No open message.\n", "No open message.\n"))
+
+    def read_past_damage(self, name: str) -> str:
+        code, out, _ = self.run_as(name, "read")
+        self.assertEqual(code, 0)
+        return out
+
+    def test_a_box_that_lost_its_first_file_still_holds_its_name(self) -> None:
+        for gone_before in (False, True):
+            self.note("O1", "W1", "FOR THE OLD ONE")
+            self.end("W1")
+            (mail._boxes() / "W1" / "box.json").unlink()
+            with self.subTest(gone_before):
+                if gone_before:
+                    self.read("W2")
+                self.assertIn("holds 1 open message.", self.refusal("W1"))
+                self.replaced("W1", f"another {gone_before}")
+                self.assertEqual(self.read("W1"), "No open message.\n")
+                self.assertIn("W1 was replaced, no answer", self.read("O1"))
+
+    def test_a_receiver_that_could_not_be_told_is_told_later(self) -> None:
+        self.note("W1", "O1", "may I?")
+        self.read("O1")
+        self.end("W1")
+        self.closed_part("O1", "in")
+        self.replaced("W1", "another")
+        self.opened("O1", "in")
+        found = self.read("O1")
+        self.assertIn("The question from W1 to O1: withdrawn. Stop the work on it.", found)
+        self.assertNotIn("still open", found)
+        self.end("O1")
+        self.start("O1", "another")
+
+    def test_a_note_of_a_replaced_session_can_still_be_read(self) -> None:
+        self.note("W1", "O1", "a note", False)
+        self.end("W1")
+        self.replaced("W1", "another")
+        self.assertIn("> a note", self.read("O1"))
+
+
 class Damage(OwnBoxes):
     def test_a_damaged_entry_goes_aside_with_its_box(self) -> None:
         self.note("O1", "W1", "which tree?")
@@ -285,6 +422,7 @@ class Damage(OwnBoxes):
             code, _, err = self.put_aside("W1")
             self.assertEqual((code, self.kept_boxes()), (1, []))
             self.assertIn("1 message of W1 could not be carried", err)
+            self.assertRegex(err, r"O1: \d+ not carried \(The file holds no message\)")
             self.assertIn("1-W2  question to W1: stored", self.run_as("W2", "sent")[1])
         self.assertEqual(self.put_aside("W1")[0], 0)
         self.assertIn("> a note", self.read("O1"))
@@ -296,6 +434,14 @@ class Damage(OwnBoxes):
         place.write_text("{")
         yield
         place.write_text(whole)
+
+    def test_a_file_among_the_kept_boxes_stops_no_name(self) -> None:
+        self.end("W1")
+        self.put_aside("W1")
+        (mail._boxes().parent / "aside" / "W1.5").write_text("")
+        self.start("W1", "another")
+        self.note("W1", "O1", "from the new one")
+        self.assertIn("> from the new one", self.read("O1"))
 
     def test_the_number_of_open_messages_is_none_when_nobody_can_read_it(self) -> None:
         self.assertEqual((boxes.waiting("W1"), boxes.waiting("no-box"), boxes.waiting("../x")), (0, 0, None))
@@ -322,7 +468,7 @@ class Stopped(OwnBoxes):
         self.assertIsNone(mail._box("W9")["closed"])
 
     def test_a_stop_on_the_way_aside_is_finished_by_the_second_run(self) -> None:
-        for step in ("ends", "moved"):
+        for step in ("ends", "handed", "moved"):
             self.note("O1", "W1", f"which tree, {step}?")
             self.killed(step, "close")
             with self.subTest(step):
@@ -331,7 +477,7 @@ class Stopped(OwnBoxes):
                 self.start("W1", f"after {step}")
                 self.assertEqual(self.read("W1"), "No open message.\n")
                 self.assertIn("W1 was replaced, no answer", self.read("O1"))
-        self.assertEqual(len(self.kept_boxes()), 2)
+        self.assertEqual(len(self.kept_boxes()), 3)
 
     def test_a_box_that_was_moved_without_a_new_one_gets_it_with_the_next_command(self) -> None:
         self.end("W1")

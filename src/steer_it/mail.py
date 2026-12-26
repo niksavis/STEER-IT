@@ -45,6 +45,7 @@ MOST_LINES = 240
 LAST_TIME = 100_000_000_000
 NO_MESSAGE = "The file holds no message"
 FREE = "No session has this name now."
+REPLACED = "{} was replaced, no answer"
 PART = ".part"
 
 
@@ -74,11 +75,10 @@ Held = dict[tuple[str, str], tuple[str, NotWritten]]
 
 
 def make(name: str) -> None:
-    box = {"name": checked_name(name), "closed": None, "at": None}
     with _lock():
-        there = _box(name)
+        there = _box(checked_name(name))
         if there is not None:
-            if there == box:
+            if there["closed"] is None:
                 _flush(_boxes() / name)
                 return
             raise SourceError(f"the name {name} was given before, and a name is given once")
@@ -91,7 +91,44 @@ def _new(name: str, closed: str | None) -> None:
         (place / part).mkdir(mode=0o700, parents=True, exist_ok=True)
     for folder in (place, _boxes(), _boxes().parent, state_folder(), state_folder().parent):
         _flush(folder)
-    _replace(place, {"name": name, "closed": closed, "at": time.time() if closed else None})
+    _replace(place, {"name": name, "closed": closed, "at": time.time() if closed else None, **_handed_over(name)})
+
+
+def _handed_over(name: str) -> dict:
+    for box in reversed(_set_aside(name)):
+        with contextlib.suppress(OSError):
+            found = (_raw(box / "box.json") or {}).get("next")
+            if isinstance(found, dict) and _has_bounds(found):
+                return {"before": found.get("before", {}), "tell": found.get("tell", {})}
+    return {}
+
+
+def hand_over(name: str, reason: str, tell: dict[str, str]) -> None:
+    box: dict = {"name": name, "closed": reason, "at": time.time()}
+    with contextlib.suppress(OSError):
+        box = _box(name) or box
+    before = {sender: _last(sender) for sender in _names(_boxes()) if MESSAGE.fullmatch(f"00000000-{sender}")}
+    before[name] = max(before[name] or 0, _last_before(name))
+    _replace(_boxes() / name, {**box, "next": {"before": before, "tell": {**box.get("tell", {}), **tell}}})
+
+
+def _last(sender: str) -> int | None:
+    try:
+        return max((int(key[:8]) for part in ("out", "sent") for key in _own(_part(sender, part), sender)), default=0)
+    except OSError:
+        return None
+
+
+def _is_before(name: str, key: str) -> bool:
+    sender, box = key.partition("~")[0][9:], _box(name) or {}
+    before = box.get("before", {})
+    last = before.get(sender, 0)
+    if last is None:
+        last = _last(sender)
+        if last is None:
+            return True
+        _replace(_boxes() / name, {**box, "before": {**before, sender: last}})
+    return int(key[:8]) <= last
 
 
 def close(name: str, reason: str) -> None:
@@ -155,7 +192,7 @@ def _last_before(name: str) -> int:
 
 
 def _set_aside(name: str) -> list[Path]:
-    return [_aside() / each for each in _names(_aside()) if each.rpartition(".")[0] == name]
+    return [_aside() / each for each in _names(_aside()) if each.rpartition(".")[0] == name and (_aside() / each).is_dir()]
 
 
 def _open_box(name: str) -> dict:
@@ -356,6 +393,7 @@ def _carried(rules: Rules, held: Held) -> Wrong:
             if _is_from(entry, box):
                 _try(wrong, box, entry, lambda box=box, entry=entry: _message(box, entry, rules, wrong, held))
     for box in boxes:
+        _try(wrong, box, "", lambda box=box: _replaced(box, wrong))
         _try(wrong, box, "", lambda box=box: _gone(box, wrong))
     return wrong
 
@@ -446,7 +484,9 @@ def _deliver(message: dict, rules: Rules) -> None:
         _answer(message)
     elif not _held(receiver, key):
         box = _box(receiver)
-        if box is None or box["closed"] == FREE:
+        if _is_before(receiver, key):
+            _end(message, REPLACED.format(receiver), "")
+        elif box is None or box["closed"] == FREE:
             _end(message, REFUSED, f"No session has the name {receiver}.")
         elif message["kind"] == ORDER and not rules.may_order(sender, receiver):
             _end(message, REFUSED, f"{sender} has no right to give an order to {receiver}.")
@@ -503,15 +543,19 @@ def _end(message: dict, state: str, reason: str, by: str | None = None) -> None:
 def _tell_end(message: dict) -> None:
     end = _load(_part(message["from"], "receipt") / f"{message['id']}~{END}")
     if end["state"] == WITHDRAWN:
-        if _given(message["to"], message["id"]):
-            _notice(message["to"], message, WITHDRAWN, WITHDRAWN, "Stop the work on it. It needs no answer.")
+        _tell_withdrawn(message)
     elif end["by"] is None:
         _notice(message["from"], message, END, end["state"], end["reason"])
 
 
+def _tell_withdrawn(message: dict) -> None:
+    if _given(message["to"], message["id"]):
+        _notice(message["to"], message, WITHDRAWN, WITHDRAWN, "Stop the work on it. It needs no answer.")
+
+
 def _notice(to: str, message: dict, what: str, state: str, reason: str) -> None:
     key = f"{message['id']}~{what}"
-    if not _held(to, key):
+    if not _held(to, key) and not _is_before(to, key):
         _put(_part(to, "in"), key, {"id": key, "kind": NOTICE, "about": message["kind"], "sender": message["from"], "receiver": message["to"], "state": state, "reason": reason, "text": message["text"]})
 
 
@@ -525,6 +569,32 @@ def _settle(name: str, key: str) -> None:
             os.unlink(_part(name, "in") / key)
         elif key.endswith(f"~{STUCK}") and _is_late(name, notice := _copy(name, key)):
             _shut(name, notice)
+        elif _asker_is_gone(key) and (message := _copy(name, key))["kind"] in RESULTS:
+            _tell_withdrawn(message)
+            _shut(name, message)
+
+
+def _asker_is_gone(key: str) -> bool:
+    try:
+        return MESSAGE.fullmatch(key) is not None and _is_before(key[9:], key)
+    except OSError:
+        return False
+
+
+def _replaced(name: str, wrong: Wrong) -> None:
+    tell = _box(name).get("tell", {})
+    left = dict(tell)
+
+    def end(key: str) -> None:
+        message = _mine(key[9:], key)
+        if message and not _is_before(key[9:], key):
+            _end(message, REPLACED.format(name), tell[key])
+        del left[key]
+
+    for key in tell:
+        _try(wrong, key[9:], key, lambda key=key: end(key))
+    if left != tell:
+        _replace(_boxes() / name, {**_box(name), "tell": left})
 
 
 def _gone(name: str, wrong: Wrong) -> None:
@@ -770,7 +840,7 @@ def _load(path: Path) -> dict:
 
 def _is_whole(path: Path, found: dict) -> bool:
     if path.name == "box.json":
-        return found.get("name") == path.parent.name and (found.get("closed", 0) is None or isinstance(found.get("closed"), str) and _has_time(found))
+        return found.get("name") == path.parent.name and (found.get("closed", 0) is None or isinstance(found.get("closed"), str) and _has_time(found)) and _has_bounds(found)
     if path.parent.name == "given":
         return isinstance(found.get("facts", 0), dict | None)
     if path.parent.name == "out":
@@ -778,6 +848,11 @@ def _is_whole(path: Path, found: dict) -> bool:
     if path.parent.name == "receipt":
         return _is_end(found) if path.name.endswith(f"~{END}") else _has_time(found)
     return _is_message(path.name, found) if MESSAGE.fullmatch(path.name) else found.get("id") == path.name and _is_notice(found)
+
+
+def _has_bounds(found: dict) -> bool:
+    before, tell = found.get("before", {}), found.get("tell", {})
+    return isinstance(before, dict) and isinstance(tell, dict) and all(isinstance(last, int | None) for last in before.values()) and all(MESSAGE.fullmatch(key) and isinstance(had, str) for key, had in tell.items())
 
 
 def _has_time(found: dict) -> bool:
