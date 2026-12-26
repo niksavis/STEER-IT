@@ -376,8 +376,8 @@ def _last_question(stage: Stage) -> list[tuple[str, str]]:
     found = board.questions(stage)
     if not found:
         return []
-    start, end, name = max(found)
-    return [("last question", SOFT), (visible(name), strong(TEXT)), (f"at {_clock(start)}, closed after {lasts(end - start)}", SOFT)]
+    start, end, name = max(found, key=lambda one: one[1])
+    return [("nothing to answer", strong(TEXT)), (f"last question closed at {_clock(end)}", SOFT), (f"{visible(name)} waited {lasts(end - start)}", SOFT)]
 
 
 def _asking(canvas: Canvas, high: int, room: int, side: int, row: Row, large: int, stage: Stage) -> int:

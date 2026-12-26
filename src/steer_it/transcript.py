@@ -13,6 +13,8 @@ TAIL_BYTES = 1024 * 1024
 MARKDOWN_LEAD = re.compile(r"^(?:(?:[>#*-]+|\d+\.)\s+)+")
 AFTER_A_QUESTION = re.compile(r"[\s\"'”’»*_)\]]*$")
 IN_BRACKETS = re.compile(r"\s*\([^()]*\)$")
+CHOICE_WORD = r"[^\s.!?？\"“”»«]+"
+SHORT_CHOICE = re.compile(rf"(?<=[?？])[*_]*\s+(?:(?:{CHOICE_WORD}\s+){{1,3}}or(?:\s+{CHOICE_WORD}){{1,2}}|{CHOICE_WORD}/{CHOICE_WORD})[.!]?[\s*_]*$", re.IGNORECASE)
 BOLD = re.compile(r"(?<!\*)\*\*(?!\*)")
 CHOICES, CHOICE_WORDS = 6, 4
 
@@ -77,7 +79,7 @@ def shown_question(message: str) -> str:
 
 
 def ends_with_a_question(line: str) -> bool:
-    return any(AFTER_A_QUESTION.sub("", text).endswith(("?", "？")) for text in (line, IN_BRACKETS.sub("", line.rstrip(" .*_"))))
+    return any(AFTER_A_QUESTION.sub("", text).endswith(("?", "？")) for text in (line, IN_BRACKETS.sub("", line.rstrip(" .*_")), SHORT_CHOICE.sub("", line)))
 
 
 def is_classed(line: str) -> bool:

@@ -138,6 +138,10 @@ class Open(unittest.TestCase):
         self.assertEqual(self.open.of(self.path.with_name("none.jsonl"), True), ("", None))
 
 
+def idle_with(text: str) -> cockpit.Row:
+    return cockpit.Row(("claude", "fig", "", 1), 1, Session(Group.IDLE, "claude", "fig", "/orchard", text, None), "orchard", {}, [])
+
+
 class Closing(unittest.TestCase):
     def test_the_last_words_that_ask_the_person_are_the_question(self):
         for message, question in (
@@ -154,6 +158,38 @@ class Closing(unittest.TestCase):
         ):
             with self.subTest(message=message):
                 self.assertEqual(transcript.shown_question(message), question)
+
+    def test_a_short_choice_behind_the_question_on_its_line_keeps_it_a_question(self):
+        for line in (
+            "Do you want me to have pyright and its Claude Code plugin downloaded for this one test? Yes or no.",
+            "**Shall I water the long hedge behind the old shed first?** Yes or no.",
+            "- Shall I water the long hedge behind the old shed first? Just say yes or no",
+            "Shall I water the long hedge behind the old shed first? yes/no",
+            "Which hedge of the garden behind the old shed is first? A, B or C.",
+            "Shall I keep the long hedge behind the old shed? Keep it or remove it!",
+        ):
+            with self.subTest(line=line):
+                said = transcript.last_line(line)
+                self.assertEqual(transcript.shown_question(f"The hedge is dry.\n\n{line}"), said)
+                self.assertEqual(cockpit.asked(idle_with(said)), said)
+                self.assertFalse(cockpit.answer_not_read(idle_with(said)))
+
+    def test_a_line_that_quotes_a_question_and_goes_on_asks_nothing(self):
+        for line in (
+            'I read "Do you want pyright downloaded? Yes or no." in the log of the test.',
+            'The line "Shall I go on? Yes or no." was gone.',
+            'He wrote "ready?" and left the long garden behind the shed.',
+            'The old prompt of the garden was "Shall I go on? Yes or no"',
+            "The old prompt of the garden was “Shall I go on? Yes or no”",
+            "The old prompt of the garden said Shall I go on? It is gone.",
+            "What did the long check of the whole garden find? Nothing.",
+            "What did the long check of the whole garden find? Nothing. One or two weeds.",
+            "Shall I go on with the long hedge? Yes or no was the only text that it showed.",
+            "The page of the garden is at http://localhost:8080/?yes or no.",
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(transcript.shown_question(f"The hedge is dry.\n\n{line}"), "")
+                self.assertEqual(cockpit.asked(idle_with(line)), "")
 
     def test_the_question_is_found_in_the_answer_and_shown_with_its_secret_masked(self):
         for message, shown in (
