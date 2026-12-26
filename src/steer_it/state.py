@@ -5,7 +5,8 @@ import sys
 import time
 from pathlib import Path
 
-from steer_it import facts
+from steer_it import consent, facts
+from steer_it.open_question import OpenQuestions
 from steer_it.session import SourceError, private, state_folder
 
 STATES = ("working", "needs-you", "idle")
@@ -19,6 +20,7 @@ OWN = (
 )
 IDENTITY = re.compile(r"[A-Za-z0-9._-]{1,80}")
 STORES = {"": "claude", facts.FROM_CODEX: "codex", facts.FROM_COPILOT: "copilot"}
+CONVERSATIONS = OpenQuestions()
 
 
 def folder(store: str) -> Path:
@@ -74,7 +76,7 @@ def _save(state: str | None, texts: dict[str, str | None], failed: bool, session
         record["last_ok"] = not failed
         if not failed:
             record["refusal"] = ""
-    if given.get("waiting") and (given["waiting"] != before.get("waiting") or "waiting_at" not in before):
+    if given.get("waiting") and (given["waiting"] != before.get("waiting") or "waiting_at" not in before or _answered(before)):
         record["waiting_at"] = moment
     if after_reset is not None:
         record["after_reset"] = after_reset
@@ -119,7 +121,31 @@ def stamps() -> tuple[tuple[str, int], ...]:
     return tuple(found)
 
 
+def asked_at(record: dict) -> float | None:
+    return _moment(record.get("waiting_at", record.get("state_at", record.get("at"))))
+
+
+def _moment(value: object) -> float | None:
+    return value if isinstance(value, int | float) and not isinstance(value, bool) and value > 0 else None
+
+
+def _answered(record: dict) -> bool:
+    if record.get("tool") != "claude" or not record.get("waiting"):
+        return False
+    moment = max(asked_at(record) or 0, _moment(record.get("state_at")) or 0)
+    identity = str(record.get("id"))
+    return moment > 0 and IDENTITY.fullmatch(identity) is not None and consent.read_answers() and CONVERSATIONS.typed_after(identity, moment + 1)
+
+
 def reported() -> dict[tuple[str, str], dict]:
+    return still_open(as_saved())
+
+
+def still_open(told: dict[tuple[str, str], dict]) -> dict[tuple[str, str], dict]:
+    return {key: record | {"state": "", "waiting": ""} if record.get("state") == "needs-you" and _answered(record) else record for key, record in told.items()}
+
+
+def as_saved() -> dict[tuple[str, str], dict]:
     found = {}
     for store, tool in STORES.items():
         for path in sorted(folder(store).glob("*.json")):

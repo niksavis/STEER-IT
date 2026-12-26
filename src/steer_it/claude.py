@@ -14,7 +14,7 @@ from steer_it import asked, beside, beside_build, consent, facts, state as saved
 from steer_it.masking import masked_lines
 from steer_it.open_question import OpenQuestions
 from steer_it.session import Call, Group, Kind, Latest, Session, SourceError, environment, prompt_text, run_as_itself, run_tool, tokens
-from steer_it.transcript import last_lines, newest_records, part, shown_line, time_of
+from steer_it.transcript import claude_folder, conversation, last_lines, newest_records, part, shown_line, time_of
 
 COMMAND = ["claude", "agents", "--json"]
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -45,7 +45,7 @@ def live_identities() -> list[Session]:
 
 def read() -> list[Session]:
     questions = asked.read()
-    tasks = {identity for (tool, identity), told in saved_state.reported().items() if tool == "claude" and told.get("item")}
+    tasks = {identity for (tool, identity), told in saved_state.as_saved().items() if tool == "claude" and told.get("item")}
     return [session for entry in _entries(every=True) if (session := _session(entry, questions, tasks))]
 
 
@@ -211,7 +211,7 @@ def _session(entry: dict, questions: dict[str, str], tasks: set[str]) -> Session
 def _with_question(entry: dict, session: Session) -> Session:
     if not consent.read_answers() or not entry.get("sessionId"):
         return session
-    path = next((_config() / "projects").glob(f"*/{escape(str(entry['sessionId']))}.jsonl"), None)
+    path = conversation(_config(), str(entry["sessionId"]))
     question, at = OPEN.of(path, session.group is Group.IDLE) if path else ("", None)
     return replace(session, question=question, question_at=at, question_read=path is not None)
 
@@ -236,7 +236,7 @@ def _kind(entry: dict, about: dict) -> Kind:
 
 
 def _config() -> Path:
-    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    return claude_folder()
 
 
 def _status_since(about: dict) -> float | None:

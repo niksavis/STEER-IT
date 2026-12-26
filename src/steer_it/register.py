@@ -4,7 +4,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steer_it import claude, order, status
+from steer_it import claude, order, state as saved_state
 from steer_it.session import SourceError, private, state_folder
 
 REGISTER = "orders.jsonl"
@@ -32,7 +32,7 @@ def current(to: str) -> str:
     named = sorted((entry for entry in claude._entries() if entry.get("name") == to and entry.get("sessionId")), key=lambda entry: entry.get("startedAt") or 0)
     if not named:
         return ""
-    item = status.reported().get(("claude", str(named[-1]["sessionId"])), {}).get("item", "")
+    item = saved_state.as_saved().get(("claude", str(named[-1]["sessionId"])), {}).get("item", "")
     found = RECORD_ID.match(item) if isinstance(item, str) else None
     return found[0] if found else ""
 
