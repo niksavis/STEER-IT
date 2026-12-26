@@ -247,15 +247,19 @@ class DecideText(DecideAndVoid):
         self.refused(named)
         proves("0ther", [])
         self.refused(named)
+        ended = subprocess.Popen(["true"])
+        ended.wait()
+        proves("0ther", [ended.pid, None])
+        self.refused(named)
         role_holder._place().unlink()
         self.refused(named)
 
     def test_the_proven_session_decides_under_each_name_and_after_a_new_start(self):
         ended = subprocess.Popen(["true"])
         ended.wait()
-        for name, kept in (("plum", [*own_process()]), (None, [*own_process()]), ("Orchestrator", [ended.pid, 1])):
-            with self.subTest(name=name, kept=kept):
-                proves("0rch-made-up", kept)
+        for name, session, kept in (("plum", "0rch-made-up", [*own_process()]), (None, "0rch-made-up", [*own_process()]), ("plum", "0ld-made-up", [*own_process()]), ("Orchestrator", "0rch-made-up", [ended.pid, 1])):
+            with self.subTest(name=name, session=session, kept=kept):
+                proves(session, kept)
                 code, said = self.decide(entries=self.listed(name))
                 self.assertEqual(code, 0, said)
                 self.assertIn("\nSession: Orchestrator (0rch-mad)\n", said)
@@ -279,6 +283,9 @@ class DecideText(DecideAndVoid):
         for session in ("0rch-made-up", "0ther-made-up"):
             proves(session, [1, None])
             self.refused(f"STEER-IT cannot tell if the Orchestrator {session[:8]} still runs in process 1")
+            proves(session, [1, 5])
+            with mock.patch.object(seat, "started", return_value=None), mock.patch.object(seat, "gone", return_value=False):
+                self.refused(f"STEER-IT cannot tell if the Orchestrator {session[:8]} still runs in process 1")
         with mock.patch.object(claude, "_entries", side_effect=SourceError("claude agents --json failed")):
             self.refused("claude agents --json failed", entries=None)
 

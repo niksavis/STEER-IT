@@ -219,6 +219,14 @@ class Passed(Case):
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "w1"}):
             self.passes(*DECIDE)
 
+    def test_a_damaged_file_of_the_orchestrator_stops_no_other_session(self):
+        role_holder._place().parent.mkdir(parents=True, exist_ok=True)
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "w1"}):
+            for text in ("{", "[" * 200_000):
+                with self.subTest(length=len(text)):
+                    role_holder._place().write_text(text)
+                    self.passes(*GATED["void"])
+
     def test_a_worker_goes_on_with_a_note_when_claude_does_not_answer(self):
         self.entries = SourceError("no answer")
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "w1"}):
