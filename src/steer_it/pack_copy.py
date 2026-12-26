@@ -2,6 +2,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import tempfile
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -20,12 +21,13 @@ ABOUT = {"name": "steer-it", "description": "Skills and agents that STEER-IT bri
 VARIABLE = re.escape("$" + "{CLAUDE_SKILL_DIR}")
 PLACE = r"((?:/+(?:\.\.|\.(?=/)|[\w.-]*\w))*)"
 FILLED = re.compile(VARIABLE + PLACE)
-UNFILLED = re.compile(r"\$\{?\w*_(?:DIR|ROOT)\w*\}?")
-BASICLY = re.compile(r"\.basicly\b|\bbasicly(?:\s+[\w\"'$<-]|[`-])|(?:-m|\buvx)\s+basicly\b|[\[(,]\s*[\"']basicly[\"']")
-LINK = re.compile(r"\]\(\s*<?([^)\s>]+)|^\s*\[(?!\^)[^\]]+\]:\s*<?([^\s>]+)", re.MULTILINE)
+UNFILLED = re.compile(r"\$(?:env:)?\{?!?\w*_(?:DIR|ROOT)\w*\}?|\$?\{?\b(?:CLAUDE|COPILOT)_(?:SKILL|PLUGIN|PROJECT)_\w+\}?")
+BASICLY = re.compile(r"\.basicly\b|\bbasicly(?:\s+[\w\"'$<\[{\\|&;-]|[`;|&-])|(?:-m|\buvx|\buv\s+run)\b[^\n]{0,200}?\bbasicly\b|[\[(,=]\s*[\"']basicly[\"']")
+LINK = re.compile(r"\]\(\s*<?([^)\s>]+)|^[ \t>]*\[(?!\^)[^\]\n]+\]:\s*<?([^\s>]+)|\b(?:href|src)\s*=\s*[\"']([^\"'\s>]+)", re.MULTILINE)
+GOES_ON = re.compile(r"/*[*$\\{]|/*[\"'`]+(?:[\w/*$\\{]|\.\.?/)|[^\s\"'`)]*/\.\.(?![\w.])")
 ELSEWHERE = re.compile(r"[a-z][a-z0-9+.-]*:|#", re.IGNORECASE)
-HEAD = re.compile(r"\A---\n(.*?)^---$", re.DOTALL | re.MULTILINE)
-NEEDS = re.compile(r"^skills:(.*(?:\n(?![^\s#-]).*)*)", re.MULTILINE)
+HEAD = re.compile(r"\A[^\w\n-]?---[ \t]*\n(.*?)^---[ \t]*$", re.DOTALL | re.MULTILINE)
+NEEDS = re.compile(r"^[\"']?skills[\"']?[ \t]*:(.*(?:\n(?![^\s#-]).*)*)", re.MULTILINE)
 REMARK = re.compile(r"(?:^|\s)#.*")
 UNNAMED = re.compile(r"[^\w@%+=:,./-]")
 BROKEN = "this copy of STEER-IT holds no complete set of its skills. Install STEER-IT again"
@@ -60,23 +62,23 @@ def make(tool: str, folder: Path, skills_out: Collection[str] = (), agents_out: 
 
 
 def faults(folder: Path, digest: str) -> list[str]:
+    return [line if line.isprintable() else ascii(line) for line in _faults(folder, digest)]
+
+
+def _faults(folder: Path, digest: str) -> list[str]:
     if folder.is_symlink():
         return [f"{folder}: a link"]
-    files, strange = _read(folder)
-    if MANIFEST not in files or _sum(files[MANIFEST]) != digest:
-        return [*strange.values(), f"{MANIFEST}: {'changed' if MANIFEST in files else 'missing'}"]
-    manifest = json.loads(files[MANIFEST])
+    data, why = _file(folder / MANIFEST)
+    if why or _sum(data) != digest:
+        return [f"{MANIFEST}: {why or 'changed'}"]
+    manifest = json.loads(data)
     if manifest["folder"] != str(folder):
         return [f"{folder}: this copy was made for {manifest['folder']}"]
-    wanted, found = manifest["files"], dict(strange)
-    for name in ({*wanted, *files} - {MANIFEST}) - {*strange}:
-        if name not in files:
-            found[name] = f"{name}: missing"
-        elif name not in wanted:
-            found[name] = f"{name}: added"
-        elif _sum(files[name]) != wanted[name]:
-            found[name] = f"{name}: changed"
-    return [*(found[name] for name in sorted(found)), *_rules(files)]
+    wanted = manifest["files"]
+    files, found = _read(folder, wanted)
+    found |= {name: f"{name}: missing" for name in wanted if name not in files and name not in found}
+    found |= {name: f"{name}: changed" for name, held in files.items() if _sum(held) != wanted[name]}
+    return [found[name] for name in sorted(found)] or _rules({**files, MANIFEST: data})
 
 
 def inside(name: str) -> bool:
@@ -159,24 +161,41 @@ def _write(folder: Path, files: Mapping[str, bytes]) -> None:
             shutil.rmtree(made, ignore_errors=True)
 
 
-def _read(folder: Path) -> tuple[dict[str, bytes], dict[str, str]]:
+def _file(path: Path) -> tuple[bytes, str]:
+    try:
+        about = path.lstat()
+        if stat.S_ISLNK(about.st_mode):
+            return b"", "a link"
+        if not stat.S_ISREG(about.st_mode):
+            return b"", "no file"
+        return (b"", "changed") if about.st_size > LARGEST else (path.read_bytes(), "")
+    except FileNotFoundError:
+        return b"", "missing"
+    except OSError as error:
+        return b"", error.strerror or type(error).__name__
+
+
+def _read(folder: Path, wanted: Collection[str]) -> tuple[dict[str, bytes], dict[str, str]]:
     files, strange = dict[str, bytes](), dict[str, str]()
+    homes = {str(home) for name in wanted for home in [Path(name), *Path(name).parents]}
 
     def lost(error: OSError) -> None:
         name = Path(error.filename).relative_to(folder).as_posix()
         strange[name] = f"{name}: {error.strerror or type(error).__name__}"
 
-    for path in (place / name for place, folders, names in folder.walk(on_error=lost) for name in [*folders, *names]):
-        name = path.relative_to(folder).as_posix()
-        if path.is_symlink():
-            strange[name] = f"{name}: a link"
-        elif path.is_file():
-            try:
-                files[name] = path.read_bytes()
-            except OSError as error:
-                strange[name] = f"{name}: {error.strerror or type(error).__name__}"
-        elif not path.is_dir():
-            strange[name] = f"{name}: no file"
+    for place, folders, names in folder.walk(on_error=lost):
+        home = place.relative_to(folder).as_posix()
+        if not folders and not names and home not in homes:
+            strange[home] = f"{home}: added"
+        for path in (place / name for name in [*folders, *names]):
+            name = path.relative_to(folder).as_posix()
+            if name == MANIFEST or (path.is_dir() and not path.is_symlink()):
+                continue
+            data, why = _file(path) if name in wanted else (b"", "a link" if path.is_symlink() else "added")
+            if why:
+                strange[name] = f"{name}: {why}"
+            else:
+                files[name] = data
     return files, strange
 
 
@@ -217,8 +236,9 @@ def _paths(name: str, text: str, folder: str, shape: Tool, files: Collection[str
     named = [(match, match[1]) for match in re.finditer(re.escape(folder) + PLACE, text)]
     if shape.fills_in and _skill_file(name):
         named += [(match, f"/{home}{match[1]}") for match in FILLED.finditer(text)]
+    places = [match for match, _ in named]
     if name.endswith(".md"):
-        links = [(match, match[1] or match[2]) for match in LINK.finditer(text)]
+        links = [(match, match[match.lastindex or 0]) for match in LINK.finditer(text)]
         named += [(match, f"/{os.path.dirname(name)}/{link.partition('#')[0]}") for match, link in links if not ELSEWHERE.match(link)]
     for match, place in named:
         target = os.path.normpath(place.lstrip("/") or ".")
@@ -226,6 +246,9 @@ def _paths(name: str, text: str, folder: str, shape: Tool, files: Collection[str
             yield _line(text, match), f"{target} is outside the copy"
         elif target != "." and target not in files and not any(held.startswith(f"{target}/") for held in files):
             yield _line(text, match), f"no file {target}"
+    for match in places:
+        if GOES_ON.match(text, match.end()):
+            yield _line(text, match), f"this check cannot check a path that goes on after {match[0]}"
 
 
 def _line(text: str, match: re.Match[str]) -> int:

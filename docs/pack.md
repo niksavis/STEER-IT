@@ -24,7 +24,7 @@ The texts come from one release of [basicly](https://github.com/niksavis/basicly
    PYTHONPATH=src uv run --no-project --python '>=3.14' python scripts/make_pack.py
    ```
 
-The script downloads the release, compares its checksum, lets basicly write the skills and agents in a temporary folder, and takes only the parts in the table. It writes `src/steer_it/pack` only when the copies for all coding tools pass the check below. When one does not, it names the file and the line, and the old files stay. They also stay when the disk is full.
+The script downloads the release, compares its checksum, lets basicly write the skills and agents in a temporary folder, and takes only the parts in the table. It writes `src/steer_it/pack` only when the copies for all coding tools pass the check below. When one does not, it names the file and the line, and the old files stay. They also stay when the disk is full, or when you stop the script.
 
 The checksum covers the release of basicly only. `uvx` takes the other packages that basicly needs from the package index, in the versions that basicly allows. So read the changes in `src/steer_it/pack` before you commit them.
 
@@ -48,12 +48,14 @@ copilot --plugin-dir FOLDER/copilot --add-dir FOLDER/copilot
 
 `make` returns the checksum of the file list in the copy. Whoever starts a session keeps this checksum outside the copy and gives it to `pack_copy.faults` later. Without it, someone who changes a file and the list together stays unseen.
 
+The check reads the file list first. When that list is wrong, it reads no other file. It never reads an added file or a file that is larger than a whole copy may be; it only names it. It looks at the texts only when each file is as the list says.
+
 The check names each of these faults:
 
-- a file that is changed, missing or added, a link in place of a file, and a file or folder that cannot be read;
+- a file that is changed, missing or added, an added folder, a link in place of a file, and a file or folder that cannot be read;
 - a copy that lies in another folder than the one it was made for;
 - a text that needs basicly, such as a `.basicly` path or a `basicly` command;
-- a link or a script path that leads to no file or out of the copy;
+- a link or a script path that leads to no file or out of the copy, and a script path that goes on after a quote mark, `*`, `$`, `{` or `\`, because the check cannot follow it;
 - a folder variable that the tool does not fill in;
 - an agent that names a skill which neither the copy nor the repository has;
 - a `SKILL.md` with more than 500 lines, or a copy with more than 200,000 bytes;

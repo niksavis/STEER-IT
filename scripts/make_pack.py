@@ -116,7 +116,7 @@ def replace(made: Path, target: Path) -> None:
             target.rename(old)
         try:
             new.rename(target)
-        except OSError:
+        except BaseException:
             if old.exists():
                 old.rename(target)
             raise

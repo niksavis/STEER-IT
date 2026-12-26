@@ -151,6 +151,19 @@ class Made(unittest.TestCase):
                 self.assertIn("No space left", said)
                 self.assertEqual([path.name for path in self.base.iterdir() if path.name.startswith(".")], [])
 
+    def test_a_stop_by_the_person_between_the_two_renames_keeps_the_old_files(self):
+        self.assertEqual(self.run_script()[0], 0)
+        first, rename = self.held(self.target), Path.rename
+
+        def stops(path: Path, target: Path) -> Path:
+            if path.name == "new":
+                raise KeyboardInterrupt
+            return rename(path, target)
+
+        with mock.patch.object(Path, "rename", stops), self.assertRaises(KeyboardInterrupt):
+            self.run_script()
+        self.assertEqual(self.held(self.target), first)
+
     def test_a_wheel_with_another_checksum_never_runs(self):
         good = self.release()
         code, said = self.run_script(release=make_pack.Release("1.2.3", good.address, "0" * 64))
