@@ -292,7 +292,7 @@ def _checked(by: object, store: str) -> dict[str, str]:
 def _is_plain_name(name: object) -> bool:
     if not isinstance(name, str) or not TITLE.fullmatch(name) or masked(name) != name:
         return False
-    return not ORDER.search(name.replace("_", " ")) and not CLAIM.search(name)
+    return not ORDER.search(re.sub(r"[ _-]+", " ", name)) and not CLAIM.search(name)
 
 
 def _writer(by: dict[str, str] | None) -> str:
