@@ -1232,6 +1232,7 @@ class Known:
         self.claims.refresh()
         if self.claims.records is not None and led is not None:
             self.progress.records, self.progress.words = self.claims.records, self.goals.words
+            self.progress.goals, self.progress.unread = aims, self.claims.silent
             self.progress.refresh()
         held, missed = self.claims.result
         self.goals_unread = led is None and self.result.projects is not None
@@ -1303,10 +1304,12 @@ class Progresses(Beside):
         self.result = progress.Progress()
         self.records: list[dict] = []
         self.words: dict[str, str] = {}
+        self.goals: dict[str, str] = {}
+        self.unread: set[str] | None = set()
 
     def _read(self) -> None:
         root = needs.tracked(needs.workspace_of(Path.cwd()))
-        self.result = progress.read(root, self.records, self.words) if root else progress.Progress(is_read=True)
+        self.result = progress.read(root, self.records, self.words, self.goals, self.unread) if root else progress.Progress(is_read=True)
 
     def _failed(self, why: str) -> None:
         self.result = replace(self.result, is_read=True, failed=("the tracker",))
