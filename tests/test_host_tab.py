@@ -380,6 +380,19 @@ class InATab(Asking):
                 self.assertIn("text that was typed and not sent", out)
                 self.assertEqual((self.an_agent()[0], self.calls(), window.poll()), (1, [], None))
 
+    def test_grey_words_in_the_empty_line_of_the_list_are_not_text(self):
+        window = super().background()
+        grey = "\033[38;5;248m❯ describe a task\033[39m"
+        for line, cursor, text in ((grey, (3, 3), False), (grey, (18, 3), True), ("❯ describe a task", (3, 3), True), ("\033[38;5;248m❯ \033[39mdescribe a task", (3, 3), True)):
+            self.draws()
+            with self.subTest(line, cursor=cursor), self.viewed("agents"):
+                self.sees("describe", line=line, cursor=cursor, rule=RULE * 50)
+                if text:
+                    self.is_text(window, 'The tab is "shell" and runs claude agents')
+                    continue
+                self.assertEqual((self.run_it("n")[0], len(self.asked), self.calls(), window.poll()), (0, 1, [], None))
+                self.assertEqual((self.an_agent()[0], self.calls(), window.poll()), (1, [], None))
+
     def test_text_in_a_view_of_a_session_with_no_part_of_its_name_does_not_count(self):
         super().background()
         self.draws()
