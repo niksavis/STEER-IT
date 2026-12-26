@@ -298,8 +298,8 @@ class Classes(Store):
         self.assertIn("the pear tree", first)
         self.assertNotIn("page", first)
         for identity in ("0a0a0a01", "0a0a0a02"):
-            for call in (facts.remove, facts.restore, facts.erase):
-                self.assertEqual(self.tell(call, identity)[0], 0)
+            for call, given in ((facts.remove, (identity,)), (facts.restore, (identity, A_PERSON)), (facts.erase, (identity,))):
+                self.assertEqual(self.tell(call, *given)[0], 0)
             self.assertNotIn(texts[identity], self.saved.read_text())
 
 
@@ -651,6 +651,16 @@ class Writers(Store):
 class OfWriter(Store):
     SESSION = "0a1b2c3d-1111-4222-8333-444455556666"
     OTHER = "5e6f7a8b-1111-4222-8333-444455556666"
+    AGENTS = (caller.Caller(), caller.Caller(codex_or_copilot=True), caller.Caller(process=(1, 1)))
+
+    def mark_of(self, said):
+        return said.split("--together ")[1].split()[0]
+
+    def meanwhile(self, act, code=0):
+        self.typed.stop()
+        self.addCleanup(self.typed.start)
+        with mock.patch.object(note_command, "_typed", side_effect=lambda question: act() and "y"):
+            return self.run_facts("remove", "--by", "plum", code=code)
 
     def setUp(self):
         super().setUp()
@@ -770,7 +780,12 @@ class OfWriter(Store):
             with self.subTest(variable=variable), mock.patch.dict(os.environ, {variable: "1"}):
                 self.assertIn("No note has the writer fig", self.run_facts("--by", "fig", code=1))
                 self.assertIn("No note has the writer 5e6f7a8b", self.run_facts("--by", "5e6f7a8b", code=1))
-                self.run_facts("restore", "--together", together, code=0 if variable == "CODEX_THREAD_ID" else 1)
+                self.assertEqual(self.ids("--removed"), self.mine[2:])
+                with mock.patch.object(caller, "find", return_value=caller.Caller(codex_or_copilot=True)):
+                    self.assertIn("Only a person at a terminal", self.run_facts("restore", "--together", together, code=1))
+        self.assertCountEqual(self.ids("--removed"), self.mine)
+        with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "1"}):
+            self.assertEqual(self.run_facts("restore", "--together", together), "Restored: 1 note\n")
         self.assertCountEqual(self.ids("--removed"), self.mine[:2])
 
     def test_a_full_store_brings_no_part_of_the_notes_back(self):
@@ -778,8 +793,157 @@ class OfWriter(Store):
         said = self.run_facts("remove", "--by", "plum")
         together = next(line for line in said.splitlines() if "restore" in line).split()[-1]
         with mock.patch.object(facts, "LIVE", 3):
-            self.assertIn("shared already", self.run_facts("restore", "--together", together, code=1))
+            said = self.run_facts("restore", "--together", together, code=1)
+        self.assertIn("shared already", said)
+        self.assertIn("Free places: 1. Needed: 2.", said)
         self.assertCountEqual(self.ids("--removed"), self.mine)
+
+    def test_no_agent_brings_back_the_notes_that_a_person_removed_together(self):
+        self.fill()
+        together = self.mark_of(self.run_facts("remove", "--by", "plum"))
+        for who in self.AGENTS:
+            with self.subTest(who=who), mock.patch.object(caller, "find", return_value=who):
+                said = self.run_facts("restore", "--together", together, code=1)
+                self.assertIn("Only a person at a terminal", said)
+                self.assertIn("Nothing was restored", said)
+        self.assertCountEqual(self.ids("--removed"), self.mine)
+        self.run_facts("restore", "--together", together)
+        self.assertEqual(self.run_facts("--removed"), "No fact is removed.\n")
+
+    def test_no_agent_brings_back_one_note_that_a_person_removed(self):
+        self.fill()
+        together = self.mine[0]
+        self.run_facts("remove", "--by", "plum")
+        single = self.others[1]
+        self.run_facts("remove", single)
+        for who in self.AGENTS:
+            for identity in (together, single, single[:4]):
+                with self.subTest(who=who, identity=identity), mock.patch.object(caller, "find", return_value=who):
+                    self.assertIn("Only a person at a terminal", self.run_facts("restore", identity, code=1))
+        self.assertCountEqual(self.ids("--removed"), [*self.mine, single])
+        for identity in (together, single):
+            self.assertIn("Restored", self.run_facts("restore", identity))
+
+    def test_a_note_whose_removal_has_no_known_writer_comes_back_only_by_a_person(self):
+        self.fill()
+        for by in ({}, {"by": {}}, {"by": {"who": "claude"}}, {"by": "claude"}):
+            with self.saved.open("a") as file:
+                file.write("\n" + json.dumps({"id": self.mine[0], "removed": True, **by}))
+            with self.subTest(by=by):
+                with mock.patch.object(note_command, "writer", return_value={"who": "claude", "session": self.SESSION, "name": "plum"}):
+                    self.assertIn("Only a person at a terminal", self.run_facts("restore", self.mine[0], code=1))
+                self.run_facts("restore", self.mine[0])
+
+    def test_an_agent_brings_back_a_note_that_an_agent_removed(self):
+        self.fill()
+        for remover in ({"who": "claude", "session": self.OTHER, "name": "fig"}, {"who": "codex"}, {"who": "copilot"}):
+            with self.subTest(remover=remover):
+                with mock.patch.object(note_command, "writer", return_value=remover):
+                    self.run_facts("remove", self.mine[0])
+                with mock.patch.object(note_command, "writer", return_value={"who": "claude", "session": self.SESSION, "name": "plum"}):
+                    self.assertIn("Restored", self.run_facts("restore", self.mine[0]))
+
+    def test_a_removal_by_an_agent_does_not_replace_the_removal_by_a_person_before_it(self):
+        self.fill()
+        real, waited = facts._open, []
+
+        def late(store):
+            if not waited:
+                waited.append(store)
+                facts.remove(self.mine[0], A_PERSON)
+            return real(store)
+
+        agent = {"who": "claude", "session": self.SESSION, "name": "plum"}
+        with mock.patch.object(facts, "_open", side_effect=late), mock.patch.object(note_command, "writer", return_value=agent):
+            self.assertIn("another command changed the fact", self.run_facts("remove", self.mine[0], code=1))
+        self.assertIn("[removed by a person]", self.run_facts("--removed"))
+        with mock.patch.object(note_command, "writer", return_value=agent):
+            self.run_facts("restore", self.mine[0], code=1)
+
+    def test_an_agent_does_not_bring_back_a_note_that_a_person_removes_at_the_same_moment(self):
+        self.fill()
+        real, waited = facts._open, []
+        agent = {"who": "claude", "session": self.SESSION, "name": "plum"}
+
+        def late(store):
+            if not waited:
+                waited.append(store)
+                facts.restore(self.mine[0], A_PERSON)
+                facts.remove(self.mine[0], A_PERSON)
+            return real(store)
+
+        with mock.patch.object(note_command, "writer", return_value=agent):
+            self.run_facts("remove", self.mine[0])
+            with mock.patch.object(facts, "_open", side_effect=late):
+                self.assertIn("another command changed the fact", self.run_facts("restore", self.mine[0], code=1))
+        self.assertIn("[removed by a person]", self.run_facts("--removed"))
+
+    def test_a_removal_that_stops_half_way_names_the_command_that_brings_the_notes_back(self):
+        for stopped in (facts.SourceError("another program holds the shared facts for too long"), OSError("no space"), KeyboardInterrupt()):
+            with self.subTest(stopped=stopped):
+                self.saved.unlink(missing_ok=True)
+                facts.path(facts.OPEN).unlink(missing_ok=True)
+                self.fill()
+                before = self.run_facts("--all")
+                real = facts._open
+
+                def held(store, real=real, stopped=stopped):
+                    if store == facts.OPEN:
+                        raise stopped
+                    return real(store)
+
+                with mock.patch.object(facts, "_open", side_effect=held):
+                    said = self.run_facts("remove", "--by", "plum", code=1)
+                self.assertIn("stopped half way", said)
+                self.assertIn(f"some of the 3 notes can be hidden: {str(stopped) or 'it was interrupted'}\n", said)
+                self.assertCountEqual(self.ids("--removed"), self.mine[:2])
+                self.run_facts("restore", "--together", self.mark_of(said))
+                self.assertEqual(self.run_facts("--all"), before)
+
+    def test_a_removal_that_stops_before_the_first_note_names_no_mark(self):
+        self.fill()
+        for stopped, reason in ((facts.SourceError("held for too long"), "held for too long"), (KeyboardInterrupt(), "it was interrupted")):
+            with self.subTest(reason=reason):
+                with mock.patch.object(facts, "_open", side_effect=stopped):
+                    said = self.run_facts("remove", "--by", "plum", code=1)
+                self.assertIn(f"Nothing was removed: {reason}", said)
+                self.assertNotIn("--together", said)
+        self.assertCountEqual(self.ids("--by", "plum"), self.mine)
+
+    def test_a_removal_that_finds_no_note_after_the_yes_says_so_and_names_no_mark(self):
+        self.fill()
+        said = self.meanwhile(lambda: [self.run_facts("remove", identity) for identity in self.mine], code=1)
+        self.assertIn("Nothing was removed", said)
+        self.assertNotIn("--together", said)
+
+    def test_a_note_that_is_removed_alone_while_the_question_waits_does_not_come_back_with_the_others(self):
+        self.fill()
+        alone, others = self.mine[0], self.mine[1:]
+        said = self.meanwhile(lambda: self.run_facts("remove", alone))
+        self.assertIn("Removed: 2 notes", said)
+        self.run_facts("restore", "--together", self.mark_of(said))
+        self.assertEqual(self.ids("--removed"), [alone])
+        self.assertCountEqual(self.ids("--by", "plum"), others)
+
+    def test_the_mark_of_a_group_ends_when_a_note_comes_back(self):
+        self.fill()
+        together = self.mark_of(self.run_facts("remove", "--by", "plum"))
+        self.run_facts("restore", self.mine[0])
+        self.run_facts("remove", self.mine[0])
+        self.assertEqual(self.run_facts("--removed").count(together), 2)
+        self.assertIn("Restored: 2 notes", self.run_facts("restore", "--together", together))
+        self.assertEqual(self.ids("--removed"), self.mine[:1])
+
+    def test_without_a_terminal_for_the_question_and_the_answer_nothing_is_asked(self):
+        self.fill()
+        self.typed.stop()
+        self.addCleanup(self.typed.start)
+        for stdin, stdout in ((False, True), (True, False), (False, False)):
+            with self.subTest(stdin=stdin, stdout=stdout), mock.patch.object(note_command, "sys") as system, mock.patch("builtins.input", return_value="y") as asked:
+                system.stdin.isatty.return_value, system.stdout.isatty.return_value = stdin, stdout
+                self.assertIn("Nothing was removed", self.run_facts("remove", "--by", "plum", code=1))
+                asked.assert_not_called()
+        self.assertCountEqual(self.ids("--by", "plum"), self.mine)
 
 
 class Files(Store):
