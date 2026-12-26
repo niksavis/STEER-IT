@@ -122,13 +122,16 @@ class Listed(unittest.TestCase):
 
     def test_open_messages_keep_the_name_of_a_session_that_copilot_saved_or_that_took_or_sent_one(self) -> None:
         self.claude("O1")
-        for name in ("saved", "took", "sent"):
-            with self.subTest(name):
-                entries.give_up(entries.add(name, tool="copilot", folder="/work", conversation=f"of-{name}"))
+        for name in ("saved", "took", "sent", "elsewhere"):
+            with self.subTest(name), mock.patch.dict(os.environ):
+                entries.give_up(entries.add(name, tool="copilot", folder="/work", start={"home": copilot.home()}, conversation=f"of-{name}"))
                 mail.send("O1", name, mail.QUESTION, "which tree?")
                 mail.carry()
                 if name == "saved":
                     self.save("of-saved")
+                elif name == "elsewhere":
+                    self.save("of-elsewhere")
+                    os.environ["COPILOT_HOME"] = f"{self.home}/another-copilot"
                 elif name == "took":
                     mail.take(name, 1, mail.NOBODY)
                 else:

@@ -62,6 +62,10 @@ def saved(talk: str) -> bool:
     return (_home() / "session-state" / talk / "events.jsonl").is_file()
 
 
+def home() -> str:
+    return os.path.realpath(_home())
+
+
 def known(talk: str) -> bool:
     return os.path.lexists(_home() / "session-state" / talk / "workspace.yaml")
 

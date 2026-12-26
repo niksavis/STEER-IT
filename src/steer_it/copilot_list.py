@@ -59,13 +59,17 @@ def _listed() -> list[dict]:
 
 def _never_began(name: str) -> str | None:
     entry = entries.read(name)
-    if entry and entry["tool"] == TOOL and entry["conversation"] and not copilot.known(entry["conversation"]) and boxes.unused(name):
+    if entry and entry["tool"] == TOOL and entry["conversation"] and entry["start"] == _here() and not copilot.known(entry["conversation"]) and boxes.unused(name):
         return entry["conversation"]
     return None
 
 
 def _enter(name: str, conversation: str, instead: str | None = None) -> None:
-    entries.enter(*entries.add(name, tool=TOOL, folder=os.getcwd(), instead=instead, conversation=conversation))
+    entries.enter(*entries.add(name, tool=TOOL, folder=os.getcwd(), instead=instead, start=_here(), conversation=conversation))
+
+
+def _here() -> dict[str, str]:
+    return {"home": copilot.home()}
 
 
 def _without(name: str, error: SourceError) -> None:
