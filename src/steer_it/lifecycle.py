@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from steer_it import processes, seen
-from steer_it.session import SourceError, checked_name, private, state_folder
+from steer_it.session import SourceError, checked_name, not_started, private, state_folder
 
 STATES = ("pending", "starting", "active", "failed", "ending", "ended")
 MOVES = {
@@ -234,8 +234,8 @@ def linked_worktree(folder: str) -> Path:
             timeout=30,
             stdin=subprocess.DEVNULL,
         )
-    except FileNotFoundError:
-        raise LifecycleError("git is not on PATH, so STEER-IT cannot tell a linked worktree. Install git") from None
+    except OSError as error:
+        raise LifecycleError(not_started("git", error, "git is not on PATH, so STEER-IT cannot tell a linked worktree. Install git")) from None
     lines = result.stdout.splitlines()
     if result.returncode != 0 or len(lines) != 3:
         raise LifecycleError(f"{folder} is not in a git repository. Start in a linked worktree, or leave out --ends-worktree")

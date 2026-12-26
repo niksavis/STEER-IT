@@ -13,7 +13,7 @@ from pathlib import Path
 from steer_it import asked, beside, beside_build, consent, facts, state as saved_state
 from steer_it.masking import masked_lines
 from steer_it.open_question import OpenQuestions
-from steer_it.session import Call, Group, Kind, Latest, Session, SourceError, environment, prompt_text, run_as_itself, run_tool, tokens
+from steer_it.session import Call, Group, Kind, Latest, Session, SourceError, environment, not_started, prompt_text, run_as_itself, run_tool, tokens
 from steer_it.transcript import claude_folder, conversation, last_lines, newest_records, part, shown_line, time_of
 
 COMMAND = ["claude", "agents", "--json"]
@@ -169,8 +169,9 @@ def _entries(timeout: float = TIMEOUT_SECONDS, every: bool = False) -> list[dict
         result = subprocess.run(
             [*COMMAND, *(["--all"] if every else [])], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, env=environment()
         )
-    except FileNotFoundError:
-        raise NotInstalled("claude is not on PATH. Install Claude Code or add it to PATH.") from None
+    except OSError as error:
+        kind = NotInstalled if isinstance(error, FileNotFoundError) else SourceError
+        raise kind(not_started("claude", error, "claude is not on PATH. Install Claude Code or add it to PATH.")) from None
     except subprocess.TimeoutExpired:
         raise SourceError(f"claude agents --json gave no answer in {timeout} seconds.") from None
     if result.returncode != 0:

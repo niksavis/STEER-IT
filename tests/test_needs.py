@@ -2983,6 +2983,24 @@ esac""",
                 output = COLOR.sub("", output + os.read(reader, 65536).decode(errors="replace"))
         return output
 
+    def test_watch_lives_on_while_claude_cannot_start_and_shows_the_sessions_again_when_it_is_back(self):
+        self.fake_claude(json.dumps([session(self.stand_in.pid, "lime", status="idle")]))
+        closed = self.root / "closed"
+        closed.mkdir(mode=0)
+        self.addCleanup(closed.chmod, 0o700)
+        process, reader, _, _ = self.watch(PATH=f"{self.root / 'bin'}{os.pathsep}{closed}")
+        self.screen_until(reader, "lime")
+        (self.root / "bin" / "claude").rename(self.root / "bin" / "away")
+        self.claude_status("idle")
+        self.screen_until(reader, "Old list of Claude Code sessions, from ", "claude is not on PATH")
+        self.assertIsNone(process.poll())
+        second = subprocess.Popen(["/bin/sleep", "600"], env={})
+        self.addCleanup(second.wait, 10)
+        self.addCleanup(second.kill)
+        self.fake_claude(json.dumps([session(self.stand_in.pid, "lime", status="idle"), session(second.pid, "quince", status="idle")]))
+        self.screen_until(reader, "quince")
+        self.quit(process, reader)
+
     def test_watch_shows_the_sessions_and_restores_the_terminal(self):
         self.fake_claude(json.dumps([session(1, "lime", status="waiting", waitingFor="permission prompt")]))
         stops = (

@@ -22,6 +22,8 @@ PROCESSES = Path("/proc")
 TERMINALS = ("/dev/pts/", "/dev/tty")
 NAMES = PROGRAMS
 DID_NOT_START = "did not start"
+NOT_ON_PATH = " is not on PATH"
+COULD_NOT_START = " could not start"
 
 
 FULL_ACCESS = "full-access"
@@ -131,11 +133,19 @@ def environment() -> dict[str, str] | None:
     return beside.without(state_folder() / beside.PROGRAM) if beside.name() else None
 
 
+def missing(program: str, error: OSError) -> bool:
+    return isinstance(error, FileNotFoundError) or shutil.which(program, mode=os.F_OK, path=(environment() or os.environ).get("PATH")) is None
+
+
+def not_started(program: str, error: OSError, absent: str) -> str:
+    return absent if missing(program, error) else f"{program}{COULD_NOT_START}: {error.strerror or type(error).__name__}."
+
+
 def run_tool(*command: str, folder: str | None = None) -> None:
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=TOOL_SECONDS, stdin=subprocess.DEVNULL, cwd=folder, env=environment())
-    except FileNotFoundError:
-        raise SourceError(f"{command[0]} is not on PATH. Install it or add it to PATH.") from None
+    except OSError as error:
+        raise SourceError(not_started(command[0], error, f"{command[0]} is not on PATH. Install it or add it to PATH.")) from None
     except subprocess.TimeoutExpired:
         raise SourceError(f"{command[0]} {command[1]} gave no answer in {TOOL_SECONDS} seconds.") from None
     if result.returncode != 0:

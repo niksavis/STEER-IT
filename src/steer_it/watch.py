@@ -21,7 +21,7 @@ from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, 
 from steer_it.cockpit_rules import Place
 from steer_it.needs import collect, visible
 from steer_it.question import open_by, stamp
-from steer_it.session import NAME, Group, Session, installed_program
+from steer_it.session import COULD_NOT_START, NAME, NOT_ON_PATH, Group, Session, installed_program, not_started
 from steer_it.start_steps import RECORD_PREFIX
 from steer_it.state import as_saved, stamps, still_open
 
@@ -30,6 +30,8 @@ PREVIEW_EVERY = 0.25
 DOCK_REST = 0.3
 SOON_RELEASED = 0.7
 CLAUDE_AT_LEAST_EVERY = 30
+OLD_LIST_FOR = 600
+OLD_LIST = "Old list of Claude Code sessions, from {}. "
 LATEST_EVERY = 5
 CONTEXT_EVERY = 30
 CLAIMS_EVERY = 60
@@ -232,7 +234,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         listing = [*shown, *failed]
         if view.tabs:
             opener.mark([one for one in listing if cockpit.waits(one, known.about(one, found))])
-        view.failed = any(not told.endswith("does not exist.") and " is not on PATH" not in told for told in [*problems, *other_problems])
+        view.failed = unchecked([*problems, *other_problems])
         everything = sorted([*problems, *other_problems, *notes, *found.missed], key=lambda told: told.endswith("does not exist."))
         loud = [told for told in everything if told not in notes and not told.endswith("does not exist.")]
         open_prompts = asked.open_ids() if any(one.asked for one in shown) else {}
@@ -790,24 +792,45 @@ def _draw(lines: list[str], drawn: list[str]) -> None:
     sys.stdout.flush()
 
 
+def unchecked(problems: list[str]) -> bool:
+    return any(not told.endswith("does not exist.") and (NOT_ON_PATH not in told or told.startswith(OLD_LIST.partition("{}")[0])) for told in problems)
+
+
 class ClaudeSessions:
     def __init__(self) -> None:
         self.state = None
+        self.no_start = False
+        self.known_at: float | None = None
+        self.known_since = ""
         self.read_at = self.latest_at = 0.0
         self.result: tuple[list[Session], list[str]] = ([], [])
 
     def read(self) -> tuple[list[Session], list[str]]:
         state = (claude.state(), consent.read_sessions(), consent.read_answers())
-        if state != self.state or time.monotonic() - self.read_at >= CLAUDE_AT_LEAST_EVERY:
-            self.result = collect((claude,), every=True)
+        if self.state is None or state[1:] != self.state[1:]:
+            self.known_at = None
+        if self.no_start or state != self.state or time.monotonic() - self.read_at >= CLAUDE_AT_LEAST_EVERY:
+            self._collect()
             self.state = state
             self.read_at = time.monotonic()
-            self.latest_at = 0.0
         if time.monotonic() - self.latest_at >= LATEST_EVERY:
             sessions, problems = self.result
             self.result = claude.with_latest(sessions), problems
             self.latest_at = time.monotonic()
         return self.result
+
+    def _collect(self) -> None:
+        sessions, problems = collect((claude,), every=True)
+        self.no_start = any(NOT_ON_PATH in told or COULD_NOT_START in told for told in problems)
+        if not problems:
+            self.known_at, self.known_since = time.monotonic(), time.strftime("%H:%M:%S")
+        elif self.known_at is not None and any(NOT_ON_PATH in told for told in problems) and time.monotonic() - self.known_at >= OLD_LIST_FOR:
+            self.known_at = None
+        if not problems or self.known_at is None:
+            self.result, self.latest_at = (sessions, problems), 0.0
+            return
+        fresh = {one.id for one in sessions}
+        self.result = [one for one in self.result[0] if one.id not in fresh] + sessions, [OLD_LIST.format(self.known_since) + told for told in problems]
 
 
 class Starter:
@@ -1194,8 +1217,8 @@ class Starter:
         with tempfile.TemporaryFile("w+") as said:
             try:
                 done = subprocess.run(argv, cwd=folder, stdin=subprocess.DEVNULL, stdout=said, stderr=said, timeout=START_TIMEOUT, start_new_session=True, env=os.environ | {engine.FROM_COCKPIT: "1"})
-            except FileNotFoundError:
-                return 127, f"{argv[0]} is not on PATH"
+            except OSError as error:
+                return 127, not_started(argv[0], error, f"{argv[0]}{NOT_ON_PATH}")
             except subprocess.TimeoutExpired:
                 return 124, f"{argv[0]} gave no result within {START_TIMEOUT} s; check steer needs before you start it again"
             said.seek(0)

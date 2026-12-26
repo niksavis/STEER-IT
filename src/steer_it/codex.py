@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from steer_it import consent, facts, herdr, repository, tracker, wall
-from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder, tokens
+from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, not_started, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder, tokens
 from steer_it.transcript import TAIL_BYTES, newest_records, part, shown_line, time_of
 
 LOCKS = Path("/proc/locks")
@@ -278,8 +278,8 @@ def _command(sandbox: str | None, *action: str, fixed: Iterable[Path] = ()) -> l
 def _run(command: list[str], last: list[str]) -> None:
     try:
         run_as_itself(*command, *last)
-    except FileNotFoundError:
-        raise SourceError("codex is not on PATH. Install Codex or add it to PATH.") from None
+    except OSError as error:
+        raise SourceError(not_started(command[0], error, "codex is not on PATH. Install Codex or add it to PATH.")) from None
 
 
 def _home() -> Path:
