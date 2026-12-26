@@ -80,6 +80,13 @@ def waiting(name: str) -> int | None:
         return None
 
 
+def unused(name: str) -> bool:
+    try:
+        return not any(mail._names(mail._part(name, part)) for part in ("out", "sent", "given"))
+    except OSError:
+        return False
+
+
 def in_use(name: str) -> bool:
     try:
         return _in_use(name)

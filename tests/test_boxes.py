@@ -167,7 +167,10 @@ class Given(OwnBoxes):
     def test_a_replaced_name_takes_no_message(self) -> None:
         self.end("W1")
         self.put_aside("W1")
-        self.run_as("O1", "send", "W1", "hello", False, None)
+        code, out, err = self.run_as("O1", "send", "W1", "hello", False, None)
+        self.assertEqual((code, out, self.run_as("O1", "sent")[1]), (1, "", "This session sent no message.\n"))
+        self.assertIn("W1 has no box, because no session with this name is on the list", err)
+        mail.send("O1", "W1", mail.NOTE, "hello")
         self.assertIn("No session has the name W1.", self.run_as("O1", "sent")[1])
 
     def test_the_running_session_of_the_same_conversation_keeps_its_box(self) -> None:

@@ -16,6 +16,7 @@ NO_AUTOCOMPACT = (
     "Copilot has no such setting as --autocompact. Start Copilot without it. "
     "Copilot shortens a conversation at a share of its size, which the variable COPILOT_BACKGROUND_COMPACTION_THRESHOLD sets"
 )
+LOCK = re.compile(r"inuse\.([0-9]{1,10})\.lock")
 PROCESSES = Path("/proc")
 ALLOW_ALL = "COPILOT_ALLOW_ALL"
 PACKAGE = "GitHub Copilot CLI"
@@ -59,6 +60,14 @@ def held() -> list[tuple[str, int]]:
 
 def saved(talk: str) -> bool:
     return (_home() / "session-state" / talk / "events.jsonl").is_file()
+
+
+def home() -> str:
+    return os.path.realpath(_home())
+
+
+def known(talk: str) -> bool:
+    return os.path.lexists(_home() / "session-state" / talk / "workspace.yaml")
 
 
 def about(talk: str) -> tuple[float | None, str, str]:
@@ -138,12 +147,15 @@ def start(
     _open(command, sandbox, f"--session-id={session}", f"--name={name}", *chosen, *told)
 
 
-def attach(name: str, sandbox: str | None, fixed: Iterable[Path] = ()) -> None:
+def attach(name: str, sandbox: str | None, fixed: Iterable[Path] = (), opens: Callable[[str], None] | None = None) -> None:
     _refuse_sandbox(sandbox)
     folder = _one(name)
     if _processes(folder):
         raise SourceError(f"{name} runs in another window. Use that window, or run: steer stop {name} --tool copilot")
-    _open(_hidden_from_copilot(fixed), sandbox, f"--plugin-dir={ROLES}", f"--resume={folder.name}")
+    command = _hidden_from_copilot(fixed)
+    if opens:
+        opens(folder.name)
+    _open(command, sandbox, f"--plugin-dir={ROLES}", f"--resume={folder.name}")
 
 
 def state_of(name: str) -> str:
@@ -203,6 +215,10 @@ def _started() -> dict[str, str]:
     return found
 
 
+def first_name(conversation: str) -> str:
+    return _started().get(conversation, "")
+
+
 def _one(name: str) -> Path:
     found = _saved(name)
     if len(found) != 1:
@@ -231,8 +247,11 @@ def _own_starter() -> bool:
 
 
 def _runs(lock: Path) -> bool:
+    named = LOCK.fullmatch(lock.name)
+    if not named:
+        return False
     try:
-        return b"copilot" in (PROCESSES / lock.name.split(".")[1] / "cmdline").read_bytes()
+        return b"copilot" in (PROCESSES / named[1] / "cmdline").read_bytes()
     except OSError:
         return False
 
