@@ -655,7 +655,7 @@ def _event(reader: str, entry: str) -> None:
         if what == READ and message["kind"] in RESULTS and start(reader):
             _put(_part(reader, "given"), entry, {"at": time.time(), "facts": None})
         if message["kind"] != NOTICE and (what == READ or message["kind"] in RESULTS):
-            _put(_part(message["from"], "receipt"), f"{key}~{what}", {"at": _time_of(_part(reader, "out") / entry, dict(times(message["from"], key)).get(DELIVERED, 0)), "by": reader})
+            _put(_part(message["from"], "receipt"), f"{key}~{what}", {"at": _time_of(_part(reader, "out") / entry, dict(times(message["from"], key)).get(DELIVERED) or _changed(_part(reader, "in") / key) / 1e9), "by": reader})
         if what == READ and message["kind"] not in RESULTS:
             if message["kind"] != NOTICE:
                 _end(message, READ, "", reader)

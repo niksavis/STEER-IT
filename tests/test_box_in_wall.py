@@ -300,6 +300,16 @@ class HostileBox(unittest.TestCase):
                 (what, found), = mail.times("O1", key)
                 self.assertTrue(began <= found <= time.time(), found)
 
+    def test_a_read_time_before_the_arrival_is_not_taken_when_no_delivery_is_told(self) -> None:
+        began = time.time() - 1
+        key = mail.send("O1", "fig", mail.QUESTION, "which tree?")[0]
+        mail.carry()
+        (self.out / f"{key}~{mail.READ}").write_text('{"at": 5}')
+        self.assertEqual(mail.carry(), [])
+        (what, found), = mail.times("O1", key)
+        self.assertEqual(what, mail.READ)
+        self.assertTrue(began <= found <= time.time(), found)
+
     def test_a_message_that_was_withdrawn_meanwhile_brings_the_word_to_stop(self) -> None:
         key = mail.send("O1", "fig", mail.QUESTION, "which tree?")[0]
         mail.carry()
@@ -346,6 +356,18 @@ class HostileBox(unittest.TestCase):
         self.event(key, 2)
         with mock.patch.object(mail, "_handed", side_effect=OSError(5, "Input/output error")), self.assertRaisesRegex(mail.SourceError, "1 message of fig could not be carried to O1 yet"):
             boxes.free("fig")
+
+    def test_a_receipt_that_nobody_can_take_does_not_keep_a_damaged_box(self) -> None:
+        for name, damage in (("plum", lambda given: (shutil.rmtree(given), given.write_text("x"))), ("pear", shutil.rmtree), ("nut", lambda given: (given / mail.START).unlink())):
+            with self.subTest(name):
+                mail.make(name)
+                mail.begins(name, 1)
+                key = mail.send("O1", name, mail.QUESTION, "which tree?")[0]
+                mail.carry()
+                mail.tell(name, key, f"{mail.DELIVERED}~1-{name}")
+                damage(mail._part(name, "given"))
+                self.assertEqual(boxes.free(name).ended, 1)
+                self.assertEqual(mail.states("O1")[-1][1], mail.REPLACED.format(name))
 
 
 if __name__ == "__main__":

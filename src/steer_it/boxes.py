@@ -137,7 +137,8 @@ def _needs_an_end(name: str, key: str) -> bool:
 
 
 def _all_carried(name: str, wrong: mail.Wrong, answers: bool = False) -> None:
-    left = [each for each in mail._out(name) if mail.EVENT.fullmatch(each) or mail.HANDED.fullmatch(each) or mail._is_from(each, name)]
+    walled = mail.start(name)
+    left = [each for each in mail._out(name) if mail.EVENT.fullmatch(each) or walled and mail.HANDED.fullmatch(each) or mail._is_from(each, name)]
     if answers:
         left = [each for each in left if each not in _open(name)[1]]
     if left:
