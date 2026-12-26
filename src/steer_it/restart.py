@@ -581,13 +581,17 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
         now = look(name, autocompact, person, offer.role)
         if changed := _changed(offer, now, hard):
             raise _refused(name, f"{changed} since you read this. Run the command again to read the new state")
-        with _listed_as(offer, session) as ticket, _note(way, person, _kept_open(offer, offer.below if hard else ()) if offer.attach_id else None) as marks:
+        beside = role.beside(held) if offer.attach_id else []
+        with _listed_as(offer, session) as ticket, _note(way, person, _kept_open(offer, offer.below if hard else (), beside) if offer.attach_id else None) as marks:
             late = _end(offer, handle, hard)
+            if late and hard and offer.attach_id:
+                with contextlib.suppress(OSError):
+                    marks(background=_kept_open(offer, {*offer.below, *late}, beside))
             left = _clear(offer, late) if hard else _left(offer, late)
             if left and hard:
                 if offer.attach_id:
                     with contextlib.suppress(OSError):
-                        marks(background=_kept_open(offer, left))
+                        marks(background=_kept_open(offer, left, beside))
                 raise SourceError(f"{name} ended, and STEER-IT opened nothing, because this still runs: {_listed(map(_shown, left))}. End it yourself: kill {' '.join(str(program.pid) for program in left)}. {then}")
             tab = now.tab if now.tab == offer.tab else None
             why = _in_its_tab(tab, session, then, lambda: marks(tab=True), ticket) if tab and not offer.attach_id else NO_TAB
@@ -776,8 +780,8 @@ def _surely_runs(session_id: str) -> bool:
         return False
 
 
-def _kept_open(offer: Offer, below: Iterable[Program]) -> dict:
-    return {"id": offer.attach_id, "opens_in": offer.opens_in, "below": [[program.pid, program.began, program.name] for program in below]}
+def _kept_open(offer: Offer, below: Iterable[Program], beside: list[str]) -> dict:
+    return {"id": offer.attach_id, "opens_in": offer.opens_in, "below": [[program.pid, program.began, program.name] for program in below], "beside": beside}
 
 
 def _clock() -> float:
@@ -792,10 +796,10 @@ def _given(write: Callable[[], None], name: str, then: str) -> None:
 
 
 @contextlib.contextmanager
-def _role_free(held: Session, ended_at: float, then: str) -> Iterator[None]:
+def _role_free(held: Session, before: tuple[str, ...], then: str) -> Iterator[None]:
     with contextlib.ExitStack() as stack:
         try:
-            stack.enter_context(role.kept(held, ended_at))
+            stack.enter_context(role.kept(held, again=True, before=before))
         except SourceError as error:
             raise SourceError(f"STEER-IT did not open {held.name} again, because another session has its role or can have it. {str(error).rstrip('.')}. {then}") from None
         yield
@@ -820,7 +824,7 @@ def _open_left(place: Path, note: dict) -> list[str]:
     then = f"The conversation is saved. Try again with: {again}"
     by_hand = f"The conversation is saved. Try again later ({again}), or do it by hand. {_goes_on(note)}"
     held = Session(Group.IDLE, "claude", name, "", "", None, id=session_id, place=folder, pid=left.pid)
-    with move._one_move(), _role_free(held, left.at, by_hand):
+    with move._one_move(), _role_free(held, left.beside, by_hand):
         if seen.read(place) != note:
             raise SourceError(f"{name} changed in the meantime. Run the command again")
         if (runs := seat.runs(left.pid, int(left.began))) == seat.UNKNOWN:

@@ -5,6 +5,7 @@ import signal
 import subprocess
 import sys
 import uuid
+from dataclasses import replace
 from unittest import mock
 
 from steer_it import control, half_way, move, needs, restart, role, seen
@@ -129,18 +130,12 @@ class Killed(test_restart.Restarting):
                         control._write(log, "start", "claude", each, kind)
                 self.killed(restart, "_still_ended", dies).wait(5)
                 (place,) = self.notes()
-                note = seen.read(place)
                 with subprocess.Popen(["sleep", "60"]) as pear:
                     other = Session(Group.IDLE, "claude", "pear", "", "", None, id="other", place=str(work), pid=pear.pid)
                     with mock.patch.object(role, "_live", return_value=[other]):
-                        seen._replace(place, note | {"at": note["at"] - 30})
                         self.refuses("STEER-IT did not open plum again", "pear" if kind == "worker" else "a live Orchestrator session holds that role (other)", "The conversation is saved. Try again later (steer restart plum)", f"claude --resume {self.identity}")
-                        seen._replace(place, note)
-                        if kind == "worker":
-                            self.assertEqual(self.run_it()[0], 0)
                     pear.kill()
-                if kind == "orchestrator":
-                    self.assertEqual(self.run_it()[0], 0)
+                self.assertEqual((self.run_it()[0], self.notes()), (0, []))
                 self.assertEqual((len(self.running()), self.notes(), [*state_folder().glob("*-start*.json")]), (1, [], []))
                 self.end_all()
 
@@ -188,6 +183,16 @@ class Killed(test_restart.Restarting):
                 self.assertEqual((len(self.running()), self.notes()), (1, []))
                 self.end_all()
 
+    def test_a_command_that_appeared_during_a_hard_end_is_waited_for(self):
+        with subprocess.Popen(["sleep", "60"]) as new:
+            program = restart.Program(new.pid, int(move._began(new.pid)), "sleep")
+            real = restart._end
+            with mock.patch.object(restart, "_end", lambda *each: {*real(*each), program}):
+                self.killed(restart, "_clear", dies, hard=True).wait(5)
+            self.refuses("because this still runs", f"End it yourself: kill {new.pid}")
+            new.kill()
+        self.opens_once()
+
     def test_a_stop_that_still_runs_is_waited_for(self):
         self.killed_before_the_start()
         stopper = subprocess.Popen([sys.executable, "-c", "import time; print(flush=True); time.sleep(60)", "stop", ATTACH], stdout=subprocess.PIPE)
@@ -200,15 +205,59 @@ class Killed(test_restart.Restarting):
             stopper.wait()
         self.opens_once()
 
-    def test_two_sessions_of_one_repository_that_ran_side_by_side_still_do(self):
+    @contextlib.contextmanager
+    def side_by_side(self, before, after):
         work = self.root / "work"
         (work / ".git").mkdir(exist_ok=True)
-        self.killed(restart, "_still_ended", dies).wait(5)
-        with subprocess.Popen(["sleep", "60"]) as beside:
-            other = Session(Group.IDLE, "claude", "work-b", "", "", None, id="other", place=str(work), pid=beside.pid)
-            with mock.patch.object(role, "_live", return_value=[other]), mock.patch.object(role.needs, "role_of", return_value="worker"):
+        with mock.patch.object(role.needs, "role_of", return_value="worker"):
+            with mock.patch.object(role, "_live", return_value=[replace(each, place=str(work)) for each in before]):
+                self.killed(restart, "_still_ended", dies).wait(5)
+            with mock.patch.object(role, "_live", return_value=[replace(each, place=str(work)) for each in after]):
+                yield
+
+    @contextlib.contextmanager
+    def neighbor(self, tool, before, after):
+        old, new = (Session(Group.IDLE, tool, "work-b", "", "", None, id=identity, pid=pid) for identity, pid in (before, after))
+        with self.side_by_side([old], [new]):
+            yield
+
+    def test_a_session_that_ran_beside_it_before_still_may(self):
+        with self.neighbor("claude", ("other", os.getpid()), ("other", os.getpid())):
+            self.opens_once()
+
+    def test_a_session_beside_it_without_a_known_process_still_may(self):
+        with self.neighbor("copilot", ("other", None), ("other", None)):
+            self.opens_once()
+
+    def test_a_session_beside_it_that_was_restarted_since_then_still_may(self):
+        with subprocess.Popen(["sleep", "60"]) as again:
+            with self.neighbor("claude", ("other", os.getpid()), ("other", again.pid)):
                 self.opens_once()
-            beside.kill()
+            again.kill()
+
+    def test_a_later_session_in_an_older_process_does_not_count_as_beside_it(self):
+        with self.side_by_side([], [Session(Group.IDLE, "claude", "work-c", "", "", None, id="later", pid=os.getpid())]):
+            self.refuses("STEER-IT did not open plum again", "work-c", f"claude --resume {self.identity}")
+
+    def test_only_the_later_one_of_two_sessions_is_named(self):
+        old, new = (Session(Group.IDLE, "claude", name, "", "", None, id=name, pid=None) for name in ("work-b", "work-c"))
+        with self.side_by_side([old], [old, new]):
+            code, _, err = self.run_it()
+        self.assertEqual((code, len(self.notes())), (1, 1))
+        self.assertIn("work-c", err)
+        self.assertNotIn("work-b", err)
+
+    def test_when_the_list_could_not_be_read_before_each_session_counts(self):
+        work = self.root / "work"
+        (work / ".git").mkdir(exist_ok=True)
+        other = Session(Group.IDLE, "claude", "work-b", "", "", None, id="other", place=str(work))
+        with mock.patch.object(role.needs, "role_of", return_value="worker"):
+            with mock.patch.object(role, "_live", side_effect=SourceError("no list")):
+                self.killed(restart, "_still_ended", dies).wait(5)
+            with mock.patch.object(role, "_live", return_value=[other]):
+                self.refuses("work-b", f"claude --resume {self.identity}")
+            with mock.patch.object(role, "_live", return_value=[]):
+                self.opens_once()
 
     def test_a_folder_that_is_gone_names_the_note_to_delete(self):
         self.killed_before_the_start()

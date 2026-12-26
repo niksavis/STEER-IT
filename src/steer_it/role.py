@@ -245,7 +245,7 @@ def one_start(kind: str | None, in_cockpit: bool = False, agent: str | None = No
 
 
 @contextlib.contextmanager
-def kept(session: Session, ended_at: float | None = None) -> Iterator[None]:
+def kept(session: Session, again: bool = False, before: tuple[str, ...] = ()) -> Iterator[None]:
     place = _place_of(session)
     if place is None:
         yield
@@ -253,16 +253,32 @@ def kept(session: Session, ended_at: float | None = None) -> Iterator[None]:
     with _start_lock(place):
         if _holder(place) not in (None, session.pid):
             raise SourceError(f"{session.name} did not restart: another session starts now in its role. Look at the sessions first: steer needs")
-        if ended_at is not None and place == _place():
+        if again and place == _place():
             _one_orchestrator()
-        elif ended_at is not None:
-            _no_later_worker(decide_repo.repo_root(Path(session.place)), ended_at)
+        elif again:
+            _one_worker(decide_repo.repo_root(Path(session.place)), before=before)
         _hold(place)
     try:
         yield
     finally:
         with _start_lock(place):
             place.unlink(missing_ok=True)
+
+
+def beside(session: Session) -> list[str]:
+    place = _place_of(session)
+    if place is None or place == _place():
+        return []
+    try:
+        home = _home(decide_repo.repo_root(Path(session.place)))
+        return sorted({mark for each in _workers(home, _projects(home)) if each.id != session.id for mark in _marks(each)})
+    except SourceError:
+        return []
+
+
+def _marks(session: Session) -> set[str]:
+    began = seat.started(session.pid) if session.pid else None
+    return {f"{session.tool} {session.id or session.name}", *([f"process {session.pid} {began}"] if began is not None else [])}
 
 
 def _place_of(session: Session) -> Path | None:
@@ -363,10 +379,18 @@ def _projects(home: Path) -> list[str]:
     return [*(needs.projects_of(root) if root else []), home.parent.name if home.name == ".git" else home.name.removesuffix(".git")]
 
 
-def _one_worker(repo: Path, in_cockpit: bool = False) -> None:
+def _one_worker(repo: Path, in_cockpit: bool = False, before: tuple[str, ...] = ()) -> None:
     home = _home(repo)
     projects = _projects(home)
     name = projects[-1]
+    held = [session for session in _workers(home, projects) if _marks(session).isdisjoint(before)]
+    if held:
+        raise SecondWorker(needs.visible(SECOND_WORKER.format(repo=name, names=", ".join(privacy.name_of(session) if in_cockpit else session.name for session in held))), held)
+    if _starts_now(_place(home)):
+        raise SourceError(needs.visible(WORKER_STARTS.format(repo=name)))
+
+
+def _workers(home: Path, projects: list[str]) -> list[Session]:
     starts = _starts()
     held = []
     for session in _live():
@@ -375,18 +399,7 @@ def _one_worker(repo: Path, in_cockpit: bool = False) -> None:
         place = known if session.tool == "codex" and os.path.isabs(known) or not os.path.isabs(session.place) else session.place
         if os.path.isabs(place) and _git_folder_of(Path(place)) == home and _role_of(session, start, projects) == WORKER:
             held.append(session)
-    if held:
-        raise SecondWorker(needs.visible(SECOND_WORKER.format(repo=name, names=", ".join(privacy.name_of(session) if in_cockpit else session.name for session in held))), held)
-    if _starts_now(_place(home)):
-        raise SourceError(needs.visible(WORKER_STARTS.format(repo=name)))
-
-
-def _no_later_worker(repo: Path, moment: float) -> None:
-    try:
-        _one_worker(repo)
-    except SecondWorker as error:
-        if not all(session.pid and lifecycle.started_by(session.pid, moment) for session in error.held):
-            raise
+    return held
 
 
 def _role_of(session: Session, start: dict, projects: list[str]) -> str | None:
