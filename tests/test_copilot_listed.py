@@ -142,8 +142,12 @@ class Listed(unittest.TestCase):
 
     def test_a_message_to_a_copilot_session_without_a_box_gets_a_clear_answer(self) -> None:
         self.claude("O1")
-        code, out, err = self.mail("O1", "send", "fig", "which tree?", True, None)
-        self.assertRegex(out + err, "fig has no box")
+        self.begin(name="my fig")
+        for name, shown in (("fig", "fig"), ("my fig", "my fig"), ("f" * 65, "f" * 64), ("a\x1bb", "a b")):
+            with self.subTest(name):
+                code, _, err = self.mail("O1", "send", name, "which tree?", True, None)
+                self.assertEqual(code, 1)
+                self.assertIn(f"steer: {shown} has no box", err)
         self.assertEqual([message for message, state, _ in mail.states("O1") if state == "stored"], [])
 
     def test_sent_shows_when_a_message_was_delivered_and_when_it_was_read(self) -> None:
@@ -180,6 +184,24 @@ class Listed(unittest.TestCase):
         self.assertIn("process 4711", err)
         control.reap()
         self.assertFalse(entries.read("fig")["open"])
+
+    def test_a_lock_file_with_no_process_number_stops_no_other_session(self) -> None:
+        entries.give_up(entries.add("fig", tool="copilot", folder="/work", conversation="one"))
+        self.save("mine")
+        for name in ("self", "1x", "", chr(1633), "99999999999999999999"):
+            (self.home / "copilot" / "session-state" / "mine" / f"inuse.{name}.lock").touch()
+            (self.home / name).mkdir(exist_ok=True)
+            (self.home / name / "cmdline").write_text("copilot")
+        with mock.patch.object(copilot, "PROCESSES", self.home):
+            self.assertEqual(copilot.processes(), {})
+            copilot_list.close_ended()
+        self.assertFalse(entries.read("fig")["open"])
+
+    def test_the_line_to_copy_holds_no_command_of_a_conversation(self) -> None:
+        entries.give_up(entries.add("fig", tool="copilot", folder="/work", conversation="$(touch owned)\x1b]0;x"))
+        out = self.set_aside("fig")[1]
+        self.assertIn("steer attach '$(touch owned) ]0;x' --tool copilot\n", out)
+        self.assertNotIn("\x1b", out)
 
     def test_a_person_sets_an_ended_session_aside_and_sees_how_to_open_it(self) -> None:
         self.claude("O1")

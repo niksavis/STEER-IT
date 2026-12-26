@@ -16,6 +16,7 @@ NO_AUTOCOMPACT = (
     "Copilot has no such setting as --autocompact. Start Copilot without it. "
     "Copilot shortens a conversation at a share of its size, which the variable COPILOT_BACKGROUND_COMPACTION_THRESHOLD sets"
 )
+LOCK = re.compile(r"inuse\.([0-9]{1,10})\.lock")
 PROCESSES = Path("/proc")
 ALLOW_ALL = "COPILOT_ALLOW_ALL"
 PACKAGE = "GitHub Copilot CLI"
@@ -238,8 +239,11 @@ def _own_starter() -> bool:
 
 
 def _runs(lock: Path) -> bool:
+    named = LOCK.fullmatch(lock.name)
+    if not named:
+        return False
     try:
-        return b"copilot" in (PROCESSES / lock.name.split(".")[1] / "cmdline").read_bytes()
+        return b"copilot" in (PROCESSES / named[1] / "cmdline").read_bytes()
     except OSError:
         return False
 

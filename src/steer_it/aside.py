@@ -31,7 +31,7 @@ def run(name: str) -> int:
 
 
 def _opens(entry: dict) -> str:
-    return f"steer attach {entry['conversation']} --tool copilot" if entry["tool"] == copilot_list.TOOL else f"claude --resume {entry['conversation']}"
+    return f"steer attach {shlex.quote(seen.clean(entry['conversation'], 128))} --tool copilot" if entry["tool"] == copilot_list.TOOL else f"claude --resume {entry['conversation']}"
 
 
 def _say(freed: boxes.Freed | None) -> None:

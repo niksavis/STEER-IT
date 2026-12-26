@@ -385,7 +385,7 @@ def times(sender: str, key: str) -> list[tuple[str, float]]:
 
 def has_box(name: str) -> bool:
     if not MESSAGE.fullmatch(f"00000000-{name}"):
-        return True
+        return False
     try:
         box = _box(name)
     except OSError:

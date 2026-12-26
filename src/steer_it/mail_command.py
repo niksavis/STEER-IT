@@ -2,7 +2,7 @@ import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from steer_it import caller, copilot_list, entries, mail, role_holder
+from steer_it import caller, copilot_list, entries, mail, role_holder, seen
 from steer_it.session import SourceError
 
 ENDED_SHOWN = 20
@@ -73,7 +73,7 @@ def _run(work: Callable[[str, int], None]) -> int:
 def _send(name: str, to: str, kind: str, text: str, order: str | None) -> None:
     if not mail.has_box(to):
         raise SourceError(
-            f"{to} has no box, because no session with this name is on the list of sessions of STEER-IT. Nothing is stored. "
+            f"{seen.clean(to, 64)} has no box, because no session with this name is on the list of sessions of STEER-IT. Nothing is stored. "
             f"A Claude Code session gets a box with: steer move NAME --role worker. A Copilot session gets one when it starts with: steer start NAME --tool copilot. A Codex session cannot have one yet"
         )
     _store(name, to, kind, text, record=order)
