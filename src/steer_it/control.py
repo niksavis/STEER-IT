@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TextIO
 
-from steer_it import caller, claude, codex, copilot, engine, half_way, herdr, lifecycle, resolver, restart, role, role_choice, role_holder, start_values, still_runs, tracker, wall
+from steer_it import caller, claude, codex, copilot, copilot_list, engine, half_way, herdr, lifecycle, resolver, restart, role, role_choice, role_holder, start_values, still_runs, tracker, wall
 from steer_it.session import FULL_ACCESS, NAMES, SourceError, check_state_folder, private, prompt_text, state_folder
 
 DRIVERS = {"claude": claude, "codex": codex, "copilot": copilot}
@@ -140,7 +140,7 @@ def _attach(name: str, tool: str, sandbox: str | None) -> None:
     if tool == "codex" and (first := role.first_start(name)):
         with _event_log() as log:
             _write(log, "start", tool, first["id"], first["role"], folder=first["folder"])
-    attach(name, sandbox)
+    attach(name, sandbox, **({"opens": copilot_list.again(name)} if tool == "copilot" else {}))
 
 
 def stop(name: str, tool: str) -> int:
@@ -150,6 +150,8 @@ def stop(name: str, tool: str) -> int:
 
 def reap() -> None:
     _end_old_messages()
+    with contextlib.suppress(SourceError, OSError):
+        copilot_list.close_ended()
     try:
         with lifecycle.book() as book, still_runs.by_conversation() as now:
             for record in book.reap(lifecycle.UNDO, now=now):
@@ -219,6 +221,8 @@ def _start_one(name: str | None, tool: str, sandbox: str | None, task: dict[str,
         def started(session: str) -> None:
             nonlocal conversation
             conversation = session
+            if tool == "copilot" and name:
+                copilot_list.begin(name, session)
             _write(log, "start", tool, session, kind, name)
             if tool == "claude":
                 role_holder.begins(kind, session)
@@ -337,6 +341,8 @@ def _start_in_tab(
             print(f"steer: {name} runs, but its Herdr tab did not open: {error}", file=sys.stderr)
         return
     DRIVERS[tool].check(name, sandbox, **{option: value for option, value in task.items() if option != "role"})
+    if tool == "copilot" and name:
+        copilot_list.check(name)
     given = dict(task)
     if given.get("prompt"):
         given["prompt"] = _keep_for_the_tab(str(given["prompt"]))

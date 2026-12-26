@@ -239,7 +239,7 @@ def _open_box(name: str) -> dict:
 def tell(reader: str, key: str, what: str) -> None:
     out = _part(reader, "out")
     with _locked(out / ".lock"):
-        _put(out, f"{key}~{what}", {})
+        _put(out, f"{key}~{what}", {"at": time.time()})
 
 
 def carry(rules: Rules = NOBODY) -> list[str]:
@@ -373,6 +373,24 @@ def states(sender: str) -> list[tuple[dict, str, str]]:
         except OSError as error:
             rows.append(({"id": key, "from": sender, "to": "an unknown session", "kind": "message", "text": "", "of": None}, NOT_READABLE, _why(error)))
     return rows
+
+
+def times(sender: str, key: str) -> list[tuple[str, float]]:
+    found = []
+    for what in (DELIVERED, READ):
+        with contextlib.suppress(OSError):
+            found.append((what, _load(_part(sender, "receipt") / f"{key}~{what}")["at"]))
+    return found
+
+
+def has_box(name: str) -> bool:
+    if not MESSAGE.fullmatch(f"00000000-{name}"):
+        return False
+    try:
+        box = _box(name)
+    except OSError:
+        return True
+    return box is not None and box["closed"] != FREE
 
 
 def is_over(sender: str, key: str) -> bool:
@@ -559,12 +577,21 @@ def _event(reader: str, entry: str) -> None:
     if _there(_part(reader, "in"), key):
         message = _copy(reader, key)
         if message["kind"] != NOTICE and (what == READ or message["kind"] in RESULTS):
-            _put(_part(message["from"], "receipt"), f"{key}~{what}", {"at": time.time(), "by": reader})
+            _put(_part(message["from"], "receipt"), f"{key}~{what}", {"at": _time_of(message, _part(reader, "out") / entry), "by": reader})
         if what == READ and message["kind"] not in RESULTS:
             if message["kind"] != NOTICE:
                 _end(message, READ, "", reader)
             _shut(reader, message)
     os.unlink(_part(reader, "out") / entry)
+
+
+def _time_of(message: dict, event: Path) -> float:
+    given, now = dict(times(message["from"], message["id"])).get(DELIVERED, 0), time.time()
+    with contextlib.suppress(OSError):
+        found = _raw(event) or {}
+        if _has_time(found) and given <= found["at"] <= now:
+            return found["at"]
+    return now
 
 
 def _end(message: dict, state: str, reason: str, by: str | None = None) -> None:

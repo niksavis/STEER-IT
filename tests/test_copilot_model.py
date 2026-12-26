@@ -173,7 +173,10 @@ class CopilotStart(unittest.TestCase):
             self.addCleanup(patch.stop)
 
     def said(self, model, inside):
+        state = tempfile.TemporaryDirectory()
+        self.addCleanup(state.cleanup)
         with (
+            mock.patch.dict(os.environ, {"XDG_STATE_HOME": state.name}),
             mock.patch.object(control.herdr, "inside", return_value=inside),
             mock.patch.object(control.herdr, "open_tab"),
             contextlib.redirect_stdout(io.StringIO()) as out,
