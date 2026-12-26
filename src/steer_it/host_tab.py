@@ -17,6 +17,7 @@ SHOWN_WITHIN = 5.0
 LOOKS_EACH = 0.1
 INPUT_BEGINS = 2
 STASHED_WITHIN = 3
+ANSWERS_WITHIN = 6
 STAYS = 600
 NAME_LIMIT = 60
 FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
@@ -35,6 +36,7 @@ NO_LINE = "its tab of STEER-IT shows no input line of the session with the curso
 STASHED = "its tab of STEER-IT shows a stashed draft above the input line. Bring the draft back with Ctrl+S, send or clear it, then run the command again"
 MAYBE_STASHED = 'its tab of STEER-IT shows the word "stashed" near the input line. Look if a draft is stashed there'
 QUEUED = "messages wait in the queue of the session, and a restart can lose them. Let the session work through them, or take them back with the up arrow key"
+NUMBERED = "its tab of STEER-IT shows a question with numbered answers above the input line, for example the rating question of Claude Code. Answer it or close it there"
 MARKED = "its tab of STEER-IT shows words that Claude Code uses in a question. Look at it, and answer a question that is open"
 HALF_WAY = "its tab of STEER-IT shows the note of a restart that did not come to its end"
 UNCLEAR = 'the tab "{title}" of STEER-IT runs claude {view} and can show the session, and STEER-IT finds no input line there. Answer the question that is open in that tab or leave that view'
@@ -43,6 +45,7 @@ CLOSED = "its tab closed"
 SILENT = "the engine of STEER-IT did not answer"
 NOT_SEEN = "STEER-IT does not see it there"
 RUNS_A_SCRIPT = re.compile(r"node|bun|deno|python[\d.]*")
+ANSWERS = re.compile(r"\s*\d: \S.*\s{2,}\d: \S.*")
 STASH = re.compile(r"\s{4,}draft stashed")
 HINT = re.compile(r"\s*(?:\x1b\[[0-9;]*m)*\x1b\[2m(?:\x1b\[[1-9][0-9;]*m)*(?P<words>[^\x1b]*)(?:\x1b\[[0-9;]*m)*\s*")
 FRAME = re.compile(r"─+(?: (?P<mark>(?:↑ \d+ more|History \d+/\d+)[^─]*) ─+)?(?: (?P<name>.+) ─+)?")
@@ -304,6 +307,8 @@ def _input(text: str, across: int, down: int, tab: Tab, name: str) -> tuple[str,
         return "", missing
     if top and STASH.fullmatch(plain[top - 1]):
         return STASHED, ""
+    if any(ANSWERS.fullmatch(line) for line in plain[max(0, top - ANSWERS_WITHIN) : top]):
+        return "", NUMBERED
     return "", MAYBE_STASHED if any("stashed" in line.casefold() for line in plain[max(0, top - STASHED_WITHIN) : top]) else ""
 
 

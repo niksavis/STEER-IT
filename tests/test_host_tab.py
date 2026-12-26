@@ -239,6 +239,17 @@ class InATab(Asking):
         self.sees("2 drafts", above=f"Ready.\r\n{' ' * 30}2 drafts stashed")
         self.is_not_proven(lambda: window.poll() is None, 'the word "stashed"')
 
+    def test_numbered_answers_above_an_empty_line_are_an_open_question(self):
+        window = self.background()
+        beside = f"{' ' * 60}medium"
+        for shown in ("  1: Bad    2: Fine   3: Good   0: Dismiss", "  1: Learn more   2: Know this already   0: Dismiss"):
+            self.sees(shown.split()[1], above=f"Ready.\r\nA question (optional)\r\n{shown}\r\n{beside}")
+            for options in ({}, {"hard": True}):
+                with self.subTest(shown, **options):
+                    self.is_not_proven(lambda: window.poll() is None, "a question with numbered answers", "Answer it", **options)
+        self.sees("one answer", above="one answer\r\n  1: Bad\r\nat 10: 30")
+        self.is_proven()
+
     def background_in_a_terminal_tab(self, first="", then=""):
         window = super().background()
         self.handle = self.hosting.open("shell", ["bash", "--norc", "--noprofile"], {"PS1": "ready> ", "PATH": os.environ["PATH"]}, "terminal:1")
