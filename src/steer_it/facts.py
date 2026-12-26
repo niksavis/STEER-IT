@@ -163,16 +163,26 @@ def _add(store: str, fact: dict) -> str:
 
 def _remove(given: str, by: dict[str, str] | None) -> str:
     store, identity = _named(given, "shared", lambda note: not note.get("removed"))
-    _mark(store, identity, by, {"removed": True})
+    _mark(store, identity, by, {"removed": True}, lambda note: not note.get("removed"))
     return f"Removed: {identity}\nBring it back: steer facts restore {identity}\nDelete its text on this computer: steer facts erase {identity}"
 
 
 def _restore(given: str, by: dict[str, str] | None) -> str:
     store, identity = _named(given, "removed", lambda note: bool(note.get("removed")))
+    _refuse_to_restore([_read(store).get(identity, {})], by)
     with _open(store) as file:
         _refuse_when_full(file)
-    _mark(store, identity, by, {"removed": False})
+    _mark(store, identity, by, {"removed": False}, lambda note: note.get("removed") and _may_restore(note, by))
     return f"Restored: {identity}"
+
+
+def _refuse_to_restore(notes: list[dict], by: dict[str, str] | None) -> None:
+    if not all(_may_restore(note, by) for note in notes):
+        raise SourceError("Only a person at a terminal can restore what a person or an unknown writer removed. Nothing was restored.")
+
+
+def _may_restore(note: dict, by: dict[str, str] | None) -> bool:
+    return (by or {}).get("who") == PERSON or _checked(note.get("removed_by"), PRIVATE).get("who", PERSON) != PERSON
 
 
 def _of(writer: str) -> list[tuple[str, str, dict]]:
@@ -203,21 +213,38 @@ def _remove_of(writer: str, by: dict[str, str], agrees: Callable[[str], bool]) -
     if not agrees(f"Hide {_notes(len(found))} of the writer {writer}? One command brings them back. [y/N] "):
         raise SourceError("Nothing was removed, because the answer was not yes")
     together = secrets.token_hex(4)
-    gone = _mark_all([(store, identity) for store, identity, _ in found], by, {"removed": True, "together": together}, lambda note: not note.get("removed"))
-    return f"Removed: {_notes(gone)} of the writer {writer}\nBring them back: steer facts restore --together {together}"
+    back = f"Bring them back: steer facts restore --together {together}"
+    tried = []
+
+    def is_shared(note: dict) -> bool:
+        tried.append(note)
+        return not note.get("removed")
+
+    try:
+        gone = _mark_all([(store, identity) for store, identity, _ in found], by, {"removed": True, "together": together}, is_shared)
+    except (SourceError, OSError, KeyboardInterrupt) as error:
+        reason = str(error) or "it was interrupted"
+        if not tried:
+            raise SourceError(f"Nothing was removed: {reason}") from None
+        raise SourceError(f"The removal stopped half way, so some of the {_notes(len(found))} can be hidden: {reason}\n{back}") from None
+    if not gone:
+        raise SourceError(f"Nothing was removed, because no note of the writer {writer} is left to hide")
+    return f"Removed: {_notes(gone)} of the writer {writer}\n{back}"
 
 
 def _restore_together(together: str, by: dict[str, str]) -> str:
-    found = [(store, identity) for store in _readable() for identity, note in _read(store).items() if note.get("removed") and note.get("together") == together]
-    if not found:
+    notes = {(store, identity): note for store in _readable() for identity, note in _read(store).items() if note.get("removed") and note.get("together") == together}
+    if not notes:
         raise SourceError(f"No removed note has the mark {together}. steer facts --removed prints the marks")
+    _refuse_to_restore(list(notes.values()), by)
+    found = list(notes)
     for store in {store for store, _ in found}:
         with _open(store) as file:
             _refuse_when_full(file, sum(each == store for each, _ in found))
     return f"Restored: {_notes(_mark_all(found, by, {'removed': False}, lambda note: note.get('removed') and note.get('together') == together))}"
 
 
-def _mark_all(found: list[tuple[str, str]], by: dict[str, str], change: dict[str, object], fits: Callable[[dict], bool]) -> int:
+def _mark_all(found: list[tuple[str, str]], by: dict[str, str] | None, change: dict[str, object], fits: Callable[[dict], bool]) -> int:
     done = 0
     for store in dict.fromkeys(store for store, _ in found):
         with _open(store) as file:
@@ -249,11 +276,9 @@ def _erase(given: str) -> str:
     return f"Deleted: {identity}"
 
 
-def _mark(store: str, identity: str, by: dict[str, str] | None, change: dict[str, object]) -> None:
-    now = note_lines.stamp(datetime.now(UTC))
-    with _open(store) as file:
-        newest = _join(file).get(identity, {}).get("newest", "")
-        _append(file, {"id": identity, "at": now if now > newest else note_lines.after(newest), "by": _checked(by, store), **change})
+def _mark(store: str, identity: str, by: dict[str, str] | None, change: dict[str, object], fits: Callable[[dict], bool]) -> None:
+    if not _mark_all([(store, identity)], by, change, fits):
+        raise SourceError(f"another command changed the fact {identity} at the same moment, so this command changed nothing")
 
 
 def _named(given: str, kind: str, fits: Callable[[dict], bool]) -> tuple[str, str]:
@@ -293,13 +318,14 @@ def _keep(identity: str, until: str, by: dict[str, str] | None) -> str:
     if day < date.today():
         raise SourceError(f"the day {until} is in the past")
     store, identity = _named(identity, "shared", lambda note: not note.get("removed"))
-    _mark(store, identity, by, {"review": day.isoformat()})
+    _mark(store, identity, by, {"review": day.isoformat()}, lambda note: not note.get("removed"))
     return f"Kept: {identity} until {day.isoformat()}"
 
 
 def _refuse_when_full(file: TextIO, more: int = 1) -> None:
-    if sum(not note.get("removed") for note in _join(file).values()) + more > LIVE:
-        raise SourceError(f"{LIVE} entries of this store are shared already. Remove one first: steer facts remove ID")
+    shared = sum(not note.get("removed") for note in _join(file).values())
+    if shared + more > LIVE:
+        raise SourceError(f"{shared} entries of this store are shared already. Free places: {max(0, LIVE - shared)}. Needed: {more}. Remove other entries first: steer facts remove ID")
 
 
 def _problem(fact: dict, store: str) -> str:
