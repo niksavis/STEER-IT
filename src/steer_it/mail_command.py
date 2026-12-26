@@ -5,6 +5,7 @@ from steer_it import caller, entries, mail, role_holder
 from steer_it.session import SourceError
 
 ENDED_SHOWN = 20
+BOXES_NAMED = 3
 RULES = mail.NOBODY
 
 
@@ -105,13 +106,23 @@ def _withdraw(name: str, code: str) -> None:
 
 
 def _read(name: str, number: int) -> None:
-    handed, wrong = mail.take(name, number, RULES)
-    print("\n\n".join(map(mail.shown, handed)) or "No open message.", flush=True)
+    handed, wrong, left = mail.take(name, number, RULES)
+    print(mail.together(handed) or "No open message.", flush=True)
+    if left:
+        new = sum(one.how != mail.STILL_OPEN or not one.was_read for one in left)
+        known = f"{new} of them new to this session" if new else "and this session had all of them already"
+        print(f"\nNot shown: {len(left)} {'message' if len(left) == 1 else 'messages'}, {known}. The next ones come with: steer mail read", flush=True)
     for one in handed:
         if not one.was_read:
             mail.tell(name, one.message["id"], mail.READ)
-    _warn(wrong)
-    _carry()
+    try:
+        wrong += mail.carry(RULES)
+    except OSError as error:
+        wrong.append(error.strerror or type(error).__name__)
+    each = list(dict.fromkeys(wrong))
+    _warn(each[:BOXES_NAMED])
+    if more := len(each[BOXES_NAMED:]):
+        print(f"steer: the same is true for {more} more {'box' if more == 1 else 'boxes'}", file=sys.stderr)
 
 
 def _sent(name: str, number: int) -> None:
