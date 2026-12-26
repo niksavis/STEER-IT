@@ -161,8 +161,9 @@ class InAWorkspace(unittest.TestCase):
 
     def tool(self, name):
         program = self.root / "bin" / name
-        program.write_text(CLAUDE.format(python=sys.executable, root=str(self.root)))
-        program.chmod(0o755)
+        if not program.exists():
+            program.write_text(CLAUDE.format(python=sys.executable, root=str(self.root)))
+            program.chmod(0o755)
         return str(program)
 
     def until(self, found, why, limit=15):
