@@ -193,6 +193,9 @@ class Given(OwnBoxes):
     def test_sent_names_a_receiver_that_ended_and_was_not_opened_again(self) -> None:
         self.note("O1", "W1", "which tree?")
         self.assertIn("1-O1  question to W1: stored (W1 ended and was not opened again)", self.run_as("O1", "sent")[1])
+        self.read("W1")
+        with mock.patch.object(mail, "ANSWER_SECONDS", -1):
+            self.assertIn("1-O1  question to W1: read (W1 ended and was not opened again)", self.run_as("O1", "sent")[1])
 
 
 class SameName(OwnBoxes):
@@ -324,6 +327,114 @@ class OneHolder(OwnBoxes):
         self.assertIn("W1 was replaced, no answer", self.read("O1"))
         self.note("O1", "W1", "for the new one")
         self.assertIn("> for the new one", self.read("W1"))
+
+    def test_the_first_message_to_the_new_session_arrives_after_the_box_of_its_sender_is_repaired(self) -> None:
+        for number, (part, reads_first) in enumerate((("sent", True), ("sent", False), ("out", True), ("out", False))):
+            self.closed_part("O1", part, 0)
+            self.end("W1")
+            self.start("W1", f"another {number}")
+            self.opened("O1", part)
+            if reads_first:
+                self.read("W1")
+                self.read("O1")
+            with self.subTest(part, reads_first=reads_first):
+                self.note("O1", "W1", f"for the new one {number}")
+                self.assertIn(f"> for the new one {number}", self.read("W1"))
+                self.assertEqual(self.run_as("W1", "answer", f"{number + 1}-O1", "yes")[::2], (0, ""))
+
+    def test_a_box_whose_own_folder_is_closed_can_go_aside(self) -> None:
+        for what in ("a note", "a notice", "a note to itself"):
+            if what == "a notice":
+                self.note("O1", "W1", "may I?")
+                self.read("W1")
+                self.assertEqual(self.run_as("O1", "withdraw", mail.code(max(mail._names(mail._boxes() / "O1" / "sent"))))[0], 0)
+            else:
+                self.note("O1" if what == "a note" else "W1", "W1", what, False)
+            self.closed_part("W1", "in")
+            self.read_past_damage("W1")
+            if what == "a note to itself":
+                self.run_as("W1", "send", "W1", "one more", False, None)
+            self.end("W1")
+            with self.subTest(what):
+                self.assertIn("steer set-aside W1", self.refusal("W1"))
+                self.replaced("W1", f"after {what}")
+                self.assertEqual(self.read("W1"), "No open message.\n")
+                self.read("O1")
+
+    def test_an_answer_in_a_box_that_lost_its_first_file_still_arrives(self) -> None:
+        for number, damage in enumerate(("{", "a folder", "an entry")):
+            self.note("O1", "W1", "which tree?")
+            self.read("W1")
+            first = mail._boxes() / "W1" / "box.json"
+            first.write_text("{")
+            self.assertIn("Stored: ", self.run_as("W1", "answer", f"{number + 1}-O1", f"the old one, {number}")[1])
+            if damage == "a folder":
+                first.unlink()
+                first.mkdir()
+            self.end("W1")
+            with self.subTest(damage):
+                self.assertIn("steer set-aside W1", self.refusal("W1"))
+                if damage == "an entry":
+                    entries.place("W1").write_text("{")
+                self.replaced("W1", f"after {damage}")
+                self.assertIn(f"> the old one, {number}", self.read("O1"))
+                self.assertEqual(self.read("W1"), "No open message.\n")
+
+    def test_a_part_that_is_no_folder_is_kept_beside_a_new_one(self) -> None:
+        away = Path(os.environ["XDG_STATE_HOME"]) / "away"
+        away.mkdir(mode=0o755)
+        for number, damage in enumerate(("a file", "a link")):
+            self.note("O1", "W1", "which tree?")
+            self.end("W1")
+            place = mail._boxes() / "W1" / "in"
+            place.rename(place.with_name("in-before"))
+            if damage == "a file":
+                place.write_text("")
+            else:
+                place.symlink_to(away)
+            with self.subTest(damage):
+                self.replaced("W1", f"another {number}")
+                self.assertEqual(self.read("W1"), "No open message.\n")
+                self.assertEqual(len(list(self.kept_boxes()[-1].glob("in.*"))), 1)
+        self.assertEqual((away.stat().st_mode & 0o777, list(away.iterdir())), (0o755, []))
+
+    def test_a_link_in_place_of_a_box_changes_nothing_behind_it(self) -> None:
+        away = Path(os.environ["XDG_STATE_HOME"]) / "away"
+        self.end("W1")
+        (mail._boxes() / "W1").rename(away)
+        away.chmod(0o755)
+        (mail._boxes() / "W1").symlink_to(away)
+        before = sorted(away.rglob("*"))
+        code, _, err = self.put_aside("W1")
+        self.assertEqual((code, self.kept_boxes()), (1, []))
+        self.assertIn("cannot be read or moved (Not a directory)", err)
+        self.assertEqual((away.stat().st_mode & 0o777, sorted(away.rglob("*"))), (0o755, before))
+
+    def test_who_must_still_be_told_is_kept_when_the_next_box_is_damaged_too(self) -> None:
+        self.note("O1", "W1", "which tree?")
+        self.read("W1")
+        self.end("W1")
+        self.closed_part("O1", "receipt")
+        self.replaced("W1", "another")
+        (mail._boxes() / "W1" / "box.json").write_text("{")
+        self.end("W1")
+        self.start("W1", "a third one")
+        self.opened("O1", "receipt")
+        self.assertIn("W1 was replaced, no answer", self.read("O1"))
+
+    def test_two_closed_boxes_that_wait_for_each_other_can_both_go_aside(self) -> None:
+        for sender, receiver in (("O1", "W1"), ("W1", "O1")):
+            self.closed_part(receiver, "in")
+            self.run_as(sender, "send", receiver, f"a note from {sender}", False, None)
+        self.end("W1")
+        self.end("O1")
+        code, _, err = self.put_aside("W1")
+        self.assertEqual((code, self.kept_boxes()), (1, []))
+        self.assertIn("1 message of W1 could not be carried to O1 yet", err)
+        self.assertIn("When the box of another session is damaged, end that session and set it aside first", err)
+        self.replaced("O1", "another")
+        self.replaced("W1", "another")
+        self.assertEqual((self.read("W1"), self.read("O1")), ("No open message.\n", "No open message.\n"))
 
     def test_a_damaged_box_of_a_sender_keeps_no_other_name(self) -> None:
         self.note("O1", "W1", "which tree?")

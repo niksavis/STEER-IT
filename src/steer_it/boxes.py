@@ -37,6 +37,7 @@ def free(name: str) -> Freed | None:
     if not _in_use(name):
         return None
     with _reason(name), mail._lock():
+        mail.repair(name, SESSION_ENDED)
         _all_carried(name, mail._carried(mail.NOBODY, {}), answers=True)
         others, own = _open(name)
         kept = _move(name, others)
@@ -133,7 +134,17 @@ def _all_carried(name: str, wrong: mail.Wrong, answers: bool = False) -> None:
     if answers:
         left = [each for each in left if each not in _open(name)[1]]
     if left:
-        raise SourceError(f"{_messages(len(left), '')} of {name} could not be carried to the other sessions yet, so its box stays where it is. {'; '.join(mail._told(wrong))}. Run the same command again. When the box of another session is damaged, end that session and set it aside first")
+        raise SourceError(f"{_messages(len(left), '')} of {name} could not be carried to {_receivers(name, left)} yet, so its box stays where it is. {'; '.join(mail._told(wrong))}. Run the same command again. A person can repair the box of {name} in a terminal: steer set-aside {name}. When the box of another session is damaged, end that session and set it aside first")
+
+
+def _receivers(name: str, left: list[str]) -> str:
+    found = set()
+    for each in left:
+        with contextlib.suppress(SourceError, OSError):
+            key = each.partition("~")[0]
+            message = mail._mine(name, key) if key[9:] == name else {"to": key[9:]}
+            found.add(message["to"] if message else "")
+    return ", ".join(sorted(found - {""})) or "the other sessions"
 
 
 def _had(name: str, key: str) -> str:

@@ -104,7 +104,7 @@ def _handed_over(name: str) -> dict:
 
 
 def hand_over(name: str, reason: str, tell: dict[str, str]) -> None:
-    box: dict = {"name": name, "closed": reason, "at": time.time()}
+    box: dict = {"name": name, "closed": reason, "at": time.time(), **_handed_over(name)}
     with contextlib.suppress(OSError):
         box = _box(name) or box
     before = {sender: _last(sender) for sender in _names(_boxes()) if MESSAGE.fullmatch(f"00000000-{sender}")}
@@ -112,11 +112,44 @@ def hand_over(name: str, reason: str, tell: dict[str, str]) -> None:
     _replace(_boxes() / name, {**box, "next": {"before": before, "tell": {**box.get("tell", {}), **tell}}})
 
 
+def repair(name: str, reason: str) -> None:
+    place = _boxes() / checked_name(name)
+    if not _is_folder(place):
+        raise NotADirectoryError(errno.ENOTDIR, "Not a directory")
+    os.chmod(place, 0o700)
+    for part in (place / part for part in PARTS):
+        if _exists(part) and not _is_folder(part):
+            _keep(part)
+        part.mkdir(mode=0o700, exist_ok=True)
+        os.chmod(part, 0o700)
+    with contextlib.suppress(OSError):
+        if _box(name):
+            return
+    if _exists(place / "box.json"):
+        _keep(place / "box.json")
+    _replace(place, {"name": name, "closed": reason, "at": time.time(), **_handed_over(name)})
+
+
+def _is_folder(path: Path) -> bool:
+    return stat.S_ISDIR(path.lstat().st_mode)
+
+
+def _keep(path: Path) -> None:
+    os.rename(path, path.with_name(f"{path.name}.{time.time_ns()}"))
+
+
 def _last(sender: str) -> int | None:
     try:
         return max((int(key[:8]) for part in ("out", "sent") for key in _own(_part(sender, part), sender)), default=0)
     except OSError:
         return None
+
+
+def _set_bound(name: str, sender: str) -> None:
+    with contextlib.suppress(OSError):
+        if (_box(name) or {}).get("before", {}).get(sender, 0) is None:
+            with _lock():
+                _is_before(name, f"00000000-{sender}")
 
 
 def _is_before(name: str, key: str) -> bool:
@@ -156,6 +189,7 @@ def send(sender: str, receiver: str, kind: str, text: str, of: str | None = None
     if kind != ANSWER:
         _open_box(sender)
     message = {"from": sender, "to": receiver, "kind": kind, "text": text, "of": of, "result": result, "record": record}
+    _set_bound(receiver, sender)
     out = _part(sender, "out")
     with _locked(out / ".lock"):
         _sweep(out)
