@@ -232,7 +232,7 @@ When FOLDER is a project, the folder above it becomes the workspace. When that f
 
 Your home folder cannot be a workspace, and neither can a folder that holds another workspace. The command also refuses when a place where it writes is a link, or when a file in the folder sends the tracker to another place.
 
-`steer setup FOLDER --share ADDRESS` also sends your tasks to a private Git repository that you made, or joins the tasks that are there already. Then each of your computers reads the same tasks. It asks before it sends something. Earlier versions of your tasks and deleted tasks go too, and `steer setup FOLDER --earlier` shows them first without sending anything. See [share the tasks](tracker.md#share-the-tasks-through-a-private-repository).
+`steer setup FOLDER --share ADDRESS` also sends your tasks to a private Git repository that you made, or joins the tasks that are there already. Then each of your computers reads the same tasks. It asks before it sends something. Earlier versions of your tasks and deleted tasks go too, and `steer setup FOLDER --earlier` shows them first without sending anything. See [share the tasks](tracker.md#share-the-tasks-through-a-private-repository), also for [what happens when the repository becomes public](tracker.md#when-the-repository-becomes-public-later).
 
 A second run changes nothing, says so and opens the cockpit. When you add a project to the folder later, run it again. When a run stops half way, the next run goes on with what is missing.
 
@@ -352,7 +352,7 @@ A STEER-IT command does not write to a real ledger while `XDG_STATE_HOME` or `BA
 
 `steer goal check --repo NAME --goal TEXT --proof COMMAND` checks the goal of today for a project, prints its digest and writes nothing. `steer goal set` with the same flags writes the goal on the orchestration record after you say yes. In a terminal it asks you at once. When the Orchestrator runs it, STEER-IT keeps the request until you run `steer goal confirm` in a terminal. In Claude Code, no other session can run the two commands. `steer goal set` exits 2 while you have not answered, and 1 when it refuses. See [Goals of today](goals.md). A project has one goal per UTC day, and `--replace` changes it. The proof is one `gh`, `git` or `basicly` command that names the project.
 
-The workspace file can hold settings. With `record`, a goal names at least one record, and each record that it names is under an anchor of the goal record. `steer goal set --by-orchestrator` then confirms without asking you. It replaces a goal that you confirmed only when the proof of that goal exits 0. With `confirm`, STEER-IT asks through a program of yours, and both commands run only in the Orchestrator session. `north_star` is for `steer send --order`:
+The workspace file can hold settings. With `record`, a goal names at least one record, and each record that it names is under an anchor of the goal record. `steer goal set --by-orchestrator` then confirms without asking you. It does not replace a goal that you confirmed; you replace it yourself with `steer goal set --replace`. With `confirm`, STEER-IT asks through a program of yours, and both commands run only in the Orchestrator session. `north_star` is for `steer send --order`:
 
 ```toml
 [goal]

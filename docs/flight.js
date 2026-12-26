@@ -2,10 +2,10 @@ const views = document.querySelector(".views");
 const buttons = [...views.querySelectorAll("button")];
 const capture = document.getElementById("capture");
 const descriptions = [
-  "STEER-IT switches tabs, docks the payments session for a reply, returns to the list and opens the Copilot options.",
+  "The front page shows that payments asks a question. The payments tab is docked for a reply, two tests pass, then the goals and tasks, two tabs and the New session dialog follow.",
   capture.alt,
-  "The docked payments tab shows the reply and a passing test for one charge per order.",
-  "The New session dialog shows Copilot, the auto model and default effort for receipts."
+  "The docked payments tab shows the reply “Run it.” and two passing tests: two clicks on Pay create one charge.",
+  "The New session dialog shows Copilot with the default model and effort for the project shipping."
 ];
 
 function selectView(button) {

@@ -5,6 +5,7 @@ import re
 import sys
 import time
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 LEDGER = Path(".basicly") / "ledger"
@@ -31,8 +32,8 @@ def hidden(folder: Path) -> bool:
 
 
 def _guarded(kit) -> None:
-    clones = kit("vault_clone")
-    locate = clones.locate
+    clones, share = kit("vault_clone"), kit("vault_share")
+    locate, push = clones.locate, share._push
 
     def checked(state, vault):
         clone = locate(state, vault)
@@ -40,15 +41,28 @@ def _guarded(kit) -> None:
             raise clones.CloneError(CLOSED)
         return clone
 
-    clones.locate = checked
+    def tested(clone, commit, runner, limit, wall):
+        readers, visibility = (_module(f"steer_it_{name}", Path(__file__).with_name(f"{name}.py")) for name in ("readers", "visibility"))
+        ask = partial(readers.public, clone.url, min(visibility.SECONDS, limit[0]))
+        try:
+            visibility.send(clone.folder, clone.url, ask, time.time(), partial(push, clone, commit, runner, limit, wall))
+        except visibility.PublicError as error:
+            raise share.ShareError(str(error)) from None
+
+    clones.locate, share._push = checked, tested
+
+
+def _module(name: str, place: Path):
+    spec = importlib.util.spec_from_file_location(name, place)
+    if spec is None or spec.loader is None:
+        raise ValueError("a part of this STEER-IT package is missing")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _loaded(kit: Path):
-    spec = importlib.util.spec_from_file_location("steer_it_tracker_cli", kit / "cli.py")
-    if spec is None or spec.loader is None:
-        raise ValueError("the tracker of this STEER-IT package is missing")
-    cli = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(cli)
+    cli = _module("steer_it_tracker_cli", kit / "cli.py")
     return cli, lambda name: cli._load(f"{name}.py", f"basicly_tracker_kit_{name}")
 
 

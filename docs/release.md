@@ -10,7 +10,7 @@ In one pull request, write the new number in `pyproject.toml` and in the `steer-
 
 ```sh
 set -euo pipefail
-version=0.0.5
+version=0.0.6
 commit=FULL_COMMIT_ID
 repo=niksavis/STEER-IT
 ```
@@ -92,7 +92,7 @@ env -i HOME="$work/home2" PATH="$PATH" uv tool install "$address"
 env -i HOME="$work/home2" PATH="$PATH" "$work/home2/.local/bin/steer" --version
 ```
 
-Then raise the number in the install commands of `README.md` and `docs/index.html` in a second pull request. Before the release, that address does not exist. Read the sentences in `docs/` that name the old version, and correct those that are no longer true.
+Then raise the number in the install commands of `README.md` and `docs/index.html`, and in step 1 of this page, in a second pull request. Before the release, that address does not exist. Read the sentences in `docs/` that name the old version, and correct those that are no longer true.
 
 ## When something is wrong
 
