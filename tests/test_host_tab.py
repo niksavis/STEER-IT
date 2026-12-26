@@ -409,20 +409,53 @@ class InATab(Asking):
                 self.assertEqual((self.run_it("n")[0], len(self.asked), self.calls(), window.poll()), (0, 1, [], None))
                 self.assertEqual((self.an_agent()[0], self.calls(), window.poll()), (1, [], None))
 
-    def test_text_in_a_view_that_was_opened_with_an_older_name_ends_nothing(self):
+    def lists(self, pid, name="pear"):
+        path = self.root / "listed" / f"{pid}.json"
+        path.write_text(json.dumps({"pid": pid, "sessionId": "other", "name": name, "kind": "interactive", "status": "idle", "cwd": str(self.root / "work")}))
+        return path
+
+    def goes_on_to_the_question(self, window):
+        self.assertEqual((self.run_it("n")[0], len(self.asked), self.calls(), window.poll()), (0, 1, [], None))
+
+    def test_text_in_a_frame_without_a_name_ends_nothing_in_each_view(self):
         window = super().background()
-        for rule in (f"{RULE * 3} History 96/100 {RULE * 20}", f"{RULE * 3} \N{UPWARDS ARROW} 16 more {RULE * 20}", RULE * 50):
+        for words, runs in ((["attach", "pear"], "claude attach"), (["attach", "d0000000"], "claude attach"), (["--model", "haiku"], "claude")):
+            for rule in (f"{RULE * 3} History 96/100 {RULE * 20}", f"{RULE * 3} \N{UPWARDS ARROW} 16 more {RULE * 20}", RULE * 50):
+                self.draws()
+                with self.subTest(words, rule=rule), self.viewed(*words):
+                    self.sees("half a thought", text="half a thought", rule=rule)
+                    self.is_text(window, f'The tab is "shell" and runs {runs}.')
+                    for name in ("pear", "pear-2"):
+                        other = self.lists(os.getpid(), name)
+                        self.is_text(window)
+                        other.unlink()
+                    self.sees("Empty now.", above="Empty now.", rule=RULE * 50)
+                    self.goes_on_to_the_question(window)
+
+    def test_text_in_the_tab_of_another_listed_session_does_not_count(self):
+        window = super().background()
+        self.draws()
+        with self.viewed("--model", "haiku", shell=False):
+            self.sees("half a thought", text="half a thought", rule=RULE * 50)
+            self.is_text(window)
+            other = self.lists(int(self.asks_tmux("#{pane_pid}")))
+            self.goes_on_to_the_question(window)
+            self.sees("half a thought", text="half a thought")
+            self.is_text(window)
+            other.unlink()
+
+    def test_a_shell_command_and_a_cut_name_in_a_view_opened_with_an_older_name_end_nothing(self):
+        window = super().background()
+        for drawn in ({"line": "! make deploy"}, {"text": "make deploy", "name": "pl\N{HORIZONTAL ELLIPSIS}"}):
             self.draws()
-            with self.subTest(rule), self.viewed("attach", "pear"):
-                self.sees("half a thought", text="half a thought", rule=rule)
-                self.is_text(window, 'The tab is "shell" and runs claude attach')
-                self.sees("Empty now.", above="Empty now.", rule=RULE * 50)
-                self.assertEqual((self.run_it("n")[0], len(self.asked), self.calls(), window.poll()), (0, 1, [], None))
-                self.sees("half a thought", text="half a thought", rule=rule)
-                other = self.root / "listed" / f"{os.getpid()}.json"
-                other.write_text(json.dumps({"pid": os.getpid(), "sessionId": "other", "name": "pear", "kind": "interactive", "status": "idle", "cwd": str(self.root / "work")}))
-                self.assertEqual((self.run_it("n")[0], len(self.asked), self.calls(), window.poll()), (0, 1, [], None))
-                other.unlink()
+            with self.subTest(drawn), self.viewed("attach", "pear"):
+                self.sees("make deploy", **drawn)
+                self.is_text(window)
+
+    def test_only_the_heading_of_an_old_prompt_is_no_input_line(self):
+        window = self.background()
+        self.sees("half a thought", text="half a thought", rule=f"{RULE * 3} Search 3/9 {RULE * 20}")
+        self.is_text(window)
 
     def test_text_in_a_view_of_a_session_with_no_part_of_its_name_does_not_count(self):
         super().background()
