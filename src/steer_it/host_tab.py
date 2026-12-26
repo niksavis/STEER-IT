@@ -22,6 +22,7 @@ NOTICE = ("sh", "-c", f"trap '' INT QUIT TSTP; stty -echo 2>/dev/null; printf '%
 WORDS = "STEER-IT restarts {name}. This tab shows it again in a moment. When it does not, run in another tab: steer restart {command}"
 HOLDS = "its input line in its tab of STEER-IT holds text, or STEER-IT cannot read that line. Send or clear the text and close an open question, then run the command again"
 BEHIND = "it does not run in front in its tab of STEER-IT, so STEER-IT cannot read its input line. Bring it back in that tab, for example with fg, and send or clear its text. Then run the command again"
+INSIDE = "it runs in a terminal of another program in its tab of STEER-IT, for example in vim or below script, so STEER-IT cannot tell whose input line the tab shows. Send or clear its text, end it there with /exit, and open its conversation again in the shell of the tab. Then run the command again"
 UNCLEAR = 'the tab "{title}" of STEER-IT runs claude {view} and can show it, and STEER-IT finds no input line there. Answer the question that is open in that tab or leave that view, then run the command again'
 NAMED = '. The tab is "{title}" and runs claude {view}'
 CLOSED = "its tab closed"
@@ -106,8 +107,8 @@ def quiet(tab: Tab, name: str) -> str:
 
 
 def holds(tab: Tab) -> str:
-    if not _in_front(tab):
-        return BEHIND
+    if why := _hidden(tab):
+        return why
     if not tab.unclear and not tab.stays:
         return HOLDS
     title = "?"
@@ -206,11 +207,17 @@ def _of_claude(words: list[str]) -> list[str]:
 
 
 def _empty(text: str, tab: Tab, name: str) -> bool:
-    return _in_front(tab) and delivery._empty(delivery._box(text), name, not tab.session)
+    return not _hidden(tab) and delivery._empty(delivery._box(text), name, not tab.session)
 
 
-def _in_front(tab: Tab) -> bool:
-    return not tab.session or processes.in_front(tab.session, tab.pid or 0, processes.every())
+def _hidden(tab: Tab) -> str:
+    if not tab.session:
+        return ""
+    known = processes.every()
+    session, first = known.get(tab.session), known.get(tab.pid or 0)
+    if session and first and session.terminal != first.terminal:
+        return INSIDE
+    return "" if session and first and session.group == session.front else BEHIND
 
 
 def shows(pid: int | None, session_id: str) -> bool:

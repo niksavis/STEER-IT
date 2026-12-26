@@ -46,17 +46,6 @@ def tree(pid: int, known: dict[int, Process]) -> list[Process]:
     return found
 
 
-def in_front(pid: int, top: int, known: dict[int, Process]) -> bool:
-    at, below = known.get(pid), None
-    while at:
-        if (below is None or at.terminal != below.terminal) and at.group != at.front:
-            return False
-        if at.pid == top:
-            return True
-        at, below = known.get(at.parent), at
-    return False
-
-
 def memory(pid: int) -> int | None:
     try:
         for row in (PROCESSES / str(pid) / "smaps_rollup").read_text(encoding="utf-8").splitlines():

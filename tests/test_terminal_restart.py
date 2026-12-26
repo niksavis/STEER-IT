@@ -24,6 +24,10 @@ DRAWS = """    drawn, until = "", time.monotonic() + 60
             print("\\033[2J\\033[H" + now, end="", flush=True)
         time.sleep(0.02)
 """
+HIDES = """import os, pty, sys
+print(open(sys.argv[1]).read(), flush=True)
+pty.spawn(sys.argv[2:], lambda end: os.read(end, 1024) and b"\\0")
+"""
 GIVEN = ("PATH", "CLAUDE_CONFIG_DIR", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR")
 
 
@@ -182,16 +186,25 @@ class InATerminalTab(Killing):
         with mock.patch.object(restart, "_changed", behind):
             self.ends_nothing(pid, "it does not run in front in its tab of STEER-IT")
 
-    def test_a_session_below_a_program_with_its_own_terminal_is_in_front(self):
+    def test_a_session_in_the_terminal_of_another_program_ends_nothing(self):
         pid = self.opens(first=f"{sys.executable} -c 'import pty, sys; pty.spawn(sys.argv[1:])' ")
         self.assertNotEqual(move._terminal(pid), move._terminal(int(self.shell)))
+        for options in ({}, {"hard": True}, {"role": "worker"}):
+            with self.subTest(**options):
+                self.ends_nothing(pid, "it runs in a terminal of another program", "/exit", **options)
+                self.assertEqual(self.asked, [])
+
+    def test_a_session_that_another_program_hides_ends_nothing(self):
         self.draws(text="half a thought")
-        wait_until(lambda: "half a thought" in self.text(), "the text")
-        self.ends_nothing(pid, "holds text")
-        self.draws()
-        wait_until(lambda: "half a thought" not in self.text(), "the empty line")
-        code, out, err = self.run_it("y")
-        self.assertEqual((code, err, len(self.running())), (0, "", 1), out)
+        hides, other = self.root / "hides.py", self.root / "other"
+        hides.write_text(HIDES)
+        other.write_text(f"{RULE * 40} plum {RULE}\n{PROMPT}\n{RULE * 50}\n  manual mode on\n")
+        pid = self.opens(first=f"{sys.executable} {hides} {other} ")
+        self.assertNotIn("half a thought", self.text())
+        for options in ({}, {"hard": True}, {"role": "worker"}):
+            with self.subTest(**options):
+                self.ends_nothing(pid, "it runs in a terminal of another program", **options)
+                self.assertEqual(self.asked, [])
 
     def test_text_in_a_tab_that_stays_busy_after_the_session_ends_nothing_too(self):
         pid = self.opens(then="; sleep 61")
