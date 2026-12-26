@@ -296,6 +296,8 @@ def _clear(tool: str, name: str) -> None:
 def _worktree_here() -> str | None:
     try:
         return str(lifecycle.linked_worktree(os.getcwd()))
+    except lifecycle.GitNotStarted:
+        raise
     except SourceError:
         return None
 

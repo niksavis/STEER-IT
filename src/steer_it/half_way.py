@@ -8,6 +8,7 @@ from steer_it import claude, herdr, seat, seen, turn_end
 from steer_it.session import Group, Session, SourceError, state_folder
 
 FOLDER = seat.RESTARTS
+AGAIN = "steer restart "
 TAB_FIRST = "look at its tab first, it can wait there with a question; then "
 NAME_LIMIT = 60
 LIVES_ON = 60
@@ -55,6 +56,10 @@ def _worked_after(held: dict) -> bool:
     return isinstance(at, int | float) and turn_end.read("claude", held["id"]).get("at", 0) > at + LIVES_ON
 
 
+def is_entry(session: Session) -> bool:
+    return session.group is Group.WAITING and session.resume_with.startswith(AGAIN)
+
+
 def with_waiting(sessions: list[Session]) -> list[Session]:
     found = waiting(sessions)
     ids = {session.id for session in found}
@@ -76,7 +81,7 @@ def _still_restarts(held: dict) -> bool:
 
 def _entry(held: dict) -> Session:
     name, place, at = str(held.get("name") or held["id"]), str(held.get("place") or "?"), held.get("at")
-    command = f"steer restart {shlex.quote(name)}"
+    command = f"{AGAIN}{shlex.quote(name)}"
     first = TAB_FIRST if held.get("tab") else ""
     text = f"{first}{command} in a terminal shows how to go on: a restart stopped half way, and the conversation is saved"
     return Session(Group.WAITING, "claude", name, Path(place).name, text, at if isinstance(at, int | float) else None, id=str(held["id"]), place=place, resume_with=command)

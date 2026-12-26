@@ -11,7 +11,7 @@ from pathlib import Path
 
 from steer_it import beside
 from steer_it.processes import SHELLS
-from steer_it.session import Group, Kind, Session, SourceError, on_terminal, private, state_folder, visible
+from steer_it.session import Group, Kind, Session, SourceError, missing, on_terminal, private, state_folder, visible
 
 PROCESSES = Path("/proc")
 TIMEOUT_SECONDS = 20
@@ -376,6 +376,8 @@ def _call(*arguments: str, both: bool = False, within: float = TIMEOUT_SECONDS, 
     except UnicodeDecodeError:
         raise SourceError(f"herdr {asked} gave no usable answer.") from None
     except (OSError, ValueError) as error:
+        if isinstance(error, OSError) and missing("herdr", error):
+            raise NotStarted("herdr is not on PATH. Install Herdr or add it to PATH.") from None
         raise NotStarted(f"herdr {asked} could not start: {error}") from None
     SILENT_UNTIL.pop(target, None)
     if result.returncode != 0:

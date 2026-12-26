@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from steer_it import beside
-from steer_it.session import SourceError, private
+from steer_it.session import SourceError, not_started, private
 
 TOOL = "steer-it"
 PROGRAM = "steer"
@@ -90,8 +90,8 @@ def _versions() -> Path:
 def _uv(*words: str, **extra: str) -> str:
     try:
         done = subprocess.run(["uv", "tool", *words], capture_output=True, text=True, env={**os.environ, **extra}, stdin=subprocess.DEVNULL, timeout=SECONDS)
-    except FileNotFoundError:
-        raise SourceError("uv is not on PATH. STEER-IT is updated with uv: https://docs.astral.sh/uv/") from None
+    except OSError as error:
+        raise SourceError(not_started("uv", error, "uv is not on PATH. STEER-IT is updated with uv: https://docs.astral.sh/uv/")) from None
     except subprocess.TimeoutExpired:
         raise SourceError(f"uv gave no answer in {SECONDS} seconds") from None
     if done.returncode != 0:

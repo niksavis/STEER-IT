@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from steer_it import bundle, clones, goal, guard, resolver
-from steer_it.session import SourceError, ledger_write
+from steer_it.session import SourceError, ledger_write, not_started
 
 LEDGER = bundle.LEDGER
 CLAUDE_FILE = Path(".claude") / "CLAUDE.md"
@@ -31,8 +31,8 @@ type Run = Callable[[list[str], Path], subprocess.CompletedProcess[str]]
 def _run(argv: list[str], folder: Path) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(argv, cwd=folder, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120, check=False)
-    except FileNotFoundError:
-        raise SourceError(f"{argv[0]} is not on PATH. Install it, then run steer workspace init again") from None
+    except OSError as error:
+        raise SourceError(not_started(argv[0], error, f"{argv[0]} is not on PATH. Install it, then run steer workspace init again")) from None
     except subprocess.TimeoutExpired:
         raise SourceError(f"{argv[0]} gave no answer in 120 seconds. Run steer workspace init again") from None
 
