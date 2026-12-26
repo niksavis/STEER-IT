@@ -6,7 +6,7 @@ A session saves a note, and every later session can read it. That is also the ri
 
 ## Who can write a note
 
-- **You and Claude Code sessions** can write, remove and erase every note.
+- **You and Claude Code sessions** can write, remove and erase every note. Only you can restore a note that you removed.
 - **Codex and Copilot, started by STEER-IT,** can write only in a folder of their own, and bubblewrap hides the private notes from them. Started without STEER-IT, they have no such wall.
 - **Any other program of your user** can change the files without STEER-IT.
 
@@ -35,7 +35,7 @@ Sending only notes that you confirmed would leave the memory empty.
 
 ## How you find and remove everything of one writer
 
-`steer facts --by WRITER` prints all notes of one session, one tool or a person. `steer facts remove --by WRITER` hides them together, after a question that only a person at a terminal can answer. One command brings them back.
+`steer facts --by WRITER` prints all notes of one session, one tool or a person. `steer facts remove --by WRITER` hides them together, after a question that only a person at a terminal can answer. One command brings them back, also only for a person.
 
 ## What a note can never do
 
