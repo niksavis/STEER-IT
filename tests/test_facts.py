@@ -895,17 +895,20 @@ class OfWriter(Store):
                 with mock.patch.object(facts, "_open", side_effect=held):
                     said = self.run_facts("remove", "--by", "plum", code=1)
                 self.assertIn("stopped half way", said)
-                self.assertIn("some of the 3 notes can be hidden", said)
+                self.assertIn(f"some of the 3 notes can be hidden: {str(stopped) or 'it was interrupted'}\n", said)
                 self.assertCountEqual(self.ids("--removed"), self.mine[:2])
                 self.run_facts("restore", "--together", self.mark_of(said))
                 self.assertEqual(self.run_facts("--all"), before)
 
     def test_a_removal_that_stops_before_the_first_note_names_no_mark(self):
         self.fill()
-        with mock.patch.object(facts, "_open", side_effect=facts.SourceError("another program holds the shared facts for too long")):
-            said = self.run_facts("remove", "--by", "plum", code=1)
-        self.assertIn("too long", said)
-        self.assertNotIn("--together", said)
+        for stopped, reason in ((facts.SourceError("held for too long"), "held for too long"), (KeyboardInterrupt(), "it was interrupted")):
+            with self.subTest(reason=reason):
+                with mock.patch.object(facts, "_open", side_effect=stopped):
+                    said = self.run_facts("remove", "--by", "plum", code=1)
+                self.assertIn(f"Nothing was removed: {reason}", said)
+                self.assertNotIn("--together", said)
+        self.assertCountEqual(self.ids("--by", "plum"), self.mine)
 
     def test_a_removal_that_finds_no_note_after_the_yes_says_so_and_names_no_mark(self):
         self.fill()

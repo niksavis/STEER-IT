@@ -223,9 +223,10 @@ def _remove_of(writer: str, by: dict[str, str], agrees: Callable[[str], bool]) -
     try:
         gone = _mark_all([(store, identity) for store, identity, _ in found], by, {"removed": True, "together": together}, is_shared)
     except (SourceError, OSError, KeyboardInterrupt) as error:
+        reason = str(error) or "it was interrupted"
         if not tried:
-            raise
-        raise SourceError(f"The removal stopped half way, so some of the {_notes(len(found))} can be hidden: {error or 'it was interrupted'}\n{back}") from None
+            raise SourceError(f"Nothing was removed: {reason}") from None
+        raise SourceError(f"The removal stopped half way, so some of the {_notes(len(found))} can be hidden: {reason}\n{back}") from None
     if not gone:
         raise SourceError(f"Nothing was removed, because no note of the writer {writer} is left to hide")
     return f"Removed: {_notes(gone)} of the writer {writer}\n{back}"
