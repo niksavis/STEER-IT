@@ -573,10 +573,26 @@ class Writers(Store):
         self.saved.write_text(self.saved.read_text().replace('{"who": "person"}', '{"who": "claude", "session": "the owner"}'))
         self.assertIn("[written by an unknown writer]", self.run_facts("search", "pear"))
 
-    def test_a_note_for_every_tool_holds_no_name_of_a_session(self):
+    def test_a_change_of_a_note_of_codex_or_copilot_saves_who_made_the_change(self):
+        for variable, (store, tool) in facts.CODEX_OR_COPILOT.items():
+            self.asks(caller.Caller(codex_or_copilot=True))
+            with mock.patch.dict(os.environ, {variable: "1"}):
+                identity = self.note()
+            self.asks(caller.Caller(person=True))
+            for words in (("remove", identity), ("restore", identity), ("keep", identity, "--until", date.today().isoformat())):
+                self.run_facts(*words)
+            self.session()
+            self.run_facts("remove", identity)
+            with self.subTest(tool=tool):
+                self.assertEqual(self.saved_by(store)[1:], [*[{"who": "person"}] * 3, {"who": "claude", "session": "0a1b2c3d"}])
+                self.assertIn(f"[written by {facts.WRITERS[tool.strip()]}] [removed by Claude Code session 0a1b2c3d]", self.run_facts("--removed"))
+                self.run_facts("restore", identity)
+                self.assertIn(f"[written by {facts.WRITERS[tool.strip()]}]", self.first((store,)))
+
+    def test_a_note_for_every_tool_holds_no_name_and_only_the_first_part_of_the_id_of_a_session(self):
         self.session()
         self.note("the pear tree", "--not-private")
-        self.assertEqual(self.saved_by(facts.OPEN), [{"who": "claude", "session": self.SESSION}])
+        self.assertEqual(self.saved_by(facts.OPEN), [{"who": "claude", "session": "0a1b2c3d"}])
         self.assertIn("[written by Claude Code session 0a1b2c3d]", self.first(facts.NOT_PRIVATE))
 
     def test_a_name_of_a_session_that_reads_like_an_order_or_a_claim_is_left_out(self):

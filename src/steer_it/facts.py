@@ -27,7 +27,7 @@ HELD = "not sent by itself"
 UNSEEN = "STEER-IT cannot see who wrote it"
 PERSON, CLAUDE = "person", "claude"
 WRITERS = {PERSON: "a person", CLAUDE: "Claude Code session", "codex": "Codex", "copilot": "Copilot"}
-SESSION = re.compile(r"[0-9a-f]{8}-[0-9a-f-]{27}")
+SESSION = re.compile(r"[0-9a-f]{8}(-[0-9a-f-]{27})?")
 TITLE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,39}")
 LOCK_SECONDS = 5
 KINDS = ("fact", "lesson", "decision", "report")
@@ -86,7 +86,7 @@ def show_removed() -> int:
 
 def add(source: str, text: str, not_private: bool, kind: str = KINDS[0], by: dict[str, str] | None = None) -> int:
     store, tool = _codex_or_copilot() or (OPEN if not_private else PRIVATE, "")
-    entry = {"kind": kind, "source": f"{tool}{source.strip()}", "text": text.strip(), "date": date.today().isoformat(), "by": _checked(by, store)}
+    entry = {"kind": kind, "source": f"{tool}{source.strip()}", "text": text.strip(), "date": date.today().isoformat(), "by": _author(by, store)}
     return _print(lambda: _add(store, entry))
 
 
@@ -261,17 +261,24 @@ def _held(fact: dict) -> str:
     return _doubt(fact) or (UNSEEN if fact.get("by") == {} else "")
 
 
-def _checked(by: object, store: str) -> dict[str, str]:
+def _author(by: object, store: str) -> dict[str, str]:
     own = next((tool.strip() for kept, tool in CODEX_OR_COPILOT.values() if kept == store), "")
+    author = _checked(by, store)
+    return author if not own or author.get("who") == own else {}
+
+
+def _checked(by: object, store: str) -> dict[str, str]:
     given = by if isinstance(by, dict) else {}
     who, session, name = given.get("who"), given.get("session"), given.get("name")
-    if not isinstance(who, str) or who not in WRITERS or (own and who != own):
+    if not isinstance(who, str) or who not in WRITERS:
         return {}
     if who != CLAUDE:
         return {"who": who}
     if not isinstance(session, str) or not SESSION.fullmatch(session):
         return {}
-    return {"who": who, "session": session, **({"name": name} if store == PRIVATE and _is_plain_name(name) else {})}
+    if store != PRIVATE:
+        return {"who": who, "session": session[:8]}
+    return {"who": who, "session": session, **({"name": name} if _is_plain_name(name) else {})}
 
 
 def _is_plain_name(name: object) -> bool:
@@ -390,7 +397,7 @@ def _lock(file: TextIO, kind: int) -> None:
 
 def _read(store: str) -> dict[str, dict]:
     notes = note_lines.join(note_lines.events(_text(path(store)).splitlines()))
-    return {identity: note | {field: _checked(note[field], store) for field in ("by", "removed_by") if field in note} for identity, note in notes.items()}
+    return {identity: note | {field: check(note[field], store) for field, check in (("by", _author), ("removed_by", _checked)) if field in note} for identity, note in notes.items()}
 
 
 def _join(file: TextIO) -> dict[str, dict]:
