@@ -530,6 +530,24 @@ class InOrder(Boxes):
             mail.withdraw("O1", mail.code(first), self.rules)
             self.assertNotIn("not handed over yet", self.printed("O1"))
 
+    def test_a_notice_that_came_too_late_and_cannot_be_filed_is_not_shown(self) -> None:
+        first, _ = mail.send("O1", "W2", mail.QUESTION, "may I?")
+        with self.no_room("W2", "in", first):
+            for _ in range(4):
+                mail.carry(self.rules)
+            with self.no_room("O1", "ended", first):
+                mail.withdraw("O1", mail.code(first), self.rules)
+                self.assertEqual(self.told("O1"), [])
+        asked = self.send("O1", "W1", mail.QUESTION, "which tree?")
+        self.take("W1")
+        answer, _ = mail.send("W1", "O1", mail.ANSWER, "an oak", of=asked, result="answered")
+        with self.no_room("W1", "ended", ""):
+            with self.no_room("O1", "in", answer):
+                for _ in range(4):
+                    mail.carry(self.rules)
+            self.assertEqual(self.told("W1"), [])
+            self.assertEqual(self.new("O1"), ["an oak"])
+
     def test_a_withdrawn_message_that_cannot_be_filed_is_not_called_not_handed_over(self) -> None:
         first, _ = mail.send("O1", "W2", mail.QUESTION, "may I?")
         with self.no_room("O1", "sent", first):
@@ -598,6 +616,13 @@ class OneRead(Boxes):
                 handed, _, left = mail.take("W1", number, self.rules)
                 self.assertEqual(([one.message["text"][:3] for one in handed], [(one.message["text"][:3], one.how) for one in left]), (["new"], [("old", how)]))
 
+    def test_what_was_never_read_is_printed_first(self) -> None:
+        self.send("O1", "W1", mail.QUESTION, "old")
+        self.take("W1")
+        self.send("O1", "W1", mail.QUESTION, "new")
+        self.send("O2", "W1", mail.QUESTION, "new too")
+        self.assertEqual(self.take("W1", 2), [("new", mail.NEW), ("new too", mail.NEW), ("old", mail.AGAIN)])
+
     def test_a_message_longer_than_the_limit_is_printed_whole_and_alone(self) -> None:
         self.send("O1", "W1", mail.NOTE, "short")
         text = "a\n" * 4095 + "a"
@@ -611,6 +636,13 @@ class OneRead(Boxes):
         self.send("O2", "W1", mail.NOTE, "hello")
         self.assertIn("hello", [text for text, _ in self.take("W1")])
 
+    def test_senders_take_turns_from_one_read_to_the_next(self) -> None:
+        for number in range(4):
+            self.send("O1", "W1", mail.NOTE, f"{number}\n{'x' * 8000}")
+        for number in range(2):
+            self.send("O2", "W1", mail.NOTE, f"other {number}\n{'x' * 8000}")
+        self.assertEqual([[text.split("\n")[0] for text, _ in self.take("W1")] for _ in range(6)], [["0"], ["other 0"], ["1"], ["other 1"], ["2"], ["3"]])
+
     def test_a_long_message_is_not_kept_waiting_by_later_short_ones(self) -> None:
         text = "a\n" * 4095 + "a"
         self.send("O2", "W1", mail.NOTE, text)
@@ -620,13 +652,22 @@ class OneRead(Boxes):
 
 class Damaged(Boxes):
     def test_a_stored_file_without_its_fields_stops_only_its_own_message(self) -> None:
-        for content in ({}, {"at": "x", "state": 1, "kind": [], "closed": 1, "facts": 1, "text": None}):
-            for box, part, what in (("O1", "receipt", "~end"), ("O1", "sent", ""), ("W1", "in", ""), ("W1", "ended", ""), ("O1", "receipt", "~read"), ("W1", "given", "~1-W1"), ("W1", "", "box.json")):
-                with self.subTest(part=part, what=what, content=content):
-                    key = self.send("O1", "W1", mail.ORDER, f"{part}{what}{len(content)}", record="demo-1")
+        places = (("O1", "receipt", "~end"), ("O1", "sent", ""), ("W1", "in", ""), ("W1", "ended", ""), ("O1", "receipt", "~read"), ("W1", "given", "~1-W1"), ("W1", "", "box.json"))
+        wrong_values = {"at": "x", "state": 1, "kind": [], "closed": 1, "facts": 1, "text": None}
+        for box, part, what in places:
+            fields = {"receipt~end": ("state", "reason", "by", "at"), "receipt~read": ("at", "by"), "given~1-W1": ("at", "facts"), "box.json": ("name", "closed", "at")}.get(part + what, mail._sound("O1", "", None))
+            for missing in (None, "", *fields):
+                with self.subTest(part=part, what=what, missing=missing):
+                    key = self.send("O1", "W1", mail.ORDER, f"{part}{what}{missing}", record="demo-1")
                     self.take("W1")
+                    if what == "~end":
+                        mail.send("W1", "O1", mail.ANSWER, "done", of=key, result="done")
+                        mail.carry(self.rules)
                     place = mail._part(box, part) / f"{key}{what}" if part else mail._part(box, "in").parent / what
                     before = place.read_bytes() if place.exists() else None
+                    whole = json.loads(before or (mail._part("O1", "sent") / key).read_bytes())
+                    self.assertTrue(not missing or missing in whole)
+                    content = {"": {}, None: wrong_values}.get(missing, {field: value for field, value in whole.items() if field != missing})
                     place.write_text(json.dumps(content))
                     mail.send("O2", "W2", mail.NOTE, "hello")
                     handed, wrong, _ = mail.take("W2", 1, self.rules)
@@ -643,6 +684,19 @@ class Damaged(Boxes):
                     else:
                         place.write_bytes(before)
                     mail.carry(self.rules)
+                    if not mail.is_over("O1", key):
+                        mail.withdraw("O1", mail.code(key), self.rules)
+
+    def test_a_file_with_a_name_that_the_store_never_gives_is_left_alone(self) -> None:
+        key = self.send("O1", "W1", mail.ORDER, "one", record="demo-1")
+        self.take("W1")
+        notice = {"kind": mail.NOTICE, "about": mail.NOTE, "sender": "O2", "receiver": "W1", "state": "x", "reason": "", "text": ""}
+        for part, name in (("in", "foo"), ("in", "foo~stuck"), ("receipt", "foo~end"), ("in", "abcdefgh-O2~x"), ("given", f"{key}~abc-W1")):
+            (mail._part("W1", part) / name).write_text(json.dumps({"id": name, **notice}))
+        self.assertEqual((self.take("W1"), self.take("W1", 2)), ([("one", mail.STILL_OPEN)], [("one", mail.AGAIN)]))
+        mail.close("W1", "The person ended it.")
+        self.send("O2", "W2", mail.NOTE, "hello")
+        self.assertEqual(self.take("W2"), [("hello", mail.NEW)])
 
     def test_the_box_of_the_damaged_file_is_named(self) -> None:
         key = self.send("O1", "W1", mail.QUESTION, "which tree?")

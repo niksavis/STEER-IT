@@ -28,6 +28,8 @@ PARTS = ("out", "in", "ended", "sent", "receipt", "given")
 NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"
 KEY = rf"[0-9]{{8}}-{NAME}"
 MESSAGE = re.compile(KEY)
+INSIDE = re.compile(rf"{KEY}(?:~(?:{END}|{GONE}|{WITHDRAWN}|{STUCK}))?")
+GIVEN = re.compile(rf"{INSIDE.pattern}~[0-9]+-{NAME}")
 EVENT = re.compile(rf"({KEY}(?:~(?:{END}|{GONE}|{WITHDRAWN}|{STUCK}))?)~({READ}|{ACCEPTED})")
 CODE = re.compile(rf"(0|[1-9][0-9]{{0,7}})-({NAME})")
 RECORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
@@ -204,6 +206,10 @@ def _fits(handed: list[Handed]) -> bool:
 
 def _by_turn(reader: str, start: str, found: list[dict]) -> list[dict]:
     given, inside = _part(reader, "given"), _part(reader, "in")
+    served: dict[str, int] = {}
+    for entry in filter(GIVEN.fullmatch, _names(given)):
+        sender = entry.partition("~")[0][9:]
+        served[sender] = max(served.get(sender, 0), _changed(given / entry))
     turns: Counter[tuple[int, str]] = Counter()
     order = {}
     for message in found:
@@ -212,7 +218,7 @@ def _by_turn(reader: str, start: str, found: list[dict]) -> list[dict]:
         with contextlib.suppress(OSError):
             group = 0 if not _has_read(reader, message) else 2 if _exists(mark) else 1
         turns[group, sender] += 1
-        order[key] = (group, 0, _changed(mark)) if group == 2 else (group, turns[group, sender], _changed(inside / key))
+        order[key] = (group, 0, _changed(mark), 0) if group == 2 else (group, turns[group, sender], served.get(sender, 0), _changed(inside / key))
     return sorted(found, key=lambda message: order[message["id"]])
 
 
@@ -326,7 +332,7 @@ def _carried(rules: Rules, held: Held) -> Wrong:
         for part in PARTS[1:]:
             _try(wrong, box, part, lambda box=box, part=part: _sweep(_part(box, part)))
     for box in boxes:
-        for key in _listed(wrong, box, "in"):
+        for key in filter(INSIDE.fullmatch, _listed(wrong, box, "in")):
             _try(wrong, box, key, lambda box=box, key=key: _settle(box, key))
     waits = {box: _listed(wrong, box, "out", True) for box in boxes}
     for box in boxes:
@@ -366,10 +372,20 @@ def _in_turn(wrong: Wrong, held: Held, message: dict, work: Callable[[], None]) 
             held[sender, receiver] = key, error
             with contextlib.suppress(OSError):
                 _put(receipts, f"{key}~failed-{failed}", {"at": time.time(), "why": _why(error)})
-        elif not _exists(receipts / f"{key}~{END}") and not (message["kind"] == ANSWER and _exists(_part(sender, "out") / key) and _held(receiver, key)):
+        elif not _has_arrived(key, message["kind"], sender, receiver):
             reason = f"It could not be written {failed} times ({_why(error)}), so later messages to {receiver} do not wait for it any more. STEER-IT tries it again each time."
             _try(wrong, sender, f"{key}~{STUCK}", lambda: _notice(sender, message, STUCK, "not handed over yet", reason))
         raise
+
+
+def _has_arrived(key: str, kind: str, sender: str, receiver: str) -> bool:
+    receipts = _part(sender, "receipt")
+    return any(_exists(receipts / f"{key}~{what}") for what in (END, DELIVERED)) or kind == ANSWER and _exists(_part(sender, "out") / key) and _held(receiver, key)
+
+
+def _is_late(name: str, notice: dict) -> bool:
+    key, _, what = notice["id"].partition("~")
+    return what == STUCK and _has_arrived(key, notice["about"], name, notice["receiver"])
 
 
 def _told(wrong: Wrong) -> list[str]:
@@ -489,14 +505,14 @@ def _settle(name: str, key: str) -> None:
             _shut(name, message)
         elif _there(_part(name, "ended"), key):
             os.unlink(_part(name, "in") / key)
-        elif key.endswith(f"~{STUCK}") and any(_there(_part(name, "receipt"), f"{key.partition('~')[0]}~{what}") for what in (END, DELIVERED)):
-            _shut(name, _copy(name, key))
+        elif key.endswith(f"~{STUCK}") and _is_late(name, notice := _copy(name, key)):
+            _shut(name, notice)
 
 
 def _gone(name: str, wrong: Wrong) -> None:
     box = _box(name)
     if box["closed"] is not None:
-        for key in _names(_part(name, "in")):
+        for key in filter(INSIDE.fullmatch, _names(_part(name, "in"))):
             _try(wrong, name, key, lambda key=key: _tell_gone(box, key))
 
 
@@ -518,7 +534,7 @@ def _shut(name: str, message: dict) -> None:
 
 
 def _given(name: str, key: str) -> list[str]:
-    return [entry for entry in _names(_part(name, "given")) if entry.rpartition("~")[0] == key]
+    return [entry for entry in filter(GIVEN.fullmatch, _names(_part(name, "given"))) if entry.rpartition("~")[0] == key]
 
 
 def _next(box: str, message: dict, mark: str, now: dict | None) -> Handed | None:
@@ -530,6 +546,8 @@ def _next(box: str, message: dict, mark: str, now: dict | None) -> Handed | None
     left = _left(box, key) if earlier else ""
     if left == WAITS:
         return None
+    if message["kind"] == NOTICE and _is_late(box, message):
+        return None
     if mark in earlier:
         return Handed(message, STILL_OPEN, _has_read(box, message))
     how = AGAIN if earlier else NEW
@@ -539,7 +557,7 @@ def _next(box: str, message: dict, mark: str, now: dict | None) -> Handed | None
         elif earlier:
             before = _load(given / min(earlier, key=lambda name: int(name.rpartition("~")[2].partition("-")[0])))["facts"]
             how = IS_IT_DONE if left == MAYBE else _once_more(before, now)
-    return Handed(message, how)
+    return Handed(message, how, _has_read(box, message))
 
 
 def _give(box: str, message: dict, mark: str, now: dict | None) -> None:
@@ -667,7 +685,7 @@ def _held(name: str, key: str) -> bool:
 
 
 def _in_order(box: str) -> list[str]:
-    return sorted(_names(_part(box, "in")), key=lambda key: (key[9:], key))
+    return sorted(filter(INSIDE.fullmatch, _names(_part(box, "in"))), key=lambda key: (key[9:], key))
 
 
 def _boxes() -> Path:
@@ -730,7 +748,7 @@ def _load(path: Path) -> dict:
 
 def _is_whole(path: Path, found: dict) -> bool:
     if path.name == "box.json":
-        return found.get("name") == path.parent.name and (found.get("closed", 0) is None or isinstance(found["closed"], str) and _has_time(found))
+        return found.get("name") == path.parent.name and (found.get("closed", 0) is None or isinstance(found.get("closed"), str) and _has_time(found))
     if path.parent.name == "given":
         return isinstance(found.get("facts", 0), dict | None)
     if path.parent.name == "out":
