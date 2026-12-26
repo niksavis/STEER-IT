@@ -3,6 +3,7 @@ import fcntl
 import os
 import re
 import secrets
+import shlex
 import signal
 import stat
 import string
@@ -788,6 +789,12 @@ class TmuxEngine:
             return False
         self._must("respawn-pane", "-k", "-t", pane, "--", *map(_one_word, _launched(argv, place)), ";", "set", "-pu", "-t", pane, RESTARTS)
         return True
+
+    def interrupt(self, pane: str) -> None:
+        self._must("copy-mode", "-q", "-t", pane, ";", "send-keys", "-t", pane, "C-c")
+
+    def type_command(self, pane: str, words: list[str]) -> None:
+        self._must("send-keys", "-l", "-t", pane, "--", _one_word(shlex.join(words)), ";", "send-keys", "-t", pane, "Enter")
 
     def _own_folder(self) -> None:
         for place in beside.steps(self.folder.parent):

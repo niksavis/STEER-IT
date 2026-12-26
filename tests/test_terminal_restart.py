@@ -1,0 +1,285 @@
+import contextlib
+import json
+import os
+import signal
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import steer_it
+from steer_it import caller, engine, entries, herdr, move, own_tab, restart, role, role_holder
+from steer_it.session import state_folder
+from tests.test_engine import wait_until
+from tests.test_host_tab import PROMPT, RULE
+from tests.test_killed_restart import Killing, dies
+from tests.test_own_tab import STEER
+
+SLEEPS = "    time.sleep(60)\n"
+DRAWS = """    drawn, until = "", time.monotonic() + 60
+    while time.monotonic() < until:
+        now = (root / "screen").read_text()
+        if now != drawn and sys.stdout.isatty():
+            drawn = now
+            print("\\033[2J\\033[H" + now, end="", flush=True)
+        time.sleep(0.02)
+"""
+GIVEN = ("PATH", "CLAUDE_CONFIG_DIR", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR")
+
+
+class InATerminalTab(Killing):
+    def setUp(self):
+        super().setUp()
+        self.assertTrue(os.environ["XDG_RUNTIME_DIR"].startswith(str(self.root)))
+        os.environ["HERDR_ENV"] = ""
+        source = self.program.read_text()
+        self.assertTrue(source.endswith(SLEEPS))
+        self.program.write_text(source.removesuffix(SLEEPS) + DRAWS)
+        steer = self.root / "bin" / "steer-it"
+        steer.write_text(STEER % (sys.executable, str(Path(steer_it.__file__).parents[1])))
+        steer.chmod(0o755)
+        self.patched(own_tab.role, "_program", return_value="steer-it")
+        self.patched(role.codex, "read", return_value=[])
+        self.patched(role.needs.copilot, "read", return_value=[])
+        self.patched(restart, "SEEN_WITHIN", new=10.0)
+        self.screen.side_effect = restart.delivery.Refused("Herdr shows no pane")
+        (self.root / ".git").mkdir()
+        (self.root / ".steer-it").mkdir()
+        (self.root / ".steer-it" / "workspace.toml").write_text("version = 1\n")
+        self.touch("in tab")
+        self.draws()
+        self.hosting = engine.TmuxEngine(engine.folder())
+        self.hosting.start(["sleep", "600"])
+        self.addCleanup(self.stop_the_engine)
+
+    def stop_the_engine(self):
+        self.hosting.stop()
+        wait_until(lambda: not self.hosting.running(), "the engine to end")
+
+    def draws(self, text="", rule=f"{RULE * 40} plum {RULE}", line=None):
+        line = f"{PROMPT}{text}" if line is None else line
+        drawn = self.root / "drawn"
+        drawn.write_text(f"Ready.\r\n{rule}\r\n{line}\r\n{RULE * 40}\r\n  manual mode on")
+        drawn.rename(self.root / "screen")
+
+    def opens(self, *options, first="", then=""):
+        self.handle = self.hosting.open("shell", ["bash", "--norc", "--noprofile"], {"PS1": "ready> "} | {name: os.environ[name] for name in GIVEN}, "terminal:1")
+        self.pane, self.shell = self.asks_tmux("#{pane_id}"), self.asks_tmux("#{pane_pid}")
+        self.types(f"cd {self.root / 'work'}; {first}claude {' '.join(options)}{then}")
+        wait_until(lambda: self.started() and "manual mode on" in self.text(), "the session in the terminal tab")
+        pid = self.started()
+        (self.root / "listed" / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": self.identity, "name": "plum", "kind": "interactive", "status": "idle", "cwd": str(self.root / "work")}))
+        self.settles(pid)
+        return pid
+
+    def settles(self, pid):
+        self.status(pid, move._began(pid))
+        self.turn(mock.Mock(pid=pid))
+
+    def types(self, words):
+        self.hosting.tmux("send-keys", "-l", "-t", self.pane, "--", words)
+        self.hosting.tmux("send-keys", "-t", self.pane, "Enter")
+
+    def text(self):
+        return self.hosting.tmux("capture-pane", "-p", "-J", "-t", self.pane).stdout
+
+    def asks_tmux(self, form):
+        return self.hosting.tmux("display-message", "-p", "-t", self.handle, form).stdout.strip()
+
+    def tab_calls(self):
+        with contextlib.suppress(FileNotFoundError):
+            return [json.loads(line) for line in (self.root / "tab calls").read_text().splitlines()]
+        return []
+
+    def goes_on(self, old, count=1):
+        wait_until(lambda: len(self.running()) == 1 and "manual mode on" in self.text(), "the session in its tab again")
+        (now,) = self.running()
+        self.assertNotEqual(now["pid"], old)
+        self.assertEqual(move._terminal(now["pid"]), move._terminal(int(self.shell)))
+        self.assertEqual(self.asks_tmux("#{pane_id} #{pane_pid} #{pane_input_off} #{@steer_key}."), f"{self.pane} {self.shell} 0 terminal:1.")
+        self.assertEqual((len(self.tab_calls()), self.calls(), self.notes()), (count, [], []))
+        self.assertEqual(list((state_folder() / restart.FOLDER).glob("*.pipe")), [])
+        return now["pid"]
+
+    def ends_nothing(self, pid, *parts, **options):
+        began = move._began(pid)
+        code, out, err = self.run_it("y", **options)
+        self.assertEqual((code, self.tab_calls(), self.calls(), self.notes()), (1, [], [], []), out + err)
+        self.assertEqual((move._began(pid), self.asks_tmux("#{pane_input_off}"), entries.read("plum")), (began, "0", None))
+        for part in parts:
+            self.assertIn(part, err)
+
+    def test_a_session_goes_on_in_its_terminal_tab_with_its_options(self):
+        pid = self.opens("--model", "small", "--append-system-prompt", "'say sesame'")
+        code, out, err = self.run_it("y", autocompact="300k")
+        self.assertEqual((code, err), (0, ""), out + self.text())
+        self.assertIn("goes on with the same conversation in manual mode, in its tab.", out)
+        self.goes_on(pid)
+        ((folder, *words),) = self.tab_calls()
+        self.assertEqual((folder, words[:2]), (str(self.root / "work"), ["--resume", self.identity]))
+        for part in ("--name=plum", "--permission-mode=manual", "--autocompact=300k", "small", "say sesame"):
+            self.assertIn(part, words)
+
+    def test_a_restart_from_a_herdr_tab_finds_the_terminal_tab_too(self):
+        os.environ["HERDR_ENV"] = "1"
+        self.patched(herdr, "agents", return_value=[])
+        pid = self.opens()
+        code, out, err = self.run_it("y")
+        self.assertEqual((code, err), (0, ""), out)
+        self.goes_on(pid)
+
+    def test_a_tab_that_a_person_scrolled_back_takes_the_command(self):
+        pid = self.opens()
+        self.hosting.tmux("copy-mode", "-t", self.pane)
+        code, out, err = self.run_it("y")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.asks_tmux("#{pane_in_mode}"), "0")
+        self.goes_on(pid)
+
+    def test_an_input_line_without_the_name_of_the_session_can_be_read_there(self):
+        pid = self.opens()
+        self.draws(rule=RULE * 50)
+        wait_until(lambda: "plum" not in self.text(), "the new screen")
+        self.assertEqual(self.run_it("y")[0], 0)
+        self.goes_on(pid)
+
+    def test_text_or_no_input_line_ends_nothing_for_a_restart_and_for_a_takeover(self):
+        pid = self.opens()
+        for drawn in ({"text": "half a thought"}, {"line": "Do you want to go on?"}):
+            self.draws(**drawn)
+            word = next(iter(drawn.values()))
+            wait_until(lambda word=word: word in self.text(), word)
+            for options in ({}, {"hard": True}, {"role": "worker"}):
+                with self.subTest(drawn, **options):
+                    self.ends_nothing(pid, "its input line in its tab of STEER-IT holds text", "Send or clear the text", **options)
+                    self.assertEqual(self.asked, [])
+
+    def test_text_in_a_tab_that_stays_busy_after_the_session_ends_nothing_too(self):
+        pid = self.opens(then="; sleep 61")
+        self.draws(text="half a thought")
+        wait_until(lambda: "half a thought" in self.text(), "the text")
+        self.ends_nothing(pid, "holds text")
+
+    def test_text_that_comes_after_the_last_look_ends_nothing(self):
+        pid = self.opens()
+
+        def typed(*_):
+            self.draws(text="late words")
+            wait_until(lambda: "late words" in self.text(), "the late words")
+            return ""
+
+        with mock.patch.object(restart, "_changed", typed):
+            for options in ({}, {"role": "worker"}):
+                self.draws()
+                wait_until(lambda: "late words" not in self.text(), "the empty line")
+                with self.subTest(**options):
+                    self.ends_nothing(pid, "holds text", **options)
+
+    def test_an_engine_that_does_not_answer_ends_nothing(self):
+        pid = self.opens()
+        with mock.patch.object(engine.TmuxEngine, "panes", side_effect=engine.EngineError("tmux list-panes failed")):
+            self.ends_nothing(pid, "cannot see if a tab of STEER-IT shows it")
+
+    def test_the_tab_takes_no_keys_between_the_end_and_the_new_start(self):
+        pid = self.opens()
+        locked, real = [], restart._still_ended
+
+        def looks(*words):
+            locked.append(self.asks_tmux("#{pane_input_off}"))
+            return real(*words)
+
+        with mock.patch.object(restart, "_still_ended", looks):
+            self.assertEqual(self.run_it("y")[0], 0)
+        self.assertEqual(locked, ["1"])
+        self.goes_on(pid)
+
+    def test_a_tab_that_is_not_free_leaves_the_session_in_the_background(self):
+        self.opens(then="; sleep 61")
+        self.patched(own_tab, "FREE_WITHIN", new=0.3)
+        code, out, err = self.run_it("y")
+        self.assertEqual((code, err, self.tab_calls(), len(self.calls())), (0, "", [], 1))
+        self.assertIn("in the background, because another program runs in its tab. Open it: steer attach plum", out)
+        self.assertEqual(self.asks_tmux("#{pane_input_off}"), "0")
+
+    def test_a_tab_that_closed_leaves_the_session_in_the_background(self):
+        self.opens(then="; exit")
+        code, out, err = self.run_it("y")
+        self.assertEqual((code, err, self.tab_calls(), len(self.calls())), (0, "", [], 1))
+        self.assertIn("in the background, because its tab closed", out)
+
+    def test_an_engine_that_stops_to_answer_after_the_end_leaves_the_session_in_the_background(self):
+        pid = self.opens()
+        real = engine.TmuxEngine.panes
+
+        def silent(hosting):
+            if move._began(pid):
+                return real(hosting)
+            raise engine.EngineError("no answer")
+
+        self.patched(own_tab, "FREE_WITHIN", new=0.3)
+        with mock.patch.object(engine.TmuxEngine, "panes", silent):
+            code, out, err = self.run_it("y")
+        self.assertEqual((code, err, self.tab_calls(), len(self.calls())), (0, "", [], 1))
+        self.assertIn("in the background, because the engine of STEER-IT did not answer", out)
+
+    def taken(self):
+        pid = self.opens("--agent", "quince")
+        code, out, err = self.run_it("y", role="worker")
+        self.assertEqual((code, err), (0, ""), out + self.text())
+        now = self.goes_on(pid)
+        self.settles(now)
+        return entries.read("plum")
+
+    def is_the_worker(self, count):
+        entry = entries.read("plum")
+        self.assertEqual((entry["role"], entry["conversation"], entries.state(entry), len(self.tab_calls())), ("worker", self.identity, entries.RUNS, count))
+        self.assertEqual(role_holder.who((entry["process"]["pid"], entry["process"]["began"]))["name"], "plum")
+        return entry
+
+    def test_a_takeover_gives_the_role_and_keeps_the_agent_the_names_and_the_tab(self):
+        self.taken()
+        entry = self.is_the_worker(1)
+        self.assertEqual((entry["tab"]["pane"], entry["tab"]["shell"], entry["tab"]["hosted"]), (self.pane, int(self.shell), True))
+        ((_, *words),) = self.tab_calls()
+        self.assertEqual(words[words.index("--agent") + 1], "quince")
+        self.assertIn("--name=plum", words)
+        self.assertEqual(json.loads(words[words.index("--settings") + 1])["env"]["BASICLY_TRACKER_SESSION"], "plum")
+
+    def test_a_session_with_a_role_restarts_in_its_terminal_tab_and_keeps_the_role(self):
+        old = self.taken()["process"]["pid"]
+        code, out, err = self.run_it("y")
+        self.assertEqual((code, err), (0, ""), out + self.text())
+        self.goes_on(old, count=2)
+        self.is_the_worker(2)
+        self.assertIn("--agent", self.tab_calls()[1])
+
+    def dies_in_a_restart(self, owner, name, step):
+        child = os.fork()
+        if not child:
+            try:
+                with mock.patch.object(owner, name, step):
+                    self.run_it("y")
+            finally:
+                os._exit(1)
+        self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]), -signal.SIGKILL)
+
+    def test_a_restart_that_was_killed_before_the_start_opens_once_in_that_tab(self):
+        old = self.taken()["process"]["pid"]
+        self.dies_in_a_restart(restart, "_still_ended", dies)
+        self.assertEqual((self.running(), len(self.tab_calls()), self.asks_tmux("#{pane_input_off}")), ([], 1, "1"))
+        code, out, err = self.run_it()
+        self.assertEqual((code, err, self.asked), (0, "", []), out + self.text())
+        self.goes_on(old, count=2)
+        self.is_the_worker(2)
+
+    def test_a_restart_that_was_killed_after_the_start_opens_nothing_twice(self):
+        old = self.taken()["process"]["pid"]
+        self.dies_in_a_restart(restart, "_seen_there", dies)
+        wait_until(lambda: len(self.running()) == 1, "the session of the killed restart")
+        code, out, _ = self.run_it("n")
+        self.assertEqual((code, len(self.tab_calls()), len(self.running()), self.calls()), (0, 2, 1, []), out)
+        self.assertNotEqual(self.running()[0]["pid"], old)
+
+
+if __name__ == "__main__":
+    unittest.main()

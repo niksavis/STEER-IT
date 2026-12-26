@@ -277,7 +277,9 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
         raise _refused(name, f"it was started with {error}, which STEER-IT cannot take along") from None
     commands, stamp = _commands(pid, began, below, known), _stamp(session_id, pid, began)
     tab = own_tab.of(session_id, pid, attach_id)
-    host = _host(name, session_id, attach_id) if attach_id and tab is None and not kind else None
+    host = _host(name, session_id, attach_id, pid) if tab is None and not (attach_id and kind) else None
+    if host and host.in_shell and not host.stays:
+        tab = own_tab.within(host, 0 if attach_id else pid)
     screen, still = _screen_there(host, name) if host else _screen(name, session_id)
     shown = _on_screen(screen)
     last = _named(stamp.get("mode")) or (shown or move.MANUAL if kind and shown is not None else "")
@@ -294,7 +296,7 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
         if doubt and not saved.get("agent") and start_values.options(options).get("agent"):
             unknown = (*unknown, doubt)
         if attach_id:
-            raise _into_a_tab(kept, "it runs in the background, and STEER-IT takes over a session only in a Herdr tab", f"Run in a free tab, without the other options of its start: claude stop {shlex.quote(attach_id)} && ", person, ends, unknown)
+            raise _into_a_tab(kept, "it runs in the background, and STEER-IT takes over only a session that runs in a tab itself", f"Run in a free tab, without the other options of its start: claude stop {shlex.quote(attach_id)} && ", person, ends, unknown)
     only_in_its_tab = tab and (kind or held)
     if not attach_id and not only_in_its_tab and move.was_in_background(session_id):
         raise _in_terminal(kept, move.WOULD_COPY, "End it in its window, then run: ", person, ends, unknown)
@@ -377,7 +379,7 @@ def _open_again(kept: dict, person: bool) -> str:
         _may_open(name, kept["conversation"], mode, last)
     then = _later(name, kept["conversation"], kept["folder"])
     try:
-        tab = own_tab.Tab(str(given["pane"]), int(given["shell"]), str(given["began"]))
+        tab = own_tab.Tab(str(given["pane"]), int(given["shell"]), str(given["began"]), bool(given.get("hosted")))
         words = [str(word) for word in kept["start"]]
         at = next((at for at, word in enumerate(words) if word.startswith(MODE)), None)
         words[slice(0, 0) if at is None else slice(at, at + 1)] = [f"{MODE}{mode}"]
@@ -461,9 +463,9 @@ def _screen(name: str, session_id: str) -> tuple[str | None, bool]:
         return None, False
 
 
-def _host(name: str, session_id: str, attach_id: str) -> host_tab.Tab | None:
+def _host(name: str, session_id: str, attach_id: str, pid: int) -> host_tab.Tab | None:
     try:
-        return host_tab.of(session_id, attach_id, name)
+        return host_tab.of(session_id, attach_id, name, pid)
     except SourceError as error:
         raise _refused(name, str(error)) from None
 
@@ -569,10 +571,14 @@ def says(offer: Offer, hard: bool) -> list[str]:
     return lines
 
 
+def _stays_open(offer: Offer) -> bool:
+    return bool(offer.attach_id and offer.host and offer.host.in_shell and offer.tab is None)
+
+
 def _place(offer: Offer) -> str:
-    if offer.host and offer.host.in_shell:
+    if _stays_open(offer):
         return "in the background, and its tab stays open without it"
-    if offer.host:
+    if offer.host and not offer.host.in_shell:
         return "in the background, and its tab shows it again"
     if offer.tab is None:
         return "in the background"
@@ -681,9 +687,9 @@ def _shows_there(host: host_tab.Tab, name: str, session_id: str, held: str, open
 def _opened(offer: Offer, tab: own_tab.Tab | None, host: host_tab.Tab | None, opened: str, why: str) -> str:
     if not why:
         return "in its tab."
-    if host and host.in_shell:
+    if _stays_open(offer):
         return f"in the background, and its tab stays open without it. Open it: steer attach {shlex.quote(offer.session.name)}"
-    if host:
+    if host and not host.in_shell:
         return _shows_there(host, offer.session.name, offer.session.id, offer.attach_id, opened, offer.session.folder)
     if offer.tab and offer.attach_id:
         why = own_tab.show(tab, offer.session.id, opened) if tab else NO_TAB

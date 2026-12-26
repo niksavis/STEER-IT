@@ -7,7 +7,7 @@ import unittest
 import uuid
 from unittest import mock
 
-from steer_it import engine, half_way, host_tab, kept_tabs, move, restart, seen
+from steer_it import engine, half_way, host_tab, kept_tabs, move, own_tab, restart, seen
 from tests import test_move, test_restart
 from tests.test_engine import wait_until
 from tests.test_killed_restart import ATTACH, Killing, dies
@@ -130,12 +130,12 @@ class InATab(Killing):
                     self.ends_nothing(window, "its input line in its tab of STEER-IT holds text", "Send or clear the text", hard=hard)
                     self.assertEqual(self.asked, [])
 
-    def background_in_a_terminal_tab(self):
+    def background_in_a_terminal_tab(self, first="", then=""):
         window = super().background()
-        self.handle = self.hosting.open("shell", ["bash", "--norc", "--noprofile"], {"PS1": "ready> "}, "terminal:1")
+        self.handle = self.hosting.open("shell", ["bash", "--norc", "--noprofile"], {"PS1": "ready> ", "PATH": os.environ["PATH"]}, "terminal:1")
         self.pane = self.asks_tmux("#{pane_id}")
         self.shell = self.asks_tmux("#{pane_pid}")
-        self.types(f"{self.program} attach {ATTACH}")
+        self.types(f"{first}{self.program} attach {ATTACH}{then}")
         wait_until(lambda: "manual mode on" in self.text(), "the terminal tab to show the session")
         return window
 
@@ -163,8 +163,8 @@ class InATab(Killing):
         with mock.patch.object(restart, "_changed", typed):
             self.ends_nothing(window, "holds text")
 
-    def test_a_terminal_tab_keeps_its_shell_and_takes_keys_after_the_restart(self):
-        self.background_in_a_terminal_tab()
+    def test_a_terminal_tab_keeps_its_shell_and_shows_the_session_again(self):
+        self.background_in_a_terminal_tab(first="alias claude='claude --model other'; ")
         locked, real = [], move._go_on
 
         def opens(*words):
@@ -174,11 +174,22 @@ class InATab(Killing):
         with mock.patch.object(move, "_go_on", opens):
             code, out, err = self.run_it("y")
         self.assertEqual((code, err, locked), (0, "", ["1"]))
-        self.assertIn("in the background, and its tab stays open without it. Open it: steer attach plum", out)
+        self.assertIn("in the background, and its tab shows it again", out)
+        self.assertNotIn("Open it", out)
+        wait_until(lambda: "manual mode on" in self.text(), "the tab to show the session again")
         self.assertEqual(self.asks_tmux("#{pane_pid} #{pane_input_off} #{@steer_key}."), f"{self.shell} 0 terminal:1.")
         self.assertEqual((len(self.calls()), len(self.running()), self.notes()), (1, 1, []))
-        self.types("echo still-$((40 + 2))")
-        wait_until(lambda: "still-42" in self.text(), "the shell to answer")
+        self.assertFalse((self.root / "started by attach").exists())
+
+    def test_a_terminal_tab_that_is_not_free_keeps_its_shell_and_takes_keys(self):
+        self.background_in_a_terminal_tab(then="; cat")
+        self.patched(own_tab, "FREE_WITHIN", new=0.3)
+        code, out, err = self.run_it("y")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("in the background, but its tab does not show it: another program runs in its tab. Open it: steer attach plum", out)
+        self.assertEqual(self.asks_tmux("#{pane_pid} #{pane_input_off} #{@steer_key}."), f"{self.shell} 0 terminal:1.")
+        self.types("still here")
+        wait_until(lambda: self.text().count("still here") == 2, "the program to answer")
 
     @contextlib.contextmanager
     def viewed(self, *words, shell=True):
@@ -254,6 +265,13 @@ class InATab(Killing):
             self.assertIn("in the background, and its tab stays open without it. Open it: steer attach plum", out)
             self.assertEqual(self.asks_tmux("#{pane_pid} #{pane_input_off} #{@steer_key}."), f"{shell} 0 terminal:1.")
             self.assertEqual((len(self.calls()), len(self.running()), self.notes()), (1, 1, []))
+
+    def test_no_command_goes_into_the_list_of_a_shell_that_can_take_one(self):
+        super().background()
+        with self.viewed("agents"), mock.patch.object(own_tab, "within", side_effect=AssertionError("typed into the list")):
+            code, out, err = self.run_it("y")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("its tab stays open without it", out)
 
     def test_a_server_that_only_began_with_the_attach_does_not_stop_the_new_start(self):
         super().background()

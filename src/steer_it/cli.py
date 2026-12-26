@@ -285,7 +285,7 @@ def main() -> int:
                 help="for Codex and Copilot; the session runs every tool and command without asking you",
             )
         command.set_defaults(run=run)
-    command = commands.add_parser("restart", help="end a running Claude Code session and open the same conversation again, in its Herdr tab when that is free, else in the background; it names first what would be lost")
+    command = commands.add_parser("restart", help="end a running Claude Code session and open the same conversation again, in its tab when that is free, else in the background; it names first what would be lost")
     command.set_defaults(run=restart.run)
     command.add_argument("name", type=_name)
     command.add_argument("--autocompact", metavar="SIZE", help="the autocompact size after the restart, such as 200k; the size of its start when not given")
