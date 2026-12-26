@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import re
@@ -348,6 +349,69 @@ class HostileBox(unittest.TestCase):
                 self.assertEqual(mail._names(mail._part("fig", "in")), [key])
                 self.assertEqual(sorted(each.name for each in self.out.parent.iterdir()), sorted(["box.json", *mail.PARTS]))
         self.assertGreater(stop, len(mail.PARTS))
+
+    def cut_off(self, name: str, step: int, stop: BaseException) -> str | None:
+        mail.make(name)
+        mail.begins(name, 2)
+        key = mail.send("O1", name, mail.QUESTION, "which tree?")[0]
+        mail.carry()
+        rename, mkdir, count = os.rename, Path.mkdir, 0
+
+        def counted(work, *given, **named):
+            nonlocal count
+            count += 1
+            if count == step:
+                raise stop
+            return work(*given, **named)
+
+        with mock.patch.object(os, "rename", lambda *given: counted(rename, *given)), mock.patch.object(Path, "mkdir", lambda *given, **named: counted(mkdir, *given, **named)):
+            try:
+                mail.begins(name, 3, True)
+            except (KeyboardInterrupt, OSError):
+                return key
+        return None
+
+    def test_each_command_finishes_a_change_of_folders_that_was_cut_off(self) -> None:
+        def refused(name: str, key: str) -> None:
+            with self.assertRaisesRegex(mail.SourceError, "holds 1 open message"):
+                boxes.refusal(name)
+
+        def freed(name: str, key: str) -> None:
+            self.assertEqual(boxes.free(name).ended, 1)
+            self.assertEqual([state for one, state, _ in mail.states("O1") if one["id"] == key], [mail.REPLACED.format(name)])
+
+        def attached(name: str, key: str) -> None:
+            mail.begins(name, 4)
+            self.assertEqual(mail._names(mail._part(name, "in")), [key])
+
+        def carried(name: str, key: str) -> None:
+            self.assertEqual(mail.carry(), [])
+            self.assertEqual(mail._names(mail._part(name, "in")), [key])
+
+        first = os.environ["XDG_STATE_HOME"]
+        for way in (refused, freed, attached, carried):
+            for stop in (KeyboardInterrupt(), OSError(errno.ENOSPC, "No space left on device")):
+                step = 0
+                while True:
+                    step += 1
+                    os.environ["XDG_STATE_HOME"] = f"{first}/{way.__name__}-{type(stop).__name__}-{step}"
+                    mail.make("O1")
+                    if not (key := self.cut_off("elm", step, stop)):
+                        break
+                    with self.subTest(way.__name__, stop=stop, step=step):
+                        way("elm", key)
+                        self.assertEqual(list((mail._boxes() / "elm").glob("*.before")), [])
+                self.assertGreater(step, 2 * len(mail.PARTS))
+
+    def test_a_folder_of_a_cut_off_change_that_cannot_be_read_does_not_keep_the_name(self) -> None:
+        self.cut_off("elm", 6, KeyboardInterrupt())
+        before, = (mail._boxes() / "elm").glob("*.before")
+        before.chmod(0)
+        with self.assertRaisesRegex(mail.SourceError, "cannot be read or moved"):
+            boxes.refusal("elm")
+        with mock.patch.object(mail, "_renew", side_effect=OSError(errno.ENOSPC, "No space left on device")), self.assertRaisesRegex(mail.SourceError, "No space left"):
+            boxes.free("elm")
+        self.assertEqual(boxes.free("elm").ended, 1)
 
     def test_a_folder_that_cannot_be_deleted_stays_and_the_new_one_is_empty(self) -> None:
         (self.out / "folder").mkdir()

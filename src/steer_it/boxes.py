@@ -22,6 +22,7 @@ def refusal(name: str) -> None:
     if not _in_use(name):
         return
     with _reason(name), mail._lock():
+        mail._finish(name)
         wrong = mail._carried(mail.NOBODY, {})
         others, own = _open(name)
         if count := len(others) + len(own):

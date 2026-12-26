@@ -103,6 +103,7 @@ def begins(name: str, number: int, is_new: bool = False) -> Path:
     with _lock():
         for folder in (_boxes().parent, _boxes(), place):
             _check_folder(folder)
+        _finish(name)
         for part in PARTS:
             if is_new:
                 _renew(place, part)
@@ -114,6 +115,13 @@ def begins(name: str, number: int, is_new: bool = False) -> Path:
 def _check_folder(folder: Path) -> None:
     if not _is_folder(folder):
         raise NotADirectoryError(errno.ENOTDIR, "Not a directory")
+
+
+def _finish(name: str) -> None:
+    place = _boxes() / name
+    for part in PARTS:
+        if _exists(place / f"{part}.before"):
+            _renew(place, part)
 
 
 def _renew(place: Path, part: str) -> None:
@@ -184,6 +192,10 @@ def repair(name: str, reason: str) -> None:
             _keep(part)
         part.mkdir(mode=0o700, exist_ok=True)
         os.chmod(part, 0o700)
+    for before in (place / f"{part}.before" for part in PARTS):
+        if _exists(before):
+            os.chmod(before, 0o700) if _is_folder(before) else _keep(before)
+    _finish(name)
     with contextlib.suppress(OSError):
         if _box(name):
             return
@@ -507,6 +519,7 @@ def _carried(rules: Rules, held: Held, ends: str = "") -> Wrong:
     wrong: Wrong = {}
     boxes = _all(wrong)
     for box in boxes:
+        _try(wrong, box, "", lambda box=box: _finish(box))
         for part in PARTS[1:]:
             _try(wrong, box, part, lambda box=box, part=part: _sweep(_part(box, part)))
     walled = [box for box in boxes if start(box)]
