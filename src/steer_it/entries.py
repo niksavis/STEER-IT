@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
 
-from steer_it import beside, seat
+from steer_it import beside, boxes, seat
 from steer_it.session import SourceError, checked_name, private, state_folder
 
 BOOT = Path("/proc/sys/kernel/random/boot_id")
@@ -39,6 +39,8 @@ def add(name: str, *, tool: str, folder: str, **given: object) -> Ticket:
             raise SourceError(why)
         if old.get("open"):
             raise SourceError(f"the name {name} belongs to a session that ended and was not opened again. Choose another name")
+        if not (old.get("conversation") and old["conversation"] == given.get("conversation")):
+            boxes.refusal(name)
         values = {**dict.fromkeys(GIVEN), **given, "tool": tool, "folder": folder}
         return _begin({**old, **values, "name": name, "number": old.get("number", 0) + 1})
 
@@ -96,14 +98,25 @@ def not_this_one(ticket: Ticket, wrong: dict) -> None:
             _write(entry | {"process": None, "starter": None, "key": None})
 
 
-def close(name: str, number: int) -> None:
+def close(name: str, number: int, free: bool = False) -> boxes.Freed | None:
     with _lock():
         entry = read(name)
         if entry is None or entry["number"] != number:
             raise SourceError(f"the session {name} changed in the meantime")
         if why := _busy(entry):
             raise SourceError(why)
+        freed = boxes.free(name) if free else None
         _write(entry | {"open": False, "starter": None, "key": None})
+        boxes.closed(name)
+        return freed
+
+
+def mend() -> None:
+    if all(boxes.fits(entry["name"], entry["open"]) for entry in every()[0]):
+        return
+    with contextlib.suppress(SourceError), _lock():
+        for entry in every()[0]:
+            (boxes.ready if entry["open"] else boxes.closed)(entry["name"])
 
 
 def state(entry: dict) -> str:
@@ -170,6 +183,8 @@ def set_aside(name: str) -> Path:
         with contextlib.suppress(SourceError):
             if read(name):
                 raise ValueError(f"STEER-IT can read its entry of the session {name}, so the file stays where it is")
+        if boxes.in_use(name):
+            boxes.free(name)
         kept = folder().parent / "set-aside"
         kept.mkdir(mode=0o700, exist_ok=True)
         target = kept / f"{name}.{time.time_ns()}.json"
@@ -262,6 +277,7 @@ def _begin(entry: dict) -> Ticket:
     if starter is None:
         raise SourceError(f"nothing starts here, because STEER-IT cannot read the start time of this process, so it could not tell later whether the start of {entry['name']} goes on")
     _write(entry | {"open": True, "process": None, "starter": starter, "key": _mark(key), "unseen": bool(entry["conversation"])})
+    boxes.ready(entry["name"])
     return Ticket(entry["name"], entry["number"], key)
 
 
