@@ -30,11 +30,14 @@ Why: Claude Code keeps its versions in the data folder, and `~/.local/bin/claude
 | --- | --- |
 | It starts nothing when `XDG_DATA_HOME` names another folder than `.local/share` in your home. | 125 |
 | It starts your trial with `DISABLE_UPDATES=1`. This variable blocks [every update of Claude Code](https://code.claude.com/docs/en/env-vars). | |
-| It looks at the `claude` command before and after the trial, and shows both targets when they differ. | 125 |
-| The `claude` command did not change. | the code of your trial |
+| It looks where the `claude` command leads before and after the trial. When that changed, it shows both targets and the command that puts the link back. | 125 |
+| The `claude` command leads to the same place. | the code of your trial |
+| It got no command. | 2 |
+| It cannot start your command. | 127 |
 
 Limits:
 
+- Do not set `XDG_DATA_HOME` inside your trial. The script sees only the environment that it gets.
 - Stop every session of the trial before the trial ends. The script does not see what a session does later.
 - A background session can start from a process of Claude Code that already runs. It is not known if that process gets the variable. The comparison at the end holds for it too.
 

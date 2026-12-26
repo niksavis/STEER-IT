@@ -110,22 +110,35 @@ class ClaudeTrial(unittest.TestCase):
         self.assertIn("no-such-trial", said)
 
     def test_no_command_shows_the_usage(self):
-        for words in ((), ("--",)):
+        for words in ((), ("--",), ("--help",), ("true",)):
             code, said = self.run_it(*words)
             self.assertEqual(code, 2)
             self.assertIn("usage", said)
 
-    def test_ctrl_c_still_compares_the_link(self):
-        code = "import signal, sys, time, os\nsignal.signal(signal.SIGINT, signal.SIG_DFL)\nos.unlink(sys.argv[1]); os.symlink(sys.argv[2], sys.argv[1])\nprint('moved', flush=True)\ntime.sleep(30)"
-        start = f"import sys; sys.path.insert(0, {str(SCRIPT.parent)!r}); sys.dont_write_bytecode = True\nimport claude_trial; from pathlib import Path\nsys.exit(claude_trial.main(['claude_trial', '--', sys.executable, '-c', {code!r}, {str(self.link)!r}, {str(self.new)!r}], {{'HOME': {str(self.home)!r}, 'PATH': {str(self.link.parent)!r}}}, Path({str(self.home)!r})))"
-        run = subprocess.Popen([sys.executable, "-c", start], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
-        self.addCleanup(run.stderr.close)
-        self.addCleanup(run.stdout.close)
-        self.assertEqual(run.stdout.readline(), "moved\n")
-        os.killpg(run.pid, signal.SIGINT)
-        said = run.communicate(timeout=20)[1]
-        self.assertEqual(run.returncode, 125)
-        self.assertIn(str(self.new), said)
+    def test_an_end_from_outside_still_compares_the_link(self):
+        for sent, whole in ((signal.SIGINT, True), (signal.SIGTERM, False), (signal.SIGHUP, False)):
+            with self.subTest(sent=sent.name):
+                self.link.unlink()
+                self.link.symlink_to(self.old)
+                code = "import signal, sys, time, os\nsignal.signal(signal.SIGINT, signal.SIG_DFL)\nos.unlink(sys.argv[1]); os.symlink(sys.argv[2], sys.argv[1])\nprint('moved', flush=True)\ntime.sleep(30)"
+                start = f"import sys; sys.path.insert(0, {str(SCRIPT.parent)!r}); sys.dont_write_bytecode = True\nimport claude_trial; from pathlib import Path\nsys.exit(claude_trial.main(['claude_trial', '--', sys.executable, '-c', {code!r}, {str(self.link)!r}, {str(self.new)!r}], {{'HOME': {str(self.home)!r}, 'PATH': {str(self.link.parent)!r}}}, Path({str(self.home)!r})))"
+                with subprocess.Popen([sys.executable, "-c", start], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True) as run:
+                    self.assertEqual(run.stdout.readline(), "moved\n")
+                    (os.killpg if whole else os.kill)(run.pid, sent)
+                    said = run.communicate(timeout=20)[1]
+                self.assertEqual(run.returncode, 125)
+                self.assertIn(str(self.new), said)
+
+    def test_the_message_names_the_command_that_puts_the_link_back(self):
+        _, said = self.python("os.unlink(sys.argv[1]); os.symlink(sys.argv[2], sys.argv[1])", str(self.link), str(self.new))
+        self.assertIn(f"ln -sfn {self.old} {self.link}", said)
+
+    def test_a_link_behind_the_link_is_watched(self):
+        middle = self.home / "current"
+        middle.symlink_to(self.old)
+        self.link.unlink()
+        self.link.symlink_to(middle)
+        self.assertEqual(self.python("os.unlink(sys.argv[1]); os.symlink(sys.argv[2], sys.argv[1])", str(middle), str(self.new))[0], 125)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,7 @@
 import os
 import pwd
+import shlex
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -16,9 +18,9 @@ def other_data(env, home):
 
 
 def target(place):
-    if not os.path.islink(place):
-        return "a file, not a link" if os.path.exists(place) else "nothing"
-    return os.readlink(place) + ("" if os.path.exists(place) else " (gone)")
+    if not os.path.lexists(place):
+        return "nothing"
+    return os.path.realpath(place) + ("" if os.path.exists(place) else " (gone)")
 
 
 def targets(env, home):
@@ -26,33 +28,48 @@ def targets(env, home):
     return {place: target(place) for place in (os.path.join(folder, "claude") for folder in folders)}
 
 
-def ends(trial):
-    while True:
-        try:
-            code = trial.wait()
-        except KeyboardInterrupt:
-            continue
-        return code if code >= 0 else SIGNALLED - code
+def run(command, env):
+    started = []
+
+    def passes(number, _):
+        if number != signal.SIGINT:
+            for trial in started:
+                trial.send_signal(number)
+
+    old = {number: signal.signal(number, passes) for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    try:
+        started.append(subprocess.Popen(command, env=env))
+        code = started[0].wait()
+    finally:
+        for number, handler in old.items():
+            signal.signal(number, handler)
+    return code if code >= 0 else SIGNALLED - code
+
+
+def repair(place, old):
+    if os.path.isabs(old) and os.path.exists(old) and old != place:
+        return f"If the claude command now lies in a folder of the trial, put it back before you delete that folder: ln -sfn {shlex.quote(old)} {shlex.quote(place)}"
+    return "If the claude command does not start any more, install Claude Code again"
 
 
 def main(argv, env, home):
-    command = argv[2:] if argv[1:2] == ["--"] else argv[1:]
-    if not command:
+    command = argv[2:]
+    if argv[1:2] != ["--"] or not command:
         print("usage: python3 scripts/claude_trial.py -- COMMAND [ARGUMENT ...], a trial that starts the real Claude Code", file=sys.stderr)
         return USAGE
     if named := other_data(env, home):
-        print(f"claude_trial: refused, nothing started: {DATA} is {named}. Claude Code would install itself there and move the claude command of this computer into it. Unset {DATA} for the trial", file=sys.stderr)
+        print(f"claude_trial: refused, nothing started: {DATA} is {named}. Claude Code would install itself there and move the claude command of this computer into it. Unset {DATA}, and do not set it inside the trial either", file=sys.stderr)
         return REFUSED
     before = targets(env, home)
     try:
-        code = ends(subprocess.Popen(command, env={**env, NO_UPDATES: "1"}))
+        code = run(command, {**env, NO_UPDATES: "1"})
     except OSError as error:
         print(f"claude_trial: cannot start {command[0]}: {error.strerror}", file=sys.stderr)
         return NOT_FOUND
     after = targets(env, home)
     moved = [place for place in before if before[place] != after[place]]
     for place in moved:
-        print(f"claude_trial: the trial changed {place}\n  before: {before[place]}\n  after:  {after[place]}\nPut it back before you delete a folder of the trial. The trial itself ended with {code}", file=sys.stderr)
+        print(f"claude_trial: {place} changed during the trial\n  before: {before[place]}\n  after:  {after[place]}\n{repair(place, before[place])}. The trial itself ended with {code}", file=sys.stderr)
     return REFUSED if moved else code
 
 
