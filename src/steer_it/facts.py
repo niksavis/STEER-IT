@@ -190,9 +190,7 @@ def _may_remove(note: dict, by: dict[str, str] | None) -> bool:
 
 
 def _of(writer: str, by: dict[str, str] | None = None) -> list[tuple[str, str, dict]]:
-    notes = [(store, identity, note) for store in _readable() for identity, note in _facts([store]).items()]
-    if by:
-        notes += [(store, identity, note) for store in _readable() for identity, note in _facts([store], removed=True).items() if _may_remove(note, by)]
+    notes = [(store, identity, note) for store in _readable() for identity, note in _facts([store], removed=None if by else False).items() if _may_remove(note, by)]
     if writer == UNKNOWN or (writer in WRITERS and writer != CLAUDE):
         found = [each for each in notes if (each[2].get("by") or {}).get("who", UNKNOWN) == writer]
     else:
@@ -404,11 +402,11 @@ def _writer(by: dict[str, str] | None) -> str:
     return " ".join([WRITERS[by["who"]], *([by["name"]] if "name" in by else []), *([by["session"][:8]] if "session" in by else [])]) if by else "an unknown writer"
 
 
-def _facts(stores: Iterable[str], removed: bool = False, stale: bool = False) -> dict[str, dict]:
+def _facts(stores: Iterable[str], removed: bool | None = False, stale: bool = False) -> dict[str, dict]:
     valid = {}
     for store in stores:
         for identity, fact in _read(store).items():
-            if bool(fact.get("removed")) != removed or (stale and not _stale(fact)):
+            if (removed is not None and bool(fact.get("removed")) != removed) or (stale and not _stale(fact)):
                 continue
             if problem := _problem(fact, store):
                 print(f"steer: fact {identity} is left out: {problem}", file=sys.stderr)

@@ -908,6 +908,37 @@ class OfWriter(Store):
         with mock.patch.object(caller, "find", return_value=self.AGENTS[0]):
             self.run_facts("restore", self.mine[0], code=1)
 
+    def test_a_note_that_an_agent_changes_while_the_notes_are_read_is_counted_once_and_hidden(self):
+        self.fill()
+        read = facts._read
+        for name, ready, change in (("removes", lambda: None, self.agent_removes), ("restores", self.agent_removes, self.agent_restores)):
+            with self.subTest(agent=name):
+                self.answers.clear()
+                ready()
+                changed = []
+
+                def reading(store, change=change, changed=changed):
+                    notes = read(store)
+                    if not changed and self.mine[0] in notes:
+                        changed.append(store)
+                        change()
+                    return notes
+
+                with mock.patch.object(facts, "_read", side_effect=reading):
+                    said = self.run_facts("remove", "--by", "plum")
+                self.assertEqual(len(changed), 1)
+                self.assertIn("Hide 3 notes of the writer plum?", self.answers[0])
+                self.assertIn("Removed: 3 notes", said)
+                self.assertCountEqual(self.ids("--removed"), self.mine)
+                self.run_facts("restore", "--together", self.mark_of(said))
+
+    def agent_removes(self):
+        self.removed_first_by(self.REMOVERS[0], self.mine[0])
+
+    def agent_restores(self):
+        with mock.patch.object(caller, "find", return_value=self.AGENTS[0]):
+            self.run_facts("restore", self.mine[0])
+
     def test_no_agent_takes_over_a_note_that_somebody_removed(self):
         self.fill()
         self.run_facts("remove", self.mine[0])
