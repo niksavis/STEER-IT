@@ -1,3 +1,4 @@
+import contextlib
 import os
 import pwd
 import shlex
@@ -14,7 +15,8 @@ NO_UPDATES = "DISABLE_UPDATES"
 def other_data(env, home):
     named = env.get(DATA, "")
     own = home / ".local" / "share"
-    return named if named and (not os.path.isabs(named) or os.path.realpath(named) != os.path.realpath(own)) else ""
+    direct = os.path.normpath(named) in (os.path.normpath(own), os.path.realpath(own)) and os.path.realpath(named) == os.path.realpath(own)
+    return "" if not named or direct else named
 
 
 def target(place):
@@ -28,28 +30,47 @@ def targets(env, home):
     return {place: target(place) for place in (os.path.join(folder, "claude") for folder in folders)}
 
 
-def run(command, env):
-    started = []
+@contextlib.contextmanager
+def signals_kept():
+    started, early = [], []
 
     def passes(number, _):
-        if number != signal.SIGINT:
-            for trial in started:
-                trial.send_signal(number)
+        if not started:
+            early.append(number)
+        elif number != signal.SIGINT:
+            started[0].send_signal(number)
 
-    old = {number: signal.signal(number, passes) for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
-    try:
+    def run(command, env):
         started.append(subprocess.Popen(command, env=env))
+        for number in early:
+            started[0].send_signal(number)
         code = started[0].wait()
+        return code if code >= 0 else SIGNALLED - code
+
+    old = {number: signal.signal(number, passes) for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)}
+    try:
+        yield run
     finally:
         for number, handler in old.items():
             signal.signal(number, handler)
-    return code if code >= 0 else SIGNALLED - code
 
 
 def repair(place, old):
-    if os.path.isabs(old) and os.path.exists(old) and old != place:
-        return f"If the claude command now lies in a folder of the trial, put it back before you delete that folder: ln -sfn {shlex.quote(old)} {shlex.quote(place)}"
-    return "If the claude command does not start any more, install Claude Code again"
+    if os.path.isabs(old) and os.path.exists(old) and os.path.realpath(old) == old:
+        return f"If this change came from the trial, put the claude command back now, before you delete a folder of the trial:\nln -sfn {shlex.quote(old)} {shlex.quote(place)}"
+    if os.path.exists(place):
+        return f"The claude command of this computer now lies in {os.path.dirname(os.path.realpath(place))}. Do not delete that folder before Claude Code is installed again"
+    return "The claude command does not start any more. Install Claude Code again"
+
+
+def from_here(script, command):
+    name, *words = command
+    if not os.path.isfile(name):
+        return ""
+    here = os.path.join(".", os.path.normpath(name))
+    runs = "python3" if name.endswith(".py") else "sh"
+    direct = "" if os.path.dirname(name) else f"\nA program starts with ./ before its name:\n{shlex.join(['python3', script, '--', here, *words])}"
+    return f"\nThis file exists, but it does not start by this name.{direct}\nA script starts with the program that runs it. When that is not {runs}, put its name in the place of {runs}:\n{shlex.join(['python3', script, '--', runs, here, *words])}"
 
 
 def main(argv, env, home):
@@ -61,15 +82,16 @@ def main(argv, env, home):
         print(f"claude_trial: refused, nothing started: {DATA} is {named}. Claude Code would install itself there and move the claude command of this computer into it. Unset {DATA}, and do not set it inside the trial either", file=sys.stderr)
         return REFUSED
     before = targets(env, home)
-    try:
-        code = run(command, {**env, NO_UPDATES: "1"})
-    except OSError as error:
-        print(f"claude_trial: cannot start {command[0]}: {error.strerror}", file=sys.stderr)
-        return NOT_FOUND
-    after = targets(env, home)
-    moved = [place for place in before if before[place] != after[place]]
-    for place in moved:
-        print(f"claude_trial: {place} changed during the trial\n  before: {before[place]}\n  after:  {after[place]}\n{repair(place, before[place])}. The trial itself ended with {code}", file=sys.stderr)
+    with signals_kept() as run:
+        try:
+            code = run(command, {**env, NO_UPDATES: "1"})
+        except OSError as error:
+            print(f"claude_trial: cannot start {command[0]}: {error.strerror}{from_here(argv[0], command)}", file=sys.stderr)
+            return NOT_FOUND
+        after = targets(env, home)
+        moved = [place for place in before if before[place] != after[place]]
+        for place in moved:
+            print(f"claude_trial: {place} changed during the trial\n  before: {before[place]}\n  after:  {after[place]}\n{repair(place, before[place])}\nThe trial itself ended with {code}", file=sys.stderr)
     return REFUSED if moved else code
 
 

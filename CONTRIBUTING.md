@@ -28,12 +28,13 @@ Why: Claude Code keeps its versions in the data folder, and `~/.local/bin/claude
 
 | What the script does | Exit code |
 | --- | --- |
-| It starts nothing when `XDG_DATA_HOME` names another folder than `.local/share` in your home. | 125 |
+| It starts nothing when `XDG_DATA_HOME` names another folder than `.local/share` in your home, or names that folder through a link. | 125 |
 | It starts your trial with `DISABLE_UPDATES=1`. This variable blocks [every update of Claude Code](https://code.claude.com/docs/en/env-vars). | |
-| It looks where the `claude` command leads before and after the trial. When that changed, it shows both targets and the command that puts the link back. | 125 |
+| It looks where the `claude` command leads before and after the trial. When that changed, it shows both targets and the command that puts the link back, alone on a line. When the old place is gone, it names the folder that must stay until Claude Code is installed again. | 125 |
 | The `claude` command leads to the same place. | the code of your trial |
 | It got no command. | 2 |
-| It cannot start your command. | 127 |
+| It cannot start your command. When it is a file, for example in the current folder, it shows how a program and how a script starts. | 127 |
+| You press Ctrl+C or Ctrl+\\ in the terminal, or a program sends SIGTERM, SIGHUP or SIGQUIT to the script. Your trial gets it too, and the comparison still runs. | 125, or the code of your trial |
 
 Limits:
 
