@@ -248,11 +248,21 @@ def _status_since(about: dict) -> float | None:
 
 
 def saved(pid: object, session_id: str) -> dict:
+    found = _saved(pid)
+    return found if found.get("sessionId") == session_id else {}
+
+
+def of_process(pid: int, began: int) -> dict:
+    found = _saved(pid)
+    return found if (found.get("pid"), found.get("procStart")) == (pid, str(began)) else {}
+
+
+def _saved(pid: object) -> dict:
     try:
         found = json.loads((_config() / "sessions" / f"{int(str(pid))}.json").read_text())
     except (OSError, ValueError):
         return {}
-    return found if isinstance(found, dict) and found.get("sessionId") == session_id else {}
+    return found if isinstance(found, dict) else {}
 
 
 def running(session_id: str) -> dict | None:
