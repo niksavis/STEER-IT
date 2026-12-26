@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from itertools import accumulate
 
-from steer_it import attention, board, cockpit, frames, listing, live, lower, packing, signs, spotlight, stage, team
+from steer_it import attention, away, board, cockpit, frames, listing, live, lower, packing, signs, spotlight, stage, team
 from steer_it.cockpit import ASKED, BOLD, GREY, SELECTED_LINE, STATES, Line, Screen, View, asked, clip, width_of, works_on
 from steer_it.frames import HOT
 from steer_it.needs import visible
@@ -30,10 +30,11 @@ class Opened:
 
 def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bottom: list[Line], past: live.Feed | None = None, note: str = "", opened: Opened | None = None) -> Screen:
     feed = past or live.Feed(now)
+    apart = away.lines(view, columns, rows)
     if fits(columns, rows):
         mode = stage.LIST if opened is None else opened.mode
-        return _cockpit(stage.Stage(view, feed, now, columns, rows, mode, view.typed, view.wrong, note), _noted(notes, columns, rows, view.failed, []), bottom, opened)
-    bottom = _noted(notes, columns, rows, view.failed, bottom[: max(rows - 2, 0)])
+        return _cockpit(stage.Stage(view, feed, now, columns, rows, mode, view.typed, view.wrong, note), [*apart, *_noted(notes, columns, rows, view.failed, [])], bottom, opened)
+    bottom = apart + _noted(notes, columns, rows, view.failed, bottom[: max(rows - 2, 0)])
     own = [replace(line, style=f"1;{CALL_EDGE}") if place == 0 else line for place, line in enumerate(cockpit.told_lines(view.asks, columns, max(rows - 4 - len(bottom), 1)))] if view.asks else []
     room = max(rows - 1 - len(bottom) - len(own), 0)
     above = room if opened is None else min(len(view.rows), max(room - 1 - opened.wants, room // 3))

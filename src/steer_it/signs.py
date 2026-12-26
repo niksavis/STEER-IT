@@ -1,4 +1,4 @@
-from steer_it import letters, team
+from steer_it import away, letters, team
 from steer_it.cells import width_of
 from steer_it.cockpit import ASKED, Row, View, answer_not_read, asked, has_question, middle
 from steer_it.frames import HOT, SOFT, WHITE
@@ -44,7 +44,7 @@ def calm(view: View) -> bool:
 
 
 def why(view: View) -> str:
-    there = f"{view.in_another()}. " if view.waits_elsewhere else ""
+    there = f"{away.short(view)} " if view.waits_elsewhere else ""
     if view.failed:
         return f"{there}The sessions could not be read. The last lines say why."
     silent, unread = [], []

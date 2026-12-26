@@ -112,7 +112,7 @@ class Words(unittest.TestCase):
             with self.subTest(size=(columns, rows), board=as_board):
                 self.assertRegex(shown(view, columns, rows, as_board), r"(?i)not read")
         there = shown(cases[2], 170, 48, True)
-        self.assertIn("1 waiting in another STEER-IT. Answer not read: fig.", there)
+        self.assertRegex(there, r"(?s)lime waits there\. The last lines say how to open it\. Answer not read:.*\bfig\.")
 
     def test_a_helper_in_the_list_whose_answer_was_not_read_is_not_checked(self):
         helper = rests("lime", tool="codex", kind=Kind.STARTED, text="")

@@ -156,6 +156,7 @@ STATE_VARIABLES = ("XDG_STATE_HOME", "BASICLY_TRACKER_STATE")
 VAULT = ".basicly-tracker.toml"
 REDIRECT = Path(".basicly") / "ledger" / "redirect"
 TEMPORARY = "/tmp"
+TEMPORARY_ON_DISK = "/var/tmp"
 TRACKER_SESSION = ("BASICLY_TRACKER_SESSION", "ORCH_SESSION_ID")
 
 
@@ -176,16 +177,33 @@ def process_folder(pid: int) -> str:
         return ""
 
 
-def lives_elsewhere(pid: int | None) -> bool:
-    ours = os.environ.get("XDG_RUNTIME_DIR")
-    if pid is None or not ours:
-        return False
+def _runtime_of(pid: int | None) -> str:
+    if pid is None:
+        return ""
     try:
         variables = (PROCESSES / str(pid) / "environ").read_bytes().split(b"\0")
     except OSError:
+        return ""
+    return os.fsdecode(next((line.partition(b"=")[2] for line in variables if line.startswith(b"XDG_RUNTIME_DIR=")), b""))
+
+
+def lives_elsewhere(pid: int | None) -> bool:
+    ours = os.environ.get("XDG_RUNTIME_DIR")
+    theirs = _runtime_of(pid) if ours else ""
+    return bool(ours and theirs) and os.path.realpath(theirs) != os.path.realpath(ours)
+
+
+def in_a_trial(pid: int | None) -> bool:
+    theirs = _runtime_of(pid)
+    if not theirs.startswith("/"):
         return False
-    theirs = next((line.partition(b"=")[2] for line in variables if line.startswith(b"XDG_RUNTIME_DIR=")), b"")
-    return bool(theirs) and os.path.realpath(os.fsdecode(theirs)) != os.path.realpath(ours)
+    try:
+        ours = tempfile.gettempdir()
+    except OSError:
+        ours = TEMPORARY
+    real = os.path.realpath(theirs) + os.sep
+    places = {os.path.realpath(place) for place in (ours, TEMPORARY, TEMPORARY_ON_DISK)} - {os.sep}
+    return any(real.startswith(place + os.sep) for place in places)
 
 
 def state_folder() -> Path:
