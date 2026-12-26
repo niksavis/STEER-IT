@@ -1,4 +1,5 @@
 import contextlib
+import io
 import json
 import os
 import signal
@@ -11,7 +12,7 @@ import steer_it
 from steer_it import caller, engine, entries, herdr, host_tab, move, own_tab, restart, role, role_holder
 from steer_it.session import state_folder
 from tests.test_engine import wait_until
-from tests.test_host_tab import PROMPT, RULE, SLEEPS, STARTS_AN_EDITOR, Asking
+from tests.test_host_tab import OTHER_FRAMES, PROMPT, RULE, SLEEPS, STARTS_AN_EDITOR, Asking
 from tests.test_killed_restart import dies
 from tests.test_own_tab import STEER
 
@@ -159,6 +160,62 @@ class InATerminalTab(Asking):
             with self.subTest(**options):
                 self.ends_nothing(pid, "its input line in its tab of STEER-IT holds text", "Send or clear the text", **options)
                 self.assertEqual(self.asked, [])
+
+    def test_text_in_a_frame_with_another_name_or_none_ends_nothing(self):
+        pid = self.opens()
+        for rule in OTHER_FRAMES:
+            self.draws(text="half a thought", rule=rule)
+            wait_until(lambda rule=rule: f"{rule}\n" in self.text() and "half a thought" in self.text(), "the text")
+            for options in ({}, {"hard": True}, {"role": "worker"}):
+                with self.subTest(rule, **options):
+                    self.ends_nothing(pid, "its input line in its tab of STEER-IT holds text", **options)
+                    self.assertEqual(self.asked, [])
+            self.assertIn("its input line in its tab of STEER-IT holds text", self.an_agent()[2])
+            self.assertTrue(self.lives(pid)())
+
+    def moves(self, setting="ask"):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("sys.stdin.isatty", return_value=True), mock.patch.dict(os.environ), mock.patch.object(move, "setting", return_value=setting), mock.patch("builtins.input", return_value="y"), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            for variable in move.tracker.AGENTS:
+                os.environ.pop(variable, None)
+            return move.run("plum", None), out.getvalue(), err.getvalue()
+
+    def test_text_ends_nothing_for_a_move_to_the_background(self):
+        pid = self.opens()
+        for rule in (f"{RULE * 40} plum {RULE}", *OTHER_FRAMES):
+            self.draws(text="half a thought", rule=rule)
+            wait_until(lambda rule=rule: f"{rule}\n" in self.text() and "half a thought" in self.text(), "the text")
+            for setting in ("ask", "always"):
+                with self.subTest(rule, setting=setting):
+                    code, out, err = self.moves(setting)
+                    self.assertEqual((code, self.calls(), self.lives(pid)()), (1, [], True), out + err)
+                    self.assertIn("its input line in its tab of STEER-IT holds text", out)
+        self.draws()
+        wait_until(lambda: "half a thought" not in self.text(), "the empty line")
+        code, out, err = self.moves()
+        self.assertEqual((code, len(self.calls())), (0, 1), out + err)
+
+    def test_a_program_that_would_keep_the_tab_of_a_session_with_a_role_is_named_before_the_end(self):
+        pid = self.opens(first="sleep 62 < /dev/null > ../build.log 2>&1 & ")
+        for hard in (False, True):
+            with self.subTest(hard=hard):
+                self.ends_nothing(pid, "plum was not taken over", "sleep (process ", "keeps the tab", "Nothing changed", role="worker", hard=hard)
+                self.assertEqual(self.asked, [])
+        code, out, err = self.run_it("y")
+        self.assertEqual((code, err, self.tab_calls(), len(self.calls())), (0, "", [], 1))
+        self.assertIn("in the background, because another program runs in its tab", out)
+
+    def test_a_program_that_would_keep_the_tab_of_a_listed_session_is_named_before_the_end(self):
+        pid = self.opens("--agent", "quince")
+        (self.root / "editor").write_text("(sleep 63 < /dev/null > /dev/null 2>&1 &)")
+        self.assertEqual(self.run_it("y", role="worker")[0], 0)
+        now = self.goes_on(pid)
+        self.settles(now)
+        for hard in (False, True):
+            code, out, err = self.run_it("y", hard=hard)
+            self.assertEqual((code, self.asked, len(self.tab_calls()), move._began(now) != ""), (1, [], 1, True), out)
+            for part in ("plum did not restart", "sleep (process ", "keeps the tab", "Nothing changed"):
+                self.assertIn(part, err)
 
     def test_text_that_is_longer_than_its_frame_and_an_older_prompt_in_it_end_nothing(self):
         pid = self.opens()

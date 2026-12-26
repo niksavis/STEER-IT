@@ -17,6 +17,7 @@ from tests.test_killed_restart import ATTACH, Killing, dies
 
 RULE = "\N{BOX DRAWINGS LIGHT HORIZONTAL}"
 PROMPT = "\N{HEAVY RIGHT-POINTING ANGLE QUOTATION MARK ORNAMENT}\N{NO-BREAK SPACE}"
+OTHER_FRAMES = (f"{RULE * 40} pear {RULE}", RULE * 50, f"{RULE * 3} History 96/100 {RULE * 20}")
 SLEEPS = "    time.sleep(60)\n"
 OLD_ATTACH = """        (root / "attached").write_text(words[1])
         first = [entry["pid"] for entry in saved() if entry.get("id") == words[1]][-1]
@@ -105,11 +106,12 @@ class InATab(Asking):
         os.close(its)
         return window
 
-    def draws(self, text="", name="plum", above="Ready.", line=None, cursor=None, before=RULE * 40):
+    def draws(self, text="", name="plum", above="Ready.", line=None, cursor=None, before=RULE * 40, rule=None):
         across, down = cursor or (3 + len(text), 3 + above.count("\n"))
         line = f"{PROMPT}{text}" if line is None else line
         drawn = self.root / "drawn"
-        drawn.write_text(f"{above}\r\n{before} {name} {RULE}\r\n{line}\r\n{RULE * 40}\r\n  manual mode on\033[{down};{across}H")
+        rule = f"{before} {name} {RULE}" if rule is None else rule
+        drawn.write_text(f"{above}\r\n{rule}\r\n{line}\r\n{RULE * 40}\r\n  manual mode on\033[{down};{across}H")
         drawn.rename(self.root / "screen")
 
     def background(self, mode="default"):
@@ -328,6 +330,52 @@ class InATab(Asking):
                     for hard in (False, True):
                         self.ends_nothing(window, "its input line in its tab of STEER-IT holds text", *(['The tab is "shell" and runs claude agents'] if words[0] == "agents" else []), hard=hard)
                     self.assertEqual(self.asked, [])
+
+    def is_text(self, window, *parts):
+        for hard in (False, True):
+            self.ends_nothing(window, "its input line in its tab of STEER-IT holds text", *parts, hard=hard)
+            self.assertEqual(self.asked, [])
+        code, out, err = self.an_agent()
+        self.assertEqual((code, self.calls(), window.poll(), self.notes()), (1, [], None, []), out)
+        self.assertIn("its input line in its tab of STEER-IT holds text", err)
+
+    def test_text_in_a_frame_with_another_name_or_none_ends_nothing(self):
+        window = self.background()
+        for rule in OTHER_FRAMES:
+            with self.subTest(rule):
+                self.sees("half a thought", text="half a thought", rule=rule)
+                self.is_text(window)
+                self.sees("Empty now.", above="Empty now.", rule=rule)
+                if "History" not in rule:
+                    self.is_not_proven(lambda: window.poll() is None, "shows no input line of the session")
+
+    def test_text_in_a_view_with_another_name_or_none_ends_nothing(self):
+        window = super().background()
+        for words in (["attach", "LU"], ["agents"]):
+            for rule in OTHER_FRAMES:
+                self.draws()
+                with self.subTest(words, rule=rule), self.viewed(*words):
+                    self.sees("half a thought", text="half a thought", rule=rule)
+                    self.is_text(window, f'The tab is "shell" and runs claude {words[0]}')
+
+    def test_an_empty_line_in_a_view_with_another_name_or_none_is_a_question(self):
+        window = super().background()
+        for rule in OTHER_FRAMES[:2]:
+            self.draws()
+            with self.subTest(rule), self.viewed("agents"):
+                self.sees("Empty now.", above="Empty now.", rule=rule)
+                code, out, _ = self.run_it("n")
+                self.assertEqual((code, len(self.asked), self.calls(), window.poll()), (0, 1, [], None), out)
+                self.assertIn("text that was typed and not sent", out)
+                self.assertEqual((self.an_agent()[0], self.calls(), window.poll()), (1, [], None))
+
+    def test_text_in_a_view_of_a_session_with_no_part_of_its_name_does_not_count(self):
+        super().background()
+        self.draws()
+        with self.viewed("attach", "pear"):
+            self.sees("half a thought", text="half a thought", name="pear")
+            self.assertEqual(self.run_it("y")[0], 0)
+            self.assertEqual(len(self.calls()), 1)
 
     def test_text_that_is_longer_than_its_frame_ends_nothing_in_a_view_too(self):
         window = super().background()

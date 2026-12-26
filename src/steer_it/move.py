@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from steer_it import asked, claude, consent, free_of_secrets, role, seen, start_values, tracker
+from steer_it import asked, claude, consent, free_of_secrets, host_tab, role, seen, start_values, tracker
 from steer_it.processes import SHELLS
 from steer_it.session import TRACKER_SESSION, SourceError, run_tool, state_folder
 
@@ -86,6 +86,11 @@ def look(session_id: str) -> Offer:
         return _not(offer, "it runs in a sandbox, and here it would run without it. Leave it in its window")
     if was_in_background(session_id):
         return _not(offer, f"{WOULD_COPY}. Leave it in its window")
+    try:
+        if typed := host_tab.unsent(session_id, "", name, pid):
+            return _not(offer, typed)
+    except SourceError as error:
+        return _not(offer, str(error))
     try:
         options, mode = _options(_words(pid))
         tracked = start_values.tracker(session_id, options, claude.saved(pid, session_id))

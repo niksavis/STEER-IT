@@ -89,6 +89,23 @@ def of(session_id: str, attach_id: str, name: str, pid: int = 0) -> Tab | None:
     return _only(panes) or next(iter(unclear), None)
 
 
+def unsent(session_id: str, attach_id: str, name: str, pid: int) -> str:
+    try:
+        hosting = own_engine()
+        if not hosting.socket.exists() or not hosting.running():
+            return ""
+        known = processes.every()
+        for pane in hosting.panes():
+            programs = _views(pane, known) if attach_id else {}
+            view = next((words[1] for words in programs.values() if _can_show(words, name, session_id)), "")
+            tab = replace(_kept(pane, programs, pid), unclear=view) if view else None if attach_id else _around(pane, pid, known)
+            if tab and _typed(hosting.screen(pane.id)):
+                return holds(tab, HOLDS)
+    except FAILED as error:
+        raise SourceError(f"STEER-IT cannot see if a tab of STEER-IT shows it ({error})") from None
+    return ""
+
+
 def _only(panes: list[Tab]) -> Tab | None:
     if len(panes) > 1:
         raise SourceError(f"{len(panes)} tabs of STEER-IT show it. Close all but one of them")
@@ -254,24 +271,34 @@ def _of_claude(words: list[str]) -> list[str]:
     return words[at:] if words and Path(words[at]).name == "claude" else []
 
 
-def _input(text: str, across: int, down: int, tab: Tab, name: str) -> tuple[str, str]:
+def _frame(text: str) -> tuple[list[str], int, re.Match[str] | None, str]:
     lines = _box(text)
     plain = [delivery.COLOR.sub("", line).rstrip() for line in lines]
-    last = len(plain) - 1
-    top, frame = next(((at, found) for at in range(last - 1, -1, -1) if (found := FRAME.fullmatch(plain[at]))), (0, None))
+    top, frame = next(((at, found) for at in range(len(plain) - 2, -1, -1) if (found := FRAME.fullmatch(plain[at]))), (0, None))
+    if frame is None or not FRAME_END.fullmatch(plain[-1]) or not (frame["mark"] or plain[top + 1].startswith(("❯", "!"))):
+        return plain, 0, None, ""
+    return plain, top, frame, lines[top + 1].partition("❯")[2]
+
+
+def _typed(text: str) -> bool:
+    plain, top, frame, rest = _frame(text)
+    if frame is None:
+        return False
+    if frame["mark"] or "↓" in plain[-1] or top + 3 != len(plain) or plain[top + 1].startswith("!"):
+        return True
+    return not HINT.fullmatch(rest) and bool(delivery.COLOR.sub("", rest).strip())
+
+
+def _input(text: str, across: int, down: int, tab: Tab, name: str) -> tuple[str, str]:
+    plain, top, frame, rest = _frame(text)
     missing = UNCLEAR.format(title=_title(tab), view=tab.unclear or "agents") if tab.unclear or tab.stays else NO_LINE
-    if frame is None or not FRAME_END.fullmatch(plain[last]) or not (frame["mark"] or plain[top + 1].startswith(("❯", "!"))):
+    if frame is None:
         return "", missing
-    framed, clear = frame["name"], not (tab.unclear or tab.stays)
-    if framed != name and (framed or not (tab.program == tab.session or (frame["mark"] and clear))):
+    if _typed(text):
+        return HOLDS, ""
+    if frame["name"] != name and (frame["name"] or tab.program != tab.session):
         return "", missing
-    if frame["mark"] or "↓" in plain[last]:
-        return HOLDS, ""
-    rest = lines[top + 1].partition("❯")[2]
-    hint = HINT.fullmatch(rest)
-    if top + 2 != last or plain[top + 1].startswith("!") or not (hint or not delivery.COLOR.sub("", rest).strip()):
-        return HOLDS, ""
-    if hint and "queued" in hint["words"]:
+    if (hint := HINT.fullmatch(rest)) and "queued" in hint["words"]:
         return "", QUEUED
     if (across, down) != (INPUT_BEGINS, top + 1):
         return "", missing
@@ -324,6 +351,16 @@ def _above(program: processes.Process, first: processes.Process, known: dict[int
     while at.pid != first.pid and (at := known.get(at.parent)) and at not in found:
         found.append(at)
     return found
+
+
+def keepers(shell: int, session: int, others: set[int]) -> str:
+    known = processes.every()
+    program, first = known.get(session), known.get(shell)
+    if not program or not first:
+        return ""
+    job = {each.pid for each in processes.tree(shell, known) if each.group == program.group}
+    ends = job | {each.pid for each in (*processes.tree(session, known), *_above(program, first, known))}
+    return _all({pid for pid in others - ends if pid in known and known[pid].state not in processes.GONE}, known)
 
 
 def _all(pids: set[int], known: dict[int, processes.Process]) -> str:

@@ -73,6 +73,10 @@ def not_free(tab: Tab, within: float | None = None) -> str:
     return ""
 
 
+def keepers(tab: Tab, pid: int) -> str:
+    return host_tab.keepers(tab.shell, pid, {other for other, _ in move._others(tab.shell)})
+
+
 def hand_over(tab: Tab, session_id: str, folder: str, options: list[str], ticket: entries.Ticket | None = None) -> str:
     pipe = state_folder() / FOLDER / f"{secrets.token_hex(8)}.pipe"
     try:
