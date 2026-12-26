@@ -1,11 +1,13 @@
 import json
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
 from steer_it import own_text
-from steer_it.transcript import TAIL_BYTES, part, shown_question, time_of
+from steer_it.transcript import TAIL_BYTES, claude_folder, conversation, newest_records, part, shown_question, time_of
 
 OTHERS = ("peer", "task-notification")
+COMMANDS = ("<command-name>", "<local-command-")
 
 
 @dataclass
@@ -15,11 +17,15 @@ class _Read:
     asked_at: float | None = None
     last: str = ""
     last_at: float | None = None
+    typed_at: float | None = None
+    searched: float | None = None
 
 
 class OpenQuestions:
     def __init__(self) -> None:
         self.reads: dict[Path, _Read] = {}
+        self.paths: dict[str, Path] = {}
+        self.lock = threading.Lock()
 
     def of(self, path: Path, idle: bool) -> tuple[str, float | None]:
         try:
@@ -27,6 +33,22 @@ class OpenQuestions:
         except OSError:
             return "", None
         return (read.last, read.last_at) if idle and read.last else (read.question, read.asked_at)
+
+    def typed_after(self, identity: str, moment: float) -> bool:
+        with self.lock:
+            path = self.paths.get(identity)
+            if path is None or not path.exists():
+                path = conversation(claude_folder(), identity)
+            if path is None:
+                return False
+            self.paths[identity] = path
+            try:
+                read = self._followed(path)
+                if read.typed_at is None and read.searched != moment:
+                    read.typed_at, read.searched = _typed_since(path, moment), moment
+            except OSError:
+                return False
+            return read.typed_at is not None and read.typed_at > moment
 
     def _followed(self, path: Path) -> _Read:
         size, read = path.stat().st_size, self.reads.get(path)
@@ -48,6 +70,24 @@ class OpenQuestions:
         return read
 
 
+def _typed_since(path: Path, moment: float) -> float | None:
+    for record in newest_records(path, path.stat().st_size):
+        at = time_of(record)
+        if at is not None and at <= moment:
+            return None
+        if at is not None and not record.get("isSidechain") and _typed(record):
+            return at
+    return None
+
+
+def _typed(record: dict) -> bool:
+    queued, content = part(record, "attachment"), part(record, "message").get("content")
+    if isinstance(content, list) and any(isinstance(block, dict) and block.get("type") == "tool_result" for block in content):
+        return False
+    from_outside = record.get("type") == "user" or (record.get("type") == "attachment" and queued.get("type") == "queued_command")
+    return from_outside and _by_the_person(record, queued, _said(queued.get("prompt") if queued else content))
+
+
 def _follow(read: _Read, record: dict) -> None:
     content = part(record, "message").get("content")
     blocks = [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
@@ -62,8 +102,9 @@ def _follow(read: _Read, record: dict) -> None:
     if record.get("type") == "user" and any(block.get("type") == "tool_result" for block in blocks):
         read.last, read.last_at = "", None
     elif record.get("type") == "user" or (record.get("type") == "attachment" and queued.get("type") == "queued_command"):
-        if _by_the_person(record, queued, _said(queued.get("prompt") if queued else content)):
+        if _typed(record):
             read.question, read.asked_at = "", None
+            read.typed_at = time_of(record) or read.typed_at
         elif read.last:
             read.question, read.asked_at = read.last, read.last_at
         read.last, read.last_at = "", None
@@ -75,7 +116,7 @@ def _said(prompt: object) -> str:
 
 
 def _by_the_person(record: dict, queued: dict, said: str) -> bool:
-    if own_text.typed(said):
+    if own_text.typed(said) or said.startswith(COMMANDS):
         return False
     about = queued or record
     kind = part(about, "origin").get("kind")

@@ -237,8 +237,8 @@ def asked_at(session: Session, told: dict[tuple[str, str], dict], now: float) ->
     record = _record(session, told)
     if record.get("state") != "needs-you" or not _text(record.get("waiting")):
         return None
-    moment = record.get("waiting_at", record.get("state_at", record.get("at")))
-    return moment if isinstance(moment, int | float) and not isinstance(moment, bool) and 0 < moment <= now else None
+    moment = state.asked_at(record)
+    return moment if moment is not None and moment <= now else None
 
 
 def _goal_of(session: Session, aims: dict[str, str]) -> str | None:
