@@ -30,6 +30,7 @@ WRITERS = {PERSON: "a person", CLAUDE: "Claude Code session", "codex": "Codex", 
 SESSION = re.compile(r"[0-9a-f]{8}(-[0-9a-f-]{27})?")
 TITLE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,39}")
 LOCK_SECONDS = 5
+MOST_FOUND = 50
 KINDS = ("fact", "lesson", "decision", "report")
 LIVE = note_lines.MOST_TEXTS
 UNASKED = timedelta(days=14)
@@ -107,7 +108,7 @@ def stale() -> int:
 
 
 def search(words: list[str]) -> int:
-    return _print(lambda: "\n".join(_lines(_found(words))) or "No entry holds these words.")
+    return _print(lambda: "\n".join(_newest(_found(words))) or "No entry holds these words.")
 
 
 def keep(identity: str, until: str, by: dict[str, str] | None = None) -> int:
@@ -204,6 +205,13 @@ def _found(words: list[str]) -> dict[str, dict]:
     return found
 
 
+def _newest(found: dict[str, dict]) -> list[str]:
+    ordered = sorted(found.items(), key=lambda each: (each[1]["at"], each[0]))
+    older = len(ordered) - MOST_FOUND
+    count = f"{older} older {'note holds these words too and is' if older == 1 else 'notes hold these words too and are'} not printed. Add a word to the search, or print all notes with steer facts --all."
+    return [*_lines(dict(ordered[-MOST_FOUND:])), *([count] if older > 0 else [])]
+
+
 def _keep(identity: str, until: str, by: dict[str, str] | None) -> str:
     try:
         day = date.fromisoformat(until) if DAY.fullmatch(until) else None
@@ -282,7 +290,9 @@ def _checked(by: object, store: str) -> dict[str, str]:
 
 
 def _is_plain_name(name: object) -> bool:
-    return isinstance(name, str) and bool(TITLE.fullmatch(name)) and masked(name) == name and not ORDER.search(name) and not CLAIM.search(name)
+    if not isinstance(name, str) or not TITLE.fullmatch(name) or masked(name) != name:
+        return False
+    return not ORDER.search(name.replace("_", " ")) and not CLAIM.search(name)
 
 
 def _writer(by: dict[str, str] | None) -> str:
