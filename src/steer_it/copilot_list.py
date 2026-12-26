@@ -2,7 +2,7 @@ import os
 import sys
 from collections.abc import Callable
 
-from steer_it import copilot, entries
+from steer_it import copilot, entries, seen
 from steer_it.session import SourceError, checked_name
 
 TOOL = "copilot"
@@ -62,4 +62,4 @@ def _enter(name: str, conversation: str) -> None:
 
 
 def _without(name: str, error: SourceError) -> None:
-    print(f"steer: {name} has no box: {error}", file=sys.stderr, flush=True)
+    print(f"steer: {seen.clean(name, 64)} has no box: {error}", file=sys.stderr, flush=True)

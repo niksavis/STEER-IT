@@ -132,6 +132,17 @@ class Listed(unittest.TestCase):
         self.assertEqual(entries.every(), ([], []))
         self.assertIn("steer: my fig has no box", one.communicate("\n", timeout=30)[1])
 
+    def test_no_line_on_the_screen_holds_a_control_character_of_a_name_or_a_conversation(self) -> None:
+        one, _ = self.begin(name="my\x1b]0;fig")
+        said = one.communicate("\n", timeout=30)[1]
+        self.assertIn("steer: my ]0;fig has no box", said)
+        self.assertNotIn("\x1b", said)
+        entries.give_up(entries.add("fig", tool="copilot", folder="/work", conversation="$(touch owned)\x1b]0;x"))
+        with mock.patch.object(copilot, "processes", return_value={"$(touch owned)\x1b]0;x": 4711}):
+            said = self.set_aside("fig")[2]
+        self.assertIn("steer stop '$(touch owned) ]0;x' --tool copilot", said)
+        self.assertNotIn("\x1b", said)
+
     def test_only_ended_sessions_of_copilot_are_closed(self) -> None:
         self.claude("O1")
         for name, tool in (("W1", "claude"), ("fig", "copilot")):

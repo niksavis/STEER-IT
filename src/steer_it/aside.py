@@ -30,8 +30,12 @@ def run(name: str) -> int:
     return 0
 
 
+def _quoted(conversation: str) -> str:
+    return shlex.quote(seen.clean(conversation, 128))
+
+
 def _opens(entry: dict) -> str:
-    return f"steer attach {shlex.quote(seen.clean(entry['conversation'], 128))} --tool copilot" if entry["tool"] == copilot_list.TOOL else f"claude --resume {entry['conversation']}"
+    return f"steer attach {_quoted(entry['conversation'])} --tool copilot" if entry["tool"] == copilot_list.TOOL else f"claude --resume {entry['conversation']}"
 
 
 def _say(freed: boxes.Freed | None) -> None:
@@ -50,7 +54,7 @@ def _known(name: str) -> dict | None:
 def _gone(name: str, entry: dict | None) -> None:
     known = shlex.quote(name)
     if entry and entry["tool"] == copilot_list.TOOL and (process := copilot.processes().get(entry["conversation"])):
-        raise SourceError(f"nothing changed, because Copilot still runs the conversation of {name} (process {process}). End it: steer stop {entry['conversation']} --tool copilot. Then run: steer set-aside {known}")
+        raise SourceError(f"nothing changed, because Copilot still runs the conversation of {name} (process {process}). End it: steer stop {_quoted(entry['conversation'])} --tool copilot. Then run: steer set-aside {known}")
     try:
         shown = restart.shown_as({"conversation": "", "name": name} if entry is None else entry if entry["open"] else entry | {"name": NO_NAME})
     except (SourceError, OSError) as error:
