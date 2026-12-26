@@ -35,9 +35,7 @@ Sending only notes that you confirmed would leave the memory empty.
 
 ## How you find and remove everything of one writer
 
-Today you cannot. Each list shows the writer, but `steer facts search` looks at the text only, and `steer facts remove` takes one id.
-
-**Proposed:** `steer facts --by WRITER` prints all notes of one session or tool, and `steer facts remove --by WRITER` hides them together, after a question. You can undo it.
+`steer facts --by WRITER` prints all notes of one session, one tool or a person. `steer facts remove --by WRITER` hides them together, after a question that only a person at a terminal can answer. One command brings them back.
 
 ## What a note can never do
 
@@ -59,7 +57,7 @@ Measured on 2026-12-25 with invented notes, or read in the source where it says 
 | Full store | At 2000 notes a store refuses new ones. One session can fill it. |
 | Codex and Copilot without a prompt file | They are not told that notes exist (read in the source; not run with the real tools). |
 | New notes in a running session | They arrive only when the agent runs `steer facts`. |
-| Search | "trees" does not find "tree". A common word printed 8000 lines, which fills the context of an agent. |
+| Search | "trees" does not find "tree". A search prints the newest 50 notes and counts the rest. |
 | Private or not | No list says which notes are private. |
 
 **Speed is good enough.** With notes of 300 characters, a search takes 0.7 seconds in 2000 notes, and 1.5 seconds with 2000 in each of the four stores. Starting the command takes 0.4 seconds of it.
@@ -67,10 +65,10 @@ Measured on 2026-12-25 with invented notes, or read in the source where it says 
 ## Order of the work
 
 1. The writer in each note and removal, and the rule for unknown writers: built.
-2. List and remove by writer.
+2. List and remove by writer: built.
 3. At most 5 places for one session.
 4. The line about `steer facts` also for Codex and Copilot.
-5. A search that prints at most 50 notes and counts the rest.
+5. A search that prints at most 50 notes and counts the rest: built.
 6. A mark for private notes.
 
 ## What stays open

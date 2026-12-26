@@ -320,6 +320,7 @@ def main() -> int:
         "--removed", dest="run", action="store_const", const=facts.show_removed, help="print the removed facts instead"
     )
     command.add_argument("--all", dest="run", action="store_const", const=facts.show_all, help="print each fact, also the older ones")
+    command.add_argument("--by", dest="run", type=facts.of, metavar="WRITER", help="print each fact of one writer: person, codex, copilot, unknown, or the name or the id of a Claude Code session")
     changes = command.add_subparsers()
     command = changes.add_parser("add", help="share one fact with the sessions that start later")
     command.set_defaults(run=note_command.add)
@@ -329,14 +330,19 @@ def main() -> int:
     command.add_argument("text", help="what is true, in one line")
     forever = "To delete the text from this computer too, run: steer facts erase ID"
     for name, run, text in (
-        ("remove", note_command.remove, "stop sharing a fact; the file keeps its text"),
-        ("restore", note_command.restore, "share a removed fact again"),
+        ("remove", note_command.remove, "stop sharing a fact, or all facts of one writer; the file keeps the text"),
+        ("restore", note_command.restore, "share a removed fact again, or the facts that were removed together"),
         ("erase", facts.erase, "delete the text of a fact from this computer"),
     ):
         command = changes.add_parser(name, help=text, epilog=forever)
         command.set_defaults(run=run)
-        command.add_argument("identity", metavar="ID", help="the id that steer facts prints")
-    command = changes.add_parser("search", help="print the entries whose text holds every word, also the older ones")
+        target = command.add_mutually_exclusive_group(required=True)
+        target.add_argument("identity", nargs="?", metavar="ID", help="the id that steer facts prints")
+        if name == "remove":
+            target.add_argument("--by", metavar="WRITER", help="all facts of this writer, as in steer facts --by; it asks once, and only a person at a terminal can do it")
+        if name == "restore":
+            target.add_argument("--together", metavar="MARK", help="the mark that steer facts remove --by printed")
+    command = changes.add_parser("search", help=f"print the newest {facts.MOST_FOUND} entries whose text holds every word, and count the older ones")
     command.set_defaults(run=facts.search)
     command.add_argument("words", nargs="+", help="the words to look for; case does not matter")
     changes.add_parser("stale", help="print the entries whose review date is over; sessions still get them").set_defaults(run=facts.stale)

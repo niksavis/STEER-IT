@@ -62,7 +62,7 @@ def join(held: Iterable[Event]) -> dict[str, dict]:
             continue
         note["newest"] = event.at
         if isinstance(event.fields.get("removed"), bool):
-            note["removed"], note["removed_by"] = event.fields["removed"], event.fields.get("by")
+            note["removed"], note["removed_by"], note["together"] = event.fields["removed"], event.fields.get("by"), event.fields.get("together")
         if "review" in event.fields:
             note["review"] = event.fields["review"]
     return dict(sorted(known.items(), key=lambda each: (each[1]["at"], each[0])))
