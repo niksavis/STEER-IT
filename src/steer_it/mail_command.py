@@ -132,7 +132,8 @@ def _store(box: Box, to: str, kind: str, text: str, **more: str | None) -> None:
             key, new = box.send(to, kind, text, **more)
     except OSError as error:
         raise SourceError(f"the message is not stored, because the box {box.name} cannot be read or written: {error.strerror or type(error).__name__}") from None
-    print(f"{'Stored' if new else 'Not stored again, the first one is still open'}: {mail.code(key)}", flush=True)
+    what = f"your reply to {mail.code(of)}, as message {mail.code(key)}" if (of := more.get("of")) else mail.code(key)
+    print(f"{'Stored' if new else 'Not stored again, the first one is still open'}: {what}", flush=True)
     if warning := box.warning(to):
         print(warning if kind == mail.ANSWER else f"{warning} To take it back before it is read, run: steer mail withdraw {mail.code(key)}", flush=True)
     _carry(box)
