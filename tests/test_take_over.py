@@ -338,6 +338,8 @@ class TakeOver(OwnTab):
         with mock.patch.object(status.start_values, "compare", return_value=None):
             self.assertIn(repair, status.report([(running, running)], {}, time.time()))
             self.assertNotIn("plum", status.report([(running, replace(running, name=""))], {}, time.time()))
+        with mock.patch.object(claude, "saved", return_value={"name": "pear"}):
+            self.assertIn("give it the name plum again with /rename plum in its tab, then run in another terminal: steer move plum --role worker", role_holder.not_proven(IDENTITY, process["pid"]))
         self.assertEqual(role_holder.not_proven("another conversation", process["pid"]), "")
         code, out, err = self.take("y")
         self.assertEqual((code, err), (0, ""), out + self.tab.text)
@@ -789,6 +791,85 @@ class TakeOver(OwnTab):
         self.assertEqual((code, err), (0, ""), out + self.tab.text)
         ((_, *words),) = self.tab_calls()
         self.assertEqual(words[words.index("--agent") + 1], "reviewer")
+
+    def test_a_session_that_herdr_opened_again_keeps_or_names_its_agent(self):
+        self.pid = self.window_in_tab()
+        agents = self.root / ".claude" / "agents"
+        agents.mkdir(parents=True)
+        (agents / "reviewer.md").write_text("---\nname: reviewer\n---\n")
+        shown = claude.saved
+        for first, live, given, task, comes, said in (
+            ("reviewer", None, ["--resume", IDENTITY], {}, "reviewer", ""),
+            ("reviewer", None, ["--resume", IDENTITY], {"agent": "worker"}, "reviewer", ""),
+            (None, "reviewer", ["--resume", IDENTITY], {"agent": "worker"}, "reviewer", ""),
+            ("lost", None, ["--resume", IDENTITY], {"agent": "worker"}, "worker", "its agent lost (STEER-IT finds no file of it)"),
+            (None, None, ["--resume", IDENTITY], {"agent": "worker"}, "worker", "its agent, which Claude Code does not show after claude --resume"),
+            (None, None, ["--resume", IDENTITY], {}, None, ""),
+            (None, None, [], {"agent": "worker"}, "worker", ""),
+        ):
+            with self.subTest(first=first, live=live, task=task):
+                start_values._keep(IDENTITY, {"id": IDENTITY, "process": [1, "1"]} | ({"agent": first} if first else {}))
+                with mock.patch.object(start_values, "given", return_value=given), mock.patch.object(claude, "saved", side_effect=lambda pid, name, live=live: shown(pid, name) | {"agent": live}), mock.patch.object(take_over.role, "task", return_value=task):
+                    offer = restart.look("plum", kind="worker")
+                self.assertEqual(start_values.options(list(offer.session.options)).get("agent"), comes)
+                self.assertEqual([each for each in offer.unknown if "agent" in each], [said] if said else [])
+
+    def test_a_takeover_keeps_the_first_values_that_it_does_not_bring_back(self):
+        start_values._keep(IDENTITY, {"id": IDENTITY, "process": [1, "1"], "agent": "reviewer", "model": "small", "late": True})
+        start_values.taken(IDENTITY, [2, "2"], "worker", ["--model", "large"])
+        kept = start_values.read(IDENTITY)
+        self.assertEqual((kept["agent"], kept["model"], kept["process"], "late" in kept), ("reviewer", "large", [2, "2"], False))
+
+    def test_a_refused_takeover_names_the_command_of_the_takeover(self):
+        self.pid = self.window_in_tab()
+        offer = restart.look("plum", kind="worker")
+        for change in ({"ends": ("a step",)}, {"unknown": (restart.UNSENT,)}, {"last": ""}, {"last": "plan"}):
+            with self.subTest(change), mock.patch.object(restart.resolver, "workspace", return_value=self.root), self.assertRaises(SourceError) as refused:
+                restart._may(replace(offer, **({"ends": (), "unknown": (), "last": offer.session.mode} | change)))
+            self.assertIn("plum was not taken over", str(refused.exception))
+            self.assertIn("steer move plum --role worker", str(refused.exception))
+            self.assertNotIn("steer restart", str(refused.exception))
+
+    def test_a_first_takeover_that_finds_the_session_ended_names_a_way_that_works(self):
+        self.pid = self.window_in_tab()
+        with mock.patch.object(restart.os, "pidfd_open", side_effect=ProcessLookupError):
+            code, _, err = self.take("y")
+        self.assertEqual(code, 1)
+        self.assertIn(f"claude --resume {IDENTITY} --name plum", err)
+        self.assertNotIn("steer restart", err)
+
+    def test_a_session_in_the_background_is_refused_with_the_way_into_a_tab(self):
+        self.pid = self.window_in_tab()
+        listed = claude._entries
+        with mock.patch.object(claude, "_entries", side_effect=lambda *given, **more: [each | {"kind": "background", "id": "0a1b2c3d"} for each in listed(*given, **more)]), mock.patch.object(claude, "saved", side_effect=lambda pid, name, real=claude.saved: real(pid, name) | {"jobId": "0a1b2c3d"}), mock.patch.object(start_values, "given", return_value=[]):
+            code, _, err = self.take("y")
+        self.assertEqual((code, entries.read("plum")), (1, None))
+        self.assertIn(f"claude stop 0a1b2c3d && cd {self.root / 'work'} && claude --resume {IDENTITY} --name plum", err)
+        self.assertIn("steer move plum --role worker", err)
+        session = mock.Mock(id=IDENTITY, folder="work")
+        session.name = "plum"
+        for person in (True, False):
+            refused = str(restart._into_a_tab(session, "it is so", "claude stop 0a1b2c3d && ", person, (), ()))
+            self.assertEqual("claude stop" in refused, person)
+
+    def test_an_ended_session_with_a_lead_role_in_the_older_files_does_not_open(self):
+        self.taken()
+        self.ends("plan")
+        calls = len(self.tab_calls())
+        self.older(role_holder.FILE, {"id": IDENTITY, "process": [1, 1]})
+        code, _, err = self.run_it()
+        self.assertEqual((code, len(self.tab_calls())), (1, calls))
+        self.assertIn("knows it as orchestrator", err)
+
+    def test_an_ended_session_does_not_drop_a_named_size_in_silence(self):
+        self.taken()
+        self.ends("plan")
+        err = io.StringIO()
+        with mock.patch.object(restart.sys, "stdin", mock.Mock(isatty=lambda: True)), contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(restart.run("plum", "300k"), 1)
+        self.assertIn("steer restart plum", err.getvalue())
+        self.assertIn("without --autocompact", err.getvalue())
+        self.assertEqual(entries.state(entries.read("plum")), entries.ENDED)
 
     def test_the_guard_of_the_overseer_lets_it_answer_and_nothing_more(self):
         self.assertTrue(guard._steer_it(["ready", "0a1b2c3d"], self.root))

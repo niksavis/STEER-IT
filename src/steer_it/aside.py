@@ -15,7 +15,7 @@ def run(name: str) -> int:
             _gone(name, entry)
         if entry:
             entries.close(name, entry["number"])
-            print(f"{name} is off the list of STEER-IT. Its conversation is saved: claude --resume {entry['conversation']}")
+            print(f"{name} is off the list of STEER-IT. Its conversation is saved: cd {shlex.quote(entry['folder'])} && claude --resume {entry['conversation']}")
             return 0
         kept = entries.set_aside(name)
     except (SourceError, OSError, ValueError) as error:

@@ -25,6 +25,9 @@ NOT_SEEN = [-1, -1]
 HOOK_WAITS = 0.2
 START_WAITS = 2.0
 UNREADABLE = "a command line that STEER-IT cannot read"
+STAYS = ("agent", "model", "effort", "text", "autocompact", "tracker")
+RESUMES = ("--resume", "-r", "--continue", "-c")
+UNSEEN_AGENT = "its agent, which Claude Code does not show after claude --resume"
 
 
 def words(pid: int) -> list[str]:
@@ -291,7 +294,17 @@ def moved(session_id: str, before: list, given: list[str]) -> None:
 def taken(session_id: str, process: list, role: str, given: list[str]) -> None:
     now = {option: value for option, value in options(given).items() if option != "agents"}
     with _one_at_a_time(START_WAITS):
-        _keep(session_id, {"v": seen.FORMAT, "id": session_id, "process": process, "role": role, **now})
+        first = {option: value for option, value in read(session_id).items() if option in STAYS}
+        _keep(session_id, {"v": seen.FORMAT, "id": session_id, "process": process, "role": role, **first, **now})
+
+
+def agent_of(session_id: str, about: dict, given: list[str], folder: str) -> tuple[str, str]:
+    live, first = _agent(about), read(session_id).get("agent")
+    if live or (isinstance(first, str) and first and _has_file(first, Path(folder))):
+        return live or str(first), ""
+    if first:
+        return "", f"its agent {seen.clean(str(first), 64)} (STEER-IT finds no file of it)"
+    return "", UNSEEN_AGENT if any(word.partition("=")[0] in RESUMES for word in given) else ""
 
 
 def put_back(session_id: str, record: dict) -> None:

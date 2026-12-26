@@ -11,10 +11,12 @@ def allowed(name: str, kind: str, who: caller.Caller) -> None:
         raise SourceError(f"only a person in a terminal, or the Orchestrator that STEER-IT started with its role, can take over a session. Run it in a terminal yourself: steer move {shlex.quote(name)} --role {kind}")
 
 
-def options(given: list[str], kind: str, folder: str) -> list[str]:
+def options(given: list[str], kind: str, folder: str, agent: str = "") -> list[str]:
     task = role.task("claude", {"role": kind}, Path(folder))
     hooks = json.loads(task["hooks"]) if task.get("hooks") else role.state_hooks()
     pairs = _pairs(given)
+    if agent and agent != task.get("agent") and not any(option == "--agent" for option, _ in pairs):
+        pairs.append(("--agent", agent))
     own = any(option == "--agent" and value != claude.NO_AGENT for option, value in pairs)
     chosen = {} if own else {f"--{option}": task[option] for option in ("agent", "agents") if task.get(option)}
     kept, text, settings = [], task.get("system") or "", {}

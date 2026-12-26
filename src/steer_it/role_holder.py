@@ -27,7 +27,9 @@ def not_proven(session: str, pid: int) -> str:
     if not open_ones or seat.started(pid) is None:
         return ""
     name, role = open_ones[0]["name"], open_ones[0]["role"]
-    return f"its role {role} is not proven, because STEER-IT did not open this process. A person repairs it in a terminal: steer move {shlex.quote(name)} --role {role}"
+    known = shlex.quote(name)
+    first = f"To repair it, give it the name {name} again with /rename {known} in its tab, then run in another terminal" if claude.saved(pid, session).get("name", name) != name else "A person repairs it in a terminal"
+    return f"its role {role} is not proven, because STEER-IT did not open this process. {first}: steer move {known} --role {role}"
 
 
 def known_roles(session: str, process: tuple[int, int]) -> dict[str, str]:
