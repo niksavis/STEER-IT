@@ -4,7 +4,7 @@ import re
 import shlex
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -48,7 +48,7 @@ RUNS_A_SCRIPT = re.compile(r"node|bun|deno|python[\d.]*")
 ANSWERS = re.compile(r"\s*\d: \S.*\s{2,}\d: \S.*")
 STASH = re.compile(r"\s{4,}draft stashed")
 HINT = re.compile(r"\s*(?:\x1b\[[0-9;]*m)*\x1b\[2m(?:\x1b\[[1-9][0-9;]*m)*(?P<words>[^\x1b]*)(?:\x1b\[[0-9;]*m)*\s*")
-PLACEHOLDER = re.compile(r"(?:\x1b\[[0-9;]*m)*\x1b\[(?:38;[0-9;]+|[39][0-7])m❯ [^\x1b]+(?:\x1b\[[0-9;]*m)*\s*")
+PLACEHOLDER = re.compile(r"(?:\x1b\[[0-9;]*m)*\x1b\[(?P<color>38;[0-9;]+|[39][0-7])m❯ [^\x1b]+(?:(?:\x1b\[[0-9;]*m)+\s*(?:\x1b\[[0-9;]*m)*\x1b\[(?P=color)m[^\x1b]+)*(?:\x1b\[[0-9;]*m)*\s*")
 FRAME = re.compile(r"─+(?: (?P<mark>(?:↑ \d+ more|History \d+/\d+)[^─]*) ─+)?(?: (?P<name>.+) ─+)?")
 HEADING = re.compile(r"─{1,3} [^─]+ ─{4,}")
 FRAME_END = re.compile(r"─+(?: [^─]*↓ \d+ more[^─]* ─+)?")
@@ -94,7 +94,7 @@ def of(session_id: str, attach_id: str, name: str, pid: int = 0) -> Tab | None:
     return _only(panes) or next(iter(unclear), None)
 
 
-def unsent(session_id: str, attach_id: str, name: str, pid: int) -> str:
+def unsent(session_id: str, attach_id: str, name: str, pid: int, listed: Iterable[dict] = ()) -> str:
     try:
         hosting = own_engine()
         if not hosting.socket.exists() or not hosting.running():
@@ -103,8 +103,13 @@ def unsent(session_id: str, attach_id: str, name: str, pid: int) -> str:
         for pane in hosting.panes():
             programs = _views(pane, known) if attach_id else {}
             view = next((words[1] for words in programs.values() if _can_show(words, name, session_id)), "")
+            renamed = not view and any(_fits_none(_attached(words), listed, session_id) for words in programs.values())
+            view = "attach" if renamed else view
             tab = replace(_kept(pane, programs, pid), unclear=view) if view else None if attach_id else _around(pane, pid, known)
-            if tab and _typed(*hosting.drawn(pane.id), tab, name):
+            if not tab:
+                continue
+            text, across, down = hosting.drawn(pane.id)
+            if _typed(text, across, down, tab, name) and not (renamed and _names(text, name)):
                 return holds(tab, HOLDS)
     except FAILED as error:
         raise SourceError(f"STEER-IT cannot see if a tab of STEER-IT shows it ({error})") from None
@@ -207,8 +212,7 @@ def attaches(words: list[str], session_id: str) -> bool:
 
 
 def can_open(words: list[str], session_id: str, name: str, listed: Callable[[], list[dict]], stopped: bool = False) -> bool:
-    of_claude = _of_claude(words)
-    word = next((each.casefold() for each in of_claude[2:] if not each.startswith("-")), "") if of_claude[1:2] == ["attach"] else ""
+    word = _attached(_of_claude(words))
     if not word or not (session_id.startswith(word) or word in name.casefold()):
         return False
     if word == name.casefold():
@@ -259,6 +263,15 @@ def _can_show(words: list[str], name: str, session_id: str) -> bool:
     return words[1:2] == ["agents"] or (words[1:2] == ["attach"] and any(word.casefold() in name.casefold() or session_id.startswith(word.casefold()) for word in words[2:3]))
 
 
+def _attached(words: list[str]) -> str:
+    return next((each.casefold() for each in words[2:] if not each.startswith("-")), "") if words[1:2] == ["attach"] else ""
+
+
+def _fits_none(word: str, listed: Iterable[dict], session_id: str) -> bool:
+    others = [entry for entry in listed if entry.get("sessionId") != session_id]
+    return word != "" and not any(word in str(entry.get("name") or "").casefold() or str(entry.get("sessionId") or "").startswith(word) for entry in others)
+
+
 def _framed(text: str) -> str | None:
     plain = [delivery.COLOR.sub("", line).rstrip() for line in _box(text)]
     frames = [found for line, below in itertools.pairwise(plain[:-1]) if (found := FRAME.fullmatch(line)) and (found["mark"] or below.startswith("❯"))]
@@ -285,6 +298,11 @@ def _frame(text: str, name: str) -> tuple[list[str], int, re.Match[str] | None, 
     return plain, top, frame, lines[top + 1].partition("❯")[2]
 
 
+def _names(text: str, name: str) -> bool:
+    frame = _frame(text, name)[2]
+    return bool(frame and frame["name"])
+
+
 def _waits_empty(line: str, frame: re.Match[str], begins: bool, tab: Tab) -> bool:
     return begins and tab.program != tab.session and not frame["name"] and bool(PLACEHOLDER.fullmatch(line))
 
@@ -293,11 +311,11 @@ def _typed(text: str, across: int, down: int, tab: Tab, name: str) -> bool:
     plain, top, frame, rest = _frame(text, name)
     if frame is None:
         return False
-    if frame["mark"] or "↓" in plain[-1] or top + 3 != len(plain) or plain[top + 1].startswith("!"):
+    if frame["mark"] or "↓" in plain[-1] or plain[top + 1].startswith("!"):
         return True
-    if _waits_empty(_box(text)[top + 1], frame, (across, down) == (INPUT_BEGINS, top + 1), tab):
+    if _waits_empty("\n".join(_box(text)[top + 1 : -1]), frame, (across, down) == (INPUT_BEGINS, top + 1), tab):
         return False
-    return not HINT.fullmatch(rest) and bool(delivery.COLOR.sub("", rest).strip())
+    return top + 3 != len(plain) or (not HINT.fullmatch(rest) and bool(delivery.COLOR.sub("", rest).strip()))
 
 
 def _input(text: str, across: int, down: int, tab: Tab, name: str) -> tuple[str, str]:
@@ -308,7 +326,7 @@ def _input(text: str, across: int, down: int, tab: Tab, name: str) -> tuple[str,
     if _typed(text, across, down, tab, name):
         return HOLDS, ""
     begins = (across, down) == (INPUT_BEGINS, top + 1)
-    if _waits_empty(_box(text)[top + 1], frame, begins, tab) or (frame["name"] != name and (frame["name"] or tab.program != tab.session)):
+    if _waits_empty("\n".join(_box(text)[top + 1 : -1]), frame, begins, tab) or (frame["name"] != name and (frame["name"] or tab.program != tab.session)):
         return "", missing
     if (hint := HINT.fullmatch(rest)) and "queued" in hint["words"]:
         return "", QUEUED

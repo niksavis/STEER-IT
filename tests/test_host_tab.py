@@ -1,4 +1,5 @@
 import contextlib
+import json
 import os
 import pty
 import shlex
@@ -397,7 +398,8 @@ class InATab(Asking):
         window = super().background()
         grey = "\033[38;5;248m❯ describe a task\033[39m"
         ansi = [(f"\033[{color}m❯ describe a task\033[0m", cursor, text) for color in (37, 90) for cursor, text in (((3, 3), False), ((18, 3), True))]
-        for line, cursor, text in (*ansi, (grey, (3, 3), False), (grey, (18, 3), True), ("\033[37m❯ \033[39mdescribe a task", (3, 3), True), ("\033[1m❯ describe a task\033[0m", (3, 3), True), ("❯ describe a task", (3, 3), True), ("\033[38;5;248m❯ \033[39mdescribe a task", (3, 3), True)):
+        wrapped = [(f"\033[{color}m❯ describe a\033[0m\r\n{dim}\033[{color}mtask\033[0m", cursor, text) for color, dim in (("37", "\033[2m"), ("90", ""), ("38;5;248", "")) for cursor, text in (((3, 3), False), ((5, 4), True))]
+        for line, cursor, text in (*ansi, *wrapped, ("\033[37m❯ describe a\033[0m\r\ntask", (3, 3), True), ("\033[37m❯ describe a\033[0m\r\n\033[90mtask\033[0m", (3, 3), True), (grey, (3, 3), False), (grey, (18, 3), True), ("\033[37m❯ \033[39mdescribe a task", (3, 3), True), ("\033[1m❯ describe a task\033[0m", (3, 3), True), ("❯ describe a task", (3, 3), True), ("\033[38;5;248m❯ \033[39mdescribe a task", (3, 3), True)):
             self.draws()
             with self.subTest(line, cursor=cursor), self.viewed("agents"):
                 self.sees("describe", line=line, cursor=cursor, rule=RULE * 50)
@@ -406,6 +408,21 @@ class InATab(Asking):
                     continue
                 self.assertEqual((self.run_it("n")[0], len(self.asked), self.calls(), window.poll()), (0, 1, [], None))
                 self.assertEqual((self.an_agent()[0], self.calls(), window.poll()), (1, [], None))
+
+    def test_text_in_a_view_that_was_opened_with_an_older_name_ends_nothing(self):
+        window = super().background()
+        for rule in (f"{RULE * 3} History 96/100 {RULE * 20}", f"{RULE * 3} \N{UPWARDS ARROW} 16 more {RULE * 20}", RULE * 50):
+            self.draws()
+            with self.subTest(rule), self.viewed("attach", "pear"):
+                self.sees("half a thought", text="half a thought", rule=rule)
+                self.is_text(window, 'The tab is "shell" and runs claude attach')
+                self.sees("Empty now.", above="Empty now.", rule=RULE * 50)
+                self.assertEqual((self.run_it("n")[0], len(self.asked), self.calls(), window.poll()), (0, 1, [], None))
+                self.sees("half a thought", text="half a thought", rule=rule)
+                other = self.root / "listed" / f"{os.getpid()}.json"
+                other.write_text(json.dumps({"pid": os.getpid(), "sessionId": "other", "name": "pear", "kind": "interactive", "status": "idle", "cwd": str(self.root / "work")}))
+                self.assertEqual((self.run_it("n")[0], len(self.asked), self.calls(), window.poll()), (0, 1, [], None))
+                other.unlink()
 
     def test_text_in_a_view_of_a_session_with_no_part_of_its_name_does_not_count(self):
         super().background()

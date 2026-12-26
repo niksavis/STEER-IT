@@ -306,7 +306,7 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
     commands, stamp = _commands(pid, began, below, known), _stamp(session_id, pid, began)
     tab = own_tab.of(session_id, pid, attach_id)
     host = _host(name, session_id, attach_id, pid) if tab is None and not (attach_id and kind) else None
-    if attach_id and tab is None and not kind and (host is None or host.unclear) and (typed := _unsent(name, session_id, attach_id, pid)):
+    if attach_id and tab is None and not kind and (host is None or host.unclear) and (typed := _unsent(name, session_id, attach_id, pid, listed)):
         raise _refused(name, typed)
     if host and host.in_shell and not host.stays:
         tab = own_tab.within(host, 0 if attach_id else pid)
@@ -504,9 +504,9 @@ def _host(name: str, session_id: str, attach_id: str, pid: int) -> host_tab.Tab 
         raise _refused(name, str(error)) from None
 
 
-def _unsent(name: str, session_id: str, attach_id: str, pid: int) -> str:
+def _unsent(name: str, session_id: str, attach_id: str, pid: int, listed: list[dict]) -> str:
     try:
-        return host_tab.unsent(session_id, attach_id, name, pid)
+        return host_tab.unsent(session_id, attach_id, name, pid, listed)
     except SourceError as error:
         raise _refused(name, str(error)) from None
 
