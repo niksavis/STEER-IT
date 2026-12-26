@@ -570,6 +570,8 @@ def says(offer: Offer, hard: bool) -> list[str]:
 
 
 def _place(offer: Offer) -> str:
+    if offer.host and offer.host.in_shell:
+        return "in the background, and its tab shows its shell again"
     if offer.host:
         return "in the background, and its tab shows it again"
     if offer.tab is None:
@@ -650,14 +652,17 @@ def _held(offer: Offer, session: move.Offer) -> Iterator[Callable[[], None]]:
     if host is None:
         yield lambda: None
         return
-    if why := host_tab.quiet(host, session.name) or host_tab.hold(host, session.name, offer.attach_id):
+    if why := host_tab.quiet(host, session.name) or ("" if host.in_shell else host_tab.hold(host, session.name, offer.attach_id)):
         raise _refused(session.name, why)
     try:
         yield lambda: sent.append(True)
     except BaseException:
-        if not sent:
+        if not sent and not host.in_shell:
             host_tab.show(host, session.id, offer.attach_id, offer.attach_id, session.folder)
         raise
+    finally:
+        if host.in_shell:
+            host_tab.unlock(host)
 
 
 def _detached(session: move.Offer, then: str) -> None:
@@ -676,6 +681,8 @@ def _shows_there(host: host_tab.Tab, name: str, session_id: str, held: str, open
 def _opened(offer: Offer, tab: own_tab.Tab | None, host: host_tab.Tab | None, opened: str, why: str) -> str:
     if not why:
         return "in its tab."
+    if host and host.in_shell:
+        return f"in the background, and its tab shows its shell again. Open it: steer attach {shlex.quote(offer.session.name)}"
     if host:
         return _shows_there(host, offer.session.name, offer.session.id, offer.attach_id, opened, offer.session.folder)
     if offer.tab and offer.attach_id:
@@ -919,7 +926,7 @@ def _open_left(place: Path, note: dict) -> list[str]:
         more = _came_back(session)
         if (wakes := _opens_in(opened, folder)) != left.opens_in:
             raise _other_mode(name, left.opens_in, wakes, more)
-    there = _shows_there(host, name, session_id, left.attach_id, opened, folder) if host else f"in the background. Open it: steer attach {shlex.quote(name)}"
+    there = _shows_there(host, name, session_id, left.attach_id, opened, folder) if host and not host.in_shell else f"in the background. Open it: steer attach {shlex.quote(name)}"
     return [f"{name} had ended in a restart that stopped half way. It goes on now with the same conversation in {left.opens_in} mode, {there}", *more]
 
 

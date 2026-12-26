@@ -117,6 +117,73 @@ class InATab(Killing):
                     self.ends_nothing(window, "its input line in its tab of STEER-IT holds text", "Send or clear the text", hard=hard)
                     self.assertEqual(self.asked, [])
 
+    def background_in_a_terminal_tab(self):
+        window = super().background()
+        self.handle = self.hosting.open("shell", ["bash", "--norc", "--noprofile"], {"PS1": "ready> "}, "terminal:1")
+        self.pane = self.asks_tmux("#{pane_id}")
+        self.shell = self.asks_tmux("#{pane_pid}")
+        self.types(f"{self.program} attach {ATTACH}")
+        wait_until(lambda: "manual mode on" in self.text(), "the terminal tab to show the session")
+        return window
+
+    def types(self, words):
+        self.hosting.tmux("send-keys", "-l", "-t", self.pane, "--", words)
+        self.hosting.tmux("send-keys", "-t", self.pane, "Enter")
+
+    def test_text_below_the_shell_of_a_terminal_tab_ends_nothing(self):
+        window = self.background_in_a_terminal_tab()
+        self.draws(text="half a thought")
+        wait_until(lambda: "half a thought" in self.text(), "the text")
+        for hard in (False, True):
+            with self.subTest(hard=hard):
+                self.ends_nothing(window, "its input line in its tab of STEER-IT holds text", hard=hard)
+        self.assertEqual(self.asked, [])
+
+    def test_late_text_below_the_shell_of_a_terminal_tab_ends_nothing(self):
+        window = self.background_in_a_terminal_tab()
+
+        def typed(*_):
+            self.draws(text="late words")
+            wait_until(lambda: "late words" in self.text(), "the late words")
+            return ""
+
+        with mock.patch.object(restart, "_changed", typed):
+            self.ends_nothing(window, "holds text")
+
+    def test_a_terminal_tab_keeps_its_shell_and_takes_keys_after_the_restart(self):
+        self.background_in_a_terminal_tab()
+        locked, real = [], move._go_on
+
+        def opens(*words):
+            locked.append(self.asks_tmux("#{pane_input_off}"))
+            return real(*words)
+
+        with mock.patch.object(move, "_go_on", opens):
+            code, out, err = self.run_it("y")
+        self.assertEqual((code, err, locked), (0, "", ["1"]))
+        self.assertIn("in the background, and its tab shows its shell again. Open it: steer attach plum", out)
+        self.assertEqual(self.asks_tmux("#{pane_pid} #{pane_input_off} #{@steer_key}."), f"{self.shell} 0 terminal:1.")
+        self.assertEqual((len(self.calls()), len(self.running()), self.notes()), (1, 1, []))
+        self.types("echo still-$((40 + 2))")
+        wait_until(lambda: "still-42" in self.text(), "the shell to answer")
+
+    def test_a_server_that_only_began_with_the_attach_does_not_stop_the_new_start(self):
+        super().background()
+        other = ["tmux", "-S", str(self.root / "other"), "-f", os.devnull]
+        subprocess.run([*other, "new-session", "-d", str(self.program), "attach", ATTACH], check=True, timeout=10)
+        self.addCleanup(subprocess.run, [*other, "kill-server"], timeout=10, check=False)
+        subprocess.run([*other, "new-window", "-d", "sleep", "60"], check=True, timeout=10)
+        self.patched(restart, "DETACHES_WITHIN", new=2.0)
+        code, _, err = self.run_it("y")
+        self.assertEqual((code, err, len(self.calls()), len(self.running())), (0, "", 1, 1))
+
+    def test_only_a_program_that_is_the_attach_counts_as_one(self):
+        shows = ["attach", ATTACH]
+        for words in (["claude", *shows], ["/opt/bin/claude", *shows], ["/usr/bin/node", "/opt/bin/claude", *shows], ["node", "--title=x", "/opt/bin/claude", *shows]):
+            self.assertTrue(host_tab.attaches(words, self.identity), words)
+        for words in (["tmux", "new-session", "claude", *shows], ["SCREEN", "claude", *shows], ["node", "other.js", "claude", *shows], ["claude", "attach", "d0000000"], shows, []):
+            self.assertFalse(host_tab.attaches(words, self.identity), words)
+
     def test_text_that_comes_after_the_last_look_ends_nothing(self):
         window = self.background()
 

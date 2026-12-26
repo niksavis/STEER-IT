@@ -1,4 +1,5 @@
 import contextlib
+import re
 import shlex
 import subprocess
 import time
@@ -21,6 +22,7 @@ HOLDS = "its input line in its tab of STEER-IT holds text, or STEER-IT cannot re
 CLOSED = "its tab closed"
 SILENT = "the engine of STEER-IT did not answer"
 NOT_SEEN = "STEER-IT does not see it there"
+RUNS_A_SCRIPT = re.compile(r"node|bun|deno|python[\d.]*")
 
 
 @dataclass(frozen=True)
@@ -29,6 +31,7 @@ class Tab:
     window: engine.Handle
     pid: int | None
     waits: bool
+    in_shell: bool = False
 
 
 @dataclass(frozen=True)
@@ -43,7 +46,8 @@ def of(session_id: str, attach_id: str) -> Tab | None:
         hosting = _hosting()
         if not hosting.socket.exists() or not hosting.running():
             return None
-        panes = [Tab(pane.id, pane.window, pane.pid, pane.mark == attach_id) for pane in hosting.panes() if pane.mark == attach_id or _shows(pane.pid, session_id)]
+        known = processes.every()
+        panes = [tab for pane in hosting.panes() if (tab := _tab(pane, session_id, attach_id, known))]
     except FAILED as error:
         raise SourceError(f"STEER-IT cannot see if a tab of STEER-IT shows it ({error})") from None
     if len(panes) > 1:
@@ -76,7 +80,7 @@ def quiet(tab: Tab, name: str) -> str:
             time.sleep(SETTLES)
             if _empty(hosting.screen(tab.pane), name):
                 return ""
-    _unlock(tab)
+    unlock(tab)
     return HOLDS
 
 
@@ -85,7 +89,7 @@ def hold(tab: Tab, name: str, attach_id: str) -> str:
     try:
         _hosting().hold(tab.pane, tab.window, attach_id, f"claude:{attach_id}", [*NOTICE, WORDS.format(name=shown, command=shlex.quote(shown))])
     except FAILED:
-        _unlock(tab)
+        unlock(tab)
         return SILENT
     return ""
 
@@ -106,16 +110,26 @@ def show(tab: Tab, session_id: str, held: str, attach_id: str, folder: str) -> s
 
 
 def attaches(words: list[str], session_id: str) -> bool:
-    return delivery._attaches(words[-3:], session_id)
+    before = words[:-3]
+    runs_it = not before or (RUNS_A_SCRIPT.fullmatch(Path(before[0]).name) and all(word.startswith("-") for word in before[1:]))
+    return bool(runs_it) and delivery._attaches(words[-3:], session_id)
+
+
+def unlock(tab: Tab) -> None:
+    with contextlib.suppress(*FAILED):
+        _hosting().unlock(tab.pane)
 
 
 def _hosting() -> engine.TmuxEngine:
     return engine.TmuxEngine(engine.folder())
 
 
-def _unlock(tab: Tab) -> None:
-    with contextlib.suppress(*FAILED):
-        _hosting().unlock(tab.pane)
+def _tab(pane: engine.Pane, session_id: str, attach_id: str, known: dict[int, processes.Process]) -> Tab | None:
+    if pane.mark == attach_id or _shows(pane.pid, session_id):
+        return Tab(pane.id, pane.window, pane.pid, pane.mark == attach_id)
+    if pane.pid and any(_shows(each.pid, session_id) for each in processes.tree(pane.pid, known)[1:]):
+        return Tab(pane.id, pane.window, pane.pid, False, in_shell=True)
+    return None
 
 
 def _empty(text: str, name: str) -> bool:
