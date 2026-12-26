@@ -1,7 +1,6 @@
 import json
 import os
 import re
-import shlex
 import shutil
 import tempfile
 from collections.abc import Collection, Iterator, Mapping
@@ -19,15 +18,16 @@ LARGEST = 200_000
 LONGEST = 500
 ABOUT = {"name": "steer-it", "description": "Skills and agents that STEER-IT brings to a session", "author": {"name": "STEER-IT"}}
 VARIABLE = re.escape("$" + "{CLAUDE_SKILL_DIR}")
-PLACE = r"((?:/(?:\.\.|[\w.-]*\w))*)"
+PLACE = r"((?:/+(?:\.\.|\.(?=/)|[\w.-]*\w))*)"
 FILLED = re.compile(VARIABLE + PLACE)
-UNFILLED = re.compile(r"\$\{?\w*(?:SKILL|PLUGIN)_(?:DIR|ROOT)\w*\}?")
-BASICLY = re.compile(r"\.basicly\b|\bbasicly(?:\s+[\w-]|[`-])")
+UNFILLED = re.compile(r"\$\{?\w*_(?:DIR|ROOT)\w*\}?")
+BASICLY = re.compile(r"\.basicly\b|\bbasicly(?:\s+[\w\"'$<-]|[`-])|(?:-m|\buvx)\s+basicly\b|[\[(,]\s*[\"']basicly[\"']")
 LINK = re.compile(r"\]\(\s*<?([^)\s>]+)|^\s*\[(?!\^)[^\]]+\]:\s*<?([^\s>]+)", re.MULTILINE)
 ELSEWHERE = re.compile(r"[a-z][a-z0-9+.-]*:|#", re.IGNORECASE)
 HEAD = re.compile(r"\A---\n(.*?)^---$", re.DOTALL | re.MULTILINE)
-NEEDS = re.compile(r"^skills:[ \t]*(.*(?:\n[ \t]*-.*)*)", re.MULTILINE)
-UNNAMED = re.compile(r"['`]")
+NEEDS = re.compile(r"^skills:(.*(?:\n(?![^\s#-]).*)*)", re.MULTILINE)
+REMARK = re.compile(r"(?:^|\s)#.*")
+UNNAMED = re.compile(r"[^\w@%+=:,./-]")
 BROKEN = "this copy of STEER-IT holds no complete set of its skills. Install STEER-IT again"
 
 
@@ -46,8 +46,8 @@ TOOLS = {
 
 
 def make(tool: str, folder: Path, skills_out: Collection[str] = (), agents_out: Collection[str] = (), source: Path = SOURCE) -> str:
-    if not folder.is_absolute() or os.path.normpath(folder) != str(folder) or not str(folder).isprintable() or UNNAMED.search(str(folder)):
-        raise SourceError(f"the skills of STEER-IT need a full path without quote marks, not {str(folder)!r}")
+    if not folder.is_absolute() or os.path.normpath(folder) != str(folder) or UNNAMED.search(str(folder)):
+        raise SourceError(f"the skills of STEER-IT need a full path without a space, a quote mark or another sign that a shell reads, not {str(folder)!r}")
     files = _contents(tool, folder, set(skills_out), set(agents_out), source)
     if found := _rules(files):
         raise SourceError(f"the skills of STEER-IT break a rule: {'; '.join(found)}")
@@ -79,6 +79,10 @@ def faults(folder: Path, digest: str) -> list[str]:
     return [*(found[name] for name in sorted(found)), *_rules(files)]
 
 
+def inside(name: str) -> bool:
+    return os.path.normpath(name) == name and not name.startswith(("/", ".."))
+
+
 def _sum(data: bytes) -> str:
     return sha256(data).hexdigest()
 
@@ -90,6 +94,8 @@ def _json(value: object) -> bytes:
 def _source(source: Path) -> tuple[str, dict[str, bytes]]:
     try:
         manifest = json.loads((source / MANIFEST).read_bytes())
+        if not all(map(inside, manifest["files"])):
+            raise SourceError(BROKEN)
         files = {name: (source / name).read_bytes() for name in manifest["files"]}
         if any(_sum(data) != manifest["files"][name] for name, data in files.items()):
             raise SourceError(BROKEN)
@@ -128,7 +134,12 @@ def _placed(name: str, data: bytes, folder: Path, shape: Tool) -> bytes:
         return data
     home = "/".join(name.split("/")[:2])
     text = data.decode(errors="surrogateescape")
-    return FILLED.sub(lambda found: shlex.quote(os.path.normpath(f"{folder}/{home}{found[1]}")), text).encode(errors="surrogateescape")
+
+    def full(found: re.Match[str]) -> str:
+        place = os.path.normpath(f"{home}{found[1]}")
+        return f"{folder}/{place if inside(place) else home + found[1]}"
+
+    return FILLED.sub(full, text).encode(errors="surrogateescape")
 
 
 def _write(folder: Path, files: Mapping[str, bytes]) -> None:
@@ -150,7 +161,12 @@ def _write(folder: Path, files: Mapping[str, bytes]) -> None:
 
 def _read(folder: Path) -> tuple[dict[str, bytes], dict[str, str]]:
     files, strange = dict[str, bytes](), dict[str, str]()
-    for path in folder.rglob("*"):
+
+    def lost(error: OSError) -> None:
+        name = Path(error.filename).relative_to(folder).as_posix()
+        strange[name] = f"{name}: {error.strerror or type(error).__name__}"
+
+    for path in (place / name for place, folders, names in folder.walk(on_error=lost) for name in [*folders, *names]):
         name = path.relative_to(folder).as_posix()
         if path.is_symlink():
             strange[name] = f"{name}: a link"
@@ -205,8 +221,10 @@ def _paths(name: str, text: str, folder: str, shape: Tool, files: Collection[str
         links = [(match, match[1] or match[2]) for match in LINK.finditer(text)]
         named += [(match, f"/{os.path.dirname(name)}/{link.partition('#')[0]}") for match, link in links if not ELSEWHERE.match(link)]
     for match, place in named:
-        target = os.path.normpath(place or "/").lstrip("/")
-        if target and target not in files and not any(held.startswith(f"{target}/") for held in files):
+        target = os.path.normpath(place.lstrip("/") or ".")
+        if target != "." and not inside(target):
+            yield _line(text, match), f"{target} is outside the copy"
+        elif target != "." and target not in files and not any(held.startswith(f"{target}/") for held in files):
             yield _line(text, match), f"no file {target}"
 
 
@@ -215,6 +233,6 @@ def _line(text: str, match: re.Match[str]) -> int:
 
 
 def _needed(text: str) -> list[str]:
-    head = HEAD.search(text)
+    head = HEAD.search(text.replace("\r\n", "\n"))
     named = NEEDS.search(head[1]) if head else None
-    return re.findall(r"[\w:][\w:-]*", named[1]) if named else []
+    return re.findall(r"[\w:][\w:-]*", REMARK.sub("", named[1])) if named else []

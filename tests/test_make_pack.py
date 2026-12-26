@@ -124,6 +124,8 @@ class Made(unittest.TestCase):
             ({swarm: None}, "skill swarm"),
             ({catalog: None}, "agent reviewer"),
             ({f"{INFO}/licenses/LICENSE": None}, "LICENSE: missing"),
+            ({"basicly/catalog/../../../../out.txt": "out"}, "outside"),
+            ({f"basicly/catalog/{self.base}/out.txt": "out"}, "outside"),
             ({"basicly/entry.py": "def main():\n    raise SystemExit('made up fault')\n"}, "made up fault"),
         ):
             with self.subTest(reason):
@@ -131,6 +133,23 @@ class Made(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertRegex(said, reason)
                 self.assertEqual(self.held(self.target), first)
+                self.assertFalse((self.base / "out.txt").exists())
+
+    def test_a_disk_that_is_full_keeps_the_old_files(self):
+        self.assertEqual(self.run_script()[0], 0)
+        first, rename, full = self.held(self.target), Path.rename, OSError(28, "No space left on device")
+
+        def stops(path: Path, target: Path) -> Path:
+            if path.name == "new":
+                raise full
+            return rename(path, target)
+
+        for stop in (mock.patch.object(make_pack.shutil, "copytree", side_effect=full), mock.patch.object(Path, "rename", stops)):
+            with self.subTest(str(stop.attribute)), stop:
+                code, said = self.run_script()
+                self.assertEqual((code, self.held(self.target)), (1, first))
+                self.assertIn("No space left", said)
+                self.assertEqual([path.name for path in self.base.iterdir() if path.name.startswith(".")], [])
 
     def test_a_wheel_with_another_checksum_never_runs(self):
         good = self.release()

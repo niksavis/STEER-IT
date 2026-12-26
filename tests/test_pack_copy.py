@@ -99,21 +99,23 @@ class Made(Case):
         self.assertIn(f"`{self.folder}/skills/beta/scripts/side.py`", text)
         self.assertNotIn("CLAUDE_SKILL_DIR", text)
 
-    def test_a_folder_with_a_space_gives_one_word_for_the_shell(self):
-        folder = self.base / "copies" / "my own"
-        digest = self.make("copilot", folder)
-        line = (folder / "skills/alpha/references/more.md").read_text(encoding="utf-8").split("`")[1]
-        self.assertEqual(shlex.split(line), ["python3", str(folder / "skills/beta/scripts/side.py")])
-        self.assertEqual(pack_copy.faults(folder, digest), [])
-
-    def test_a_folder_that_no_text_can_name_is_refused(self):
-        for folder in (Path("near"), self.base / "copies" / "it's", self.base / "copies" / "a`b", self.base / "copies" / "a\nb"):
-            with self.subTest(str(folder)), self.assertRaises(SourceError):
-                self.make("copilot", folder)
+    def test_a_folder_that_a_text_cannot_name_as_one_plain_word_is_refused(self):
+        for tool in AGENTS_IN:
+            for name in ("it's", "a`b", "a\nb", "my own", "a;b", "a$(b)", "a&b", 'a"b', "a*b", "~a"):
+                with self.subTest(tool=tool, name=name), self.assertRaisesRegex(SourceError, "full path"):
+                    self.make(tool, self.base / "copies" / name)
+            with self.subTest(tool=tool, name="near"), self.assertRaisesRegex(SourceError, "full path"):
+                self.make(tool, Path("near"))
         self.assertEqual(list(self.folder.parent.iterdir()), [])
 
+    def test_a_folder_with_letters_of_another_language_is_one_word_for_the_shell(self):
+        folder = self.base / "copies" / "\xe9aba_1.2-x+y"
+        self.assertEqual(pack_copy.faults(folder, self.make("copilot", folder)), [])
+        line = (folder / "skills/alpha/references/more.md").read_text(encoding="utf-8").split("`")[1]
+        self.assertEqual(shlex.split(line), ["python3", str(folder / "skills/beta/scripts/side.py")])
+
     def test_a_folder_below_a_name_that_the_rules_refuse_is_no_fault(self):
-        folder = self.base / ".basicly" / "basicly check"
+        folder = self.base / ".basicly" / "basicly-check"
         folder.parent.mkdir()
         self.assertEqual(pack_copy.faults(folder, self.make("copilot", folder)), [])
 
@@ -169,6 +171,19 @@ class Made(Case):
             self.make()
         self.assertFalse(self.folder.exists())
 
+    def test_a_package_that_names_a_file_outside_its_folder_writes_nothing(self):
+        for name in ("skills/../../out.md", str(self.base / "out.md")):
+            with self.subTest(name):
+                shutil.rmtree(self.source)
+                source(self.source)
+                manifest = json.loads((self.source / "manifest.json").read_text())
+                (self.source / name).write_text("out")
+                manifest["files"][name] = sha256(b"out").hexdigest()
+                (self.source / "manifest.json").write_text(json.dumps(manifest))
+                with self.assertRaisesRegex(SourceError, "Install STEER-IT again"):
+                    self.make()
+                self.assertEqual(list(self.folder.parent.iterdir()), [])
+
     def test_bytecode_beside_the_package_does_not_get_in(self):
         (self.source / "skills/alpha/scripts/__pycache__").mkdir()
         (self.source / "skills/alpha/scripts/__pycache__/run.pyc").write_bytes(b"\0")
@@ -201,6 +216,17 @@ class Checked(Case):
         shutil.move(self.folder, self.base / "moved")
         os.symlink(self.base / "moved", self.folder)
         self.assertIn("a link", self.faults())
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads each folder")
+    def test_a_folder_that_cannot_be_listed_is_named(self):
+        hidden = self.folder / "skills/beta/hooks"
+        hidden.mkdir()
+        (hidden / "hooks.json").write_text("{}")
+        self.addCleanup(hidden.chmod, 0o700)
+        for mode in (0o300, 0o311, 0o000, 0o600):
+            with self.subTest(oct(mode)):
+                hidden.chmod(mode)
+                self.assertIn("skills/beta/hooks", self.faults())
 
     def test_a_pipe_in_place_of_a_file_does_not_stop_the_check(self):
         (self.folder / "skills/beta/SKILL.md").unlink()
@@ -241,7 +267,7 @@ class Texts(Case):
         return str(caught.exception)
 
     def test_a_text_that_needs_basicly_is_refused_with_its_place(self):
-        for text in ("run python3 .basicly/core/x.py", "run basicly check", "run basicly --version", "run basicly-tracker list", "the `basicly` command", "run basicly\ncheck"):
+        for text in ("run python3 .basicly/core/x.py", "run basicly check", "run basicly --version", "run basicly-tracker list", "the `basicly` command", "run basicly\ncheck", 'basicly "$X"', "basicly $X", "basicly <verb>", "python3 -m basicly", "uvx basicly"):
             for tool in AGENTS_IN:
                 with self.subTest(text=text, tool=tool):
                     self.assertIn("skills/beta/SKILL.md:7:", self.refused({"skills/beta/SKILL.md": f"---\nname: beta\ndescription: second\n---\n\nPlain.\n{text}\n"}, tool))
@@ -249,9 +275,15 @@ class Texts(Case):
     def test_a_script_that_needs_basicly_is_refused_with_its_place(self):
         self.assertIn("skills/beta/scripts/side.py:2:", self.refused({"skills/beta/scripts/side.py": "import os\nos.system('basicly check')\n"}))
 
+    def test_a_script_that_names_basicly_as_a_word_of_a_command_is_refused(self):
+        for line in ('run(["basicly", "check"])', "run(['uvx', 'basicly'])", 'run([sys.executable, "-m", "basicly"])', 'which("basicly")'):
+            for tool in AGENTS_IN:
+                with self.subTest(line=line, tool=tool):
+                    self.assertIn("skills/beta/scripts/side.py:2:", self.refused({"skills/beta/scripts/side.py": f"import sys\n{line}\n"}, tool))
+
     def test_the_name_alone_is_no_command(self):
         shutil.rmtree(self.source)
-        source(self.source, {"skills/beta/scripts/side.py": "FORMAT = 'basicly.capabilities'\nPLACE = 'state' + '/basicly'\n", "skills/beta/references/a.md": "both name basicly.toml)\n"})
+        source(self.source, {"skills/beta/scripts/side.py": "FORMAT = 'basicly.capabilities'\nPLACE = 'state' + '/basicly'\nBASE = home / 'basicly' / FORMAT\n", "skills/beta/references/a.md": "both name basicly.toml)\n"})
         self.make()
 
     def test_a_link_without_a_file_is_refused_with_its_place(self):
@@ -263,7 +295,7 @@ class Texts(Case):
         self.assertIn("skills/alpha/references/more.md:3:", self.refused({}, skills_out=("alpha",)))
 
     def test_a_folder_variable_that_no_tool_fills_in_is_refused_with_its_place(self):
-        for word in ("$CLAUDE_SKILL_DIR/a", "$" + "{CLAUDE_PLUGIN_ROOT}/a", "$" + "{COPILOT_PLUGIN_ROOT}/a", "$PLUGIN_ROOT"):
+        for word in ("$CLAUDE_SKILL_DIR/a", "$" + "{CLAUDE_PLUGIN_ROOT}/a", "$" + "{COPILOT_PLUGIN_ROOT}/a", "$PLUGIN_ROOT", "$" + "{CLAUDE_PROJECT_DIR}/a", "$OTHER_DIR/a", "$" + "{MY_ROOT}"):
             for tool in AGENTS_IN:
                 with self.subTest(word=word, tool=tool):
                     self.assertIn("skills/beta/SKILL.md:2:", self.refused({"skills/beta/SKILL.md": f"# Beta\nrun {word}\n"}, tool))
@@ -276,8 +308,32 @@ class Texts(Case):
                 with self.subTest(tool=tool, name=name):
                     self.assertIn(f"{name}:2:", self.refused({name: f"# Beta\nrun {VARIABLE}/scripts/none.py\n"}, tool))
 
+    def test_a_path_that_leads_out_of_the_copy_is_refused_with_its_place(self):
+        for tool in AGENTS_IN:
+            for text in ("[a](../../../LICENSE)", "[a](../../../../etc/hosts)", f"run {VARIABLE}/../../../LICENSE", f"run {VARIABLE}/../../../gone.py", f"run {VARIABLE}/../../../one/LICENSE"):
+                for name in ("skills/beta/SKILL.md", "skills/beta/a.md"):
+                    with self.subTest(tool=tool, text=text, name=name):
+                        self.assertIn(f"{name}:2:", self.refused({name: f"# Beta\n{text}\n"}, tool))
+
+    def test_a_path_in_another_form_is_checked_too(self):
+        for tool in AGENTS_IN:
+            for place in ("//scripts/none.py", "/./scripts/none.py", "/scripts//none.py", "/scripts/../none.py"):
+                with self.subTest(tool=tool, place=place):
+                    self.assertIn("skills/beta/SKILL.md:2:", self.refused({"skills/beta/SKILL.md": f"# Beta\nrun {VARIABLE}{place}\n"}, tool))
+
+    def test_a_path_with_a_gap_to_fill_in_keeps_its_gap(self):
+        shutil.rmtree(self.source)
+        source(self.source, {"skills/alpha/references/more.md": f"run {VARIABLE}/scripts/<name>.py or {VARIABLE}/.\n"})
+        self.make("copilot")
+        self.assertEqual(self.text("skills/alpha/references/more.md"), f"run {self.folder}/skills/alpha/scripts/<name>.py or {self.folder}/skills/alpha/.\n")
+
+    def test_a_comment_or_the_next_key_names_no_skill(self):
+        shutil.rmtree(self.source)
+        source(self.source, {"agents/claude/reviewer.md": "---\nname: reviewer\nskills:\n- alpha # not gamma\ntools: Read\n---\n\nReview.\n"})
+        self.make()
+
     def test_an_agent_with_a_skill_that_the_pack_does_not_hold_is_refused(self):
-        for skills in ("skills:\n- gamma\n", "skills: [alpha, gamma]\n", "skills: gamma\n"):
+        for skills in ("skills:\n- gamma\n", "skills: [alpha, gamma]\n", "skills: gamma\n", "skills: [alpha,\n  gamma]\n", "skills:\n  - alpha\n\n  - gamma\n", "skills:\r\n- alpha\r\n- gamma\r\n"):
             with self.subTest(skills):
                 found = self.refused({"agents/claude/reviewer.md": f"---\nname: reviewer\n{skills}---\n\nReview.\n"})
                 self.assertRegex(found, r"agents/reviewer\.md.*gamma")

@@ -53,6 +53,8 @@ def written(wheel: Path, folder: Path) -> dict[str, bytes]:
         names = [name for name in held.namelist() if not name.endswith("/")]
         for name in names:
             if name.startswith(CATALOG):
+                if not pack_copy.inside(name.removeprefix(CATALOG)):
+                    raise SourceError(f"the release holds a file outside its catalog: {name!r}")
                 place = core / name.removeprefix(CATALOG)
                 place.parent.mkdir(parents=True, exist_ok=True)
                 place.write_bytes(held.read(name))
@@ -103,9 +105,21 @@ def make(release: Release, target: Path) -> None:
         sums = {place: sha256(files[place]).hexdigest() for place in sorted(files)}
         (made / pack_copy.MANIFEST).write_text(json.dumps({"basicly": release.version, "files": sums}, indent=2) + "\n", encoding="utf-8")
         copies(made, base / "copies")
+        replace(made, target)
+
+
+def replace(made: Path, target: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix=f".{target.name}-", dir=target.parent) as name:
+        new, old = Path(name) / "new", Path(name) / "old"
+        shutil.copytree(made, new)
         if target.exists():
-            shutil.rmtree(target)
-        shutil.copytree(made, target)
+            target.rename(old)
+        try:
+            new.rename(target)
+        except OSError:
+            if old.exists():
+                old.rename(target)
+            raise
 
 
 def copies(source: Path, folder: Path) -> None:
