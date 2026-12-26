@@ -14,7 +14,8 @@ NO_UPDATES = "DISABLE_UPDATES"
 def other_data(env, home):
     named = env.get(DATA, "")
     own = home / ".local" / "share"
-    return named if named and (not os.path.isabs(named) or os.path.realpath(named) != os.path.realpath(own)) else ""
+    direct = os.path.normpath(named) in (os.path.normpath(own), os.path.realpath(own)) and os.path.realpath(named) == os.path.realpath(own)
+    return "" if not named or direct else named
 
 
 def target(place):
@@ -29,16 +30,19 @@ def targets(env, home):
 
 
 def run(command, env):
-    started = []
+    started, early = [], []
 
     def passes(number, _):
-        if number != signal.SIGINT:
-            for trial in started:
-                trial.send_signal(number)
+        if not started:
+            early.append(number)
+        elif number != signal.SIGINT:
+            started[0].send_signal(number)
 
-    old = {number: signal.signal(number, passes) for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    old = {number: signal.signal(number, passes) for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)}
     try:
         started.append(subprocess.Popen(command, env=env))
+        for number in early:
+            started[0].send_signal(number)
         code = started[0].wait()
     finally:
         for number, handler in old.items():
@@ -48,8 +52,21 @@ def run(command, env):
 
 def repair(place, old):
     if os.path.isabs(old) and os.path.exists(old) and old != place:
-        return f"If the claude command now lies in a folder of the trial, put it back before you delete that folder: ln -sfn {shlex.quote(old)} {shlex.quote(place)}"
-    return "If the claude command does not start any more, install Claude Code again"
+        return f"If the claude command now lies in a folder of the trial, put it back before you delete that folder:\nln -sfn {shlex.quote(old)} {shlex.quote(place)}"
+    if os.path.exists(place):
+        return f"The claude command of this computer now lies in {os.path.dirname(os.path.realpath(place))}. Do not delete that folder before Claude Code is installed again"
+    return "The claude command does not start any more. Install Claude Code again"
+
+
+def from_here(command):
+    name = command[0]
+    if os.path.isabs(name) or not os.path.isfile(name):
+        return ""
+    direct = os.access(name, os.X_OK)
+    if direct and os.path.dirname(name):
+        return ""
+    opens = [] if direct else ["python3" if name.endswith(".py") else "sh"]
+    return "\nIt is a file in the current folder. Start it with:\npython3 scripts/claude_trial.py -- " + shlex.join([*opens, os.path.join(".", os.path.normpath(name)), *command[1:]])
 
 
 def main(argv, env, home):
@@ -64,12 +81,12 @@ def main(argv, env, home):
     try:
         code = run(command, {**env, NO_UPDATES: "1"})
     except OSError as error:
-        print(f"claude_trial: cannot start {command[0]}: {error.strerror}", file=sys.stderr)
+        print(f"claude_trial: cannot start {command[0]}: {error.strerror}{from_here(command)}", file=sys.stderr)
         return NOT_FOUND
     after = targets(env, home)
     moved = [place for place in before if before[place] != after[place]]
     for place in moved:
-        print(f"claude_trial: {place} changed during the trial\n  before: {before[place]}\n  after:  {after[place]}\n{repair(place, before[place])}. The trial itself ended with {code}", file=sys.stderr)
+        print(f"claude_trial: {place} changed during the trial\n  before: {before[place]}\n  after:  {after[place]}\n{repair(place, before[place])}\nThe trial itself ended with {code}", file=sys.stderr)
     return REFUSED if moved else code
 
 

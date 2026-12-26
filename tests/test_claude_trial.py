@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "claude_trial.py"
 
@@ -66,6 +67,24 @@ class ClaudeTrial(unittest.TestCase):
                 self.ran.unlink(missing_ok=True)
                 self.assertEqual((self.python("", **more), self.ran.exists()), ((0, ""), True))
 
+    def test_a_way_through_a_link_to_the_data_folder_of_the_person_starts_nothing(self):
+        self.trial.mkdir(exist_ok=True)
+        (self.trial / "data").symlink_to(self.data)
+        (self.trial / "local").symlink_to(self.data.parent)
+        for named in (self.trial / "data", f"{self.trial / 'data'}/", self.trial / "local" / "share"):
+            with self.subTest(named=str(named)):
+                code, said = self.python("", XDG_DATA_HOME=str(named))
+                self.assertEqual((code, self.ran.exists()), (125, False))
+                self.assertIn("XDG_DATA_HOME", said)
+
+    def test_a_data_folder_that_the_person_made_a_link_starts_the_trial(self):
+        moved = self.home / "disk"
+        self.data.rename(moved)
+        self.data.symlink_to(moved)
+        for named in (self.data, moved):
+            self.ran.unlink(missing_ok=True)
+            self.assertEqual((self.python("", XDG_DATA_HOME=str(named)), self.ran.exists()), ((0, ""), True))
+
     def test_the_trial_runs_with_updates_turned_off(self):
         self.python("", DISABLE_UPDATES="0")
         self.assertEqual(self.ran.read_text(encoding="utf-8"), "1")
@@ -109,6 +128,26 @@ class ClaudeTrial(unittest.TestCase):
         self.assertEqual(code, 127)
         self.assertIn("no-such-trial", said)
 
+    def test_a_script_of_the_current_folder_is_named_with_the_command_that_starts_it(self):
+        self.trial.mkdir(exist_ok=True)
+        (self.trial / "try it.sh").write_text("exit 0\n", encoding="utf-8")
+        with contextlib.chdir(self.trial):
+            for word in ("try it.sh", "./try it.sh"):
+                with self.subTest(word=word):
+                    code, said = self.run_it("--", word)
+                    self.assertEqual(code, 127)
+                    self.assertIn("python3 scripts/claude_trial.py -- sh './try it.sh'", said)
+
+    def test_the_command_for_a_file_of_the_current_folder_fits_the_file(self):
+        self.trial.mkdir(exist_ok=True)
+        (self.trial / "look.py").write_text("", encoding="utf-8")
+        (self.trial / "try-it").write_text("#!/bin/sh\n", encoding="utf-8")
+        (self.trial / "try-it").chmod(0o755)
+        with contextlib.chdir(self.trial):
+            for word, start in (("look.py", "python3 ./look.py 'a b'"), ("try-it", "./try-it 'a b'")):
+                with self.subTest(word=word):
+                    self.assertIn(f"python3 scripts/claude_trial.py -- {start}", self.run_it("--", word, "a b")[1].splitlines())
+
     def test_no_command_shows_the_usage(self):
         for words in ((), ("--",), ("--help",), ("true",)):
             code, said = self.run_it(*words)
@@ -116,7 +155,7 @@ class ClaudeTrial(unittest.TestCase):
             self.assertIn("usage", said)
 
     def test_an_end_from_outside_still_compares_the_link(self):
-        for sent, whole in ((signal.SIGINT, True), (signal.SIGTERM, False), (signal.SIGHUP, False)):
+        for sent, whole in ((signal.SIGINT, True), (signal.SIGTERM, False), (signal.SIGHUP, False), (signal.SIGQUIT, False), (signal.SIGQUIT, True)):
             with self.subTest(sent=sent.name):
                 self.link.unlink()
                 self.link.symlink_to(self.old)
@@ -131,7 +170,36 @@ class ClaudeTrial(unittest.TestCase):
 
     def test_the_message_names_the_command_that_puts_the_link_back(self):
         _, said = self.python("os.unlink(sys.argv[1]); os.symlink(sys.argv[2], sys.argv[1])", str(self.link), str(self.new))
-        self.assertIn(f"ln -sfn {self.old} {self.link}", said)
+        self.assertIn(f"ln -sfn {self.old} {self.link}", said.splitlines())
+
+    def test_a_command_that_cannot_be_put_back_names_the_folder_that_must_stay(self):
+        moves = "import contextlib\nwith contextlib.suppress(FileNotFoundError): os.unlink(sys.argv[1])\nos.symlink(sys.argv[2], sys.argv[1])\nif len(sys.argv) > 3: os.unlink(sys.argv[3])"
+        for before in ("a plain file", "missing", "a dead link", "deleted during the trial"):
+            with self.subTest(before=before):
+                self.link.unlink(missing_ok=True)
+                if before == "a plain file":
+                    self.link.write_text("#!/bin/sh\n", encoding="utf-8")
+                elif before == "a dead link":
+                    self.link.symlink_to(self.home / "nowhere")
+                elif before != "missing":
+                    self.link.symlink_to(self.old)
+                code, said = self.python(moves, str(self.link), str(self.new), *([str(self.old)] if before == "deleted during the trial" else []))
+                self.assertEqual(code, 125)
+                self.assertIn(f"The claude command of this computer now lies in {self.new.parent}. Do not delete that folder before Claude Code is installed again", said)
+                self.assertNotIn("ln -sfn", said)
+
+    def test_a_signal_before_the_start_reaches_the_trial(self):
+        for sent in (signal.SIGTERM, signal.SIGINT, signal.SIGQUIT):
+            with self.subTest(sent=sent.name):
+                module = script()
+                start = subprocess.Popen
+
+                def late(*words, sent=sent, start=start, **more):
+                    os.kill(os.getpid(), sent)
+                    return start(*words, **more)
+
+                with mock.patch.object(module.subprocess, "Popen", late):
+                    self.assertEqual(module.run(["sleep", "20"], {}), 128 + sent)
 
     def test_a_link_behind_the_link_is_watched(self):
         middle = self.home / "current"
