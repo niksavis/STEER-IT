@@ -13,6 +13,7 @@ from unittest import mock
 
 from steer_it import pack_copy
 
+ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = Path(__file__).parents[1] / "scripts" / "make_pack.py"
 SPEC = importlib.util.spec_from_file_location("make_pack", SCRIPT)
 assert SPEC and SPEC.loader
@@ -114,6 +115,14 @@ class Made(unittest.TestCase):
         (self.target / "skills/swarm/old.md").write_text("old")
         self.assertEqual(self.run_script("--copies", str(self.base / "copies"))[0], 0)
         self.assertEqual(self.held(self.target), first)
+
+    def test_the_licence_of_this_repository_is_not_written_a_second_time(self):
+        code, said = self.run_script("--copies", str(self.base / "out"), release=self.release({f"{INFO}/licenses/LICENSE": (ROOT / "LICENSE").read_text(encoding="utf-8")}))
+        self.assertEqual(code, 0, said)
+        self.assertFalse((self.target / "LICENSE").exists())
+        self.assertIn("LICENSE", json.loads((self.target / "manifest.json").read_text())["files"])
+        for tool in ("claude", "copilot"):
+            self.assertEqual((self.base / "out" / tool / "LICENSE").read_bytes(), (ROOT / "LICENSE").read_bytes())
 
     def test_a_refused_release_changes_nothing(self):
         self.assertEqual(self.run_script()[0], 0)

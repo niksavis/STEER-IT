@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CORE = ROOT / ".basicly" / "core"
 CHECKS = ("secret-scan.py", "local_runs.py", "guard_related.py", "guard_shell.py", "guard_rules.json")
 INSIDE = "steer_it/bundled/"
+PACK = "steer_it/pack/"
 SESSION = "0a1b2c3d-made-up"
 
 
@@ -22,9 +23,9 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def bundled(wheel: Path) -> dict[str, str]:
+def bundled(wheel: Path, inside: str = INSIDE) -> dict[str, str]:
     with zipfile.ZipFile(wheel) as held:
-        return {name.removeprefix(INSIDE): sha(held.read(name)) for name in held.namelist() if name.startswith(INSIDE) and not name.endswith("/")}
+        return {name.removeprefix(inside): sha(held.read(name)) for name in held.namelist() if name.startswith(inside) and not name.endswith("/")}
 
 
 class Built(unittest.TestCase):
@@ -61,6 +62,14 @@ class Built(unittest.TestCase):
 
     def test_a_wheel_from_the_source_package_holds_the_same_files(self):
         self.assertEqual(bundled(self.from_source), bundled(self.direct))
+
+    def test_each_wheel_holds_all_skills_and_agents_with_their_licences(self):
+        for wheel in (self.direct, self.from_source):
+            with self.subTest(wheel.parent.name), zipfile.ZipFile(wheel) as held:
+                found = bundled(wheel, PACK)
+                del found["manifest.json"]
+                self.assertEqual(found, json.loads(held.read(f"{PACK}manifest.json"))["files"])
+                self.assertEqual({"LICENSE", "THIRD_PARTY_NOTICES.md"} - found.keys(), set())
 
     def test_an_installed_wheel_keeps_a_goal_with_no_basicly_on_the_machine(self):
         site, home, programs = self.base / "site", self.base / "home", self.base / "bin"

@@ -12,6 +12,7 @@ from pathlib import Path
 from steer_it.session import SourceError
 
 SOURCE = Path(__file__).with_name("pack")
+CHECKOUT = Path(__file__).resolve().parents[2]
 MANIFEST = "manifest.json"
 LICENCES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
 SKILL = "SKILL.md"
@@ -98,12 +99,17 @@ def _source(source: Path) -> tuple[str, dict[str, bytes]]:
         manifest = json.loads((source / MANIFEST).read_bytes())
         if not all(map(inside, manifest["files"])):
             raise SourceError(BROKEN)
-        files = {name: (source / name).read_bytes() for name in manifest["files"]}
+        files = {name: _kept(source, name).read_bytes() for name in manifest["files"]}
         if any(_sum(data) != manifest["files"][name] for name, data in files.items()):
             raise SourceError(BROKEN)
         return manifest["basicly"], files
     except OSError, ValueError, KeyError, TypeError:
         raise SourceError(BROKEN) from None
+
+
+def _kept(source: Path, name: str) -> Path:
+    path = source / name
+    return CHECKOUT / name if name == LICENCES[0] and not path.exists() else path
 
 
 def _contents(tool: str, folder: Path, skills_out: set[str], agents_out: set[str], source: Path) -> dict[str, bytes]:
