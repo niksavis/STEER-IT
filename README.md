@@ -22,7 +22,7 @@ STEER-IT is in early development: commands and their output can change between [
 
 ## Install
 
-You need Git, Python 3.14 or newer, [uv](https://docs.astral.sh/uv/) and at least one of the three coding tools, signed in. Tabs need tmux 3.2 or newer. Codex and Copilot need Linux and bubblewrap.
+You need Git, Python 3.14 or newer, [uv](https://docs.astral.sh/uv/) and at least one of the three coding tools, signed in. Each session opens in a tab of STEER-IT. The tabs need tmux 3.2 or newer, which STEER-IT starts itself. Codex and Copilot need Linux and bubblewrap.
 
 ```sh
 sudo apt install bubblewrap tmux     # Debian, Ubuntu
@@ -40,15 +40,19 @@ If your terminal then does not find `steer`, run `uv tool update-shell` and open
 
 1. Run `steer setup FOLDER`. FOLDER is the folder that holds your Git projects. STEER-IT checks your tools, shows what it wants to write there, and writes after you type `y`.
 2. Only with Claude Code: if you have more than one project, type the numbers of those that you want to use now. Then run the lines that setup prints in a second terminal. Each line opens `claude` in one folder: answer that you trust the folder and type `/exit`. Go back and press `Enter`.
-3. The cockpit opens. It asks once if it may show what each agent is doing: press `a` for yes or `n` for no. Later, `steer` opens the cockpit again.
-4. Press `s`. Choose the project and the tool with the arrow keys, go to the next field with `Tab`, type a first message and press `Enter`. Your first session runs.
+3. The cockpit opens. It asks once if it may show what each agent is doing: press `a` for yes or `n` for no. If a note opens, any key closes it. Later, `steer` opens the cockpit again.
+4. Press `s`. Choose the project and the tool with the arrow keys, go to the next field with `Tab`, type a first message and press `Enter`. Your first session opens in a tab.
+
+If the tab says `Workspace not trusted`, run `claude` in that folder once and accept its question. Then start the session again.
 
 | Key | What it does |
 | --- | --- |
 | `s` | Start a session |
 | `Tab` | Type into the selected session |
-| `F12` | Go back to the list |
+| `F12` | Go back to the list, and from the list to the last tab |
 | `q` | Leave the cockpit. The sessions in the tabs keep running |
+
+`?` in the cockpit shows all keys.
 
 **Before you start Codex or Copilot:** STEER-IT hides most of your home folder from them, but [some files stay open](docs/session-view.md#what-stays-open).
 
