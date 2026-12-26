@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
+from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
 from steer_it.cockpit_rules import Place
 from steer_it.needs import collect, visible
 from steer_it.question import open_by, stamp
@@ -31,7 +31,7 @@ DOCK_REST = 0.3
 SOON_RELEASED = 0.7
 CLAUDE_AT_LEAST_EVERY = 30
 OLD_LIST_FOR = 600
-OLD_LIST = "Old list of Claude Code sessions, from {}. "
+OLD_LIST = "Old Claude Code list from {}. "
 LATEST_EVERY = 5
 CONTEXT_EVERY = 30
 CLAIMS_EVERY = 60
@@ -800,15 +800,15 @@ class ClaudeSessions:
     def __init__(self) -> None:
         self.state = None
         self.no_start = False
-        self.known_at: float | None = None
-        self.known_since = ""
+        self.known_from = ""
+        self.gone_at: float | None = None
         self.read_at = self.latest_at = 0.0
         self.result: tuple[list[Session], list[str]] = ([], [])
 
     def read(self) -> tuple[list[Session], list[str]]:
         state = (claude.state(), consent.read_sessions(), consent.read_answers())
         if self.state is None or state[1:] != self.state[1:]:
-            self.known_at = None
+            self.known_from = ""
         if self.no_start or state != self.state or time.monotonic() - self.read_at >= CLAUDE_AT_LEAST_EVERY:
             self._collect()
             self.state = state
@@ -821,16 +821,19 @@ class ClaudeSessions:
 
     def _collect(self) -> None:
         sessions, problems = collect((claude,), every=True)
-        self.no_start = any(NOT_ON_PATH in told or COULD_NOT_START in told for told in problems)
+        gone, now = any(NOT_ON_PATH in told for told in problems), time.monotonic()
+        self.no_start = gone or any(COULD_NOT_START in told for told in problems)
+        self.gone_at = (now if self.gone_at is None else self.gone_at) if gone else None
         if not problems:
-            self.known_at, self.known_since = time.monotonic(), time.strftime("%H:%M:%S")
-        elif self.known_at is not None and any(NOT_ON_PATH in told for told in problems) and time.monotonic() - self.known_at >= OLD_LIST_FOR:
-            self.known_at = None
-        if not problems or self.known_at is None:
+            self.known_from = time.strftime("%H:%M:%S")
+        elif self.gone_at is not None and now - self.gone_at >= OLD_LIST_FOR:
+            self.known_from = ""
+        if not problems or not self.known_from:
             self.result, self.latest_at = (sessions, problems), 0.0
             return
         fresh = {one.id for one in sessions}
-        self.result = [one for one in self.result[0] if one.id not in fresh] + sessions, [OLD_LIST.format(self.known_since) + told for told in problems]
+        kept = [one for one in self.result[0] if one.id not in fresh and not half_way.is_entry(one)]
+        self.result = kept + sessions, [OLD_LIST.format(self.known_from) + told for told in problems]
 
 
 class Starter:

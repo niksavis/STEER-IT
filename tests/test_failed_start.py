@@ -7,10 +7,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, codex, herdr, lifecycle, session, update, watch, workspace
+from steer_it import claude, codex, half_way, herdr, lifecycle, session, update, watch, workspace
 from steer_it.session import SourceError
 
-AGE = "Old list of Claude Code sessions, from "
+AGE = "Old Claude Code list from "
 PLACES = {
     "claude": lambda folder: claude._entries(),
     "codex": lambda folder: codex._run(["codex"], []),
@@ -157,6 +157,42 @@ class KeptList(Programs):
         with mock.patch.object(watch, "OLD_LIST_FOR", 0):
             self.assertEqual(self.read(), ([], ["claude is not on PATH. Install Claude Code or add it to PATH."]))
         self.assertEqual(self.read()[0], [])
+
+    def test_the_time_is_the_time_of_the_last_good_list_and_the_end_counts_from_the_loss_of_the_program(self):
+        self.lists("lime")
+        clock = mock.Mock(monotonic=mock.Mock(return_value=1000.0), strftime=mock.Mock(return_value="01:02:03"))
+        with mock.patch.object(watch, "time", clock):
+            self.read()
+            clock.strftime.return_value = "04:05:06"
+            self.put("claude", "\0no program")
+            self.changed()
+            clock.monotonic.return_value += watch.OLD_LIST_FOR + 100
+            names, (told,) = self.read()
+            self.assertEqual(names, ["lime"])
+            self.assertTrue(told.startswith(f"{AGE}01:02:03. "), told)
+            (self.bin / "claude").unlink()
+            self.assertEqual(self.read()[0], ["lime"])
+            clock.monotonic.return_value += watch.OLD_LIST_FOR - 1
+            self.assertEqual(self.read()[0], ["lime"])
+            clock.monotonic.return_value += 1
+            self.assertEqual(self.read()[0], [])
+
+    def test_a_restart_that_stopped_half_way_leaves_the_old_list_when_it_is_done(self):
+        self.lists("lime")
+        self.read()
+        (self.bin / "claude").unlink()
+        self.changed()
+        entry = half_way._entry({"id": "id-fig", "name": "fig"})
+        for found, names in (([entry], ["lime", "fig"]), ([entry], ["lime", "fig"]), ([], ["lime"])):
+            with mock.patch.object(half_way, "waiting", return_value=found):
+                self.assertEqual(self.read()[0], names)
+
+    def test_the_line_fits_a_window_of_80_columns(self):
+        self.lists("lime")
+        self.read()
+        self.put("claude", "\0no program")
+        self.changed()
+        self.assertLessEqual(len(self.read()[1][0]), 78)
 
     def test_a_changed_answer_to_a_question_about_reading_drops_the_old_list(self):
         self.lists("lime")

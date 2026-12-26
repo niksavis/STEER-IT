@@ -2992,7 +2992,7 @@ esac""",
         self.screen_until(reader, "lime")
         (self.root / "bin" / "claude").rename(self.root / "bin" / "away")
         self.claude_status("idle")
-        self.screen_until(reader, "Old list of Claude Code sessions, from ", "claude is not on PATH")
+        self.screen_until(reader, "Old Claude Code list from ", "claude is not on PATH")
         self.assertIsNone(process.poll())
         second = subprocess.Popen(["/bin/sleep", "600"], env={})
         self.addCleanup(second.wait, 10)

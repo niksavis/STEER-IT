@@ -34,6 +34,10 @@ class LifecycleError(SourceError):
     pass
 
 
+class GitNotStarted(LifecycleError):
+    pass
+
+
 def key(tool: str, name: str) -> str:
     if tool not in TOOLS:
         raise LifecycleError(f"{tool} is not a tool STEER-IT starts. Use one of: {', '.join(TOOLS)}")
@@ -235,7 +239,7 @@ def linked_worktree(folder: str) -> Path:
             stdin=subprocess.DEVNULL,
         )
     except OSError as error:
-        raise LifecycleError(not_started("git", error, "git is not on PATH, so STEER-IT cannot tell a linked worktree. Install git")) from None
+        raise GitNotStarted(not_started("git", error, "git is not on PATH, so STEER-IT cannot tell a linked worktree. Install git")) from None
     lines = result.stdout.splitlines()
     if result.returncode != 0 or len(lines) != 3:
         raise LifecycleError(f"{folder} is not in a git repository. Start in a linked worktree, or leave out --ends-worktree")
