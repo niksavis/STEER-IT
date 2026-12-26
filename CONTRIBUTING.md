@@ -14,6 +14,33 @@ This runs each test file in its own process. For one file, use `PYTHONPATH=src p
 
 On GitHub three jobs share the tests: `STEER_IT_TESTS_JOB=0/3` runs the first third.
 
+## Try a change with the real Claude Code
+
+Start each trial that runs the real Claude Code through one script:
+
+```sh
+python3 scripts/claude_trial.py -- COMMAND ARGUMENT
+```
+
+`COMMAND` is your trial, for example a shell script that starts the sessions, looks at them and stops them.
+
+Why: Claude Code keeps its versions in the data folder, and `~/.local/bin/claude` is a link to one of them. With an own `XDG_DATA_HOME`, Claude Code installed itself in the folder of a trial and moved the link there. When the folder was deleted, the `claude` command of the whole computer was gone.
+
+| What the script does | Exit code |
+| --- | --- |
+| It starts nothing when `XDG_DATA_HOME` names another folder than `.local/share` in your home. | 125 |
+| It starts your trial with `DISABLE_UPDATES=1`. This variable blocks [every update of Claude Code](https://code.claude.com/docs/en/env-vars). | |
+| It looks where the `claude` command leads before and after the trial. When that changed, it shows both targets and the command that puts the link back. | 125 |
+| The `claude` command leads to the same place. | the code of your trial |
+| It got no command. | 2 |
+| It cannot start your command. | 127 |
+
+Limits:
+
+- Do not set `XDG_DATA_HOME` inside your trial. The script sees only the environment that it gets.
+- Stop every session of the trial before the trial ends. The script does not see what a session does later.
+- A background session can start from a process of Claude Code that already runs. It is not known if that process gets the variable. The comparison at the end holds for it too.
+
 ## More for a contributor
 
 - [The design](docs/design.md) and its decisions.
