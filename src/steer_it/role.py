@@ -245,8 +245,8 @@ def one_start(kind: str | None, in_cockpit: bool = False, agent: str | None = No
 
 
 @contextlib.contextmanager
-def kept(session: Session, again: bool = False, before: tuple[str, ...] = ()) -> Iterator[None]:
-    place = _place_of(session)
+def kept(session: Session, again: bool = False, before: tuple[str, ...] = (), known: str | None = None) -> Iterator[None]:
+    place = _place_of(session, known)
     if place is None:
         yield
         return
@@ -265,9 +265,8 @@ def kept(session: Session, again: bool = False, before: tuple[str, ...] = ()) ->
             place.unlink(missing_ok=True)
 
 
-def beside(session: Session) -> list[str]:
-    place = _place_of(session)
-    if place is None or place == _place():
+def beside(session: Session, known: str) -> list[str]:
+    if known != WORKER:
         return []
     try:
         home = _home(decide_repo.repo_root(Path(session.place)))
@@ -281,12 +280,22 @@ def _marks(session: Session) -> set[str]:
     return {f"{session.tool} {session.id or session.name}", *([f"process {session.pid} {began}"] if began is not None else [])}
 
 
-def _place_of(session: Session) -> Path | None:
+def single(session: Session) -> str:
     start = _start_of(session, _starts())
     if session.name == "Orchestrator" or _role_of(session, start, []) == ORCHESTRATOR:
-        return _place()
+        return ORCHESTRATOR
     home = _git_folder_of(Path(session.place))
-    return _place(home) if home and _role_of(session, start, _projects(home)) == WORKER else None
+    return WORKER if home and _role_of(session, start, _projects(home)) == WORKER else ""
+
+
+def _place_of(session: Session, known: str | None = None) -> Path | None:
+    held = single(session) if known is None else known
+    if held == ORCHESTRATOR:
+        return _place()
+    home = _git_folder_of(Path(session.place)) if held == WORKER else None
+    if held == WORKER and home is None and Path(session.place).is_dir():
+        raise SourceError(f"STEER-IT cannot read the repository of {session.name}")
+    return _place(home) if home else None
 
 
 def _repo_of_a_worker() -> Path | None:

@@ -162,8 +162,8 @@ def _add(store: str, fact: dict) -> str:
 
 
 def _remove(given: str, by: dict[str, str] | None) -> str:
-    store, identity = _named(given, "shared", lambda note: not note.get("removed"))
-    _mark(store, identity, by, {"removed": True}, lambda note: not note.get("removed"))
+    store, identity = _named(given, "shared", lambda note: _may_remove(note, by))
+    _mark(store, identity, by, {"removed": True}, lambda note: _may_remove(note, by))
     return f"Removed: {identity}\nBring it back: steer facts restore {identity}\nDelete its text on this computer: steer facts erase {identity}"
 
 
@@ -185,8 +185,12 @@ def _may_restore(note: dict, by: dict[str, str] | None) -> bool:
     return (by or {}).get("who") == PERSON or _checked(note.get("removed_by"), PRIVATE).get("who", PERSON) != PERSON
 
 
-def _of(writer: str) -> list[tuple[str, str, dict]]:
-    notes = [(store, identity, note) for store in _readable() for identity, note in _facts([store]).items()]
+def _may_remove(note: dict, by: dict[str, str] | None) -> bool:
+    return not note.get("removed") or ((by or {}).get("who") == PERSON and _may_restore(note, {}))
+
+
+def _of(writer: str, by: dict[str, str] | None = None) -> list[tuple[str, str, dict]]:
+    notes = [(store, identity, note) for store in _readable() for identity, note in _facts([store], removed=None if by else False).items() if _may_remove(note, by)]
     if writer == UNKNOWN or (writer in WRITERS and writer != CLAUDE):
         found = [each for each in notes if (each[2].get("by") or {}).get("who", UNKNOWN) == writer]
     else:
@@ -209,8 +213,10 @@ def _is_of(saved: str, session: str) -> bool:
 
 
 def _remove_of(writer: str, by: dict[str, str], agrees: Callable[[str], bool]) -> str:
-    found = _of(writer)
-    if not agrees(f"Hide {_notes(len(found))} of the writer {writer}? One command brings them back. [y/N] "):
+    found = _of(writer, by)
+    hidden = sum(bool(note.get("removed")) for _, _, note in found)
+    already = f"An agent has hidden {hidden} of them already. " if hidden else ""
+    if not agrees(f"Hide {_notes(len(found))} of the writer {writer}? {already}One command brings them back. [y/N] "):
         raise SourceError("Nothing was removed, because the answer was not yes")
     together = secrets.token_hex(4)
     back = f"Bring them back: steer facts restore --together {together}"
@@ -218,7 +224,7 @@ def _remove_of(writer: str, by: dict[str, str], agrees: Callable[[str], bool]) -
 
     def is_shared(note: dict) -> bool:
         tried.append(note)
-        return not note.get("removed")
+        return _may_remove(note, by)
 
     try:
         gone = _mark_all([(store, identity) for store, identity, _ in found], by, {"removed": True, "together": together}, is_shared)
@@ -396,11 +402,11 @@ def _writer(by: dict[str, str] | None) -> str:
     return " ".join([WRITERS[by["who"]], *([by["name"]] if "name" in by else []), *([by["session"][:8]] if "session" in by else [])]) if by else "an unknown writer"
 
 
-def _facts(stores: Iterable[str], removed: bool = False, stale: bool = False) -> dict[str, dict]:
+def _facts(stores: Iterable[str], removed: bool | None = False, stale: bool = False) -> dict[str, dict]:
     valid = {}
     for store in stores:
         for identity, fact in _read(store).items():
-            if bool(fact.get("removed")) != removed or (stale and not _stale(fact)):
+            if (removed is not None and bool(fact.get("removed")) != removed) or (stale and not _stale(fact)):
                 continue
             if problem := _problem(fact, store):
                 print(f"steer: fact {identity} is left out: {problem}", file=sys.stderr)

@@ -13,6 +13,7 @@ AGAIN = "steer restart "
 TAB_FIRST = "look at its tab first, it can wait there with a question; then "
 NAME_LIMIT = 60
 LIVES_ON = 60
+SINGLE = ("", "orchestrator", "worker")
 
 
 @dataclass(frozen=True)
@@ -22,12 +23,17 @@ class Background:
     pid: int
     began: str
     beside: tuple[str, ...]
+    role: str
     given: float | None
     below: tuple[tuple[int, int, str], ...]
 
 
 def note(session_id: str, name: str, folder: str, process: list[object]) -> dict:
-    return {"v": seen.FORMAT, "id": session_id, "name": name, "place": folder, "at": time.time(), "process": process, "by": [os.getpid(), seat.started(os.getpid())]}
+    return {"v": seen.FORMAT, "id": session_id, "name": name, "place": folder, "at": time.time(), "process": process, "by": by_this_one()}
+
+
+def by_this_one() -> list[int | None]:
+    return [os.getpid(), seat.started(os.getpid())]
 
 
 def notes() -> list[tuple[Path, dict]]:
@@ -38,12 +44,12 @@ def background(held: dict) -> Background | None:
     kept, process, given = held.get("background"), held.get("process"), held.get("given")
     if not isinstance(kept, dict) or not isinstance(process, list) or len(process) != 2 or not isinstance(given, int | float | None):
         return None
-    attach_id, opens_in, below, beside, (pid, began) = kept.get("id"), kept.get("opens_in"), kept.get("below"), kept.get("beside"), process
+    attach_id, opens_in, below, beside, role, (pid, began) = kept.get("id"), kept.get("opens_in"), kept.get("below"), kept.get("beside"), kept.get("role"), process
     if not all(isinstance(each, str) and each for each in (attach_id, opens_in, began, held.get("place"))) or type(pid) is not int or not began.isdecimal():
         return None
-    if not isinstance(beside, list) or not all(isinstance(each, str) for each in beside) or not isinstance(below, list) or not all(isinstance(each, list) and [type(part) for part in each] == [int, int, str] for each in below):
+    if role not in SINGLE or not isinstance(beside, list) or not all(isinstance(each, str) for each in beside) or not isinstance(below, list) or not all(isinstance(each, list) and [type(part) for part in each] == [int, int, str] for each in below):
         return None
-    return Background(attach_id, opens_in, pid, began, tuple(beside), given, tuple((number, start, program) for number, start, program in below))
+    return Background(attach_id, opens_in, pid, began, tuple(beside), role, given, tuple((number, start, program) for number, start, program in below))
 
 
 def waiting(sessions: list[Session]) -> list[Session]:
@@ -78,6 +84,15 @@ def saved_pid(session_id: str) -> int | None:
 def worked_after(held: dict) -> bool:
     at = held.get("at")
     return isinstance(at, int | float) and turn_end.read("claude", held["id"]).get("at", 0) > at + LIVES_ON
+
+
+def waits_for(attach_id: str) -> str:
+    for _, held in notes():
+        pid = saved_pid(held["id"]) if held["id"].startswith(attach_id) else None
+        began = seat.started(pid) if pid else None
+        if held["id"].startswith(attach_id) and background(held) and not worked_after(held) and (began is None or held.get("process") == [pid, str(began)]):
+            return str(held.get("name") or held["id"])
+    return ""
 
 
 def is_entry(session: Session) -> bool:
