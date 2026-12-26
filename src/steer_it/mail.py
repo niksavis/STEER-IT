@@ -97,14 +97,40 @@ def make(name: str) -> None:
         _new(name, None)
 
 
-def begins(name: str, number: int) -> Path:
+def begins(name: str, number: int, is_new: bool = False) -> Path:
     place = _boxes() / checked_name(name)
     with _lock():
-        for folder in (_boxes().parent, _boxes(), place, *(place / part for part in PARTS)):
-            if not _is_folder(folder):
-                raise NotADirectoryError(errno.ENOTDIR, "Not a directory")
+        for folder in (_boxes().parent, _boxes(), place):
+            _check_folder(folder)
+        for part in PARTS:
+            if is_new:
+                _renew(place, part)
+            _check_folder(place / part)
         _replace(place / "given", {"number": number, "last": _last_before(name)}, START)
     return place
+
+
+def _check_folder(folder: Path) -> None:
+    if not _is_folder(folder):
+        raise NotADirectoryError(errno.ENOTDIR, "Not a directory")
+
+
+def _renew(place: Path, part: str) -> None:
+    here, before = place / part, place / f"{part}.before"
+    if not _exists(before):
+        _check_folder(here)
+        os.rename(here, before)
+    here.mkdir(mode=0o700, exist_ok=True)
+    if part != "out":
+        for each in os.listdir(before):
+            os.rename(before / each, here / each)
+    _flush(here)
+    try:
+        (before / ".lock").unlink(missing_ok=True)
+        before.rmdir()
+    except OSError:
+        _keep(before)
+    _flush(place)
 
 
 def start(name: str) -> Start | None:
@@ -510,7 +536,7 @@ def _marks(wrong: Wrong, box: str, waits: list[str]) -> None:
 def _handed(reader: str, entry: str) -> None:
     key, number, name = HANDED.fullmatch(entry).groups()
     begun, event = start(reader), _part(reader, "out") / entry
-    if begun and name == reader and number == str(int(number)) and int(number) <= begun.number and _held(reader, key):
+    if begun and name == reader and number == str(int(number)) and 1 <= int(number) <= begun.number and _held(reader, key):
         message = _copy(reader, key)
         receipts, given, mark = _part(message.get("from", reader), "receipt"), _part(reader, "given"), f"{key}~{int(number)}-{reader}"
         arrived = _changed(_part(reader, "in") / key) or _changed(receipts.parent / "sent" / key)

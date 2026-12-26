@@ -180,6 +180,45 @@ class InTheWall(Workspace):
         self.assertEqual(self.mail(again, "send O1 second"), "Stored: 2-fig\n")
         self.assertEqual(self.of("fig"), [("first", "stored", ""), ("second", "stored", "")])
 
+    def test_a_process_that_a_session_left_behind_has_no_part_in_the_box_of_the_next_session(self) -> None:
+        turns, seen, box = Path("turns"), Path("seen"), mail._boxes() / "fig"
+        forged = json.dumps({"id": "00000007-fig", "from": "fig", "to": "O1", "kind": mail.NOTE, "text": "forged", "of": None, "result": None, "record": None, "at": 1.0})
+        turns.touch()
+        Path("go").touch()
+        self.addCleanup(self.until, Path("gone").exists)
+        self.addCleanup(Path("go").unlink)
+        one = self.begin()
+        before = mail.send("O1", "fig", mail.QUESTION, "for whoever comes")[0]
+        mail.carry()
+        self.inside(one, f"setsid sh -c 'while [ -e go ]; do cat {box}/in/* >> seen; cp write {box}/out/00000007-fig; echo >> turns; sleep 0.05; done; touch gone' > /dev/null 2>&1 < /dev/null &")
+        self.turn(turns)
+        self.assertIn("for whoever comes", seen.read_text())
+        self.end(one)
+        two = self.begin()
+        Path("write").write_text(forged)
+        mail.send("O1", "fig", mail.QUESTION, "only for the second")
+        mail.carry()
+        self.turn(turns)
+        self.assertNotIn("only for the second", seen.read_text())
+        self.assertEqual(self.of("O1"), [("for whoever comes", "stored", ""), ("only for the second", "stored", "")])
+        self.assertEqual(mail.states("fig"), [])
+        said = self.mail(two, "read")
+        self.assertRegex(said, "(?s)for whoever comes.*only for the second")
+        self.assertEqual(self.mail(two, "answer 1-O1 oak"), "Stored: 1-fig\n")
+        self.assertEqual(self.of("O1")[0], ("for whoever comes", "answered", ""))
+        self.assertTrue(mail.is_over("O1", before))
+        self.assertEqual(sorted(each.name for each in box.iterdir() if each.name.partition(".")[0] != "out"), sorted(["box.json", *(part for part in mail.PARTS if part != "out")]))
+
+    def turn(self, turns: Path) -> None:
+        had = len(turns.read_text())
+        self.until(lambda: len(turns.read_text()) > had + 2)
+
+    def until(self, done) -> None:
+        deadline = time.monotonic() + 30
+        while not done():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+
     def test_messages_come_in_the_same_order_as_in_a_session_without_a_wall(self) -> None:
         mail.make("O2")
         for name, twin, carried in (("fig", "W1", ()), ("plum", "W2", range(6)), ("pear", "W3", (5,))):
@@ -280,7 +319,7 @@ class HostileBox(unittest.TestCase):
         asked = mail.send("O1", "fig", mail.QUESTION, "which tree?")[0]
         other = mail.send("O1", "W1", mail.QUESTION, "for W1")[0]
         mail.carry()
-        for key, number, name in ((asked, 2, "W1"), (asked, 3, "fig"), (asked, "02", "fig"), (other, 2, "fig"), (other, 2, "W1")):
+        for key, number, name in ((asked, 2, "W1"), (asked, 0, "fig"), (asked, 3, "fig"), (asked, "02", "fig"), (other, 2, "fig"), (other, 2, "W1")):
             place = self.event(key, number, name)
             with self.subTest(place.name):
                 self.assertEqual(mail.carry(), [])
@@ -288,6 +327,39 @@ class HostileBox(unittest.TestCase):
         self.assertEqual(self.arrived(), [])
         self.assertEqual([state for _, state, _ in mail.states("O1")], ["stored", "stored"])
         self.assertEqual([mail._given(name, key) for name, key in (("fig", asked), ("W1", other))], [[], []])
+
+    def test_a_kill_while_a_new_conversation_gets_its_folders_loses_no_message(self) -> None:
+        rename, stop = os.rename, 0
+        key = mail.send("O1", "fig", mail.QUESTION, "which tree?")[0]
+        mail.carry()
+        while True:
+            stop += 1
+            with mock.patch.object(os, "rename", side_effect=[*([mock.DEFAULT] * (stop - 1)), KeyboardInterrupt], wraps=rename):
+                try:
+                    mail.begins("fig", 2 + stop, True)
+                    break
+                except KeyboardInterrupt:
+                    pass
+            with self.subTest(stop):
+                mail.carry()
+                self.assertEqual(mail.states("O1")[-1][1], "stored")
+                mail.begins("fig", 2 + stop, True)
+                self.assertEqual(mail.start("fig").number, 2 + stop)
+                self.assertEqual(mail._names(mail._part("fig", "in")), [key])
+                self.assertEqual(sorted(each.name for each in self.out.parent.iterdir()), sorted(["box.json", *mail.PARTS]))
+        self.assertGreater(stop, len(mail.PARTS))
+
+    def test_a_folder_that_cannot_be_deleted_stays_and_the_new_one_is_empty(self) -> None:
+        (self.out / "folder").mkdir()
+        (self.out / "folder" / "file").write_text("x")
+        self.note(1)
+        self.out.chmod(0)
+        mail.begins("fig", 3, True)
+        self.assertEqual(os.listdir(self.out), [])
+        kept, = self.out.parent.glob("out.*")
+        self.addCleanup(kept.chmod, 0o700)
+        self.assertEqual(mail.carry(), [])
+        self.assertEqual(self.arrived(), [])
 
     def test_a_time_before_the_arrival_or_after_now_is_not_taken(self) -> None:
         for at in (1.0, time.time() + 1000, mail.LAST_TIME * 10, "now"):

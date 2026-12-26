@@ -143,7 +143,7 @@ def start(
     session = str(uuid.uuid4())
     if not model:
         print(f"steer: {DEFAULT_MODEL}", file=sys.stderr, flush=True)
-    command = _with_box(command, started(session))
+    command = _with_box(command, started(session), is_new=True)
     _open(command, sandbox, f"--session-id={session}", f"--name={name}", *chosen, *told)
 
 
@@ -234,11 +234,11 @@ def _hidden_from_copilot(fixed: Iterable[Path] = ()) -> list[str]:
     return wall.around("copilot", PACKAGE, facts.FROM_COPILOT, (*wall.other_homes("copilot"), *herdr.folders()), fixed)
 
 
-def _with_box(command: list[str], listed: tuple[str, int] | None) -> list[str]:
+def _with_box(command: list[str], listed: tuple[str, int] | None, is_new: bool = False) -> list[str]:
     if not listed:
         return command
     try:
-        return wall.with_box(command, mail.begins(*listed))
+        return wall.with_box(command, mail.begins(*listed, is_new))
     except (SourceError, OSError) as error:
         why = error if isinstance(error, SourceError) else error.strerror or type(error).__name__
         print(f"steer: the wall opens no box for {seen.clean(listed[0], 64)}, so steer mail does not work in this session: {why}", file=sys.stderr, flush=True)
