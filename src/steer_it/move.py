@@ -181,11 +181,13 @@ def here(offer: Offer, mode: str = "") -> Moved:
             if now != offer:
                 raise SourceError(f"{offer.name} did not move: it changed since you read the offer. Open it again to read the new one.")
             others = _others(offer.pid)
-            try:
-                signal.pidfd_send_signal(handle, signal.SIGTERM)
-            except ProcessLookupError:
-                raise SourceError(_ended(chosen)) from None
-            if not select.select([handle], [], [], ENDS_WITHIN)[0]:
+            with _closed(offer):
+                try:
+                    signal.pidfd_send_signal(handle, signal.SIGTERM)
+                except ProcessLookupError:
+                    raise SourceError(_ended(chosen)) from None
+                is_ended = bool(select.select([handle], [], [], ENDS_WITHIN)[0])
+            if not is_ended:
                 raise SourceError(f"{offer.name} did not move: it was told to end and still runs after {ENDS_WITHIN:.0f} seconds. STEER-IT opened nothing. Look at its window. When it has ended there: {_go_on_by_hand(chosen)}")
         finally:
             os.close(handle)
@@ -193,6 +195,23 @@ def here(offer: Offer, mode: str = "") -> Moved:
         with contextlib.suppress(OSError, ValueError, SourceError):
             start_values.moved(offer.id, [offer.pid, offer.began], list(offer.options))
         return Moved(offer.id, offer.name, opened, any(_began(pid) == began for pid, began in others))
+
+
+@contextlib.contextmanager
+def _closed(offer: Offer) -> Iterator[None]:
+    views = []
+    try:
+        try:
+            views = host_tab.every_view(offer.id, "", offer.name, offer.pid)
+            why = views and (host_tab.lock(views) or host_tab.unsent(offer.id, "", offer.name, offer.pid))
+        except SourceError as error:
+            why = str(error)
+        if why:
+            raise SourceError(f"{offer.name} did not move: {why}.")
+        yield
+    finally:
+        for view in views:
+            host_tab.unlock(view.tab)
 
 
 def _ended(offer: Offer) -> str:

@@ -628,6 +628,74 @@ class InATab(Asking):
             self.sees("half a thought", text="half a thought", rule=OTHER_FRAMES[2])
             self.goes_on_to_the_question(window)
 
+    def types_late(self, **drawn):
+        def typed(*_):
+            self.sees("late words", text="late words", **drawn)
+            return ""
+
+        return mock.patch.object(restart, "_changed", typed)
+
+    def late_text_in_a_second_view(self, window):
+        for words in (["attach", "LU"], ["agents"], ["attach", "pear"]):
+            for rule in (RULE * 50, OTHER_FRAMES[2]):
+                self.draws(rule=rule)
+                with self.subTest(words, rule=rule), self.viewed(*words), self.types_late(rule=rule):
+                    self.ends_nothing(window, "holds text")
+                    self.assertEqual(self.asks_tmux("#{pane_input_off}"), "0")
+
+    def test_late_text_in_a_second_view_ends_nothing_when_the_first_was_stopped(self):
+        window = self.background_in_a_terminal_tab()
+        self.hosting.tmux("send-keys", "-t", self.pane, "C-z")
+        wait_until(lambda: "Stopped" in self.text(), "the first view to stop")
+        self.late_text_in_a_second_view(window)
+
+    def test_late_text_in_a_second_view_ends_nothing_when_herdr_shows_the_session(self):
+        window = super().background()
+        self.patched(own_tab, "of", return_value=own_tab.Tab("w1:p1", os.getpid(), move._began(os.getpid())))
+        self.late_text_in_a_second_view(window)
+
+    def test_late_text_in_a_second_view_ends_nothing_when_the_first_shows_an_empty_line(self):
+        window = self.background()
+        with mock.patch.object(host_tab, "read", return_value=host_tab.Screen("Ready.")):
+            self.late_text_in_a_second_view(window)
+
+    def test_a_late_draft_in_a_second_view_ends_nothing(self):
+        window = self.background()
+
+        def stashed(*_):
+            self.sees("draft stashed", above=f"Ready.\r\n{' ' * 30}draft stashed", rule=RULE * 50)
+            return ""
+
+        self.draws(rule=RULE * 50)
+        with mock.patch.object(host_tab, "read", return_value=host_tab.Screen("Ready.")), self.viewed("attach", "LU"), mock.patch.object(restart, "_changed", stashed):
+            self.ends_nothing(window, "shows a stashed draft above the input line")
+
+    def goes_on_beside_a_view(self, text):
+        self.background()
+        locked, real = [], restart._end
+
+        def ends(*words):
+            locked.append(self.asks_tmux("#{pane_input_off}"))
+            return real(*words)
+
+        with mock.patch.object(host_tab, "read", return_value=host_tab.Screen("Ready.")), self.viewed("agents"), mock.patch.object(restart, "_end", ends):
+            self.sees(text or RULE * 50, text=text, rule=RULE * 50)
+            code, _, err = self.run_it("y")
+            self.assertEqual((code, locked, self.asks_tmux("#{pane_input_off}")), (0, ["1"], "0"), err)
+
+    def test_a_second_view_takes_no_keys_until_the_session_goes_on(self):
+        self.goes_on_beside_a_view("")
+
+    def test_older_text_in_a_view_beside_the_tab_with_the_empty_line_stops_nothing(self):
+        self.goes_on_beside_a_view("older words")
+
+    def test_an_engine_that_does_not_answer_at_the_last_look_opens_each_view_again(self):
+        window = super().background()
+        self.draws(rule=RULE * 50)
+        with self.viewed("attach", "LU"), mock.patch.object(restart, "_changed", lambda *_: self.patched(engine.TmuxEngine, "drawn", side_effect=engine.EngineError("tmux capture-pane failed")) and ""):
+            self.ends_nothing(window, "cannot see if")
+            self.assertEqual(self.asks_tmux("#{pane_input_off}"), "0")
+
     def test_an_empty_name_in_the_list_is_not_the_name_of_a_frame(self):
         window = super().background()
         self.draws()

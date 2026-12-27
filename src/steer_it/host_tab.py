@@ -84,6 +84,13 @@ class Screen:
     doubt: str = ""
 
 
+@dataclass(frozen=True)
+class View:
+    tab: Tab
+    left: str
+    box: tuple[str, ...]
+
+
 def of(session_id: str, attach_id: str, name: str, pid: int = 0) -> Tab | None:
     try:
         hosting = own_engine()
@@ -105,25 +112,48 @@ def of(session_id: str, attach_id: str, name: str, pid: int = 0) -> Tab | None:
 
 
 def unsent(session_id: str, attach_id: str, name: str, pid: int, listed: Iterable[dict] = ()) -> str:
+    return newly((), every_view(session_id, attach_id, name, pid, listed))
+
+
+def every_view(session_id: str, attach_id: str, name: str, pid: int, listed: Iterable[dict] = ()) -> list[View]:
     try:
         hosting = own_engine()
         if not hosting.socket.exists() or not hosting.running():
-            return ""
+            return []
         known = processes.every()
-        names, running = _of_others(listed, session_id)
-        for pane in hosting.panes():
-            programs = _views(pane, known) if attach_id else {}
-            can = [words for words in programs.values() if _can_show(words, name, session_id)]
-            tab = replace(_kept(pane, programs, pid), unclear=_view([*can, *programs.values()][0])) if programs else None if attach_id else _around(pane, pid, known)
-            if not tab:
-                continue
-            text, across, down = hosting.drawn(pane.id)
-            text = _to_frame(text, name)
-            if (left := _left(text, across, down, tab, name)) and (can or not attach_id or not _is_of_another(text, name, names, tab.program in running)):
-                return holds(tab, left)
+        others = _of_others(listed, session_id)
+        return [view for pane in hosting.panes() if (view := _view_of(hosting, pane, session_id, attach_id, name, pid, known, others))]
     except FAILED as error:
         raise SourceError(f"STEER-IT cannot see if a tab of STEER-IT shows it ({error})") from None
-    return ""
+
+
+def _view_of(hosting: engine.TmuxEngine, pane: engine.Pane, session_id: str, attach_id: str, name: str, pid: int, known: dict[int, processes.Process], others: tuple[set[object], set[object]]) -> View | None:
+    names, running = others
+    programs = _views(pane, known) if attach_id else {}
+    can = [words for words in programs.values() if _can_show(words, name, session_id)]
+    tab = replace(_kept(pane, programs, pid), unclear=_view([*can, *programs.values()][0])) if programs else None if attach_id else _around(pane, pid, known)
+    if not tab:
+        return None
+    text, across, down = hosting.drawn(pane.id)
+    text = _to_frame(text, name)
+    if attach_id and not can and _is_of_another(text, name, names, tab.program in running):
+        return None
+    left = _left(text, across, down, tab, name)
+    return View(tab, left, tuple(_box(text)[max(0, _frame(text, name)[1]) :]) if left else ())
+
+
+def lock(views: Iterable[View]) -> str:
+    with contextlib.suppress(*FAILED):
+        for view in views:
+            own_engine().lock(view.tab.pane, LOCKED_FOR)
+        time.sleep(SETTLES)
+        return ""
+    return SILENT
+
+
+def newly(before: Iterable[View], now: Iterable[View]) -> str:
+    known = {(view.tab.pane, view.left, view.box) for view in before}
+    return next((holds(view.tab, view.left) for view in now if view.left and (view.tab.pane, view.left, view.box) not in known), "")
 
 
 def unsent_in_herdr(session_id: str, attach_id: str, name: str, pid: int, listed: Iterable[dict], is_shown: bool, is_empty: bool) -> str:

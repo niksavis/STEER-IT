@@ -665,13 +665,15 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
     gone = f"The conversation is saved. Open it in a tab, without the other options of its start: {_by_resume(name, session.id, session.folder)}" if offer.role else then
     with move._one_move(), _process(session, gone) as handle, role.kept(held, known=(single := role.single(held))):
         beside = role.beside(held, single) if offer.attach_id else []
+        others = _others()
+        before = _views(session, offer.attach_id, others)
         now = look(name, autocompact, person, offer.role)
         if changed := _changed(offer, now, hard):
             raise _refused(name, f"{changed} since you read this. Run the command again to read the new state")
         if not hard and _is_stopped(now):
             raise _stopped(name, offer.role)
         _frees_its_tab(now)
-        with _held(now, session) as sent, _listed_as(offer, session) as ticket, _note(way, person, _kept_open(offer, offer.below if hard else (), beside, single) if offer.attach_id else None) as marks:
+        with _closed(now, session, before, others), _held(now, session) as sent, _listed_as(offer, session) as ticket, _note(way, person, _kept_open(offer, offer.below if hard else (), beside, single) if offer.attach_id else None) as marks:
 
             def saves(below: Iterable[Program]) -> None:
                 if hard and offer.attach_id:
@@ -703,6 +705,25 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
         if offer.attach_id and (wakes := _opens_in(opened, session.folder)) != offer.opens_in:
             raise _other_mode(name, offer.opens_in, wakes, more)
     return [f"{name} goes on with the same conversation in {mode} mode, {_opened(offer, tab, now.host, opened, why)}", f"{session.size}.", *more]
+
+
+def _views(session: move.Offer, attach_id: str, others: list[dict]) -> list[host_tab.View]:
+    try:
+        return host_tab.every_view(session.id, attach_id, session.name, session.pid, others)
+    except SourceError as error:
+        raise _refused(session.name, str(error)) from None
+
+
+@contextlib.contextmanager
+def _closed(offer: Offer, session: move.Offer, before: list[host_tab.View], others: list[dict]) -> Iterator[None]:
+    found = [view for view in _views(session, offer.attach_id, others) if not offer.host or view.tab.pane != offer.host.pane]
+    try:
+        if why := host_tab.newly(before, found) or (found and (host_tab.lock(found) or host_tab.newly(before, _views(session, offer.attach_id, others)))):
+            raise _refused(session.name, why)
+        yield
+    finally:
+        for view in found:
+            host_tab.unlock(view.tab)
 
 
 @contextlib.contextmanager
