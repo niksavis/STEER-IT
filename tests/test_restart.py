@@ -13,7 +13,7 @@ from unittest import mock
 
 from steer_it import asked, caller, claude, cli, control, delivery, herdr, hook, idle, lifecycle, move, needs, processes, restart, role, role_holder, seat, seen, start_values, state, tracker, turn_end, watch
 from steer_it.session import Group, SourceError, state_folder
-from tests.test_move import IDENTITY, Window
+from tests.test_move import ATTACH, COPIED, IDENTITY, Window
 
 FOOT = "─────\n ❯ \n─────\n  ⏵⏵ {} on (shift+tab to cycle)"
 
@@ -39,7 +39,7 @@ class Restarting(Window):
 
     def in_an_empty_herdr_tab(self):
         self.patched(herdr, "agents", return_value=[{"agent": "claude", "pane_id": "w1:p1", "agent_session": {"value": IDENTITY}}])
-        self.patched(herdr, "screen", return_value=f"Ready.\n{'─' * 40} plum ─\n❯\xa0\n{'─' * 47}\n  manual mode on")
+        self.patched(herdr, "screen", return_value=f"Ready.\n{'─' * 40} {self.name} ─\n❯\xa0\n{'─' * 47}\n  manual mode on")
 
     def touch(self, *names):
         for name in names:
@@ -72,7 +72,7 @@ class Restarting(Window):
             return answers[len(self.asked) - 1]
 
         with mock.patch("sys.stdin.isatty", return_value=person), mock.patch("builtins.input", answer), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = restart.run("plum", **options)
+            code = restart.run(self.name, **options)
         return code, out.getvalue(), err.getvalue()
 
     def below(self, window):
@@ -387,21 +387,21 @@ class Restarts(Restarting):
             self.assertEqual(restart._new(offer, set()), {restart.Program(51, 11, "late")})
 
     def test_a_background_session_ends_by_its_own_command_and_keeps_its_options(self):
-        window = self.session(kind="background", id="beef1234")
-        self.status(window.pid, move._began(window.pid), jobId="beef1234")
-        self.job("beef1234", "--model", "small", "--permission-mode", "plan")
+        window = self.session(kind="background", id=ATTACH)
+        self.status(window.pid, move._began(window.pid), jobId=ATTACH)
+        self.job(ATTACH, "--model", "small", "--permission-mode", "plan")
         self.in_an_empty_herdr_tab()
         code, out, err = self.run_it("y")
         self.assertEqual((code, err), (0, ""))
-        self.assertEqual((self.root / "stopped").read_text(), "beef1234")
+        self.assertEqual((self.root / "stopped").read_text(), ATTACH)
         self.assertEqual(self.calls()[0][1:], ["--bg", "--resume", IDENTITY])
         self.assertIn("It goes on in plan mode", out)
         self.assertIn("cannot see it: background tasks, subagents and timers, because steer hook --state kept no count of them at the end of a turn, its tracker session name", out)
 
     def behind(self, *flags, mode="default"):
-        window = self.session(kind="background", id="beef1234")
-        self.status(window.pid, move._began(window.pid), jobId="beef1234")
-        self.job("beef1234", *flags)
+        window = self.session(kind="background", id=ATTACH)
+        self.status(window.pid, move._began(window.pid), jobId=ATTACH)
+        self.job(ATTACH, *flags)
         self.turn(window, mode)
         return window
 
@@ -421,7 +421,7 @@ class Restarts(Restarting):
         window = self.behind("--model", "small", "--autocompact=200k")
         code, _, err = self.run_it(autocompact="300k")
         self.assertEqual(code, 1)
-        for part in ("with 300k it would open a copy under another id", f"claude stop beef1234 && cd {self.root / 'work'} && claude --resume {IDENTITY} --name=plum", "--model small", "--autocompact=300k"):
+        for part in ("with 300k it would open a copy under another id", f"claude stop {ATTACH} && cd {self.root / 'work'} && claude --resume {IDENTITY} --name=plum", "--model small", "--autocompact=300k"):
             self.assertIn(part, err)
         with self.assertRaises(SourceError) as refused:
             restart.look("plum", "300k", person=False)
@@ -436,10 +436,10 @@ class Restarts(Restarting):
             settings.write_text(json.dumps({"permissions": {"defaultMode": mode}}))
 
         def saved(*flags):
-            self.job("beef1234", *flags)
+            self.job(ATTACH, *flags)
 
         def unreadable():
-            (self.root / "home" / "jobs" / "beef1234" / "state.json").write_text("{")
+            (self.root / "home" / "jobs" / ATTACH / "state.json").write_text("{")
 
         plain, plan = ("--model", "small"), ("--model", "small", "--permission-mode=plan")
         for flags, change, given, now, before in (
@@ -481,7 +481,7 @@ class Restarts(Restarting):
         opens = move._go_on
 
         def changes_first(*given):
-            self.job("beef1234", "--model", "small", "--permission-mode=auto")
+            self.job(ATTACH, "--model", "small", "--permission-mode=auto")
             return opens(*given)
 
         with mock.patch.object(move, "_go_on", changes_first):
@@ -495,7 +495,7 @@ class Restarts(Restarting):
         listed = move._ids
 
         def changes_first():
-            self.job("beef1234", "--model", "small", "--permission-mode=auto")
+            self.job(ATTACH, "--model", "small", "--permission-mode=auto")
             return listed()
 
         with mock.patch.object(move, "_ids", changes_first):
@@ -690,7 +690,7 @@ class Restarts(Restarting):
         self.turn(window, tasks=1)
         _, _, err = self.run_it(autocompact="300k")
         self.assertLess(0, err.find("This ends: 1 background task that"))
-        self.assertLess(err.find("This ends: "), err.find("claude stop beef1234 && "))
+        self.assertLess(err.find("This ends: "), err.find(f"claude stop {ATTACH} && "))
         self.assertTrue(err.endswith("--autocompact=300k\n"), err)
 
     def test_a_background_session_without_a_size_is_not_said_to_keep_one(self):
@@ -700,7 +700,7 @@ class Restarts(Restarting):
     def test_a_window_that_was_in_the_background_ends_nothing_and_names_the_way(self):
         window = self.session("--model", "small")
         self.turn(window)
-        self.job("beef1234", "--model", "small")
+        self.job(ATTACH, "--model", "small")
         code, _, err = self.run_it()
         self.assertEqual(code, 1)
         self.assertIn("would open a copy of it under another id. It keeps its id when you open it in a terminal. End it in its window, then run: cd ", err)
@@ -712,7 +712,7 @@ class Restarts(Restarting):
         code, out, err = self.run_it("y")
         self.assertEqual(code, 1)
         self.assertIn(f"opened a copy of its conversation in place of it. The id of the session is {IDENTITY}, the id of the copy is copy.", err)
-        self.assertIn("claude attach c0c0c0c0", err)
+        self.assertIn(f"claude attach {COPIED}", err)
         self.assertNotIn("goes on with the same conversation", out)
 
     def test_the_role_is_free_again_when_the_new_start_fails(self):
@@ -994,9 +994,9 @@ class ByAgents(Restarting):
         self.patched(herdr, "inside", return_value=True)
 
     def background(self, mode="default", *flags, **held):
-        window = self.session(f"--permission-mode={mode}", *flags, kind="background", id="c0c0c0c0")
-        self.job("c0c0c0c0", f"--permission-mode={mode}", "--name=plum", *flags)
-        self.status(window.pid, move._began(window.pid), jobId="c0c0c0c0")
+        window = self.session(f"--permission-mode={mode}", *flags, kind="background", id=ATTACH)
+        self.job(ATTACH, f"--permission-mode={mode}", "--name=plum", *flags)
+        self.status(window.pid, move._began(window.pid), jobId=ATTACH)
         self.turn(window, mode, **held)
         return window
 
