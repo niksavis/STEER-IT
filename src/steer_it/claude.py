@@ -247,6 +247,14 @@ def _status_since(about: dict) -> float | None:
         return None
 
 
+def has_conversation(session_id: str) -> bool:
+    return conversation(_config(), session_id) is not None
+
+
+def opened(entry: dict, session_id: str) -> bool:
+    return bool(session_id and entry.get("sessionId") == session_id and entry.get("pid") and entry.get("status"))
+
+
 def saved(pid: object, session_id: str) -> dict:
     found = _saved(pid)
     return found if found.get("sessionId") == session_id else {}

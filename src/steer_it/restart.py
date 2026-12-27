@@ -328,6 +328,8 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
     ends, unknown = _losses(kept, entry, commands, tasks, due, still)
     window, opens_in = kept, _opens_in(attach_id, folder) if attach_id else mode
     held = _entry(name, pid, began)
+    if not claude.has_conversation(session_id):
+        raise _refused(name, f"{move.NO_MESSAGE}. Send it a message first, or close it and start a new session")
     if kind:
         _keeps_its_role(name, session_id, (pid, int(began)), kind)
         _own_name(name, session_id)
@@ -718,9 +720,14 @@ def _views(session: move.Offer, attach_id: str, others: list[dict]) -> list[host
 
 @contextlib.contextmanager
 def _closed(offer: Offer, session: move.Offer, before: list[host_tab.View], others: list[dict]) -> Iterator[None]:
-    found = [view for view in _views(session, offer.attach_id, others) if not offer.host or view.tab.pane != offer.host.pane]
+    own = {offer.host.pane} if offer.host else set()
+    found = [view for view in _views(session, offer.attach_id, others) if view.tab.pane not in own]
     try:
-        if why := host_tab.newly(before, found) or (found and (host_tab.lock(found) or host_tab.newly(before, _views(session, offer.attach_id, others)))):
+        why = host_tab.newly(before, found) or (found and host_tab.lock(found))
+        if not why and found:
+            now = _views(session, offer.attach_id, others)
+            why = host_tab.newly(before, now) or host_tab.began(own | {view.tab.pane for view in found}, now)
+        if why:
             raise _refused(session.name, why)
         yield
     finally:
@@ -835,7 +842,7 @@ def _in_its_tab(tab: own_tab.Tab, session: move.Offer, then: str, goes_to_tab: C
     if ticket:
         _start_in_tab(tab, session.name, session.id, session.folder, move._told(session), ticket(), then)
         return ""
-    return own_tab.hand_over(tab, session.id, session.folder, move._told(session)) or _seen_there(session.name, lambda: own_tab.runs(session.id), then)
+    return own_tab.hand_over(tab, session.id, session.folder, move._told(session)) or _seen_there(session.name, lambda: own_tab.opened(session.id), then)
 
 
 def _start_in_tab(tab: own_tab.Tab, name: str, conversation: str, folder: str, words: list[str], ticket: entries.Ticket, then: str) -> None:
@@ -853,7 +860,7 @@ def _start_in_tab(tab: own_tab.Tab, name: str, conversation: str, folder: str, w
 
 def _opened_it(ticket: entries.Ticket, conversation: str) -> bool:
     entry = entries.read(ticket.name)
-    return bool(entry and entry["number"] == ticket.number and entry["process"] and role_holder.shows(conversation, entry["process"]["pid"]))
+    return bool(entry and entry["number"] == ticket.number and entry["process"] and role_holder.shows(conversation, entry["process"]["pid"], opened=True))
 
 
 def _copy_in(ticket: entries.Ticket, conversation: str) -> str:
@@ -879,7 +886,7 @@ def _seen_there(name: str, runs: Callable[[], bool], then: str) -> str:
         except (SourceError, OSError) as error:
             said = f" {error}"
         if time.monotonic() > until:
-            raise SourceError(f"{name} ended, and its tab took the command that opens it again, but STEER-IT does not see it run yet.{said} Look at its tab first: Claude Code can ask something there. {then}")
+            raise SourceError(f"{name} ended and did not come back: its tab took the command that opens it again, but STEER-IT does not see it run yet.{said} Look at its tab first: Claude Code can ask something there. {then}")
         time.sleep(LOOKS_EACH)
 
 

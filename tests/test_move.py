@@ -56,9 +56,11 @@ elif words[:1] == ["--bg"]:
     flags = told or about.get("respawnFlags", [])
     (root / "home" / "jobs" / job).mkdir(parents=True, exist_ok=True)
     (root / "home" / "jobs" / job / "state.json").write_text(json.dumps(about | {"sessionId": identity, "respawnFlags": flags}))
-    child = subprocess.Popen(["sleep", "60"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    child = subprocess.Popen(["sleep", "0.6" if (root / "no conversation").exists() else "60"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     name = next((word.partition("=")[2] for word in flags if word.startswith("--name=")), "plum")
     entry = {"pid": child.pid, "id": job, "sessionId": identity, "name": name, "kind": "background", "status": "idle", "cwd": os.getcwd()}
+    if (root / "no conversation").exists():
+        del entry["status"]
     began = Path(f"/proc/{child.pid}/stat").read_text().rpartition(")")[2].split()[19]
     (root / "home" / "sessions" / f"{child.pid}.json").write_text(json.dumps({"pid": child.pid, "sessionId": identity, "procStart": began, "jobId": job}))
     (root / "listed" / f"{child.pid}.json").write_text(json.dumps(entry))
@@ -93,7 +95,12 @@ else:
         agent = {"agent": words[words.index("--agent") + 1]} if "--agent" in words else {}
         (root / "home" / "sessions" / f"{os.getpid()}.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": shown, "procStart": began, **agent}))
         entry = {"pid": os.getpid(), "sessionId": shown, **agent, "name": "plum", "kind": "interactive", "status": "idle", "cwd": os.getcwd()}
+        if (root / "no conversation").exists():
+            del entry["status"]
         (root / "listed" / f"{os.getpid()}.json").write_text(json.dumps(entry))
+        if (root / "no conversation").exists():
+            time.sleep(0.6)
+            sys.exit(f"No conversation found with session ID: {words[1]}")
     (root / "ready").write_text(str(os.getpid()))
     if (root / "hook").exists():
         subprocess.Popen(["sh", "-c", (root / "hook").read_text()], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -118,6 +125,13 @@ class Window(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
         self.addCleanup(self.end_all)
+        self.saves(IDENTITY)
+
+    def saves(self, identity):
+        place = self.root / "home" / "projects" / "work" / f"{identity}.jsonl"
+        place.parent.mkdir(parents=True, exist_ok=True)
+        place.touch()
+        return place
 
     def end_all(self):
         for path in (self.root / "listed").glob("*.json"):
@@ -203,6 +217,15 @@ class Moves(Window):
         with self.assertRaisesRegex(SourceError, "did not move"):
             move.here(offer)
         self.assertIsNone(window.poll())
+
+    def test_a_session_without_a_message_does_not_move(self):
+        window = self.session()
+        self.saves(IDENTITY).unlink()
+        offer = move.look(IDENTITY)
+        self.assertIn("it has no message yet", offer.why_not)
+        with self.assertRaisesRegex(SourceError, "did not move"):
+            move.here(offer)
+        self.assertEqual((window.poll(), self.calls()), (None, []))
 
     def test_limits_of_the_session_come_along(self):
         words = ["--disallowedTools", "Bash", "Edit", "--tools=Read", "--restricted", "--mcp-config", "one.json", "--strict-mcp-config", "-c", "-n", "plum", "--", "water the trees"]
