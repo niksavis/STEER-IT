@@ -207,6 +207,26 @@ class InHerdr(Restarting):
         self.screen.return_value = ("", False)
         self.ends_nothing(window, TEXT)
 
+    def test_an_empty_line_in_a_herdr_tab_is_enough_for_a_restart_from_outside_herdr(self):
+        window = self.background()
+        by_id = ["claude", "attach", IDENTITY[:8]]
+        empty, named = frame("❯\xa0"), real("claude-empty-named").replace(" pear ", " plum ")
+        self.shows(real("claude-half-typed-unnamed"), session="", pane="w1:p2", runs=["claude", "agents"])
+        for runs, screen in ((by_id, named), (by_id, empty), (["claude"], named)):
+            for session in ("", IDENTITY):
+                self.shows(screen, session=session, runs=runs)
+                self.screen.return_value = ("", True)
+                with self.subTest(runs, session=session):
+                    self.assertEqual((self.run_it("n")[0], len(self.asked), window.poll()), (0, 1, None))
+                self.screen.return_value = ("", False)
+                with self.subTest(runs, session=session, proven=False):
+                    self.ends_nothing(window, TEXT)
+        self.screen.return_value = ("", True)
+        for runs, screen in ((["claude", "agents"], empty), (by_id, real("claude-empty-named")), (by_id, "a question")):
+            self.shows(screen, session="", runs=runs)
+            with self.subTest(runs, screen=screen):
+                self.ends_nothing(window, TEXT)
+
     def test_another_session_that_runs_itself_in_its_tab_does_not_count(self):
         window = self.background()
         self.screen.return_value = ("", False)

@@ -126,8 +126,9 @@ def unsent(session_id: str, attach_id: str, name: str, pid: int, listed: Iterabl
     return ""
 
 
-def unsent_in_herdr(session_id: str, attach_id: str, name: str, pid: int, listed: Iterable[dict], every: bool) -> str:
+def unsent_in_herdr(session_id: str, attach_id: str, name: str, pid: int, listed: Iterable[dict], is_shown: bool, is_empty: bool) -> str:
     names, running = _of_others(listed, session_id)
+    always, others = [], []
     with contextlib.suppress(SourceError, OSError):
         for agent in herdr.agents():
             pane = str(agent.get("pane_id") or "")
@@ -140,14 +141,15 @@ def unsent_in_herdr(session_id: str, attach_id: str, name: str, pid: int, listed
                 own = reported or (any(_attached(words) and _can_show(words, name, session_id) for words in programs.values()) if attach_id else pid in front)
                 if not own and not programs:
                     continue
-                text = _to_frame(herdr.screen(pane, "ansi"), name)
-                if not (own or every or _shown(text, name) == name):
-                    continue
+                screen = herdr.screen(pane, "ansi")
+                text = _to_frame(screen, name)
                 left = _left(text, INPUT_BEGINS, _frame(text, name)[1] + 1, IN_HERDR if attach_id else ITSELF_IN_HERDR, name)
-                can = own or any(_can_show(words, name, session_id) for words in programs.values())
-                if left and (can or not _is_of_another(text, name, names, _one(list(programs)) in running)):
-                    return left.replace(OF_STEER_IT, OF_HERDR)
-    return ""
+                is_named = _shown(text, name) == name
+                if left and (own or is_named or any(_can_show(words, name, session_id) for words in programs.values()) or not _is_of_another(text, name, names, _one(list(programs)) in running)):
+                    (always if own or is_named else others).append(left.replace(OF_STEER_IT, OF_HERDR))
+                by_id = any(attaches(words, session_id) for words in programs.values())
+                is_shown |= not left and bool(_frame(screen, name)[2]) and ((is_named and name not in names) or (by_id and not _shown(text, name)))
+    return next(iter(always if is_shown and is_empty else [*always, *others]), "")
 
 
 def _of_others(listed: Iterable[dict], session_id: str) -> tuple[set[object], set[object]]:
