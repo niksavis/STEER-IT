@@ -639,6 +639,30 @@ class InATab(Asking):
             self.sees("half a thought", text="half a thought", rule=OTHER_FRAMES[2])
             self.goes_on_to_the_question(window)
 
+    def a_draft_ends_nothing(self, window):
+        above, queued = f"Ready.\r\n{' ' * 30}draft stashed", "\033[38;5;248m❯ \033[2m\033[39mPress up to edit queued messages\033[0m"
+        for rule in (None, *OTHER_FRAMES[:2], f"{RULE * 40} pl\N{HORIZONTAL ELLIPSIS} {RULE}"):
+            for drawn in ({}, {"cursor": (9, 4)}, {"line": queued, "cursor": (3, 4)}):
+                with self.subTest(rule=rule, drawn=drawn):
+                    self.sees("draft stashed", above=above, rule=rule, **drawn)
+                    for hard in (False, True):
+                        self.ends_nothing(window, "shows a stashed draft above the input line", "Ctrl+S", hard=hard)
+                        self.assertEqual(self.asked, [])
+                    code, _, err = self.an_agent()
+                    self.assertEqual((code, self.calls(), window.poll(), self.notes()), (1, [], None, []), err)
+                    self.assertIn("shows a stashed draft above the input line. Bring the draft back with Ctrl+S", err)
+                    self.sees("Empty now.", above="Empty now.", rule=rule)
+
+    def test_a_draft_in_a_frame_with_any_name_ends_nothing(self):
+        self.a_draft_ends_nothing(self.background())
+
+    def test_a_draft_in_a_second_view_with_any_name_ends_nothing_when_the_first_was_stopped(self):
+        window = self.background_in_a_terminal_tab()
+        self.hosting.tmux("send-keys", "-t", self.pane, "C-z")
+        wait_until(lambda: "Stopped" in self.text(), "the first view to stop")
+        with self.viewed("attach", "pear"):
+            self.a_draft_ends_nothing(window)
+
     def types_late(self, **drawn):
         def typed(*_):
             self.sees("late words", text="late words", **drawn)
@@ -719,6 +743,12 @@ class InATab(Asking):
         window = self.background()
         self.opens_a_tab()
         self.ends_nothing(window, "2 tabs of STEER-IT show it")
+
+    def test_text_in_one_of_two_tabs_with_the_session_is_named_first(self):
+        window = self.background()
+        self.opens_a_tab()
+        self.sees("half a thought", text="half a thought")
+        self.is_text(window)
 
     def test_an_engine_that_does_not_answer_ends_nothing(self):
         window = self.background()
