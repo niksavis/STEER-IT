@@ -718,9 +718,14 @@ def _views(session: move.Offer, attach_id: str, others: list[dict]) -> list[host
 
 @contextlib.contextmanager
 def _closed(offer: Offer, session: move.Offer, before: list[host_tab.View], others: list[dict]) -> Iterator[None]:
-    found = [view for view in _views(session, offer.attach_id, others) if not offer.host or view.tab.pane != offer.host.pane]
+    own = {offer.host.pane} if offer.host else set()
+    found = [view for view in _views(session, offer.attach_id, others) if view.tab.pane not in own]
     try:
-        if why := host_tab.newly(before, found) or (found and (host_tab.lock(found) or host_tab.newly(before, _views(session, offer.attach_id, others)))):
+        why = host_tab.newly(before, found) or (found and host_tab.lock(found))
+        if not why and found:
+            now = _views(session, offer.attach_id, others)
+            why = host_tab.newly(before, now) or host_tab.began(own | {view.tab.pane for view in found}, now)
+        if why:
             raise _refused(session.name, why)
         yield
     finally:
