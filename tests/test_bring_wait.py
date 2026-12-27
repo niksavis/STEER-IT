@@ -1,8 +1,11 @@
 import contextlib
 import io
+import itertools
 import json
 import os
 import subprocess
+import sys
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
@@ -261,6 +264,50 @@ class Again(Waits):
         self.assertEqual(code, bring.WAKES)
         self.assertIn("You may have seen this.", said)
         self.assertEqual(self.event("Stop"), (0, ""))
+
+    def test_a_restart_at_any_step_of_a_wake_loses_no_message(self) -> None:
+        real_give, real_change = mail._give, bring_wait._change
+
+        def first_gives(*given: object) -> None:
+            real_give(*given)
+            raise KeyboardInterrupt
+
+        def first_writes(*given: object) -> bring.Kept:
+            real_change(*given)
+            raise KeyboardInterrupt
+
+        cuts = {
+            "before the mark": (mail, "_give", KeyboardInterrupt),
+            "after the mark": (mail, "_give", first_gives),
+            "before the state": (bring_wait, "_change", KeyboardInterrupt),
+            "after the state": (bring_wait, "_change", first_writes),
+            "after the text": (bring_wait, "print", KeyboardInterrupt),
+        }
+        for number, (kind, (step, (module, name, cut))) in enumerate(itertools.product((mail.QUESTION, mail.NOTE), cuts.items()), 1):
+            with self.subTest(step, kind=kind):
+                key, old = self.send("O1", "W1", kind, f"which tree {number}?"), (4242, 100 + number, "claude")
+                self.who = {"name": "W1", "number": 2 * number - 1}
+                with self.process(old):
+                    real_change(old, lambda kept: replace(kept, session="plum", rests_since=0.0))
+                    with mock.patch.object(bring_wait, "_applies"), mock.patch.object(module, name, side_effect=cut, create=True) as cutter, self.assertRaises(KeyboardInterrupt):
+                        self.event("Stop")
+                    cutter.assert_called_once()
+                self.assertEqual(self.state(key)[0], "stored")
+                self.who = {"name": "W1", "number": 2 * number}
+                with self.process((4242, 200 + number, "claude")):
+                    code, said = self.event("SessionStart", source="resume")
+                    self.assertEqual((code, said.count(f"> which tree {number}?")), (bring.WAKES, 1))
+                    self.turn(said)
+                    self.assertEqual(self.event("Stop"), (0, ""))
+                self.assertEqual(self.state(key), ("read", ""))
+                if kind == mail.QUESTION:
+                    mail.withdraw("O1", mail.code(key), self.rules)
+                    self.take("W1", 2 * number)
+
+    @contextlib.contextmanager
+    def process(self, owner: tuple[int, int, str]) -> Iterator[None]:
+        with mock.patch.object(bring_wait.seen, "vendor_process", return_value=owner), mock.patch.object(sys.modules[__name__], "OWNER", owner):
+            yield
 
     def test_a_compaction_is_no_new_start(self) -> None:
         self.event("SessionStart", lives=2, source="compact")
