@@ -22,6 +22,9 @@ PROMPT = "\N{HEAVY RIGHT-POINTING ANGLE QUOTATION MARK ORNAMENT}\N{NO-BREAK SPAC
 OTHER_FRAMES = (f"{RULE * 40} pear {RULE}", RULE * 50, f"{RULE * 3} History 96/100 {RULE * 20}")
 SECOND_VIEWS = ((["attach", NAME], OTHER_FRAMES[2]), (["attach", "pear"], f"{RULE * 3} \N{UPWARDS ARROW} 16 more {RULE * 20}"), (["agents"], RULE * 50))
 PART = NAME[1:].upper()
+FIRST_LOOK = "Look for unsent text in each tab before you close one. Then close all but one of them"
+SECOND_SHELL = '"shell" (number 2 of 2 with this title, from the left)'
+SECOND = f'"{NAME}" (number 2 of 2 with this title, from the left)'
 SLEEPS = "    time.sleep(60)\n"
 OLD_ATTACH = """        (root / "attached").write_text(words[1])
         first = [entry["pid"] for entry in saved() if entry.get("id") == words[1]][-1]
@@ -32,7 +35,7 @@ NEW_ATTACH = """        first, drawn = next((entry["pid"] for entry in saved() i
         if not first:
             (root / "started by attach").touch()
         while alive(first) or (root / "clings").exists():
-            now = (root / "screen").read_text()
+            now = (root / os.environ.get("ITS_SCREEN", "screen")).read_text()
             if now != drawn:
                 drawn = now
                 print("\\033[2J\\033[H" + now, end="", flush=True)
@@ -113,13 +116,13 @@ class InATab(Asking):
         os.close(its)
         return window
 
-    def draws(self, text="", name=NAME, above="Ready.", line=None, cursor=None, before=RULE * 40, rule=None):
+    def draws(self, text="", name=NAME, above="Ready.", line=None, cursor=None, before=RULE * 40, rule=None, screen="screen"):
         across, down = cursor or (3 + len(text), 3 + above.count("\n"))
         line = f"{PROMPT}{text}" if line is None else line
         drawn = self.root / "drawn"
         rule = f"{before} {name} {RULE}" if rule is None else rule
         drawn.write_text(f"{above}\r\n{rule}\r\n{line}\r\n{RULE * 40}\r\n  manual mode on\033[{down};{across}H")
-        drawn.rename(self.root / "screen")
+        drawn.rename(self.root / screen)
 
     def background(self, mode="default"):
         window = super().background(mode)
@@ -127,8 +130,8 @@ class InATab(Asking):
         self.pane = self.asks_tmux("#{pane_id}")
         return window
 
-    def opens_a_tab(self):
-        handle = self.hosting.open(NAME, ["claude", "attach", ATTACH], {}, f"claude:name:{NAME}")
+    def opens_a_tab(self, title=NAME, screen="screen"):
+        handle = self.hosting.open(title, ["claude", "attach", ATTACH], {"ITS_SCREEN": screen}, f"claude:name:{NAME}")
         wait_until(lambda: "manual mode on" in self.text(handle), "the tab to show the session")
         return handle
 
@@ -596,17 +599,17 @@ class InATab(Asking):
         wait_until(lambda: "Esc to cancel" in self.text(), "the new screen")
         self.is_not_proven(lambda: window.poll() is None, "words that Claude Code uses in a question")
 
-    def text_in_a_second_view(self, window):
+    def text_in_a_second_view(self, window, title='"shell"'):
         for words, rule in SECOND_VIEWS:
             self.draws()
             with self.subTest(words), self.viewed(*words):
                 self.sees("Empty now.", above="Empty now.", rule=RULE * 50)
                 self.goes_on_to_the_question(window)
                 self.sees("draft stashed", above=f"Ready.\r\n{' ' * 30}draft stashed", rule=RULE * 50)
-                self.ends_nothing(window, "shows a stashed draft above the input line", "Ctrl+S", f'The tab is "shell" and runs claude {words[0]}')
+                self.ends_nothing(window, "shows a stashed draft above the input line", "Ctrl+S", f'The tab is {title} and runs claude {words[0]}')
                 self.assertEqual(self.asked, [])
                 self.sees("half a thought", text="half a thought", rule=rule)
-                self.is_text(window, f'The tab is "shell" and runs claude {words[0]}')
+                self.is_text(window, f'The tab is {title} and runs claude {words[0]}')
                 self.assertIn("in the background already", move.look(self.identity).why_not)
 
     def test_text_in_a_second_view_ends_nothing_when_the_first_was_stopped(self):
@@ -614,7 +617,7 @@ class InATab(Asking):
         self.hosting.tmux("send-keys", "-t", self.pane, "C-z")
         wait_until(lambda: "Stopped" in self.text(), "the first view to stop")
         self.assertIn("waits behind", host_tab.read(self.found(), NAME).doubt)
-        self.text_in_a_second_view(window)
+        self.text_in_a_second_view(window, SECOND_SHELL)
 
     def test_text_in_a_second_view_ends_nothing_when_the_first_holds_the_note_of_a_restart(self):
         window = self.background()
@@ -644,18 +647,20 @@ class InATab(Asking):
             self.sees("half a thought", text="half a thought", rule=OTHER_FRAMES[2])
             self.goes_on_to_the_question(window)
 
-    def a_draft_ends_nothing(self, window):
+    def a_draft_ends_nothing(self, window, in_two_tabs=()):
         above, queued = f"Ready.\r\n{' ' * 30}draft stashed", "\033[38;5;248m❯ \033[2m\033[39mPress up to edit queued messages\033[0m"
         for rule in (None, *OTHER_FRAMES[:2], f"{RULE * 40} pl\N{HORIZONTAL ELLIPSIS} {RULE}"):
+            says = in_two_tabs if in_two_tabs and rule is None else ("shows a stashed draft above the input line. Bring the draft back with Ctrl+S",)
             for drawn in ({}, {"cursor": (9, 4)}, {"line": queued, "cursor": (3, 4)}):
                 with self.subTest(rule=rule, drawn=drawn):
                     self.sees("draft stashed", above=above, rule=rule, **drawn)
                     for hard in (False, True):
-                        self.ends_nothing(window, "shows a stashed draft above the input line", "Ctrl+S", hard=hard)
+                        self.ends_nothing(window, *says, hard=hard)
                         self.assertEqual(self.asked, [])
                     code, _, err = self.an_agent()
                     self.assertEqual((code, self.calls(), window.poll(), self.notes()), (1, [], None, []), err)
-                    self.assertIn("shows a stashed draft above the input line. Bring the draft back with Ctrl+S", err)
+                    for each in says:
+                        self.assertIn(each, err)
                     self.sees("Empty now.", above="Empty now.", rule=rule)
 
     def test_a_draft_in_a_frame_with_any_name_ends_nothing(self):
@@ -666,7 +671,7 @@ class InATab(Asking):
         self.hosting.tmux("send-keys", "-t", self.pane, "C-z")
         wait_until(lambda: "Stopped" in self.text(), "the first view to stop")
         with self.viewed("attach", "pear"):
-            self.a_draft_ends_nothing(window)
+            self.a_draft_ends_nothing(window, (f"The tab {SECOND_SHELL} shows a stashed draft above its input line: bring it back with Ctrl+S there", f"STEER-IT cannot see if there is unsent text in the tab {SECOND_SHELL.replace('number 2', 'number 1')}.", FIRST_LOOK))
 
     def types_late(self, **drawn):
         def typed(*_):
@@ -776,13 +781,44 @@ class InATab(Asking):
     def test_two_tabs_with_the_session_end_nothing(self):
         window = self.background()
         self.opens_a_tab()
-        self.ends_nothing(window, "2 tabs of STEER-IT show it")
+        self.ends_nothing(window, f"2 tabs of STEER-IT show it. {FIRST_LOOK}")
 
-    def test_text_in_one_of_two_tabs_with_the_session_is_named_first(self):
+    def in_two_tabs(self, title, *said, **drawn):
+        window = self.background()
+        self.draws(**drawn, screen="second")
+        second = self.opens_a_tab(title, "second")
+        self.assertNotEqual(self.text(), self.text(second))
+        for hard in (False, True):
+            self.ends_nothing(window, f"2 tabs of STEER-IT show it. {' '.join(said)} {FIRST_LOOK}", hard=hard)
+            self.assertEqual(self.asked, [])
+
+    def test_text_only_in_the_second_of_two_tabs_with_one_title_is_found_there(self):
+        self.in_two_tabs(NAME, f"The tab {SECOND} holds text in its input line: send or clear it there.", text="half a thought")
+
+    def test_a_stashed_draft_only_in_the_second_of_two_tabs_with_one_title_is_found_there(self):
+        self.in_two_tabs(NAME, f"The tab {SECOND} shows a stashed draft above its input line: bring it back with Ctrl+S there, then send or clear it.", above=f"Ready.\r\n{' ' * 30}draft stashed")
+
+    def test_a_second_tab_with_a_title_of_its_own_is_named_by_the_title(self):
+        self.in_two_tabs("pear", 'The tab "pear" holds text in its input line: send or clear it there.', text="half a thought")
+
+    def test_a_menu_in_the_second_of_two_tabs_is_never_called_empty(self):
+        self.in_two_tabs(NAME, f"STEER-IT cannot see if there is unsent text in the tab {SECOND}.", line="Do you want to go on?")
+
+    def test_two_tabs_stop_a_half_finished_restart_with_the_same_advice(self):
+        self.killed_before_the_start()
+        self.touch("clings")
+        self.draws(text="half a thought", screen="second")
+        self.opens_a_tab(screen="second")
+        code, _, err = self.run_it()
+        self.assertEqual((code, self.calls(), len(self.notes())), (1, [], 1))
+        self.assertIn(f"STEER-IT did not open {NAME} again: 2 tabs of STEER-IT show it. The tab {SECOND} holds text in its input line: the session ended, so copy the text before you close that tab. The tab {SECOND.replace('number 2', 'number 1')} shows the note of a restart that did not come to its end. {FIRST_LOOK}.", err)
+        self.assertNotIn("send or clear", err)
+
+    def test_text_in_both_tabs_with_the_session_is_named_for_each(self):
         window = self.background()
         self.opens_a_tab()
         self.sees("half a thought", text="half a thought")
-        self.is_text(window)
+        self.ends_nothing(window, *(f'The tab "{NAME}" (number {number} of 2 with this title, from the left) holds text in its input line' for number in (1, 2)), FIRST_LOOK)
 
     def test_an_engine_that_does_not_answer_ends_nothing(self):
         window = self.background()

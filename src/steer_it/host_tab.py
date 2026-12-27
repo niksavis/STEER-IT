@@ -39,12 +39,20 @@ QUEUED = "messages wait in the queue of the session, and a restart can lose them
 NUMBERED = "its tab of STEER-IT shows a question with numbered answers above the input line, for example the rating question of Claude Code. Answer it or close it there"
 MARKED = "its tab of STEER-IT shows words that Claude Code uses in a question. Look at it, and answer a question that is open"
 HALF_WAY = "its tab of STEER-IT shows the note of a restart that did not come to its end"
-UNCLEAR = 'the tab "{title}" of STEER-IT runs {view} and can show the session, and STEER-IT finds no input line there. Answer the question that is open in that tab or leave that view'
+UNCLEAR = 'the tab {title} of STEER-IT runs {view} and can show the session, and STEER-IT finds no input line there. Answer the question that is open in that tab or leave that view'
 AGENTS = "claude agents"
 OF_STEER_IT, OF_HERDR = "its tab of STEER-IT", "its Herdr tab"
-NAMED = '. The tab is "{title}" and runs {view}'
+NAMED = ". The tab is {title} and runs {view}"
 CLOSED = "its tab closed"
-BEGAN = 'the tab "{title}" of STEER-IT began to show it in this moment. Run the command again'
+BEGAN = "the tab {title} of STEER-IT began to show it in this moment. Run the command again"
+ONE_OF_SOME = "{title} (number {number} of {count} with this title, from the left)"
+HAS_TEXT = "The tab {title} holds text in its input line: {next}."
+HAS_DRAFT = "The tab {title} shows a stashed draft above its input line: {next}."
+SEND, BRING_BACK = "send or clear it there", "bring it back with Ctrl+S there, then send or clear it"
+COPY, BRING_AND_COPY = "the session ended, so copy the text before you close that tab", "the session ended, so try Ctrl+S there and copy the draft before you close that tab"
+HAS_NOTE = "The tab {title} shows the note of a restart that did not come to its end."
+CANNOT_SEE = UNSEEN + " in the tab {title}."
+LOOK_FIRST = "Look for unsent text in each tab before you close one. Then close all but one of them"
 SILENT = "the engine of STEER-IT did not answer"
 NOT_SEEN = "STEER-IT does not see it there"
 RUNS_A_SCRIPT = re.compile(r"node|bun|deno|python[\d.]*")
@@ -93,24 +101,25 @@ class View:
     box: tuple[str, ...]
 
 
-def of(session_id: str, attach_id: str, name: str, pid: int = 0) -> Tab | None:
+def of(session_id: str, attach_id: str, name: str, pid: int = 0, listed: Callable[[], Iterable[dict]] = tuple) -> Tab | None:
     try:
         hosting = own_engine()
         if not hosting.socket.exists() or not hosting.running():
             return None
         known = processes.every()
-        if not attach_id:
-            return _only([tab for pane in hosting.panes() if (tab := _around(pane, pid, known))])
         rest, panes = [], []
         for pane in hosting.panes():
-            tab = _tab(pane, session_id, attach_id, pid, known)
+            tab = _tab(pane, session_id, attach_id, pid, known) if attach_id else _around(pane, pid, known)
             (panes if tab else rest).append(tab or pane)
+        rest = rest if attach_id else []
         views = [(pane, _framed(hosting.screen(pane.id)), views) for pane in rest if (views := _views(pane, known))]
         panes += [_kept(pane, programs, pid) for pane, framed, programs in views if framed == name]
         unclear = [replace(_kept(pane, programs, pid), unclear=_view(can[0])) for pane, framed, programs in views if framed is None and (can := [words for words in programs.values() if _can_show(words, name, session_id)])]
     except FAILED as error:
         raise SourceError(f"STEER-IT cannot see if a tab of STEER-IT shows it ({error})") from None
-    return _only(panes) or next(iter(unclear), None)
+    if len(panes) > 1:
+        raise SourceError(_many(panes, session_id, attach_id, name, pid, listed))
+    return next(iter([*panes, *unclear]), None)
 
 
 def unsent(session_id: str, attach_id: str, name: str, pid: int, listed: Iterable[dict] = ()) -> str:
@@ -208,10 +217,19 @@ def _in_herdr(front: list[int]) -> dict[int, list[str]]:
     return {pid: words for pid, words in found.items() if words and "--json" not in words}
 
 
-def _only(panes: list[Tab]) -> Tab | None:
-    if len(panes) > 1:
-        raise SourceError(f"{len(panes)} tabs of STEER-IT show it. Close all but one of them")
-    return next(iter(panes), None)
+def _many(panes: list[Tab], session_id: str, attach_id: str, name: str, pid: int, listed: Callable[[], Iterable[dict]]) -> str:
+    steps = {HOLDS: (HAS_TEXT, SEND if pid else COPY), STASHED: (HAS_DRAFT, BRING_BACK if pid else BRING_AND_COPY)}
+    found, unread = {}, []
+    with contextlib.suppress(SourceError):
+        found = {view.tab.pane: (view.tab, view.left) for view in every_view(session_id, attach_id, name, pid, listed()) if view.left}
+    for tab in panes:
+        shown = Screen(None) if tab.pane in found else read(tab, name)
+        if shown.typed:
+            found[tab.pane] = (tab, shown.typed)
+        elif shown.doubt:
+            unread.append((HAS_NOTE if tab.waits else CANNOT_SEE).format(title=_title(tab)))
+    texts = [form.format(title=_title(tab), next=step) for tab, left in found.values() for form, step in [steps[left]]]
+    return " ".join([f"{len(panes)} tabs of STEER-IT show it.", *texts, *unread, LOOK_FIRST])
 
 
 def read(tab: Tab, name: str) -> Screen:
@@ -270,8 +288,11 @@ def _named_tab(tab: Tab, why: str) -> str:
 
 def _title(tab: Tab) -> str:
     with contextlib.suppress(*FAILED):
-        return next((seen.clean(window.name, NAME_LIMIT) for window in own_engine().windows() if window.handle == tab.window), "?")
-    return "?"
+        titles = {window.handle: seen.clean(window.name, NAME_LIMIT) for window in own_engine().windows()}
+        title = titles.get(tab.window, "?")
+        same = [handle for handle, each in titles.items() if each == title]
+        return ONE_OF_SOME.format(title=f'"{title}"', number=same.index(tab.window) + 1, count=len(same)) if len(same) > 1 and tab.window in same else f'"{title}"'
+    return '"?"'
 
 
 def hold(tab: Tab, name: str, attach_id: str) -> str:

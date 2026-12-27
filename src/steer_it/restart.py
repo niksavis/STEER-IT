@@ -517,9 +517,9 @@ def _screen(name: str, session_id: str) -> tuple[str | None, str]:
 
 def _host(name: str, session_id: str, attach_id: str, pid: int, listed: list[dict]) -> host_tab.Tab | None:
     try:
-        return host_tab.of(session_id, attach_id, name, pid)
+        return host_tab.of(session_id, attach_id, name, pid, lambda: listed)
     except SourceError as error:
-        raise _refused(name, _unsent(name, session_id, attach_id, pid, listed) or str(error)) from None
+        raise _refused(name, str(error)) from None
 
 
 def _unsent(name: str, session_id: str, attach_id: str, pid: int, listed: list[dict]) -> str:
@@ -1021,7 +1021,7 @@ def _open_left(place: Path, note: dict) -> list[str]:
         if pid := half_way.saved_pid(session_id) or _with_words(lambda words: any(word == session_id or word.endswith(f"={session_id}") for word in words)):
             raise SourceError(f"{name} runs again or starts now in the process {pid}, and Claude Code does not list it, so STEER-IT opened nothing. The conversation is saved. Try again when that process ended ({again}). If it holds another conversation: {_goes_on(note)}")
         try:
-            host = host_tab.of(session_id, left.attach_id, name)
+            host = host_tab.of(session_id, left.attach_id, name, listed=_others)
         except SourceError as error:
             raise SourceError(f"STEER-IT did not open {name} again: {error}. {then}") from None
         if not Path(folder).is_dir():
