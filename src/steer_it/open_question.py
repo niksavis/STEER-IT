@@ -19,6 +19,7 @@ class _Read:
     last_at: float | None = None
     typed_at: float | None = None
     searched: float | None = None
+    stands: bool = False
 
 
 class OpenQuestions:
@@ -33,6 +34,13 @@ class OpenQuestions:
         except OSError:
             return "", None
         return (read.last, read.last_at) if idle and read.last else (read.question, read.asked_at)
+
+    def standing(self, path: Path) -> str:
+        try:
+            read = self._followed(path)
+        except OSError:
+            return ""
+        return read.last or (read.question if read.stands else "")
 
     def typed_after(self, identity: str, moment: float) -> bool:
         with self.lock:
@@ -92,6 +100,7 @@ def _follow(read: _Read, record: dict) -> None:
     content = part(record, "message").get("content")
     blocks = [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
     if record.get("type") == "assistant":
+        read.stands = False
         for block in blocks:
             if block.get("type") == "tool_use":
                 read.last, read.last_at = "", None
@@ -106,7 +115,7 @@ def _follow(read: _Read, record: dict) -> None:
             read.question, read.asked_at = "", None
             read.typed_at = max(time_of(record) or 0, read.typed_at or 0) or None
         elif read.last:
-            read.question, read.asked_at = read.last, read.last_at
+            read.question, read.asked_at, read.stands = read.last, read.last_at, True
         read.last, read.last_at = "", None
 
 

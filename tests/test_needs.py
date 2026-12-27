@@ -59,6 +59,8 @@ REQUEST = json.dumps(
     {"session_id": "plum", "tool_name": "Bash", "tool_input": {"command": "water trees --password hunter2"}}
 ).encode()
 
+WHAT_TO_DO = "open the session to see why, no reason given"
+
 
 class NeedsCommand(unittest.TestCase):
     def setUp(self):
@@ -201,7 +203,7 @@ class NeedsCommand(unittest.TestCase):
                 "WAITS FOR YOU",
                 "2m claude pear orchard input needed",
                 "2h claude apple orchard permission prompt",
-                "? claude plum orchard blocked, no reason given",
+                "? claude plum orchard open the session to see why, no reason given",
                 "",
                 "IDLE: the last line of its last message",
                 "2m claude kiwi orchard",
@@ -1649,13 +1651,27 @@ class NeedsCommand(unittest.TestCase):
                 self.assertEqual(action in output, acts)
                 self.assertNotIn(token, output)
 
+    def test_a_wait_without_a_reason_says_what_to_do_and_keeps_the_question_out_of_the_list(self):
+        asks = "May I also water the ferns?"
+        said = {"type": "assistant", "message": {"content": [{"type": "text", "text": asks}]}}
+        (self.root / "projects" / "orchard" / "id-1.jsonl").write_text(json.dumps(said) + "\n")
+        self.fake_claude(json.dumps([session(1, "lime", status="waiting", state="blocked")]))
+        read = "from steer_it import claude; print(*(session.question for session in claude.read()))"
+        held = subprocess.run([sys.executable, "-B", "-c", read], capture_output=True, text=True, cwd=self.root, env=self.environment())
+        self.assertEqual((held.stdout.strip(), held.stderr), (asks, ""))
+        for flags in ([], ["--json"]):
+            with self.subTest(flags=flags):
+                shown = self.needs(flags=flags).stdout
+                self.assertIn(WHAT_TO_DO, shown)
+                self.assertNotIn("ferns", shown)
+
     def test_a_session_waits_only_when_claude_agents_says_so(self):
         for told, state, text in (
             ({"status": "idle", "state": "blocked"}, "idle", "The trees are done."),
             ({"status": "idle"}, "idle", "The trees are done."),
             ({"status": "idle", "state": "blocked", "waitingFor": "input needed"}, "waiting", "input needed"),
             ({"status": "idle", "waitingFor": "input needed"}, "waiting", "input needed"),
-            ({"status": "waiting"}, "waiting", "blocked, no reason given"),
+            ({"status": "waiting"}, "waiting", WHAT_TO_DO),
         ):
             with self.subTest(told=told):
                 self.last_message("id-1", "The trees are done.")
