@@ -315,6 +315,8 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
         screen, still = _screen(name, session_id)
     if attach_id and not kind and not (is_shown and still) and (typed := _unsent(name, session_id, attach_id, pid, listed)):
         raise _refused(name, typed)
+    if (not host or attach_id or not still) and (left := host_tab.unsent_in_herdr(session_id, attach_id, name, pid, listed, is_shown, still)):
+        raise _refused(name, left)
     shown = _on_screen(screen)
     last = _named(stamp.get("mode")) or (shown or move.MANUAL if kind and shown is not None else "")
     mode, why = _mode(_named(started), last, shown, _default(folder if attach_id else ""))

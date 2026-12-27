@@ -238,7 +238,10 @@ class InATab(Asking):
         for hard in (False, True):
             self.ends_nothing(window, "a stashed draft", "Ctrl+S", hard=hard)
             self.assertEqual(self.asked, [])
-        self.sees("2 drafts", above=f"Ready.\r\n{' ' * 30}2 drafts stashed")
+        for above in ("2 drafts stashed".rjust(46), "ctrl+y to paste deleted… · draft stashed"):
+            self.sees(above, above=f"Ready.\r\n{above}")
+            self.ends_nothing(window, "a stashed draft", "Ctrl+S")
+        self.sees("stashed drafts: 2", above=f"Ready.\r\n{' ' * 30}stashed drafts: 2")
         self.is_not_proven(lambda: window.poll() is None, 'the word "stashed"')
 
     def test_numbered_answers_above_an_empty_line_are_an_open_question(self):
@@ -441,7 +444,7 @@ class InATab(Asking):
             self.is_text(window)
             other = self.lists(int(self.asks_tmux("#{pane_pid}")))
             self.goes_on_to_the_question(window)
-            self.sees("half a thought", text="half a thought")
+            self.sees("a second thought", text="a second thought")
             self.is_text(window)
             other.unlink()
 
@@ -594,6 +597,9 @@ class InATab(Asking):
             with self.subTest(words), self.viewed(*words):
                 self.sees("Empty now.", above="Empty now.", rule=RULE * 50)
                 self.goes_on_to_the_question(window)
+                self.sees("draft stashed", above=f"Ready.\r\n{' ' * 30}draft stashed", rule=RULE * 50)
+                self.ends_nothing(window, "shows a stashed draft above the input line", "Ctrl+S", f'The tab is "shell" and runs claude {words[0]}')
+                self.assertEqual(self.asked, [])
                 self.sees("half a thought", text="half a thought", rule=rule)
                 self.is_text(window, f'The tab is "shell" and runs claude {words[0]}')
                 self.assertIn("in the background already", move.look(self.identity).why_not)
