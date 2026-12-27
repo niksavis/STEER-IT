@@ -19,6 +19,7 @@ from tests.test_killed_restart import ATTACH, Killing, dies
 RULE = "\N{BOX DRAWINGS LIGHT HORIZONTAL}"
 PROMPT = "\N{HEAVY RIGHT-POINTING ANGLE QUOTATION MARK ORNAMENT}\N{NO-BREAK SPACE}"
 OTHER_FRAMES = (f"{RULE * 40} pear {RULE}", RULE * 50, f"{RULE * 3} History 96/100 {RULE * 20}")
+SECOND_VIEWS = ((["attach", "plum"], OTHER_FRAMES[2]), (["attach", "pear"], f"{RULE * 3} \N{UPWARDS ARROW} 16 more {RULE * 20}"), (["agents"], RULE * 50))
 SLEEPS = "    time.sleep(60)\n"
 OLD_ATTACH = """        (root / "attached").write_text(words[1])
         first = [entry["pid"] for entry in saved() if entry.get("id") == words[1]][-1]
@@ -586,6 +587,48 @@ class InATab(Asking):
         (self.root / "screen").write_text(drawn.replace("manual mode on", "Esc to cancel"))
         wait_until(lambda: "Esc to cancel" in self.text(), "the new screen")
         self.is_not_proven(lambda: window.poll() is None, "words that Claude Code uses in a question")
+
+    def text_in_a_second_view(self, window):
+        for words, rule in SECOND_VIEWS:
+            self.draws()
+            with self.subTest(words), self.viewed(*words):
+                self.sees("Empty now.", above="Empty now.", rule=RULE * 50)
+                self.goes_on_to_the_question(window)
+                self.sees("half a thought", text="half a thought", rule=rule)
+                self.is_text(window, f'The tab is "shell" and runs claude {words[0]}')
+                self.assertIn("in the background already", move.look(self.identity).why_not)
+
+    def test_text_in_a_second_view_ends_nothing_when_the_first_was_stopped(self):
+        window = self.background_in_a_terminal_tab()
+        self.hosting.tmux("send-keys", "-t", self.pane, "C-z")
+        wait_until(lambda: "Stopped" in self.text(), "the first view to stop")
+        self.assertIn("waits behind", host_tab.read(self.found(), "plum").doubt)
+        self.text_in_a_second_view(window)
+
+    def test_text_in_a_second_view_ends_nothing_when_the_first_holds_the_note_of_a_restart(self):
+        window = self.background()
+        self.assertEqual(host_tab.hold(self.found(), "plum", ATTACH), "")
+        self.assertEqual(host_tab.read(self.found(), "plum").doubt, host_tab.HALF_WAY)
+        self.text_in_a_second_view(window)
+
+    def test_text_in_a_second_view_ends_nothing_when_the_tab_in_herdr_cannot_be_read(self):
+        window = super().background()
+        self.patched(own_tab, "of", return_value=own_tab.Tab("w1:p1", os.getpid(), move._began(os.getpid())))
+        self.text_in_a_second_view(window)
+
+    def test_an_empty_line_in_the_first_tab_is_enough(self):
+        window = self.background()
+        with self.viewed("attach", "pear"), mock.patch.object(host_tab, "read", return_value=host_tab.Screen("Ready.")):
+            self.sees("half a thought", text="half a thought", rule=OTHER_FRAMES[2])
+            self.goes_on_to_the_question(window)
+
+    def test_an_empty_name_in_the_list_is_not_the_name_of_a_frame(self):
+        window = super().background()
+        self.draws()
+        with self.viewed("attach", "pear"):
+            self.sees("half a thought", text="half a thought", rule=RULE * 50)
+            self.addCleanup(self.lists(os.getpid(), "").unlink)
+            self.is_text(window)
 
     def test_two_tabs_with_the_session_end_nothing(self):
         window = self.background()

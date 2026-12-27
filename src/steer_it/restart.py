@@ -306,14 +306,15 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
     commands, stamp = _commands(pid, began, below, known), _stamp(session_id, pid, began)
     tab = own_tab.of(session_id, pid, attach_id)
     host = _host(name, session_id, attach_id, pid) if tab is None and not (attach_id and kind) else None
-    if attach_id and tab is None and not kind and (host is None or host.unclear) and (typed := _unsent(name, session_id, attach_id, pid, listed)):
-        raise _refused(name, typed)
+    is_shown = bool(tab or (host and not host.unclear))
     if host and host.in_shell and not host.stays:
         tab = own_tab.within(host, 0 if attach_id else pid)
     screen, unseen = _screen_there(host, name) if host else (None, "")
     still = not unseen
     if not host:
         screen, still = _screen(name, session_id)
+    if attach_id and not kind and not (is_shown and still) and (typed := _unsent(name, session_id, attach_id, pid, listed)):
+        raise _refused(name, typed)
     shown = _on_screen(screen)
     last = _named(stamp.get("mode")) or (shown or move.MANUAL if kind and shown is not None else "")
     mode, why = _mode(_named(started), last, shown, _default(folder if attach_id else ""))

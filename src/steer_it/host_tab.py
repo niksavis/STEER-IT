@@ -104,7 +104,7 @@ def unsent(session_id: str, attach_id: str, name: str, pid: int, listed: Iterabl
             return ""
         known = processes.every()
         others = [entry for entry in listed if entry.get("sessionId") != session_id]
-        names, running = {entry.get("name") for entry in others}, {entry.get("pid") for entry in others if entry.get("kind") == "interactive"}
+        names, running = {entry["name"] for entry in others if entry.get("name")}, {entry.get("pid") for entry in others if entry.get("kind") == "interactive"}
         for pane in hosting.panes():
             programs = _views(pane, known) if attach_id else {}
             can = [words for words in programs.values() if _can_show(words, name, session_id)]
