@@ -196,9 +196,9 @@ def _session(entry: dict, questions: dict[str, str], tasks: set[str]) -> Session
         return replace(_build(entry, Group.STOPPED, f"{resume}  or  claude rm {session_id}", _started(entry), {}), resume_with=resume)
     about = saved(entry["pid"], str(entry.get("sessionId")))
     if entry.get("waitingFor") or entry.get("status") == "waiting" or (blocked and entry.get("status") != "idle"):
-        reason = str(entry.get("waitingFor") or _question_that_stands(entry) or UNSAID)
+        reason = str(entry.get("waitingFor") or UNSAID)
         session = _build(entry, Group.WAITING, reason, _status_since(about), about)
-        return replace(session, asked=questions.get(str(entry.get("sessionId")), ""), open_call=_open_call(entry, reason) if consent.read_answers() else "")
+        return replace(session, asked=questions.get(str(entry.get("sessionId")), ""), open_call=_open_call(entry, reason) if consent.read_answers() else "", question=_question_that_stands(entry) if reason == UNSAID else "")
     if entry.get("status") == "idle":
         return _with_question(entry, _build(entry, Group.IDLE, shown_line(_last_message(entry)), _status_since(about), about))
     if entry.get("status") == "busy":

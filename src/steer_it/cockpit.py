@@ -501,7 +501,9 @@ def question(row: Row) -> str:
     saved = row.told.get("question")
     waiting = row.session.group is Group.WAITING
     now = waiting and (row.prompts or row.session.open_call or row.session.asked or row.session.text not in ("", "input needed", UNSAID))
-    said = visible(saved) if isinstance(saved, str) and saved and not now else _doing(row)
+    told = visible(saved) if isinstance(saved, str) and saved and not now else ""
+    stands = visible(row.session.question) if waiting and not now else ""
+    said = "; ".join(dict.fromkeys(part for part in (told, stands) if part)) or _doing(row)
     return NO_REASON if said in ("", "input needed") else said
 
 

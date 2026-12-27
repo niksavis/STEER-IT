@@ -120,7 +120,7 @@ When a passkey was added, removed or replaced, a marked line above the keys says
 
 `steer needs` reads Claude Code, Codex and GitHub Copilot CLI and shows five groups, each with the newest first:
 
-- **WAITS FOR YOU:** running sessions with an open prompt, and the kind of prompt. With the hook below, Claude Code sessions also show what they ask permission for. When Claude Code gives no reason, the line shows the question at the end of the last message of the session, if you allowed the second level of `steer activity`. Without such a question it says that you open the session to see why.
+- **WAITS FOR YOU:** running sessions with an open prompt, and the kind of prompt. With the hook below, Claude Code sessions also show what they ask permission for. When Claude Code gives no reason, the line says that you open the session to see why. The cockpit then shows the question at the end of the last message of the session, if you allowed the second level of `steer activity`. `steer needs` does not show this question.
 - **WORKS, OR WAITS FOR YOU:** running Codex and Copilot sessions in the middle of a turn. Codex does not save that it waits. Copilot saves permission prompts only. Inside Herdr, STEER-IT asks Herdr which of them wait or work, and shows those under WAITS FOR YOU or WORKS.
 - **WORKS:** running Codex and Copilot sessions that work, as Herdr reports.
 - **IDLE:** running sessions that ended their turn, with the last line of their last message. Read it to see whether the session asks you something.

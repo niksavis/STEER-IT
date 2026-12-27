@@ -1651,27 +1651,14 @@ class NeedsCommand(unittest.TestCase):
                 self.assertEqual(action in output, acts)
                 self.assertNotIn(token, output)
 
-    def test_a_session_that_waits_without_a_reason_shows_the_question_that_stands(self):
-        asks = "The trees are done.\n\nMay I also water the ferns?"
-        blocked, call = {"status": "waiting", "state": "blocked"}, {"type": "tool_use", "id": "a", "name": "Bash", "input": {}}
-        for case, told, said, after, answers, text in (
-            ("a question", blocked, asks, [], True, "May I also water the ferns?"),
-            ("a question while the turn still ends", {"status": "busy", "state": "blocked"}, asks, [], True, "May I also water the ferns?"),
-            ("a choice below the question", blocked, f"{asks}\n\n- yes\n- no", [], True, "May I also water the ferns?"),
-            ("a secret", blocked, "Shall I save password=hunter2 there?", [], True, "Shall I save password=*** there?"),
-            ("a reason", blocked | {"waitingFor": "permission prompt"}, asks, [], True, "permission prompt"),
-            ("no question", blocked, "The trees are done.", [], True, WHAT_TO_DO),
-            ("a call after the question", blocked, asks, [{"type": "assistant", "message": {"content": [call]}}], True, WHAT_TO_DO),
-            ("an answer after the question", blocked, asks, [{"type": "user", "message": {"content": "Yes."}}], True, WHAT_TO_DO),
-            ("only the first level of the activity", blocked, asks, [], False, WHAT_TO_DO),
-        ):
-            with self.subTest(case=case):
-                (self.root / ".config" / "steer-it" / "config.toml").write_text(f"read_sessions = true\nread_answers = {str(answers).lower()}\n")
-                records = [{"type": "assistant", "message": {"content": [{"type": "text", "text": said}]}}, *after]
-                (self.root / "projects" / "orchard" / "id-1.jsonl").write_text("".join(json.dumps(record) + "\n" for record in records))
-                self.fake_claude(json.dumps([session(1, "lime", **told)]))
-                shown = json.loads(self.needs(flags=["--json"]).stdout)["sessions"][0]
-                self.assertEqual((shown["state"], shown["text"]), ("waiting", text))
+    def test_a_wait_without_a_reason_says_what_to_do_and_keeps_the_question_out_of_the_list(self):
+        self.last_message("id-1", "May I also water the ferns?")
+        self.fake_claude(json.dumps([session(1, "lime", status="waiting", state="blocked")]))
+        for flags in ([], ["--json"]):
+            with self.subTest(flags=flags):
+                shown = self.needs(flags=flags).stdout
+                self.assertIn(WHAT_TO_DO, shown)
+                self.assertNotIn("ferns", shown)
 
     def test_a_session_waits_only_when_claude_agents_says_so(self):
         for told, state, text in (
