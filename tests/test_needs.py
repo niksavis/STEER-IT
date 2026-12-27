@@ -46,7 +46,7 @@ def drawn(sessions, notes, now, columns, rows, about=lambda one: {}, prompts_of=
 
 
 def opened(pid):
-    with contextlib.suppress(FileNotFoundError):
+    with contextlib.suppress(FileNotFoundError, PermissionError):
         return {entry.resolve() for entry in Path(f"/proc/{pid}/fd").iterdir()}
     return set()
 
@@ -1760,21 +1760,29 @@ class NeedsCommand(unittest.TestCase):
             "*) /bin/cat output ;;\nesac\n"
         )
         log = self.root / ".local" / "state" / "steer-it" / "events.jsonl"
-        self.addCleanup((self.root / "go").touch)
-        first = self.steer_it("start", "plum")
+
+        def begin(*arguments):
+            command = self.steer_it(*arguments)
+            self.addCleanup(command.communicate)
+            self.addCleanup(command.kill)
+            self.addCleanup(command.communicate, timeout=30)
+            self.addCleanup((self.root / "go").touch)
+            return command
+
+        first = begin("start", "plum")
         wait_until((self.root / "calls").exists, "the first start in Claude Code")
-        second = self.steer_it("start", "plum")
+        second = begin("start", "plum")
         wait_until(lambda: log.resolve() in opened(second.pid), "the second start behind the first")
         (self.root / "go").touch()
         results = [command.communicate(timeout=30) for command in (first, second)]
         self.assertEqual([first.returncode, second.returncode], [0, 1])
         self.assertIn("a running session has the name plum", results[1][1])
         self.assertIn(f"id-{self.stand_in.pid}", results[0][0])
-        late = self.steer_it("start", "plum")
+        late = begin("start", "plum")
         self.assertEqual((late.communicate(timeout=30)[1], late.returncode), ("steer: plum is active. Stop it first: steer stop plum\n", 1))
         for arguments, code in ((("attach", "plum"), 0), (("start", "fig", "--tool", "codex"), 1)):
             with self.subTest(arguments=arguments):
-                command = self.steer_it(*arguments)
+                command = begin(*arguments)
                 command.communicate(timeout=30)
                 self.assertEqual(command.returncode, code)
         refused = person.detached(sys.executable, "-B", "-m", "steer_it", "stop", "plum", cwd=self.desk, env=self.environment())
