@@ -2431,6 +2431,15 @@ esac""",
             env=self.environment(**changes),
         )
 
+    def test_a_held_request_stands_alone_when_the_wait_has_no_reason(self):
+        self.open_request()
+        entry = {"pid": self.stand_in.pid, "sessionId": "plum", "name": "plum", "cwd": "/work/orchard", "status": "waiting"}
+        self.fake_claude(json.dumps([entry]))
+        shown = "\n".join(self.needs_in_terminal())
+        self.assertIn("orchard Bash: water trees --password ***", shown)
+        self.assertNotIn("no reason given", shown)
+        self.assertIn(WHAT_TO_DO, self.needs().stdout)
+
     def test_request_text_shows_in_a_terminal_until_the_prompt_closes(self):
         process = self.open_request()
         entry = {"pid": self.stand_in.pid, "sessionId": "plum", "name": "plum", "cwd": "/work/orchard", "status": "waiting"}
