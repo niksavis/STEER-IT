@@ -26,6 +26,7 @@ from steer_it.hook import summary
 from steer_it.privacy import HIDDEN
 from steer_it.session import Group, Session
 from tests import person
+from tests.test_engine import wait_until
 
 SOURCE = Path(__file__).parents[1] / "src"
 BOARD_TASK = "orchard-7  Water the trees"
@@ -42,6 +43,12 @@ def drawn(sessions, notes, now, columns, rows, about=lambda one: {}, prompts_of=
     for key in keys:
         view.press(key, now)
     return [line.text for line in scene.draw(view, notes, now, columns, rows, cockpit.key_lines(team.keys(view), columns, 1)).lines]
+
+
+def opened(pid):
+    with contextlib.suppress(FileNotFoundError):
+        return {entry.resolve() for entry in Path(f"/proc/{pid}/fd").iterdir()}
+    return set()
 
 
 def setting(name):
@@ -1731,16 +1738,24 @@ class NeedsCommand(unittest.TestCase):
         (self.root / "bin" / "claude").write_text(
             f'#!/bin/sh\ncd "{self.root}"\n'
             'case "$1" in\n'
-            '--bg) echo "$@" >> calls; /bin/sleep 0.3; /bin/cp new output ;;\n'
+            '--bg) echo "$@" >> calls; for turn in $(/usr/bin/seq 300); do [ -e go ] && break; /bin/sleep 0.1; done; /bin/cp new output ;;\n'
             'attach) echo "$@" >> calls ;;\n'
             'stop) echo "$@" >> calls; echo "[]" > output ;;\n'
             "*) /bin/cat output ;;\nesac\n"
         )
-        commands = [self.steer_it("start", "plum") for _ in range(2)]
-        results = [command.communicate(timeout=30) for command in commands]
-        self.assertEqual(sorted(command.returncode for command in commands), [0, 1])
-        self.assertIn("a running session has the name plum", "".join(error for _, error in results))
-        self.assertIn(f"id-{self.stand_in.pid}", "".join(output for output, _ in results))
+        log = self.root / ".local" / "state" / "steer-it" / "events.jsonl"
+        self.addCleanup((self.root / "go").touch)
+        first = self.steer_it("start", "plum")
+        wait_until((self.root / "calls").exists, "the first start in Claude Code")
+        second = self.steer_it("start", "plum")
+        wait_until(lambda: log.resolve() in opened(second.pid), "the second start behind the first")
+        (self.root / "go").touch()
+        results = [command.communicate(timeout=30) for command in (first, second)]
+        self.assertEqual([first.returncode, second.returncode], [0, 1])
+        self.assertIn("a running session has the name plum", results[1][1])
+        self.assertIn(f"id-{self.stand_in.pid}", results[0][0])
+        late = self.steer_it("start", "plum")
+        self.assertEqual((late.communicate(timeout=30)[1], late.returncode), ("steer: plum is active. Stop it first: steer stop plum\n", 1))
         for arguments, code in ((("attach", "plum"), 0), (("start", "fig", "--tool", "codex"), 1)):
             with self.subTest(arguments=arguments):
                 command = self.steer_it(*arguments)
@@ -1754,7 +1769,6 @@ class NeedsCommand(unittest.TestCase):
             with self.subTest(code=code):
                 self.assertEqual(self.steer_it("stop", "plum").returncode, code)
         self.assertEqual((self.root / "calls").read_text().splitlines(), [f"--bg {setting('plum')} --name=plum --append-system-prompt={NOTICE}", "attach 0a1b", "stop 0a1b"])
-        log = self.root / ".local" / "state" / "steer-it" / "events.jsonl"
         events = [json.loads(line) for line in log.read_text().splitlines()]
         self.assertEqual([(event["event"], event["id"]) for event in events], [("start", entry["sessionId"]), ("stop", entry["sessionId"])])
         self.assertEqual(log.stat().st_mode & 0o777, 0o600)
