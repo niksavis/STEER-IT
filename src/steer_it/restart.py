@@ -305,7 +305,7 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
         raise _refused(name, f"it was started with {error}, which STEER-IT cannot take along") from None
     commands, stamp = _commands(pid, began, below, known), _stamp(session_id, pid, began)
     tab = own_tab.of(session_id, pid, attach_id)
-    host = _host(name, session_id, attach_id, pid) if tab is None and not (attach_id and kind) else None
+    host = _host(name, session_id, attach_id, pid, listed) if tab is None and not (attach_id and kind) else None
     in_herdr = tab.pane if tab else ""
     if host and host.in_shell and not host.stays:
         tab = own_tab.within(host, 0 if attach_id else pid)
@@ -514,11 +514,11 @@ def _screen(name: str, session_id: str) -> tuple[str | None, str]:
         return None, ""
 
 
-def _host(name: str, session_id: str, attach_id: str, pid: int) -> host_tab.Tab | None:
+def _host(name: str, session_id: str, attach_id: str, pid: int, listed: list[dict]) -> host_tab.Tab | None:
     try:
         return host_tab.of(session_id, attach_id, name, pid)
     except SourceError as error:
-        raise _refused(name, str(error)) from None
+        raise _refused(name, _unsent(name, session_id, attach_id, pid, listed) or str(error)) from None
 
 
 def _unsent(name: str, session_id: str, attach_id: str, pid: int, listed: list[dict]) -> str:
