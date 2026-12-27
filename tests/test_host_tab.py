@@ -594,6 +594,9 @@ class InATab(Asking):
             with self.subTest(words), self.viewed(*words):
                 self.sees("Empty now.", above="Empty now.", rule=RULE * 50)
                 self.goes_on_to_the_question(window)
+                self.sees("draft stashed", above=f"Ready.\r\n{' ' * 30}draft stashed", rule=RULE * 50)
+                self.ends_nothing(window, "shows a stashed draft above the input line", "Ctrl+S", f'The tab is "shell" and runs claude {words[0]}')
+                self.assertEqual(self.asked, [])
                 self.sees("half a thought", text="half a thought", rule=rule)
                 self.is_text(window, f'The tab is "shell" and runs claude {words[0]}')
                 self.assertIn("in the background already", move.look(self.identity).why_not)

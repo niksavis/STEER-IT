@@ -20,6 +20,11 @@ Real screens for the tests of `steer-it send --deliver` (steerly-ypesc), recorde
 | `copilot-empty` | an empty Copilot input, `❯` between two rules. Copilot CLI v1.0.125, model MAI Code 2 Flash, started with `copilot --model mai-code-2-flash` and no allow flag in an empty scratch folder outside the workspace that the person had trusted. Herdr read the pane as `idle`. The banner and the line with the folder path are cut. Recorded by steerly-atlph. |
 | `copilot-half-typed` | the text "please look at the" in a Copilot input, typed with `herdr pane send-text` and no Enter. Herdr still read the pane as `idle`, so only the screen shows the text. |
 | `copilot-permission` | the Copilot prompt "Do you want to run this command?" for `printf hi > hello.txt && cat hello.txt`, with the choices Yes, Yes and don't ask again, and No. Started with `-i` and a prompt that asked for that file. Herdr read the pane as `blocked`. The tab was closed without an answer, and the file was never made. The folder path in the second choice is replaced by SCRATCH, so that line is shorter than the box. |
+| `claude-stashed-named` | an empty input of a session with a name after Ctrl+S on a typed draft: `draft stashed` stands right above the frame. This file and the next four were recorded on 2026-12-27 by steerly-kcxcvm with Claude Code 2.1.358, and there is only the ANSI file. |
+| `claude-stashed` | the same in a frame without a name. After text was deleted before, Claude Code writes `ctrl+y to paste deleted text ·` in front of `draft stashed`. |
+| `claude-half-typed-unnamed` | typed text without Enter in a frame without a name. |
+| `claude-command-unnamed` | the typed text `/compact` in a frame without a name. Claude Code draws a command in a color, and the `❯` before it plain. |
+| `claude-agents-empty` | the empty input of `claude agents`. The `❯` and the hint have one color. |
 | `claude-question` | a question dialog of the AskUserQuestion tool. Herdr read it as `blocked` by `live_blocked_form`. |
 
 The `.txt` file and the `.ansi` file of one screen come from different sessions, so the suggestion text differs between them.
