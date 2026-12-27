@@ -229,6 +229,28 @@ class InHerdr(Restarting):
                         self.assertTrue(READ("plum", IDENTITY)[1])
                         self.ends_nothing(window, words)
 
+    def test_an_empty_line_in_another_tab_does_not_hide_that_the_tab_of_the_session_is_not_proven(self):
+        window = self.background()
+        self.reads_the_tab_that_herdr_names()
+        by_id, agents = ["claude", "attach", IDENTITY[:8]], ["claude", "agents"]
+        inside = self.patched(own_tab, "of", return_value=None)
+        for tab in (own_tab.Tab("w1:p1", os.getpid(), "1"), None):
+            inside.return_value = tab
+            for first in ("words of an editor", frame("❯\xa0", f"{RULE} pear ─"), None):
+                self.panes.clear()
+                if first:
+                    self.shows(first, session="", runs=by_id)
+                self.shows(frame("❯\xa0"), pane="w1:p2", runs=agents)
+                with self.subTest(first, inside=bool(tab)):
+                    self.assertTrue(READ("plum", IDENTITY)[1])
+                    code, out, err = self.run_it("n")
+                    self.assertEqual((code, err, len(self.asked), self.calls(), window.poll()), (0, "", 1, [], None))
+                    self.assertIn(restart.UNSENT, out)
+                    with mock.patch.object(restart.ready, "given", return_value=True):
+                        code, _, err = self.an_agent()
+                    self.assertEqual((code, self.calls(), window.poll()), (1, [], None), err)
+                    self.assertIn(f"its input line holds {restart.UNSENT}, or STEER-IT cannot read that line", err)
+
     def test_an_empty_line_in_the_tab_that_shows_the_session_is_enough(self):
         window = self.background()
         self.reads_the_tab_that_herdr_names()

@@ -37,6 +37,10 @@ class Restarting(Window):
         self.addCleanup(patch.stop)
         return patch.start()
 
+    def in_an_empty_herdr_tab(self):
+        self.patched(herdr, "agents", return_value=[{"agent": "claude", "pane_id": "w1:p1", "agent_session": {"value": IDENTITY}}])
+        self.patched(herdr, "screen", return_value=f"Ready.\n{'─' * 40} plum ─\n❯\xa0\n{'─' * 47}\n  manual mode on")
+
     def touch(self, *names):
         for name in names:
             (self.root / name).touch()
@@ -386,6 +390,7 @@ class Restarts(Restarting):
         window = self.session(kind="background", id="beef1234")
         self.status(window.pid, move._began(window.pid), jobId="beef1234")
         self.job("beef1234", "--model", "small", "--permission-mode", "plan")
+        self.in_an_empty_herdr_tab()
         code, out, err = self.run_it("y")
         self.assertEqual((code, err), (0, ""))
         self.assertEqual((self.root / "stopped").read_text(), "beef1234")
@@ -1196,6 +1201,7 @@ class ByAgents(Restarting):
 
     def test_a_background_session_that_shows_up_late_after_a_restart_by_an_agent_names_the_look_at_its_mode(self):
         self.background("default", "--settings", '{"env": {"BASICLY_TRACKER_SESSION": "plum"}}')
+        self.in_an_empty_herdr_tab()
         with mock.patch.object(move, "OPENS_WITHIN", 0), mock.patch.object(move, "run_tool", side_effect=SourceError("no answer")):
             code, _, err = self.run_it()
         self.assertEqual(code, 1)

@@ -317,8 +317,11 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
     is_proven = still and not host.unclear if host else bool(empty) and empty == in_herdr
     if attach_id and not kind and not is_proven and (typed := _unsent(name, session_id, attach_id, pid, listed)):
         raise _refused(name, typed)
-    if (not host or attach_id or not still) and (left := host_tab.unsent_in_herdr(session_id, attach_id, name, pid, listed, is_proven, empty)):
-        raise _refused(name, left)
+    if not host or attach_id or not still:
+        left, is_proven = host_tab.unsent_in_herdr(session_id, attach_id, name, pid, listed, is_proven, empty)
+        if left:
+            raise _refused(name, left)
+        still = is_proven if attach_id and not host else still
     shown = _on_screen(screen)
     last = _named(stamp.get("mode")) or (shown or move.MANUAL if kind and shown is not None else "")
     mode, why = _mode(_named(started), last, shown, _default(folder if attach_id else ""))
