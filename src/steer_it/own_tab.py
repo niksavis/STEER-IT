@@ -132,6 +132,10 @@ def runs(session_id: str) -> bool:
     return any(entry.get("sessionId") == session_id and entry.get("pid") for entry in claude._entries(move.QUICK_SECONDS))
 
 
+def opened(session_id: str) -> bool:
+    return any(claude.opened(entry, session_id) for entry in claude._entries(move.QUICK_SECONDS))
+
+
 def _prompts(shell: int) -> bool:
     try:
         words = Path(f"/proc/{shell}/cmdline").read_bytes().decode("utf-8", "replace").rstrip("\0").split("\0")

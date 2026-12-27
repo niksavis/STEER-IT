@@ -89,6 +89,7 @@ class OwnTab(Restarting):
         for owner in {test_move, *(sys.modules[kind.__module__] for kind in type(self).__mro__)}:
             if hasattr(owner, "IDENTITY"):
                 self.patched(owner, "IDENTITY", new=identity)
+        self.saves(identity)
         self.touch("in tab")
         steer = self.root / "bin" / "steer-it"
         steer.write_text(STEER % (sys.executable, str(Path(steer_it.__file__).parents[1])))
@@ -268,6 +269,25 @@ class OwnTab(Restarting):
         self.assertEqual((code, self.calls()), (1, []))
         self.assertIn(f"a restart of plum stopped half way. The conversation is saved. To forget it, delete {self.notes()[0]}. Look at its tab first: Claude Code can wait there with a question. Use the command only when it does not", err)
         self.assertIn(f"claude --resume {IDENTITY}", err)
+
+    def test_a_program_that_does_not_open_the_conversation_did_not_come_back(self):
+        self.window_in_tab("--model", "small")
+        self.touch("no conversation")
+        with mock.patch.object(restart, "SEEN_WITHIN", 1.5):
+            code, out, err = self.run_it("y")
+        self.assertEqual((code, len(self.tab_calls()), self.calls()), (1, 1, []))
+        self.assertIn(f"No conversation found with session ID: {IDENTITY}", self.tab.text)
+        self.assertNotIn("goes on with the same conversation", out)
+        self.assertIn("plum ended and did not come back", err)
+        self.assertIn(f"claude --resume {IDENTITY}", err)
+
+    def test_a_session_without_a_message_stays_in_its_tab(self):
+        pid = self.window_in_tab()
+        self.saves(IDENTITY).unlink()
+        code, out, err = self.run_it("y")
+        self.assertEqual((code, self.asked, self.tab_calls(), self.calls()), (1, [], [], []))
+        self.assertTrue(move._began(pid))
+        self.assertIn("plum did not restart: it has no message yet", err)
 
     def test_a_tab_is_known_only_with_one_pane_a_plain_shell_and_the_session_in_front(self):
         pid = self.window_in_tab()

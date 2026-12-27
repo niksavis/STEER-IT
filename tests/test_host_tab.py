@@ -85,6 +85,7 @@ class InATab(Asking):
         self.identity = ATTACH + str(uuid.uuid4())[8:]
         for owner in (test_move, test_restart):
             self.patched(owner, "IDENTITY", new=self.identity)
+        self.saves(self.identity)
         source = self.program.read_text()
         self.assertIn(OLD_ATTACH, source)
         self.assertTrue(source.endswith(SLEEPS))

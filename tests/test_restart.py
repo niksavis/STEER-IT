@@ -528,6 +528,43 @@ class Restarts(Restarting):
         (note,) = self.notes()
         self.assertIn("--permission-mode=manual", note.read_text())
 
+    def test_a_session_without_a_message_ends_for_nobody(self):
+        window = self.session()
+        self.turn(window)
+        self.saves(IDENTITY).unlink()
+        for person, more in ((True, {}), (True, {"hard": True}), (False, {})):
+            with self.subTest(person=person, **more), mock.patch.object(restart.entries, "used_by", return_value=True):
+                with self.assertRaisesRegex(SourceError, "plum did not restart: it has no message yet, so Claude Code saved no conversation"):
+                    restart.look("plum", None, person)
+                if person:
+                    code, _, err = self.run_it("y", **more)
+                    self.assertEqual((code, self.asked, self.calls()), (1, [], []))
+                    self.assertIn("it has no message yet", err)
+                self.assertIsNone(window.poll())
+
+    def test_a_conversation_that_goes_after_the_question_ends_nothing(self):
+        window = self.session()
+        self.turn(window)
+        real = restart._asked
+
+        def then_clears(offer):
+            self.saves(IDENTITY).unlink()
+            return real(offer)
+
+        with mock.patch.object(restart, "_asked", side_effect=then_clears):
+            code, _, err = self.run_it("y")
+        self.assertEqual((code, self.calls(), window.poll()), (1, [], None))
+        self.assertIn("it has no message yet", err)
+
+    def test_a_program_in_the_background_that_does_not_open_the_conversation_did_not_come_back(self):
+        self.turn(self.session())
+        self.touch("no conversation")
+        with mock.patch.object(move, "OPENS_WITHIN", 1.5):
+            code, out, err = self.run_it("y")
+        self.assertEqual((code, len(self.calls())), (1, 1))
+        self.assertNotIn("goes on with the same conversation in", out)
+        self.assertIn("plum ended and did not come back: STEER-IT does not see it run again. claude agents does not show it as open.", err)
+
     def test_each_way_back_of_a_background_session_names_the_mode(self):
         def fails(*given, **more):
             raise SourceError("claude agents gave no answer.")
