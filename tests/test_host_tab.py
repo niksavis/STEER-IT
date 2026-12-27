@@ -22,7 +22,7 @@ PROMPT = "\N{HEAVY RIGHT-POINTING ANGLE QUOTATION MARK ORNAMENT}\N{NO-BREAK SPAC
 OTHER_FRAMES = (f"{RULE * 40} pear {RULE}", RULE * 50, f"{RULE * 3} History 96/100 {RULE * 20}")
 SECOND_VIEWS = ((["attach", NAME], OTHER_FRAMES[2]), (["attach", "pear"], f"{RULE * 3} \N{UPWARDS ARROW} 16 more {RULE * 20}"), (["agents"], RULE * 50))
 PART = NAME[1:].upper()
-FIRST_LOOK = "Look for unsent text in each tab before you close one. Then close all but one of them"
+FIRST_LOOK = "Look for unsent text in each tab before you close one. Then close all but one of the tabs that show it"
 SECOND_SHELL = '"shell" (number 2 of 2 with this title, from the left)'
 SECOND = f'"{NAME}" (number 2 of 2 with this title, from the left)'
 SLEEPS = "    time.sleep(60)\n"
@@ -798,6 +798,30 @@ class InATab(Asking):
     def test_a_stashed_draft_only_in_the_second_of_two_tabs_with_one_title_is_found_there(self):
         self.in_two_tabs(NAME, f"The tab {SECOND} shows a stashed draft above its input line: bring it back with Ctrl+S there, then send or clear it.", above=f"Ready.\r\n{' ' * 30}draft stashed")
 
+    def test_text_and_a_stashed_draft_in_the_second_of_two_tabs_are_both_named(self):
+        self.in_two_tabs(NAME, f"The tab {SECOND} holds text in its input line: send or clear it there. The tab {SECOND} shows a stashed draft above its input line: bring it back with Ctrl+S there, then send or clear it.", text="half a thought", above=f"Ready.\r\n{' ' * 30}draft stashed")
+
+    def test_a_third_tab_that_can_show_the_session_is_named_with_its_text_or_as_not_seen(self):
+        window = super().background()
+        self.draws(screen="second")
+        self.opens_a_tab(screen="second")
+        self.opens_a_tab(screen="second")
+        third = 'the tab "shell", which runs claude agents and can show another session'
+        with self.viewed("agents"):
+            self.sees("half a thought", text="half a thought", rule=RULE * 50)
+            self.ends_nothing(window, f"2 tabs of STEER-IT show it. T{third[1:]}, holds text in its input line: send or clear it there. {FIRST_LOOK}")
+            self.sees("Do you want to go on?", line="Do you want to go on?", rule="")
+            self.ends_nothing(window, f"2 tabs of STEER-IT show it. STEER-IT cannot see if there is unsent text in {third}. {FIRST_LOOK}")
+            with mock.patch.object(host_tab, "every_view", side_effect=restart.SourceError("a tab closed")):
+                self.ends_nothing(window, f"STEER-IT cannot see if there is unsent text in the other tabs. {FIRST_LOOK}")
+
+    def test_text_in_a_view_is_named_when_one_look_at_the_tabs_failed(self):
+        window = super().background()
+        with self.viewed("agents"):
+            self.sees("half a thought", text="half a thought", rule=RULE * 50)
+            with mock.patch.object(host_tab, "of", side_effect=restart.SourceError("a tab closed")):
+                self.ends_nothing(window, "holds text", 'The tab is "shell" and runs claude agents')
+
     def test_a_second_tab_with_a_title_of_its_own_is_named_by_the_title(self):
         self.in_two_tabs("pear", 'The tab "pear" holds text in its input line: send or clear it there.', text="half a thought")
 
@@ -811,7 +835,7 @@ class InATab(Asking):
         self.opens_a_tab(screen="second")
         code, _, err = self.run_it()
         self.assertEqual((code, self.calls(), len(self.notes())), (1, [], 1))
-        self.assertIn(f"STEER-IT did not open {NAME} again: 2 tabs of STEER-IT show it. The tab {SECOND} holds text in its input line: the session ended, so copy the text before you close that tab. The tab {SECOND.replace('number 2', 'number 1')} shows the note of a restart that did not come to its end. {FIRST_LOOK}.", err)
+        self.assertIn(f"STEER-IT did not open {NAME} again: 2 tabs of STEER-IT show it. The tab {SECOND} holds text in its input line: the session ended, so copy the text before you close that tab. The tab {SECOND.replace('number 2', 'number 1')} shows the note of a restart that did not come to its end. Keep that tab, because STEER-IT opens the session there. {FIRST_LOOK}.", err)
         self.assertNotIn("send or clear", err)
 
     def test_text_in_both_tabs_with_the_session_is_named_for_each(self):

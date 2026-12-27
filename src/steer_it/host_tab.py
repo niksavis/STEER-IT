@@ -49,10 +49,13 @@ ONE_OF_SOME = "{title} (number {number} of {count} with this title, from the lef
 HAS_TEXT = "The tab {title} holds text in its input line: {next}."
 HAS_DRAFT = "The tab {title} shows a stashed draft above its input line: {next}."
 SEND, BRING_BACK = "send or clear it there", "bring it back with Ctrl+S there, then send or clear it"
-COPY, BRING_AND_COPY = "the session ended, so copy the text before you close that tab", "the session ended, so try Ctrl+S there and copy the draft before you close that tab"
-HAS_NOTE = "The tab {title} shows the note of a restart that did not come to its end."
+ENDED = "the session ended, so "
+COPY, BRING_AND_COPY = "copy the text before you close that tab", "try Ctrl+S there and copy the draft before you close that tab"
+CAN_SHOW = ", which runs {view} and can show another session"
+HAS_NOTE = "The tab {title} shows the note of a restart that did not come to its end. Keep that tab, because STEER-IT opens the session there."
 CANNOT_SEE = UNSEEN + " in the tab {title}."
-LOOK_FIRST = "Look for unsent text in each tab before you close one. Then close all but one of them"
+CANNOT_SEE_MORE = UNSEEN + " in the other tabs."
+LOOK_FIRST = "Look for unsent text in each tab before you close one. Then close all but one of the tabs that show it"
 SILENT = "the engine of STEER-IT did not answer"
 NOT_SEEN = "STEER-IT does not see it there"
 RUNS_A_SCRIPT = re.compile(r"node|bun|deno|python[\d.]*")
@@ -94,11 +97,16 @@ class Screen:
     doubt: str = ""
 
 
+class SeveralTabs(SourceError):
+    pass
+
+
 @dataclass(frozen=True)
 class View:
     tab: Tab
     left: str
     box: tuple[str, ...]
+    is_unclear: bool = False
 
 
 def of(session_id: str, attach_id: str, name: str, pid: int = 0, listed: Callable[[], Iterable[dict]] = tuple) -> Tab | None:
@@ -118,7 +126,7 @@ def of(session_id: str, attach_id: str, name: str, pid: int = 0, listed: Callabl
     except FAILED as error:
         raise SourceError(f"STEER-IT cannot see if a tab of STEER-IT shows it ({error})") from None
     if len(panes) > 1:
-        raise SourceError(_many(panes, session_id, attach_id, name, pid, listed))
+        raise SeveralTabs(_many(panes, session_id, attach_id, name, pid, listed))
     return next(iter([*panes, *unclear]), None)
 
 
@@ -150,8 +158,8 @@ def _view_of(hosting: engine.TmuxEngine, pane: engine.Pane, session_id: str, att
     if attach_id and not can and _is_of_another(text, name, names, tab.program in running):
         return None
     left = _left(text, across, down, tab, name)
-    plain, top, _, _ = _frame(text, name)
-    return View(tab, left, (*STASHES.findall("\n".join(_stashed(plain, top))), *_box(text)[top:]) if left else ())
+    plain, top, frame, _ = _frame(text, name)
+    return View(tab, left, (*STASHES.findall("\n".join(_stashed(plain, top))), *_box(text)[top:]) if left else (), bool(can) and frame is None)
 
 
 def lock(views: Iterable[View]) -> str:
@@ -218,18 +226,33 @@ def _in_herdr(front: list[int]) -> dict[int, list[str]]:
 
 
 def _many(panes: list[Tab], session_id: str, attach_id: str, name: str, pid: int, listed: Callable[[], Iterable[dict]]) -> str:
-    steps = {HOLDS: (HAS_TEXT, SEND if pid else COPY), STASHED: (HAS_DRAFT, BRING_BACK if pid else BRING_AND_COPY)}
-    found, unread = {}, []
-    with contextlib.suppress(SourceError):
-        found = {view.tab.pane: (view.tab, view.left) for view in every_view(session_id, attach_id, name, pid, listed()) if view.left}
+    own = {tab.pane for tab in panes}
+    texts, unread, seen_there = [], [], set()
+    try:
+        views, lost = every_view(session_id, attach_id, name, pid, listed()), []
+    except SourceError:
+        views, lost = [], [CANNOT_SEE_MORE]
+    for view in views:
+        if view.left:
+            seen_there.add(view.tab.pane)
+            texts += _finds(view.tab, view.left, view.box, view.tab.pane in own, pid)
+        elif view.tab.pane not in own and view.is_unclear:
+            unread.append(CANNOT_SEE.format(title=_title(view.tab) + CAN_SHOW.format(view=view.tab.unclear)))
     for tab in panes:
-        shown = Screen(None) if tab.pane in found else read(tab, name)
+        shown = Screen(None) if tab.pane in seen_there else read(tab, name)
         if shown.typed:
-            found[tab.pane] = (tab, shown.typed)
+            texts += _finds(tab, shown.typed, (), True, pid)
         elif shown.doubt:
             unread.append((HAS_NOTE if tab.waits else CANNOT_SEE).format(title=_title(tab)))
-    texts = [form.format(title=_title(tab), next=step) for tab, left in found.values() for form, step in [steps[left]]]
-    return " ".join([f"{len(panes)} tabs of STEER-IT show it.", *texts, *unread, LOOK_FIRST])
+    return " ".join([f"{len(panes)} tabs of STEER-IT show it.", *texts, *unread, *lost, LOOK_FIRST])
+
+
+def _finds(tab: Tab, left: str, box: tuple[str, ...], is_own: bool, pid: int) -> list[str]:
+    title = _title(tab) + ("" if is_own else f"{CAN_SHOW.format(view=tab.unclear)},")
+    ended = ENDED if is_own else ""
+    text = HAS_TEXT.format(title=title, next=SEND if pid else ended + COPY)
+    draft = HAS_DRAFT.format(title=title, next=BRING_BACK if pid else ended + BRING_AND_COPY)
+    return [draft] if left == STASHED else [text, draft] if box and STASHES.fullmatch(box[0]) else [text]
 
 
 def read(tab: Tab, name: str) -> Screen:

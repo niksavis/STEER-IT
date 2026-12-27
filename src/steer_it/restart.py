@@ -518,8 +518,10 @@ def _screen(name: str, session_id: str) -> tuple[str | None, str]:
 def _host(name: str, session_id: str, attach_id: str, pid: int, listed: list[dict]) -> host_tab.Tab | None:
     try:
         return host_tab.of(session_id, attach_id, name, pid, lambda: listed)
-    except SourceError as error:
+    except host_tab.SeveralTabs as error:
         raise _refused(name, str(error)) from None
+    except SourceError as error:
+        raise _refused(name, _unsent(name, session_id, attach_id, pid, listed) or str(error)) from None
 
 
 def _unsent(name: str, session_id: str, attach_id: str, pid: int, listed: list[dict]) -> str:
