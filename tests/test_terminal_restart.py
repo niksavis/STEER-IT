@@ -78,6 +78,7 @@ class InATerminalTab(Asking):
         self.types(f"cd {self.root / 'work'}; {first}claude {' '.join(options)}{then}")
         wait_until(lambda: self.started() and "manual mode on" in self.text(), "the session in the terminal tab")
         pid = self.started()
+        self.saves(self.identity)
         (self.root / "listed" / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": self.identity, "name": "plum", "kind": "interactive", "status": "idle", "cwd": str(self.root / "work")}))
         self.settles(pid)
         return pid
