@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 from unittest import mock
 
-from steer_it import herdr, host_tab, own_tab, restart
+from steer_it import delivery, herdr, host_tab, own_tab, restart
 from steer_it.session import SourceError
 from tests.test_move import IDENTITY
 from tests import test_restart
@@ -10,6 +10,7 @@ from tests.test_restart import Restarting
 
 SCREENS = Path(__file__).parent / "fixtures" / "herdr"
 RULE = "─" * 40
+READ = delivery.shown
 TEXT = "its input line in its Herdr tab holds text. Send or clear the text"
 DRAFT = "its Herdr tab shows a stashed draft above the input line. Bring the draft back with Ctrl+S"
 
@@ -28,8 +29,8 @@ class InHerdr(Restarting):
 
     def setUp(self):
         super().setUp()
-        self.panes = {}
-        self.agents = self.patched(herdr, "agents", side_effect=lambda *_: [{"agent": "claude", "pane_id": pane, "agent_status": "working", "agent_session": {"value": about[0]}} for pane, about in self.panes.items()])
+        self.panes, self.herdr_says = {}, "working"
+        self.agents = self.patched(herdr, "agents", side_effect=lambda *_: [{"agent": "claude", "pane_id": pane, "agent_status": self.herdr_says, "agent_session": {"value": about[0]}} for pane, about in self.panes.items()])
         self.patched(herdr, "screen", side_effect=lambda pane, form, *_: self.panes[pane][1])
         self.patched(herdr, "processes", side_effect=lambda pane: {"shell_pid": 1, "foreground_processes": [{"pid": pid} for pid in self.panes[pane][2]]})
         self.words = {}
@@ -37,7 +38,7 @@ class InHerdr(Restarting):
         self.patched(host_tab, "_words", side_effect=lambda pid: self.words.get(pid) or read(pid))
 
     def shows(self, screen, session=IDENTITY, pane="w1:p1", runs=None):
-        pid = 4_000_000 + len(self.panes)
+        pid = 4_000_000 + len(self.words)
         self.words[pid] = runs or ["claude"]
         self.panes[pane] = (session, screen, [pid])
         return pid
@@ -56,7 +57,7 @@ class InHerdr(Restarting):
         self.assertIn(words, err)
 
     def is_as_before(self, window):
-        for shown in (("", True), ("", False)):
+        for shown in (("", "w1:p1"), ("", "")):
             self.screen.return_value = shown
             code, out, err = self.run_it("n")
             self.assertEqual((code, err, len(self.asked), self.calls(), window.poll()), (0, "", 1, [], None))
@@ -66,14 +67,14 @@ class InHerdr(Restarting):
         window = self.session()
         for name in ("claude-stashed-named", "claude-stashed", "claude-stashed-48", "claude-stashed-44", "claude-stashed-22"):
             self.shows(real(name))
-            for shown in (("", True), ("", False)):
+            for shown in (("", "w1:p1"), ("", "")):
                 self.screen.return_value = shown
                 with self.subTest(name, shown=shown):
                     self.ends_nothing(window, DRAFT)
 
     def test_a_stashed_draft_without_a_hint_in_a_narrow_tab_ends_nothing(self):
         window = self.session()
-        self.screen.return_value = ("", False)
+        self.screen.return_value = ("", "")
         for words in ("draft stashed", "2 drafts stashed", "Note   draft stashed"):
             self.shows(f"Ready.\r\n  {words}\r\n{'─' * (len(words) + 4)}\r\n❯\xa0\r\n{'─' * (len(words) + 4)}")
             with self.subTest(words):
@@ -81,7 +82,7 @@ class InHerdr(Restarting):
 
     def test_the_process_of_the_session_is_enough_when_herdr_reports_no_id_or_another_one(self):
         window = self.session()
-        self.screen.return_value = ("", False)
+        self.screen.return_value = ("", "")
         for session in ("", "other"):
             for screen, words in ((real("claude-half-typed-unnamed"), TEXT), (real("claude-stashed"), DRAFT)):
                 self.panes["w1:p1"] = (session, screen, [window.pid])
@@ -92,7 +93,7 @@ class InHerdr(Restarting):
 
     def test_a_full_line_below_the_frame_hides_no_text_and_no_draft(self):
         window = self.session()
-        self.screen.return_value = ("", False)
+        self.screen.return_value = ("", "")
         for below in (f"\r\n  status\r\n{RULE}", f"\r\n{RULE}\r\n  status\r\n{RULE}\r\n  more"):
             for screen, words in ((real("claude-half-typed-unnamed"), TEXT), (real("claude-stashed-named"), DRAFT)):
                 self.shows(screen.rstrip("\r\n") + below)
@@ -128,7 +129,7 @@ class InHerdr(Restarting):
 
     def test_the_tab_that_herdr_names_is_read_when_herdr_lists_no_programs_there(self):
         window = self.background()
-        self.screen.return_value = ("", False)
+        self.screen.return_value = ("", "")
         self.shows(real("claude-stashed-named"))
         self.patched(herdr, "processes", side_effect=SourceError("no answer"))
         self.ends_nothing(window, DRAFT)
@@ -149,7 +150,7 @@ class InHerdr(Restarting):
 
     def test_text_in_a_frame_without_the_name_ends_nothing(self):
         window = self.session()
-        self.screen.return_value = ("", False)
+        self.screen.return_value = ("", "")
         for screen in (real("claude-half-typed-unnamed"), real("claude-command-unnamed"), real("claude-half-typed"), frame("❯\xa0fig", f"{RULE} pear ─"), frame("❯\xa0fig", f"{RULE} plum ─"), frame("❯\xa0fig", f"─── History 3/9 {RULE}"), frame("❯\xa0fig\r\n  and more"), frame("\x1b[38;5;248m❯ fig\x1b[39m")):
             self.shows(screen)
             with self.subTest(screen):
@@ -204,8 +205,45 @@ class InHerdr(Restarting):
         self.shows(real("claude-empty-named"), session="", runs=["claude", "attach", IDENTITY[:8]])
         self.shows(real("claude-half-typed-unnamed"), session="", pane="w1:p2", runs=["claude", "agents"])
         self.assertEqual((self.run_it("n")[0], len(self.asked), window.poll()), (0, 1, None))
-        self.screen.return_value = ("", False)
+        self.screen.return_value = ("", "")
         self.ends_nothing(window, TEXT)
+
+    def reads_the_tab_that_herdr_names(self):
+        self.patched(herdr, "commands", side_effect=lambda pane: [self.words[pid] for pid in self.panes[pane][2]])
+        self.herdr_says = "idle"
+        self.screen.side_effect = READ
+
+    def test_an_empty_line_in_another_tab_than_the_one_that_shows_the_session_is_no_proof(self):
+        window = self.background()
+        self.reads_the_tab_that_herdr_names()
+        by_id, agents = ["claude", "attach", IDENTITY[:8]], ["claude", "agents"]
+        inside = self.patched(own_tab, "of", return_value=None)
+        for tab in (own_tab.Tab("w1:p1", os.getpid(), "1"), None):
+            inside.return_value = tab
+            for first in (frame("❯\xa0", f"{RULE} pear ─"), frame("❯\xa0"), frame("❯\xa0", f"{RULE} plum ─"), "a question"):
+                for screen, words in ((frame("❯\xa0fig"), TEXT), (frame("❯\xa0", above=f"Ready.\r\n{' ' * 20}draft stashed"), DRAFT)):
+                    self.shows(first, session="", runs=by_id)
+                    self.shows(frame("❯\xa0"), pane="w1:p2", runs=agents)
+                    self.shows(screen, session="", pane="w1:p3", runs=agents)
+                    with self.subTest(first, inside=bool(tab), words=words):
+                        self.assertTrue(READ("plum", IDENTITY)[1])
+                        self.ends_nothing(window, words)
+
+    def test_an_empty_line_in_the_tab_that_shows_the_session_is_enough(self):
+        window = self.background()
+        self.reads_the_tab_that_herdr_names()
+        by_id, agents = ["claude", "attach", IDENTITY[:8]], ["claude", "agents"]
+        inside = self.patched(own_tab, "of", return_value=None)
+        for tab in (own_tab.Tab("w1:p1", os.getpid(), "1"), None):
+            inside.return_value = tab
+            for session, runs, rule in ((IDENTITY, by_id, RULE), (IDENTITY, by_id, f"{RULE} plum ─"), ("", by_id, f"{RULE} plum ─"), (IDENTITY, agents, f"{RULE} plum ─")):
+                self.shows(frame("❯\xa0", rule), session=session, runs=runs)
+                self.shows(frame("❯\xa0fig"), session="", pane="w1:p2", runs=agents)
+                with self.subTest(session, inside=bool(tab), runs=runs, rule=rule):
+                    self.assertTrue(READ("plum", IDENTITY)[1])
+                    code, out, err = self.run_it("n")
+                    self.assertEqual((code, err, len(self.asked), window.poll()), (0, "", 1, None))
+                    self.assertNotIn(restart.UNSENT, out)
 
     def test_an_empty_line_in_a_herdr_tab_is_enough_for_a_restart_from_outside_herdr(self):
         window = self.background()
@@ -215,13 +253,13 @@ class InHerdr(Restarting):
         for runs, screen in ((by_id, named), (by_id, empty), (["claude"], named)):
             for session in ("", IDENTITY):
                 self.shows(screen, session=session, runs=runs)
-                self.screen.return_value = ("", True)
+                self.screen.return_value = ("", "w1:p1")
                 with self.subTest(runs, session=session):
                     self.assertEqual((self.run_it("n")[0], len(self.asked), window.poll()), (0, 1, None))
-                self.screen.return_value = ("", False)
+                self.screen.return_value = ("", "")
                 with self.subTest(runs, session=session, proven=False):
                     self.ends_nothing(window, TEXT)
-        self.screen.return_value = ("", True)
+        self.screen.return_value = ("", "w1:p1")
         for runs, screen in ((["claude", "agents"], empty), (by_id, real("claude-empty-named")), (by_id, "a question")):
             self.shows(screen, session="", runs=runs)
             with self.subTest(runs, screen=screen):
@@ -229,7 +267,7 @@ class InHerdr(Restarting):
 
     def test_another_session_that_runs_itself_in_its_tab_does_not_count(self):
         window = self.background()
-        self.screen.return_value = ("", False)
+        self.screen.return_value = ("", "")
         pid = self.shows(real("claude-half-typed-unnamed"), session="other")
         listed = restart.claude._entries
         self.patched(restart.claude, "_entries", side_effect=lambda *given: [*listed(*given), {"pid": pid, "sessionId": "other", "name": "pear", "kind": "interactive", "status": "idle", "cwd": str(self.root)}])
