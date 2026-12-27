@@ -12,8 +12,7 @@ from unittest import mock
 from steer_it import control, half_way, move, needs, restart, role, seen
 from steer_it.session import Group, Session, SourceError, state_folder
 from tests import test_move, test_restart
-
-ATTACH = f"c{uuid.uuid4().hex[:7]}"
+from tests.test_move import ATTACH
 
 
 def dies(*_, **__):
@@ -31,7 +30,7 @@ class Killing(test_restart.Restarting):
 
     def background(self, mode="default"):
         window = self.session(f"--permission-mode={mode}", kind="background", id=ATTACH)
-        self.job(ATTACH, f"--permission-mode={mode}", "--name=plum")
+        self.job(ATTACH, f"--permission-mode={mode}", f"--name={self.name}")
         self.status(window.pid, move._began(window.pid), jobId=ATTACH, **self.about)
         self.turn(window, mode)
         return window

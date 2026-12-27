@@ -9,7 +9,7 @@ from unittest import mock
 
 from steer_it import claude, control, hook, move, seen, start_values, status
 from steer_it.session import TRACKER_SESSION, Group, Session
-from tests.test_move import IDENTITY, Window
+from tests.test_move import ATTACH, IDENTITY, Window
 
 WRITTEN = "the text of the first message"
 UNKNOWN = "First start not known, so not all that these sessions lost since then shows: plum. steer hook --state keeps the values of a start."
@@ -117,14 +117,14 @@ class ComesBack(Kept):
         self.assertNotIn("tracker", self.said(window))
 
     def test_a_name_from_the_background_service_does_not_replace_the_kept_one(self):
-        for job, kept in (({"jobId": "beef1234"}, "fig"), ({}, "other")):
+        for job, kept in (({"jobId": ATTACH}, "fig"), ({}, "other")):
             with self.subTest(job):
                 start_values._place(IDENTITY).unlink(missing_ok=True)
                 window = self.opened()
                 with mock.patch.dict(os.environ, {TRACKER_SESSION[0]: "fig"}):
                     self.starts(window)
                 self.ends(window)
-                place = self.root / "home" / "jobs" / "beef1234" / "state.json"
+                place = self.root / "home" / "jobs" / ATTACH / "state.json"
                 place.parent.mkdir(parents=True, exist_ok=True)
                 place.write_text(json.dumps({"respawnFlags": ["--name=plum"]}))
                 window = self.opened("--resume", IDENTITY, **job)
