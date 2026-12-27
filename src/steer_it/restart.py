@@ -416,7 +416,7 @@ def shown_as(kept: dict) -> dict | None:
 def _open_again(kept: dict, person: bool) -> str:
     name, given = kept["name"], kept["tab"]
     if not claude.has_conversation(kept["conversation"]):
-        raise SourceError(_nothing_to_open(name, kept["conversation"]))
+        raise SourceError(_nothing_to_open(kept))
     if kept["role"]:
         _keeps_its_role(name, kept["conversation"], NO_PROCESS, kept["role"])
     mode, because, last = _reopens_in(kept)
@@ -444,9 +444,10 @@ def _open_again(kept: dict, person: bool) -> str:
     return f"{name} had ended and was not opened again. It opens in {mode} mode{', because ' + because if because else ''}. It goes on now in its tab with the conversation that the list of STEER-IT has: {kept['conversation']}. When it had begun a later one with /clear, that one is saved too. Find it with: claude --resume"
 
 
-def _nothing_to_open(name: str, conversation: str) -> str:
-    known = shlex.quote(name)
-    return f"{name} ended, and STEER-IT finds no saved conversation {conversation} of it, so there is none to open and nothing changed{_and_its_mail(boxes.waiting(name))}. Start a new session in two steps. A person takes the ended one off the list in a terminal: steer set-aside {known}. Then: steer start {known}"
+def _nothing_to_open(kept: dict) -> str:
+    name, known = kept["name"], shlex.quote(kept["name"])
+    role = f" --role {shlex.quote(kept['role'])}" if kept["role"] else ""
+    return f"{name} ended, and STEER-IT finds no saved conversation {kept['conversation']} of it, so nothing opened and nothing changed{_and_its_mail(boxes.waiting(name))}. When it had begun a later one with /clear, that one can still be saved. Find it with: cd {shlex.quote(kept['folder'])} && claude --resume. Else start a new session in two steps. A person takes the ended one off the list in a terminal: steer set-aside {known}. Then: steer start {known}{role}"
 
 
 def _reopens_in(kept: dict) -> tuple[str, str, str]:
