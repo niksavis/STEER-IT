@@ -44,11 +44,13 @@ AGENTS = "claude agents"
 OF_STEER_IT, OF_HERDR = "its tab of STEER-IT", "its Herdr tab"
 NAMED = '. The tab is "{title}" and runs {view}'
 CLOSED = "its tab closed"
+BEGAN = 'the tab "{title}" of STEER-IT began to show it in this moment. Run the command again'
 SILENT = "the engine of STEER-IT did not answer"
 NOT_SEEN = "STEER-IT does not see it there"
 RUNS_A_SCRIPT = re.compile(r"node|bun|deno|python[\d.]*")
 ANSWERS = re.compile(r"\s*\d: \S.*\s{2,}\d: \S.*")
 STASH = re.compile(r"(?:\s{4,}|\s*\S.* · )(?:draft|\d+ drafts) stashed(?: · .*)?")
+STASHES = re.compile(r"(?:draft|\d+ drafts) stashed")
 STASH_ALONE = re.compile(r"(?:\s*|.*\s{2,})(?:draft|\d+ drafts) stashed")
 RIGHT_MARGIN = 2
 HINT = re.compile(r"\s*(?:\x1b\[[0-9;]*m)*\x1b\[2m(?:\x1b\[[1-9][0-9;]*m)*(?P<words>[^\x1b]*)(?:\x1b\[[0-9;]*m)*\s*")
@@ -84,6 +86,13 @@ class Screen:
     doubt: str = ""
 
 
+@dataclass(frozen=True)
+class View:
+    tab: Tab
+    left: str
+    box: tuple[str, ...]
+
+
 def of(session_id: str, attach_id: str, name: str, pid: int = 0) -> Tab | None:
     try:
         hosting = own_engine()
@@ -105,25 +114,53 @@ def of(session_id: str, attach_id: str, name: str, pid: int = 0) -> Tab | None:
 
 
 def unsent(session_id: str, attach_id: str, name: str, pid: int, listed: Iterable[dict] = ()) -> str:
+    return newly((), every_view(session_id, attach_id, name, pid, listed))
+
+
+def every_view(session_id: str, attach_id: str, name: str, pid: int, listed: Iterable[dict] = ()) -> list[View]:
     try:
         hosting = own_engine()
         if not hosting.socket.exists() or not hosting.running():
-            return ""
+            return []
         known = processes.every()
-        names, running = _of_others(listed, session_id)
-        for pane in hosting.panes():
-            programs = _views(pane, known) if attach_id else {}
-            can = [words for words in programs.values() if _can_show(words, name, session_id)]
-            tab = replace(_kept(pane, programs, pid), unclear=_view([*can, *programs.values()][0])) if programs else None if attach_id else _around(pane, pid, known)
-            if not tab:
-                continue
-            text, across, down = hosting.drawn(pane.id)
-            text = _to_frame(text, name)
-            if (left := _left(text, across, down, tab, name)) and (can or not attach_id or not _is_of_another(text, name, names, tab.program in running)):
-                return holds(tab, left)
+        others = _of_others(listed, session_id)
+        return [view for pane in hosting.panes() if (view := _view_of(hosting, pane, session_id, attach_id, name, pid, known, others))]
     except FAILED as error:
         raise SourceError(f"STEER-IT cannot see if a tab of STEER-IT shows it ({error})") from None
-    return ""
+
+
+def _view_of(hosting: engine.TmuxEngine, pane: engine.Pane, session_id: str, attach_id: str, name: str, pid: int, known: dict[int, processes.Process], others: tuple[set[object], set[object]]) -> View | None:
+    names, running = others
+    programs = _views(pane, known) if attach_id else {}
+    can = [words for words in programs.values() if _can_show(words, name, session_id)]
+    tab = replace(_kept(pane, programs, pid), unclear=_view([*can, *programs.values()][0])) if programs else None if attach_id else _around(pane, pid, known)
+    if not tab:
+        return None
+    text, across, down = hosting.drawn(pane.id)
+    text = _to_frame(text, name)
+    if attach_id and not can and _is_of_another(text, name, names, tab.program in running):
+        return None
+    left = _left(text, across, down, tab, name)
+    plain, top, _, _ = _frame(text, name)
+    return View(tab, left, (*STASHES.findall("\n".join(_stashed(plain, top))), *_box(text)[top:]) if left else ())
+
+
+def lock(views: Iterable[View]) -> str:
+    with contextlib.suppress(*FAILED):
+        for view in views:
+            own_engine().lock(view.tab.pane, LOCKED_FOR)
+        time.sleep(SETTLES)
+        return ""
+    return SILENT
+
+
+def newly(before: Iterable[View], now: Iterable[View]) -> str:
+    known = {(view.tab.pane, view.left, view.box) for view in before}
+    return next((holds(view.tab, view.left) for view in now if view.left and (view.tab.pane, view.left, view.box) not in known), "")
+
+
+def began(known: set[str], now: Iterable[View]) -> str:
+    return next((BEGAN.format(title=_title(view.tab)) for view in now if view.tab.pane not in known), "")
 
 
 def unsent_in_herdr(session_id: str, attach_id: str, name: str, pid: int, listed: Iterable[dict], is_shown: bool, is_empty: bool) -> str:
@@ -396,11 +433,11 @@ def _left(text: str, across: int, down: int, tab: Tab, name: str) -> str:
     if _typed(text, across, down, tab, name):
         return HOLDS
     plain, top, frame, _ = _frame(text, name)
-    return STASHED if frame and _is_stashed(plain, top) else ""
+    return STASHED if frame and _stashed(plain, top) else ""
 
 
-def _is_stashed(plain: list[str], top: int) -> bool:
-    return any(STASH.fullmatch(line) or (STASH_ALONE.fullmatch(line) and len(line) + RIGHT_MARGIN >= len(plain[top])) for line in plain[max(0, top - STASHED_WITHIN) : top])
+def _stashed(plain: list[str], top: int) -> list[str]:
+    return [line for line in plain[max(0, top - STASHED_WITHIN) : top] if STASH.fullmatch(line) or (STASH_ALONE.fullmatch(line) and len(line) + RIGHT_MARGIN >= len(plain[top]))]
 
 
 def _input(text: str, across: int, down: int, tab: Tab, name: str) -> tuple[str, str]:

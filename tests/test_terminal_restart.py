@@ -206,6 +206,32 @@ class InATerminalTab(Asking):
         code, out, err = self.moves()
         self.assertEqual((code, len(self.calls())), (0, 1), out + err)
 
+    def test_text_that_comes_after_the_last_look_ends_nothing_for_a_move(self):
+        pid = self.opens()
+        real = move._others
+
+        def typed(*words):
+            self.draws(text="late words")
+            wait_until(lambda: "late words" in self.text(), "the late words")
+            return real(*words)
+
+        with mock.patch.object(move, "_others", typed):
+            code, _, err = self.moves("always")
+        self.assertEqual((code, self.lives(pid)(), self.asks_tmux("#{pane_input_off}")), (1, True, "0"), err)
+        self.assertIn("did not move: its input line in its tab of STEER-IT holds text", err)
+
+    def test_the_tab_takes_no_keys_while_a_move_ends_the_session(self):
+        self.opens()
+        locked, real = [], signal.pidfd_send_signal
+
+        def ends(*words):
+            locked.append(self.asks_tmux("#{pane_input_off}"))
+            return real(*words)
+
+        with mock.patch.object(move.signal, "pidfd_send_signal", ends):
+            code, _, err = self.moves("always")
+        self.assertEqual((code, locked, self.asks_tmux("#{pane_input_off}")), (0, ["1"], "0"), err)
+
     def test_a_stashed_draft_ends_nothing_for_a_restart_and_for_a_move(self):
         pid = self.opens()
         for at, (words, rule) in enumerate(itertools.product(("draft stashed", "ctrl+y to paste deleted text · draft stashed"), (f"{RULE * 40} plum {RULE}", RULE * 50))):
