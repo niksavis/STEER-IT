@@ -27,7 +27,7 @@ class Restarting(Window):
         for name in (*tracker.AGENTS, "CLAUDE_CODE_SESSION_ID"):
             os.environ.pop(name, None)
         self.above = self.patched(caller, "_above", return_value=[caller.FIRST])
-        self.screen = self.patched(delivery, "shown", return_value=("", True))
+        self.screen = self.patched(delivery, "shown", return_value=("", "w1:p1"))
         self.patched(restart.move, "ENDS_WITHIN", new=0.6)
         self.patched(restart, "STOPS_WITHIN", new=0.4)
         self.patched(restart, "SETTLES_WITHIN", new=0.1)
@@ -36,6 +36,10 @@ class Restarting(Window):
         patch = mock.patch.object(owner, name, **more)
         self.addCleanup(patch.stop)
         return patch.start()
+
+    def in_an_empty_herdr_tab(self):
+        self.patched(herdr, "agents", return_value=[{"agent": "claude", "pane_id": "w1:p1", "agent_session": {"value": IDENTITY}}])
+        self.patched(herdr, "screen", return_value=f"Ready.\n{'─' * 40} plum ─\n❯\xa0\n{'─' * 47}\n  manual mode on")
 
     def touch(self, *names):
         for name in names:
@@ -165,7 +169,7 @@ class Restarts(Restarting):
         window = self.session(status="busy")
         while len(self.below(window)) < 2:
             time.sleep(0.01)
-        self.screen.return_value = ("", False)
+        self.screen.return_value = ("", "")
         code, out, _ = self.run_it("n")
         self.assertEqual(code, 0)
         self.assertIn("This ends: the step that it works on now, sh (process", out)
@@ -386,6 +390,7 @@ class Restarts(Restarting):
         window = self.session(kind="background", id="beef1234")
         self.status(window.pid, move._began(window.pid), jobId="beef1234")
         self.job("beef1234", "--model", "small", "--permission-mode", "plan")
+        self.in_an_empty_herdr_tab()
         code, out, err = self.run_it("y")
         self.assertEqual((code, err), (0, ""))
         self.assertEqual((self.root / "stopped").read_text(), "beef1234")
@@ -614,7 +619,7 @@ class Restarts(Restarting):
         ):
             with self.subTest(flags=flags, last=last, shown=shown, person=person):
                 self.behind(*flags, mode=last)
-                self.screen.return_value = (shown, True)
+                self.screen.return_value = (shown, "w1:p1")
                 try:
                     text = "\n".join(restart.says(restart.look("plum", person=person), False))
                 except SourceError as error:
@@ -643,7 +648,7 @@ class Restarts(Restarting):
         ):
             with self.subTest(shown=shown, person=person):
                 self.behind("--model", "small", mode="acceptEdits")
-                self.screen.return_value = (shown, True)
+                self.screen.return_value = (shown, "w1:p1")
                 try:
                     text = "\n".join(restart.says(restart.look("plum", person=person), False))
                 except SourceError as error:
@@ -841,9 +846,9 @@ class Restarts(Restarting):
             with mock.patch.object(restart.resolver, "workspace", return_value=self.root / "elsewhere"):
                 self.assertIn("outside this workspace", self.run_it()[2])
             with mock.patch.object(restart.resolver, "workspace", return_value=self.root), mock.patch.object(restart.ready, "given", return_value=True):
-                self.screen.return_value = ("", False)
+                self.screen.return_value = ("", "")
                 self.assertIn("plum did not restart: its input line holds text that was typed and not sent, or STEER-IT cannot read that line. A person", self.run_it()[2])
-                self.screen.return_value = ("", True)
+                self.screen.return_value = ("", "w1:p1")
                 for held, words in (({"tasks": 1}, "it would end 1 background task that"), ({"timers": 1, "single": (time.time(),)}, "it would end 1 one-time timer that is due now")):
                     self.turn(window, **held)
                     self.assertIn(words, self.run_it()[2])
@@ -945,7 +950,7 @@ class Restarts(Restarting):
     def test_a_person_can_choose_between_auto_and_manual(self):
         window = self.session("--permission-mode", "auto")
         self.turn(window, "auto")
-        self.screen.return_value = (FOOT.format("auto mode"), True)
+        self.screen.return_value = (FOOT.format("auto mode"), "w1:p1")
         code, out, _ = self.run_it("m")
         self.assertEqual(code, 0)
         self.assertIn("[y] yes, in auto mode  [m] yes, in manual mode  [n] no", self.asked[0])
@@ -1196,6 +1201,7 @@ class ByAgents(Restarting):
 
     def test_a_background_session_that_shows_up_late_after_a_restart_by_an_agent_names_the_look_at_its_mode(self):
         self.background("default", "--settings", '{"env": {"BASICLY_TRACKER_SESSION": "plum"}}')
+        self.in_an_empty_herdr_tab()
         with mock.patch.object(move, "OPENS_WITHIN", 0), mock.patch.object(move, "run_tool", side_effect=SourceError("no answer")):
             code, _, err = self.run_it()
         self.assertEqual(code, 1)
@@ -1354,9 +1360,9 @@ class ByAgents(Restarting):
             self.assertIn(words, err)
             self.assertIn("A person can decide it in a terminal: steer stop plum", err)
         self.turn(window)
-        self.screen.return_value = (None, False)
+        self.screen.return_value = (None, "")
         self.assertIn("plum did not stop: its input line holds text that was typed and not sent, or STEER-IT cannot read that line. A person", self.stop()[1])
-        self.screen.return_value = ("", True)
+        self.screen.return_value = ("", "w1:p1")
         with mock.patch.object(restart.resolver, "workspace", return_value=self.root / "elsewhere"):
             self.assertIn("outside this workspace. Only a person in a terminal can stop it", self.stop()[1])
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": IDENTITY}), mock.patch.object(restart, "_caller"):
@@ -1421,7 +1427,7 @@ class ByAgents(Restarting):
         for terminal, cockpit in ((True, False), (False, True)):
             with self.subTest(terminal=terminal, cockpit=cockpit), mock.patch("sys.stdin.isatty", return_value=terminal), mock.patch.object(caller, "is_cockpit", return_value=cockpit):
                 window = self.background(tasks=1)
-                self.screen.return_value = (None, False)
+                self.screen.return_value = (None, "")
                 self.assertEqual(self.stop(), (0, ""))
                 self.assertEqual(window.wait(5), -signal.SIGTERM)
                 self.end_all()

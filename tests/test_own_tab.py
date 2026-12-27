@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 import steer_it
-from steer_it import herdr, move, own_tab, processes, restart
+from steer_it import delivery, herdr, move, own_tab, processes, restart
 from steer_it.session import SourceError, state_folder
 from tests import test_move
 from tests.test_move import IDENTITY
@@ -31,6 +31,9 @@ sys.path.insert(0, %r)
 from steer_it import cli
 sys.exit(cli.main())
 """
+
+
+EMPTY_LINE = f"Ready.\n{'─' * 40} plum ─\n❯\xa0\n{'─' * 47}\n  manual mode on"
 
 
 class Terminal:
@@ -344,10 +347,32 @@ class OwnTab(Restarting):
 
     def test_a_background_session_names_the_way_when_its_tab_is_not_found_any_more(self):
         self.background()
+        self.patched(herdr, "screen", return_value=EMPTY_LINE)
         with mock.patch.object(own_tab, "of", side_effect=[own_tab.of(IDENTITY, 0, IDENTITY[:8]), None]):
             code, out, err = self.run_it("y")
         self.assertEqual((code, err, self.tab.typed), (0, "", []))
         self.assertIn("in the background, but its tab does not show it: STEER-IT does not find its tab any more. Open it: steer attach plum", out)
+
+    def test_a_background_session_ends_nothing_when_no_tab_shows_its_empty_line_any_more(self):
+        self.background()
+        found, screen = own_tab.of(IDENTITY, 0, IDENTITY[:8]), self.patched(herdr, "screen", return_value=EMPTY_LINE)
+        agents = herdr.agents.side_effect
+        for gone in ("the screen gives an error", "the tab closed"):
+            screen.side_effect, herdr.agents.side_effect, self.screen.side_effect = None, agents, None
+
+            def looks(*_, seen=[found]):
+                if seen:
+                    return seen.pop()
+                screen.side_effect = SourceError("no screen")
+                if gone == "the tab closed":
+                    herdr.agents.side_effect, self.screen.side_effect = lambda *_: [], delivery.Refused("0 panes")
+                return None
+
+            with self.subTest(gone), mock.patch.object(own_tab, "of", side_effect=looks), mock.patch.object(restart, "_end") as ends:
+                code, _, err = self.run_it("y")
+                self.assertEqual((code, self.tab.typed), (1, []))
+                self.assertIn("what would get lost changed since you read this", err)
+                ends.assert_not_called()
 
     def test_a_background_session_names_the_way_when_its_tab_is_not_free(self):
         self.background("; sleep 61")

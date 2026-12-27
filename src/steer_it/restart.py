@@ -247,7 +247,7 @@ def may_stop(name: str, tool: str, who: caller.Caller) -> None:
         raise SourceError(f"{name} did not stop: {OTHER_LIST}. A person can decide it in a terminal: steer stop {name}")
     commands, stamp = _commands(pid, began, below, known), _stamp(session_id, pid, began)
     tasks, timers, _ = _background(stamp.get("background"))
-    ends, unknown = _open_work(session_id, entry, commands, tasks, _screen(name, session_id)[1])
+    ends, unknown = _open_work(session_id, entry, commands, tasks, bool(_screen(name, session_id)[1]))
     if timers:
         ends.append(f"{timers} {'timer' if timers == 1 else 'timers'}")
     ends += lifecycle.stop_would_end(tool, name, session_id)
@@ -306,17 +306,22 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
     commands, stamp = _commands(pid, began, below, known), _stamp(session_id, pid, began)
     tab = own_tab.of(session_id, pid, attach_id)
     host = _host(name, session_id, attach_id, pid) if tab is None and not (attach_id and kind) else None
-    is_shown = bool(tab or (host and not host.unclear))
+    in_herdr = tab.pane if tab else ""
     if host and host.in_shell and not host.stays:
         tab = own_tab.within(host, 0 if attach_id else pid)
     screen, unseen = _screen_there(host, name) if host else (None, "")
-    still = not unseen
+    still, empty = not unseen, ""
     if not host:
-        screen, still = _screen(name, session_id)
-    if attach_id and not kind and not (is_shown and still) and (typed := _unsent(name, session_id, attach_id, pid, listed)):
+        screen, empty = _screen(name, session_id)
+        still = bool(empty)
+    is_proven = still and not host.unclear if host else bool(empty) and empty == in_herdr
+    if attach_id and not kind and not is_proven and (typed := _unsent(name, session_id, attach_id, pid, listed)):
         raise _refused(name, typed)
-    if (not host or attach_id or not still) and (left := host_tab.unsent_in_herdr(session_id, attach_id, name, pid, listed, is_shown, still)):
-        raise _refused(name, left)
+    if not host or attach_id or not still:
+        left, is_proven = host_tab.unsent_in_herdr(session_id, attach_id, name, pid, listed, is_proven, empty)
+        if left:
+            raise _refused(name, left)
+        still = is_proven if attach_id and not host else still
     shown = _on_screen(screen)
     last = _named(stamp.get("mode")) or (shown or move.MANUAL if kind and shown is not None else "")
     mode, why = _mode(_named(started), last, shown, _default(folder if attach_id else ""))
@@ -495,11 +500,11 @@ def _in_settings(given: list[str]) -> str:
     return next((_named(each["defaultMode"]) for each in reversed(held) if isinstance(each, dict) and each.get("defaultMode")), "")
 
 
-def _screen(name: str, session_id: str) -> tuple[str | None, bool]:
+def _screen(name: str, session_id: str) -> tuple[str | None, str]:
     try:
         return delivery.shown(name, session_id)
     except delivery.Refused:
-        return None, False
+        return None, ""
 
 
 def _host(name: str, session_id: str, attach_id: str, pid: int) -> host_tab.Tab | None:

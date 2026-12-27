@@ -202,7 +202,7 @@ class TakeOver(OwnTab):
 
     def test_the_orchestrator_takes_over_a_worker_after_its_answer(self):
         self.pid = self.window_in_tab()
-        self.screen.return_value = ("─────\n ❯ \n─────\n  ", True)
+        self.screen.return_value = ("─────\n ❯ \n─────\n  ", "w1:p1")
         self.as_agent("orchestrator")
         code, _, err = self.take(person=False)
         self.assertEqual((code, self.tab_calls()), (1, []))
@@ -214,7 +214,7 @@ class TakeOver(OwnTab):
     def test_a_session_that_was_in_the_background_goes_on_in_its_tab_under_its_id(self):
         self.job("beef1234", "--model", "small")
         self.pid = self.window_in_tab()
-        self.screen.return_value = ("─────\n ❯ \n─────\n  ", True)
+        self.screen.return_value = ("─────\n ❯ \n─────\n  ", "w1:p1")
         self.assertIn("would open a copy of it under another id", self.run_it()[2])
         self.as_agent("orchestrator")
         _, _, err = self.take(person=False)
@@ -564,7 +564,7 @@ class TakeOver(OwnTab):
     def test_typed_text_or_an_unreadable_line_ends_nothing(self):
         entry = self.taken()
         self.as_agent("overseer")
-        for screen in (("", False), delivery.Refused("no screen")):
+        for screen in (("", ""), delivery.Refused("no screen")):
             self.screen.side_effect = None
             self.assertEqual(self.answers(self.run_it(person=False)[2]), 0)
             self.screen.side_effect = [screen] * 9 if isinstance(screen, tuple) else screen

@@ -623,6 +623,17 @@ class InATab(Asking):
         self.patched(own_tab, "of", return_value=own_tab.Tab("w1:p1", os.getpid(), move._began(os.getpid())))
         self.text_in_a_second_view(window)
 
+    def test_an_empty_line_in_herdr_counts_only_for_the_tab_in_herdr_that_shows_the_session(self):
+        window = super().background()
+        self.patched(own_tab, "of", return_value=own_tab.Tab("w1:p1", os.getpid(), move._began(os.getpid())))
+        self.screen.side_effect = None
+        with self.viewed("agents"):
+            self.sees("half a thought", text="half a thought", rule=RULE * 50)
+            self.screen.return_value = ("", "w1:p2")
+            self.is_text(window, 'The tab is "shell" and runs claude agents')
+            self.screen.return_value = ("", "w1:p1")
+            self.goes_on_to_the_question(window)
+
     def test_an_empty_line_in_the_first_tab_is_enough(self):
         window = self.background()
         with self.viewed("attach", "pear"), mock.patch.object(host_tab, "read", return_value=host_tab.Screen("Ready.")):

@@ -163,7 +163,7 @@ def began(known: set[str], now: Iterable[View]) -> str:
     return next((BEGAN.format(title=_title(view.tab)) for view in now if view.tab.pane not in known), "")
 
 
-def unsent_in_herdr(session_id: str, attach_id: str, name: str, pid: int, listed: Iterable[dict], is_shown: bool, is_empty: bool) -> str:
+def unsent_in_herdr(session_id: str, attach_id: str, name: str, pid: int, listed: Iterable[dict], is_proven: bool, empty: str) -> tuple[str, bool]:
     names, running = _of_others(listed, session_id)
     always, others = [], []
     with contextlib.suppress(SourceError, OSError):
@@ -185,8 +185,8 @@ def unsent_in_herdr(session_id: str, attach_id: str, name: str, pid: int, listed
                 if left and (own or is_named or any(_can_show(words, name, session_id) for words in programs.values()) or not _is_of_another(text, name, names, _one(list(programs)) in running)):
                     (always if own or is_named else others).append(left.replace(OF_STEER_IT, OF_HERDR))
                 by_id = any(attaches(words, session_id) for words in programs.values())
-                is_shown |= not left and bool(_frame(screen, name)[2]) and ((is_named and name not in names) or (by_id and not _shown(text, name)))
-    return next(iter(always if is_shown and is_empty else [*always, *others]), "")
+                is_proven |= pane == empty and not left and bool(_frame(screen, name)[2]) and ((is_named and name not in names) or (by_id and not _shown(text, name)))
+    return next(iter(always if is_proven else [*always, *others]), ""), is_proven
 
 
 def _of_others(listed: Iterable[dict], session_id: str) -> tuple[set[object], set[object]]:
