@@ -221,6 +221,22 @@ class InATerminalTab(Asking):
                     self.ends_nothing(pid, "shows a stashed draft above the input line", **options)
                     self.assertEqual(self.asked, [])
 
+    def test_a_full_line_below_the_frame_hides_no_text_and_no_draft_from_a_restart_and_a_move(self):
+        pid = self.opens()
+        below = f"{RULE * 40}\r\n  status\r\n{RULE * 40}"
+        for text, above, words in (("half a thought", "look 1", "its input line in its tab of STEER-IT holds text"), ("", f"look 2\r\n{' ' * 20}draft stashed", "shows a stashed draft above the input line")):
+            self.draws(text, end=below, above=above)
+            wait_until(lambda above=above: above[:6] in self.text() and "manual mode on" in self.text(), "the new screen")
+            for setting in ("ask", "always"):
+                with self.subTest(words, setting=setting):
+                    code, out, err = self.moves(setting)
+                    self.assertEqual((code, self.calls(), self.lives(pid)()), (1, [], True), out + err)
+                    self.assertIn(words, out)
+            for options in ({}, {"hard": True}):
+                with self.subTest(words, **options):
+                    self.ends_nothing(pid, words, **options)
+                    self.assertEqual(self.asked, [])
+
     def test_a_program_that_would_keep_the_tab_of_a_session_with_a_role_is_named_before_the_end(self):
         pid = self.opens(first="sleep 62 < /dev/null > ../build.log 2>&1 & ")
         for hard in (False, True):

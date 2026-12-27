@@ -49,7 +49,7 @@ NOT_SEEN = "STEER-IT does not see it there"
 RUNS_A_SCRIPT = re.compile(r"node|bun|deno|python[\d.]*")
 ANSWERS = re.compile(r"\s*\d: \S.*\s{2,}\d: \S.*")
 STASH = re.compile(r"(?:\s{4,}|\s*\S.* · )(?:draft|\d+ drafts) stashed(?: · .*)?")
-STASH_ALONE = re.compile(r"\s*(?:draft|\d+ drafts) stashed")
+STASH_ALONE = re.compile(r"(?:\s*|.*\s{2,})(?:draft|\d+ drafts) stashed")
 RIGHT_MARGIN = 2
 HINT = re.compile(r"\s*(?:\x1b\[[0-9;]*m)*\x1b\[2m(?:\x1b\[[1-9][0-9;]*m)*(?P<words>[^\x1b]*)(?:\x1b\[[0-9;]*m)*\s*")
 COLORS = re.compile(r"\x1b\[([0-9;]*)m")
@@ -118,6 +118,7 @@ def unsent(session_id: str, attach_id: str, name: str, pid: int, listed: Iterabl
             if not tab:
                 continue
             text, across, down = hosting.drawn(pane.id)
+            text = _to_frame(text, name)
             if (left := _left(text, across, down, tab, name)) and (can or not attach_id or not _is_of_another(text, name, names, tab.program in running)):
                 return holds(tab, left)
     except FAILED as error:
@@ -135,12 +136,12 @@ def unsent_in_herdr(session_id: str, attach_id: str, name: str, pid: int, listed
             with contextlib.suppress(SourceError, OSError, KeyError, TypeError, ValueError):
                 reported = herdr.session_id(agent) == session_id
                 programs = _in_herdr(pane) if attach_id else {}
-                own = any(attaches(words, session_id) for words in programs.values()) if attach_id else reported or pid in _front(pane)
-                if not own and not (attach_id and every and (programs or reported)):
+                own = reported or (any(attaches(words, session_id) for words in programs.values()) if attach_id else pid in _front(pane))
+                if not own and not (every and programs):
                     continue
-                text = herdr.screen(pane, "ansi")
+                text = _to_frame(herdr.screen(pane, "ansi"), name)
                 left = _left(text, INPUT_BEGINS, _frame(text, name)[1] + 1, IN_HERDR if attach_id else ITSELF_IN_HERDR, name)
-                can = own or reported or any(_can_show(words, name, session_id) for words in programs.values())
+                can = own or any(_can_show(words, name, session_id) for words in programs.values())
                 if left and (can or not _is_of_another(text, name, names, _one(list(programs)) in running)):
                     return left.replace(OF_STEER_IT, OF_HERDR)
     return ""
@@ -327,6 +328,12 @@ def _box(text: str) -> list[str]:
     return lines[: ends[-1] + 1] if ends else lines
 
 
+def _to_frame(text: str, name: str) -> str:
+    lines = _box(text)
+    ends = [at for at, line in enumerate(lines) if FRAME_END.fullmatch(delivery.COLOR.sub("", line).rstrip())]
+    return next((cut for at in reversed(ends) if _frame(cut := "\n".join(lines[: at + 1]), name)[2]), text)
+
+
 def _of_claude(words: list[str]) -> list[str]:
     at = next((at for at, word in enumerate(words[1:], 1) if not word.startswith("-")), 0) if words and RUNS_A_SCRIPT.fullmatch(Path(words[0]).name) else 0
     return words[at:] if words and Path(words[at]).name == "claude" else []
@@ -385,7 +392,8 @@ def _input(text: str, across: int, down: int, tab: Tab, name: str) -> tuple[str,
     plain, top, frame, rest = _frame(text, name)
     missing = UNCLEAR.format(title=_title(tab), view=tab.unclear or AGENTS) if tab.unclear or tab.stays else NO_LINE
     if frame is None:
-        return "", missing
+        left = _left(_to_frame(text, name), across, down, tab, name)
+        return left, "" if left else missing
     if left := _left(text, across, down, tab, name):
         return left, ""
     begins = (across, down) == (INPUT_BEGINS, top + 1)

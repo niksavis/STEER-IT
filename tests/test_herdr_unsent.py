@@ -73,7 +73,7 @@ class InHerdr(Restarting):
     def test_a_stashed_draft_without_a_hint_in_a_narrow_tab_ends_nothing(self):
         window = self.session()
         self.screen.return_value = ("", False)
-        for words in ("draft stashed", "2 drafts stashed"):
+        for words in ("draft stashed", "2 drafts stashed", "Note   draft stashed"):
             self.shows(f"Ready.\r\n  {words}\r\n{'─' * (len(words) + 4)}\r\n❯\xa0\r\n{'─' * (len(words) + 4)}")
             with self.subTest(words):
                 self.ends_nothing(window, DRAFT)
@@ -88,6 +88,28 @@ class InHerdr(Restarting):
                     self.ends_nothing(window, words)
         self.panes["w1:p1"] = ("", real("claude-stashed"), [window.pid + 1])
         self.is_as_before(window)
+
+    def test_a_full_line_below_the_frame_hides_no_text_and_no_draft(self):
+        window = self.session()
+        self.screen.return_value = ("", False)
+        for below in (f"\r\n  status\r\n{RULE}", f"\r\n{RULE}\r\n  status\r\n{RULE}\r\n  more"):
+            for screen, words in ((real("claude-half-typed-unnamed"), TEXT), (real("claude-stashed-named"), DRAFT)):
+                self.shows(screen.rstrip("\r\n") + below)
+                with self.subTest(below, words=words):
+                    self.ends_nothing(window, words)
+            self.shows(real("claude-empty-named").rstrip("\r\n") + below)
+            code, out, err = self.run_it("n")
+            self.assertEqual((code, err, len(self.asked), window.poll()), (0, "", 1, None))
+            self.assertIn(restart.UNSENT, out)
+
+    def test_a_draft_in_the_tab_that_herdr_names_counts_beside_a_tab_with_an_empty_line(self):
+        window = self.background()
+        self.patched(own_tab, "of", return_value=own_tab.Tab("w1:p1", os.getpid(), "1"))
+        self.shows(real("claude-empty-named"), session="", runs=["claude", "attach", IDENTITY[:8]])
+        for runs in (["claude", "agents"], ["claude"]):
+            self.shows(real("claude-stashed-named"), pane="w1:p2", runs=runs)
+            with self.subTest(runs):
+                self.ends_nothing(window, DRAFT)
 
     def test_text_in_a_frame_without_the_name_ends_nothing(self):
         window = self.session()
