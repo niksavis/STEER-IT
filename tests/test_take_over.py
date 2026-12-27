@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import signal
 import socket
 import subprocess
@@ -629,10 +630,16 @@ class TakeOver(OwnTab):
                 with self.subTest(person=person, count=count), mock.patch.object(restart.boxes, "waiting", return_value=count):
                     code, _, err = self.run_it(person=person)
                     self.assertEqual((code, len(self.tab_calls()), entries.read("plum")), (1, 1, before))
-                    self.assertIn(f"plum ended, and STEER-IT finds no saved conversation {IDENTITY} of it, so there is none to open and nothing changed", err)
-                    self.assertIn("A person takes the ended one off the list in a terminal: steer set-aside plum. Then: steer start plum", err)
+                    self.assertIn(f"plum ended, and STEER-IT finds no saved conversation {IDENTITY} of it, so nothing opened and nothing changed", err)
+                    self.assertIn(f"When it had begun a later one with /clear, that one can still be saved. Find it with: cd {shlex.quote(before['folder'])} && claude --resume. Else start a new session in two steps", err)
+                    self.assertTrue(err.endswith("A person takes the ended one off the list in a terminal: steer set-aside plum. Then: steer start plum --role worker\n"), err)
                     self.assertEqual("its box holds 2 open messages that steer set-aside ends" in err, count == 2)
                     self.assertNotIn("steer restart plum", err)
+        for role, start in (("overseer", "steer start plum --role overseer\n"), ("", "steer start plum\n")):
+            with self.subTest(role=role):
+                entries._write(before | {"role": role})
+                self.assertTrue(self.run_it()[2].endswith(f"Then: {start}"))
+        entries._write(before)
         kept.rename(place)
         code, out, err = self.run_it()
         self.assertEqual((code, err, len(self.tab_calls())), (0, "", 2), out + self.tab.text)
