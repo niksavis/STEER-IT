@@ -323,11 +323,11 @@ class InATab(Asking):
         view.write_text(VIEW.format(python=sys.executable, root=str(self.root)))
         view.chmod(0o755)
         words = [str(view), *words]
-        self.handle = self.hosting.open("shell", ["bash", "--norc", "--noprofile", "-c", f"{first}{shlex.join(words)}; exit"] if shell else words, {}, "terminal:1")
+        handle = self.handle = self.hosting.open("shell", ["bash", "--norc", "--noprofile", "-c", f"{first}{shlex.join(words)}; exit"] if shell else words, {}, "terminal:1")
         self.pane = self.asks_tmux("#{pane_id}")
         wait_until(lambda: "manual mode on" in self.text(), "the tab to show the session")
         yield
-        self.hosting.close(self.handle)
+        self.hosting.close(handle)
 
     def sees(self, word, **drawn):
         self.draws(**drawn)
@@ -669,6 +669,35 @@ class InATab(Asking):
         self.draws(rule=RULE * 50)
         with mock.patch.object(host_tab, "read", return_value=host_tab.Screen("Ready.")), self.viewed("attach", "LU"), mock.patch.object(restart, "_changed", stashed):
             self.ends_nothing(window, "shows a stashed draft above the input line")
+
+    def test_one_more_late_draft_in_a_second_view_ends_nothing(self):
+        window = self.background()
+        above = f"Ready.\r\n{' ' * 30}"
+
+        def stashed(*_):
+            self.sees("2 drafts stashed", above=f"{above}2 drafts stashed", rule=RULE * 50)
+            return ""
+
+        self.draws(rule=RULE * 50)
+        with mock.patch.object(host_tab, "read", return_value=host_tab.Screen("Ready.")), self.viewed("attach", "LU"), mock.patch.object(restart, "_changed", stashed):
+            self.sees("draft stashed", above=f"{above}draft stashed", rule=RULE * 50)
+            self.ends_nothing(window, "shows a stashed draft above the input line")
+            self.assertEqual(self.asks_tmux("#{pane_input_off}"), "0")
+
+    def test_a_tab_that_begins_to_show_the_session_after_the_keys_are_off_ends_nothing(self):
+        window = self.background()
+        self.draws(rule=RULE * 50)
+        with mock.patch.object(host_tab, "read", return_value=host_tab.Screen("Ready.")), self.viewed("attach", "LU"):
+            first, real = (self.handle, self.pane), host_tab.lock
+
+            def locks(views):
+                why = real(views)
+                self.enterContext(self.viewed("agents"))
+                self.handle, self.pane = first
+                return why
+
+            with mock.patch.object(host_tab, "lock", locks):
+                self.ends_nothing(window, "began to show it in this moment", "Run the command again")
 
     def goes_on_beside_a_view(self, text):
         self.background()

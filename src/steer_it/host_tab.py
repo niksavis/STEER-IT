@@ -44,11 +44,13 @@ AGENTS = "claude agents"
 OF_STEER_IT, OF_HERDR = "its tab of STEER-IT", "its Herdr tab"
 NAMED = '. The tab is "{title}" and runs {view}'
 CLOSED = "its tab closed"
+BEGAN = 'the tab "{title}" of STEER-IT began to show it in this moment. Run the command again'
 SILENT = "the engine of STEER-IT did not answer"
 NOT_SEEN = "STEER-IT does not see it there"
 RUNS_A_SCRIPT = re.compile(r"node|bun|deno|python[\d.]*")
 ANSWERS = re.compile(r"\s*\d: \S.*\s{2,}\d: \S.*")
 STASH = re.compile(r"(?:\s{4,}|\s*\S.* · )(?:draft|\d+ drafts) stashed(?: · .*)?")
+STASHES = re.compile(r"(?:draft|\d+ drafts) stashed")
 STASH_ALONE = re.compile(r"(?:\s*|.*\s{2,})(?:draft|\d+ drafts) stashed")
 RIGHT_MARGIN = 2
 HINT = re.compile(r"\s*(?:\x1b\[[0-9;]*m)*\x1b\[2m(?:\x1b\[[1-9][0-9;]*m)*(?P<words>[^\x1b]*)(?:\x1b\[[0-9;]*m)*\s*")
@@ -139,7 +141,8 @@ def _view_of(hosting: engine.TmuxEngine, pane: engine.Pane, session_id: str, att
     if attach_id and not can and _is_of_another(text, name, names, tab.program in running):
         return None
     left = _left(text, across, down, tab, name)
-    return View(tab, left, tuple(_box(text)[max(0, _frame(text, name)[1]) :]) if left else ())
+    plain, top, _, _ = _frame(text, name)
+    return View(tab, left, (*STASHES.findall("\n".join(_stashed(plain, top))), *_box(text)[top:]) if left else ())
 
 
 def lock(views: Iterable[View]) -> str:
@@ -154,6 +157,10 @@ def lock(views: Iterable[View]) -> str:
 def newly(before: Iterable[View], now: Iterable[View]) -> str:
     known = {(view.tab.pane, view.left, view.box) for view in before}
     return next((holds(view.tab, view.left) for view in now if view.left and (view.tab.pane, view.left, view.box) not in known), "")
+
+
+def began(known: set[str], now: Iterable[View]) -> str:
+    return next((BEGAN.format(title=_title(view.tab)) for view in now if view.tab.pane not in known), "")
 
 
 def unsent_in_herdr(session_id: str, attach_id: str, name: str, pid: int, listed: Iterable[dict], is_shown: bool, is_empty: bool) -> str:
@@ -426,11 +433,11 @@ def _left(text: str, across: int, down: int, tab: Tab, name: str) -> str:
     if _typed(text, across, down, tab, name):
         return HOLDS
     plain, top, frame, _ = _frame(text, name)
-    return STASHED if frame and _is_stashed(plain, top) else ""
+    return STASHED if frame and _stashed(plain, top) else ""
 
 
-def _is_stashed(plain: list[str], top: int) -> bool:
-    return any(STASH.fullmatch(line) or (STASH_ALONE.fullmatch(line) and len(line) + RIGHT_MARGIN >= len(plain[top])) for line in plain[max(0, top - STASHED_WITHIN) : top])
+def _stashed(plain: list[str], top: int) -> list[str]:
+    return [line for line in plain[max(0, top - STASHED_WITHIN) : top] if STASH.fullmatch(line) or (STASH_ALONE.fullmatch(line) and len(line) + RIGHT_MARGIN >= len(plain[top]))]
 
 
 def _input(text: str, across: int, down: int, tab: Tab, name: str) -> tuple[str, str]:
