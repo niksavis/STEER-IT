@@ -124,38 +124,48 @@ class Wakes(Waits):
 
 
 class Proof(Waits):
-    def refused(self) -> None:
+    def refused(self, why: str) -> None:
         key = self.send("O1", "W1", mail.NOTE, "rain")
         self.assertEqual(self.event("Stop"), (0, ""))
-        self.assertEqual(self.state(key), ("stored", ""))
+        self.assertEqual(self.state(key), ("stored", why.format(name="W1")))
         mail.withdraw("O1", mail.code(key), self.rules)
 
     def test_typed_text_a_doubt_or_no_screen_means_no_wake(self) -> None:
-        for screens in ([host_tab.Screen("❯ hel", "hel")], [host_tab.Screen(None, doubt="a menu")], [host_tab.Screen(None)], [CLEAR, host_tab.Screen("❯ h", "h")] * 40):
+        typed, unseen = bring_wait.TYPED, bring_wait.UNSEEN
+        for screens, why in (([host_tab.Screen("❯ hel", "hel")], typed), ([host_tab.Screen(None, doubt="a menu")], unseen), ([host_tab.Screen(None)], unseen), ([CLEAR, host_tab.Screen("❯ h", "h")] * 40, typed)):
             with self.subTest(screens[0]):
                 self.screens = [*screens]
-                self.refused()
+                self.refused(why)
+
+    def test_the_reason_goes_when_the_message_is_brought(self) -> None:
+        key = self.send("O1", "W1", mail.NOTE, "rain")
+        self.screens = [host_tab.Screen("❯ h", "h")]
+        self.event("Stop")
+        self.assertNotEqual(self.state(key), ("stored", ""))
+        self.screens = [CLEAR]
+        self.assertEqual(self.event("Stop")[0], bring.WAKES)
+        self.assertEqual(self.state(key), ("stored", ""))
 
     def test_no_tab_an_unclear_tab_or_an_error_means_no_wake(self) -> None:
         for tab in (None, replace(TAB, unclear="claude agents"), replace(TAB, waits=True)):
             with self.subTest(tab):
                 self.tab = tab
-                self.refused()
+                self.refused(bring_wait.NO_VIEW)
         with mock.patch.object(bring_wait.host_tab, "of", side_effect=SourceError("gone")):
-            self.refused()
+            self.refused(bring_wait.NO_VIEW)
 
     def test_another_conversation_or_an_unknown_kind_means_no_wake(self) -> None:
         for change in ({"sessionId": "fig"}, {"name": None}, {"kind": "print"}, {"kind": "bg"}):
             with self.subTest(change):
                 self.about = {"sessionId": "plum", "name": "W1", "kind": "interactive", **change}
-                self.refused()
+                self.refused(bring_wait.NO_VIEW)
 
     def test_a_second_view_of_a_background_session_means_no_wake(self) -> None:
         self.about |= {"kind": "bg", "jobId": "plum"}
         for words in (["claude", "attach", "plum"], ["claude", "agents"]):
             with self.subTest(words):
                 self.others = {11: ["claude", "attach", "plum"], 12: words}
-                self.refused()
+                self.refused(bring_wait.NO_VIEW)
         self.others = {11: ["claude", "attach", "plum"], 12: ["claude", "agents", "--json"], 13: ["claude", "attach", "fig"]}
         self.send("O1", "W1", mail.NOTE, "rain")
         self.assertEqual(self.event("Stop")[0], bring.WAKES)

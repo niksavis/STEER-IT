@@ -7,7 +7,7 @@ from dataclasses import asdict, replace
 from pathlib import Path
 
 from steer_it import bring, claude, hook, host_tab, idle, mail, mail_command, own_text, processes, role_holder, seen
-from steer_it.session import private
+from steer_it.session import SourceError, private
 
 FOLDER = idle.BRING
 LOOKS = 0.5
@@ -18,6 +18,9 @@ BETWEEN = 0.2
 TRIES = 5
 HOLDS = "STEER-IT brought {most} messages from {sender} in {minutes} minutes, and the person wrote nothing there in that time. This one waits until the person writes there or that time is over"
 LONG = "a message of {sender} to {name} has more text or lines than STEER-IT can bring into a session. That message and the later ones of {sender} wait until {name} runs steer mail read"
+TYPED = "the input line of {name} holds text that was not sent. STEER-IT brings this message when that line is empty"
+UNSEEN = "STEER-IT cannot see an empty input line of {name}. A question, a dialog, a menu or another view can be open there. STEER-IT brings this message when it sees the empty line"
+NO_VIEW = "STEER-IT cannot find the one tab that shows {name}, or the session is open in a second view, so it cannot see if text or a question is open there. STEER-IT brings this message when it can see that"
 MOST_TEXT = 9_300
 
 type Owner = tuple[int, int, str]
@@ -99,7 +102,8 @@ def _look(owner: Owner, told: dict[str, str] | None = None) -> tuple[str, float]
     kept, now = _rested(_kept(owner), about), time.monotonic()
     due = mail.waiting(name, number, rules)
     stopped = _stopped(name, due, kept.stopped(now))
-    _says(name, due, stopped, {} if told is None else told)
+    told = {} if told is None else told
+    _says(name, [one for one in due if mail.writer(one) in stopped], stopped, told)
     due = [one for one in due if mail.writer(one) not in stopped]
     again = not due and kept.may_offer_again()
     if again:
@@ -112,7 +116,9 @@ def _look(owner: Owner, told: dict[str, str] | None = None) -> tuple[str, float]
         return "", SELDOM if not stopped else LAST_AGAIN
     if (left := kept.row_ends(now) - now) > 0:
         return "", left
-    if not _is_clear(owner, about, kept.session):
+    why = _unclear(owner, about, kept.session).format(name=name)
+    _says(name, due, {mail.writer(one): why for one in due}, told)
+    if why:
         return "", FIRST_AGAIN
     handed, _, _ = mail.bring(name, number, rules, again=again, stopped=stopped)
     if not handed:
@@ -130,7 +136,7 @@ def _stopped(name: str, due: list[mail.Handed], braked: Collection[str]) -> dict
 def _says(name: str, due: list[mail.Handed], stopped: dict[str, str], told: dict[str, str]) -> None:
     for one in due:
         key, reason = one.message["id"], stopped.get(mail.writer(one), "")
-        if told.get(key, "") != reason:
+        if told.get(key) != reason:
             mail.holds(name, key, reason)
             told[key] = reason
 
@@ -142,25 +148,30 @@ def _rested(kept: bring.Kept, about: dict) -> bring.Kept:
     return kept.rests(time.monotonic() - max(0.0, time.time() - since / 1000))
 
 
-def _is_clear(owner: Owner, about: dict, session: str) -> bool:
+def _unclear(owner: Owner, about: dict, session: str) -> str:
     name, kind = about.get("name"), about.get("kind")
     job = about.get("jobId") if kind == "bg" else ""
     if not session or about.get("sessionId") != session or not isinstance(name, str) or not name:
-        return False
+        return NO_VIEW
     if kind not in ("interactive", "bg") or not isinstance(job, str) or (kind == "bg" and not job):
-        return False
-    tab = host_tab.of(session, job, name, owner[0])
+        return NO_VIEW
+    try:
+        tab = host_tab.of(session, job, name, owner[0])
+    except (SourceError, OSError):
+        return NO_VIEW
     if tab is None or tab.unclear or tab.waits or _is_seen_elsewhere(tab, name, session):
-        return False
-    if not _is_empty(tab, name):
-        return False
+        return NO_VIEW
+    if why := _filled(tab, name):
+        return why
     time.sleep(BETWEEN)
-    return _is_empty(tab, name)
+    return _filled(tab, name)
 
 
-def _is_empty(tab: host_tab.Tab, name: str) -> bool:
+def _filled(tab: host_tab.Tab, name: str) -> str:
     screen = host_tab.read(tab, name)
-    return screen.text is not None and not screen.typed and not screen.doubt
+    if screen.typed:
+        return TYPED
+    return UNSEEN if screen.text is None or screen.doubt else ""
 
 
 def _is_seen_elsewhere(tab: host_tab.Tab, name: str, session: str) -> bool:
