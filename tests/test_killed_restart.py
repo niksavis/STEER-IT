@@ -27,6 +27,7 @@ class Killing(test_restart.Restarting):
         self.identity = str(uuid.uuid4())
         for owner in (test_move, test_restart):
             self.patched(owner, "IDENTITY", new=self.identity)
+        self.saves(self.identity)
 
     def background(self, mode="default"):
         window = self.session(f"--permission-mode={mode}", kind="background", id=ATTACH)
@@ -127,6 +128,7 @@ class Killed(Killing):
                 self.identity = str(uuid.uuid4())
                 for owner in (test_move, test_restart):
                     self.patched(owner, "IDENTITY", new=self.identity)
+                self.saves(self.identity)
                 work = self.root / "work"
                 (work / ".git").mkdir(exist_ok=True)
                 with contextlib.chdir(work), control._event_log() as log:
@@ -280,6 +282,7 @@ class Killed(Killing):
                 self.identity = str(uuid.uuid4())
                 for owner in (test_move, test_restart):
                     self.patched(owner, "IDENTITY", new=self.identity)
+                self.saves(self.identity)
                 with self.forgotten({"agent": kind}, kind):
                     self.refuses("STEER-IT did not open plum again", said, f"claude --resume {self.identity}")
                 self.assertEqual((self.run_it()[0], self.notes(), len(self.running())), (0, [], 1))
@@ -350,6 +353,7 @@ class Killed(Killing):
         self.identity, old = str(uuid.uuid4()), self.identity
         for owner in (test_move, test_restart):
             self.patched(owner, "IDENTITY", new=self.identity)
+        self.saves(self.identity)
         self.turn(self.session("--permission-mode=default"))
         code, out, _ = self.run_it("n")
         self.assertEqual((code, len(self.asked), self.calls(), len(self.notes())), (0, 1, [], 1))

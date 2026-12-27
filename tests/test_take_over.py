@@ -856,6 +856,23 @@ class TakeOver(OwnTab):
             self.assertIn("steer move plum --role worker", str(refused.exception))
             self.assertNotIn("steer restart", str(refused.exception))
 
+    def test_a_takeover_of_a_session_without_a_message_ends_nothing(self):
+        self.pid = self.window_in_tab()
+        self.saves(IDENTITY).unlink()
+        code, out, err = self.take("y")
+        self.assertEqual((code, out, self.tab_calls(), entries.read("plum")), (1, "", [], None))
+        self.assertIn("it has no message yet, so Claude Code saved no conversation", err)
+        self.assertTrue(move._began(self.pid))
+
+    def test_a_takeover_whose_program_does_not_open_the_conversation_did_not_come_back(self):
+        self.pid = self.window_in_tab()
+        self.touch("no conversation")
+        with mock.patch.object(restart, "SEEN_WITHIN", 1.5):
+            code, out, err = self.take("y")
+        self.assertEqual((code, len(self.tab_calls())), (1, 1))
+        self.assertNotIn("goes on with the same conversation", out)
+        self.assertIn("plum ended and did not come back", err)
+
     def test_a_first_takeover_that_finds_the_session_ended_names_a_way_that_works(self):
         self.pid = self.window_in_tab()
         with mock.patch.object(restart.os, "pidfd_open", side_effect=ProcessLookupError):
