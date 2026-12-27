@@ -12,7 +12,7 @@ PYTHONPATH=src python3 -B scripts/run_tests.py
 
 This runs each test file in its own process. For one file, use `PYTHONPATH=src python3 -B -m unittest tests.test_NAME`. The tests get throwaway state and runtime folders. A test that reaches for your real ones fails at once.
 
-On GitHub three jobs share the tests: `STEER_IT_TESTS_JOB=0/3` runs the first third.
+On GitHub four jobs share the tests: `STEER_IT_TESTS_JOB=0/4` runs the first quarter.
 
 ## Try a change with the real Claude Code
 

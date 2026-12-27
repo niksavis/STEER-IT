@@ -174,7 +174,7 @@ class RunTests(unittest.TestCase):
 
     def test_the_jobs_together_run_each_test_once(self):
         whole = Counter(run_tests.expected(self.folder, [run_tests.ALL])[run_tests.ALL])
-        for total in (1, 2, 3):
+        for total in (1, 2, 3, 4):
             with self.subTest(total=total):
                 ran = Counter()
                 for index in range(total):
