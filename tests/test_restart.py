@@ -842,6 +842,28 @@ class Restarts(Restarting):
         self.assertNotIn("This ends", out)
         self.assertIn(json.dumps(hook), " ".join(self.calls()[0]))
 
+    def test_the_shell_that_waits_for_messages_is_no_loss_beside_the_own_watcher(self):
+        watcher, program = self.watcher(), self.root / "bin" / "waits"
+        wait = "import fcntl, sys, time; held = open(sys.argv[1], 'w'); fcntl.flock(held, fcntl.LOCK_EX); time.sleep(60)"
+        program.write_text(f"#!/bin/sh\nwhile [ ! -e '{self.root}/place' ]; do sleep 0.02; done\nexec {sys.executable} -c \"{wait}\" \"$(cat '{self.root}/place')\"\n")
+        program.chmod(0o755)
+        self.patched(restart.role, "programs", return_value=[str(self.root / "bin" / "steer"), str(program)])
+        (self.root / "hook").write_text(watcher)
+        (self.root / "hook of messages").write_text(idle.bring.hook(str(program)))
+        window = self.session()
+        self.turn(window)
+        self.locked(window)
+        place = idle._place(window.pid, move._began(window.pid), idle.BRING)
+        place.parent.mkdir(parents=True, exist_ok=True)
+        (self.root / "next").write_text(str(place))
+        (self.root / "next").rename(self.root / "place")
+        until = time.monotonic() + 10
+        while not any(idle._holds(each.pid, place) for each in self.below(window)) and time.monotonic() < until:
+            time.sleep(0.02)
+        offer = restart.look("plum", person=False)
+        self.assertGreaterEqual(len(offer.below), 4)
+        self.assertEqual((offer.commands, offer.ends, offer.unknown), ((), (), ()))
+
     def test_a_command_that_only_looks_like_the_own_watcher_is_named(self):
         hook = self.watcher()
         lock = f"import fcntl, os, time; from pathlib import Path; pid = os.getppid(); up = int(Path(f'/proc/{{pid}}/stat').read_text().rpartition(')')[2].split()[1]); began = Path(f'/proc/{{up}}/stat').read_text().rpartition(')')[2].split()[19]; place = Path({str(state_folder().resolve() / idle.FOLDER)!r}, f'{{up}}-{{began}}.lock'); place.parent.mkdir(parents=True, exist_ok=True); held = open(place, 'w'); fcntl.flock(held, fcntl.LOCK_EX); time.sleep(60)"

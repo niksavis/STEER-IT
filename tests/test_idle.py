@@ -3,12 +3,14 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import idle, role
+from steer_it import bring, idle, role
 from steer_it.session import Group, Session, SourceError
 
 NOW = 100_000.0
@@ -254,6 +256,37 @@ class Watch(unittest.TestCase):
             self.alive = [7]
             self.assertEqual(self.watch(), (0, ""))
         self.assertEqual(len(self.found), 2)
+
+    def test_both_waiting_shells_of_one_session_are_its_own_and_no_other_shell(self):
+        program = self.root / "steer"
+        wait = "import fcntl, sys, time; held = open(sys.argv[1], 'w'); fcntl.flock(held, fcntl.LOCK_EX); time.sleep(60)"
+        pid, began = os.getpid(), idle.seen.started(os.getpid())
+        places = {"mail": idle._place(pid, began, idle.BRING), "orchestrator": idle._place(pid, began)}
+        for place in places.values():
+            place.parent.mkdir(parents=True, exist_ok=True)
+        program.write_text(f"#!/bin/sh\n[ $1 = mail ] && place='{places['mail']}' || place='{places['orchestrator']}'\nexec {sys.executable} -c \"{wait}\" \"$place\" $3\n")
+        program.chmod(0o755)
+        lines = {"mail": bring.hook(str(program)), "orchestrator": idle.hook(str(program), "--workspace=/w"), "other": "sleep 60; true"}
+        shells = {name: subprocess.Popen(["sh", "-c", line], start_new_session=True) for name, line in lines.items()}
+        try:
+            until = time.monotonic() + 10
+            while time.monotonic() < until and not all(any(idle._holds(each.pid, place) for each in idle.processes.tree(shells[name].pid, idle.processes.every())) for name, place in places.items()):
+                time.sleep(0.02)
+            own = idle.own(pid, began, [str(program)], idle.processes.every())
+            self.assertEqual({name for name, shell in shells.items() if shell.pid in own}, {"mail", "orchestrator"})
+            self.assertEqual(len(own), 4)
+        finally:
+            for shell in shells.values():
+                os.killpg(shell.pid, 9)
+                shell.wait()
+
+    def test_the_files_of_an_ended_session_go_and_the_own_ones_stay(self):
+        folder = idle._place(1, 1, idle.BRING).parent
+        folder.mkdir(parents=True)
+        for name in ("4242-7.json", "4242-7.change", "77-3.lock", "77-3.json", "77-3.change", "88-5.json"):
+            (folder / name).touch()
+        with mock.patch.object(idle.seen, "started", side_effect=lambda pid: {88: 5}.get(pid)), idle._only((4242, 7, "claude"), idle.BRING):
+            self.assertEqual({each.name for each in folder.iterdir()}, {"4242-7.lock", "4242-7.json", "4242-7.change", "88-5.json"})
 
     def test_only_the_code_of_a_finding_wakes_the_session(self):
         hook = json.loads(role.task("claude", {"role": "orchestrator"}, self.root)["hooks"])["Stop"][1]["hooks"][0]["command"]

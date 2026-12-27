@@ -38,16 +38,18 @@ class Row(unittest.TestCase):
 
     def test_only_a_receipt_that_ran_starts_the_count_again(self) -> None:
         kept = after(bring.Kept(), bring.MOST_IN_A_ROW - 1, 100.0)
+        self.assertFalse(kept.asks())
+        kept = kept.woken(100.0, ["O1"])
         self.assertTrue(kept.asks())
-        kept = kept.woken(100.0, ["O1"]).prompt(OURS, True)
+        kept = kept.prompt(OURS, True)
         self.assertEqual(kept.rests(100.0).wakes, bring.MOST_IN_A_ROW)
         self.assertEqual(kept.ran().rests(100.0).row_ends(100.0), 100.0)
         self.assertFalse(kept.ran().asks())
 
     def test_a_permission_dialog_for_the_receipt_ends_that_way_for_the_session(self) -> None:
-        kept = after(bring.Kept(), bring.MOST_IN_A_ROW - 1, 100.0).was_asked()
+        kept = after(bring.Kept(), bring.MOST_IN_A_ROW, 100.0).was_asked()
         self.assertFalse(kept.asks())
-        self.assertFalse(after(kept.ran(), bring.MOST_IN_A_ROW - 1, 200.0).asks())
+        self.assertFalse(after(kept.ran(), bring.MOST_IN_A_ROW, 200.0).asks())
 
     def test_a_turn_that_another_program_started_counts_too(self) -> None:
         self.assertEqual(bring.Kept().prompt("<task-notification>\n<summary>Background command</summary>", False).wakes, 1)

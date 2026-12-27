@@ -796,9 +796,23 @@ class TakeOver(OwnTab):
             again = take_over.options(words, "worker", str(self.root))
         self.assertEqual(sorted(words), sorted(again))
         settings = json.loads(words[1])
-        self.assertEqual((settings["env"], settings["hooks"]["Stop"][0], len(settings["hooks"]["Stop"])), ({"A": "b"}, {"own": 1}, 2))
-        for part in ("small", "say sesame", "--strict-mcp-config", "overseer"):
+        self.assertEqual((settings["env"], settings["hooks"]["Stop"][0], len(settings["hooks"]["Stop"])), ({"A": "b"}, {"own": 1}, 3))
+        for part in ("small", "--strict-mcp-config", "overseer"):
             self.assertIn(part, words)
+        self.assertEqual(words[words.index("--append-system-prompt") + 1], f"say sesame\n{take_over.bring.TOLD}")
+
+    def test_every_role_gets_the_hooks_that_bring_messages_and_no_permission(self):
+        for role in ("worker", "orchestrator", "overseer"):
+            with self.subTest(role), mock.patch.object(take_over.role, "task", return_value={"agent": role}):
+                words = take_over.options([], role, str(self.root))
+                settings = json.loads(words[words.index("--settings") + 1])
+                self.assertNotIn("permissions", settings)
+                self.assertIn(take_over.bring.TOLD, words)
+                for event in ("SessionStart", "UserPromptSubmit", "Stop"):
+                    found = [hook for each in settings["hooks"][event] for hook in each["hooks"] if hook["command"].endswith("|| exit 2") and "mail wait" in hook["command"]]
+                    self.assertEqual([(hook["asyncRewake"], hook["rewakeMessage"]) for hook in found], [(True, take_over.bring.LEAD)])
+                for event in ("PostToolUse", "PermissionRequest"):
+                    self.assertEqual([hook["if"] for each in settings["hooks"][event] for hook in each["hooks"]], [f"Bash({take_over.bring.RECEIPT})"])
 
     def test_a_worker_keeps_its_own_agent(self):
         given = ["--agents", '{"reviewer": {}}', "--agent=reviewer", "--model", "small"]

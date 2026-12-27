@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from steer_it import asked, claude, consent, free_of_secrets, host_tab, role, seen, start_values, tracker
+from steer_it import asked, claude, consent, free_of_secrets, host_tab, idle, processes, role, seen, start_values, tracker
 from steer_it.processes import SHELLS
 from steer_it.session import TRACKER_SESSION, SourceError, run_tool, state_folder
 
@@ -369,10 +369,10 @@ def _processes() -> Iterator[int]:
 
 
 def _shells(pid: int) -> int:
-    count = 0
+    count, ours = 0, idle.own(pid, _began(pid), role.programs(), processes.every())
     for child in _processes():
         with contextlib.suppress(OSError):
-            if _stat(child)[1:2] == [str(pid)] and Path(f"/proc/{child}/comm").read_text(errors="replace").strip() in SHELLS:
+            if child not in ours and _stat(child)[1:2] == [str(pid)] and Path(f"/proc/{child}/comm").read_text(errors="replace").strip() in SHELLS:
                 count += 1
     return count
 
