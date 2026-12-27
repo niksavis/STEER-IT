@@ -820,7 +820,7 @@ class Head(unittest.TestCase):
             self.assertNotIn("no session runs", shown.lower())
 
     def test_the_question_of_now_wins_over_a_saved_one(self):
-        for text, asked, wanted in (("", "Drop the orders table now?", "Drop the orders table now?"), ("permission prompt", "", "permission prompt; asks: Which colour?"), ("input needed", "", "Which colour?")):
+        for text, asked, wanted in (("", "Drop the orders table now?", "Drop the orders table now?"), ("permission prompt", "", "permission prompt; asks: Which colour?"), ("input needed", "", "Which colour?"), ("open the session to see why, no reason given", "", "Which colour?"), ("Is the shed locked?", "", "Is the shed locked?")):
             view = view_of([(Session(Group.WAITING, "claude", "fig", "", text, NOW - 60, asked, id="fig"), {"question": "Which colour?"})])
             self.assertIn(wanted, texts(drawn(view, 160, 30))[2])
 

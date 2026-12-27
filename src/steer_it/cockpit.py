@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from itertools import product
 
 from steer_it.cells import width_of
-from steer_it.claude import BUSY
+from steer_it.claude import BUSY, UNSAID
 from steer_it.needs import role_of, visible
 from steer_it.opening import Way
 from steer_it.privacy import CODEX_OR_COPILOT_TOOLS
@@ -500,7 +500,7 @@ def has_question(row: Row) -> bool:
 def question(row: Row) -> str:
     saved = row.told.get("question")
     waiting = row.session.group is Group.WAITING
-    now = waiting and (row.prompts or row.session.open_call or row.session.asked or row.session.text not in ("", "input needed"))
+    now = waiting and (row.prompts or row.session.open_call or row.session.asked or row.session.text not in ("", "input needed", UNSAID))
     said = visible(saved) if isinstance(saved, str) and saved and not now else _doing(row)
     return NO_REASON if said in ("", "input needed") else said
 

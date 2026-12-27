@@ -34,6 +34,12 @@ class OpenQuestions:
             return "", None
         return (read.last, read.last_at) if idle and read.last else (read.question, read.asked_at)
 
+    def standing(self, path: Path) -> str:
+        try:
+            return self._followed(path).last
+        except OSError:
+            return ""
+
     def typed_after(self, identity: str, moment: float) -> bool:
         with self.lock:
             path = self.paths.get(identity)
