@@ -1652,8 +1652,13 @@ class NeedsCommand(unittest.TestCase):
                 self.assertNotIn(token, output)
 
     def test_a_wait_without_a_reason_says_what_to_do_and_keeps_the_question_out_of_the_list(self):
-        self.last_message("id-1", "May I also water the ferns?")
+        asks = "May I also water the ferns?"
+        said = {"type": "assistant", "message": {"content": [{"type": "text", "text": asks}]}}
+        (self.root / "projects" / "orchard" / "id-1.jsonl").write_text(json.dumps(said) + "\n")
         self.fake_claude(json.dumps([session(1, "lime", status="waiting", state="blocked")]))
+        read = "from steer_it import claude; print(*(session.question for session in claude.read()))"
+        held = subprocess.run([sys.executable, "-B", "-c", read], capture_output=True, text=True, cwd=self.root, env=self.environment())
+        self.assertEqual((held.stdout.strip(), held.stderr), (asks, ""))
         for flags in ([], ["--json"]):
             with self.subTest(flags=flags):
                 shown = self.needs(flags=flags).stdout
