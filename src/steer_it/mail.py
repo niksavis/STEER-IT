@@ -9,7 +9,7 @@ import tempfile
 import time
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
@@ -26,6 +26,7 @@ MAYBE_ANSWERED = "An answer may be there, but it cannot be read. Look at the wor
 NO_QUESTION = "It answers no open question or order of this session."
 NEW, AGAIN, IS_IT_DONE, OVER, STILL_OPEN, MAYBE_SEEN = "new", "again", "is it done", "over", "still open", "maybe seen"
 WAITS, MAYBE = "waits", "maybe"
+HELD = "held"
 PARTS = ("out", "in", "ended", "sent", "receipt", "given")
 NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"
 KEY = rf"[0-9]{{8}}-{NAME}"
@@ -34,6 +35,7 @@ INSIDE = re.compile(rf"{KEY}(?:~(?:{END}|{GONE}|{WITHDRAWN}|{STUCK}))?")
 GIVEN = re.compile(rf"{INSIDE.pattern}~[0-9]+-{NAME}")
 EVENT = re.compile(rf"({KEY}(?:~(?:{END}|{GONE}|{WITHDRAWN}|{STUCK}))?)~({READ}|{ACCEPTED})")
 HANDED = re.compile(rf"({INSIDE.pattern})~{DELIVERED}~([0-9]+)-({NAME})")
+TAG = re.compile(r"<(?=\s*/?\s*[A-Za-z][A-Za-z0-9]*(?:[-_]|:(?![:/])))")
 CODE = re.compile(rf"(0|[1-9][0-9]{{0,7}})-({NAME})")
 RECORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
 LONGEST = 8192
@@ -336,8 +338,31 @@ def take(reader: str, number: int, rules: Rules = NOBODY) -> tuple[list[Handed],
     return _take(reader, number, rules, lambda one: True, True)
 
 
-def bring(reader: str, number: int, rules: Rules = NOBODY, again: bool = False) -> tuple[list[Handed], list[str], list[Handed]]:
-    return _take(reader, number, rules, lambda one: one.how != STILL_OPEN and (again or one.how != MAYBE_SEEN), False)
+def bring(reader: str, number: int, rules: Rules = NOBODY, again: bool = False, stopped: Collection[str] = ()) -> tuple[list[Handed], list[str], list[Handed]]:
+    return _take(reader, number, rules, lambda one: _is_due(one, again) and writer(one) not in stopped, False)
+
+
+def waiting(reader: str, number: int, rules: Rules = NOBODY, again: bool = False) -> list[Handed]:
+    handed, _, left = _take(reader, number, rules, lambda one: _is_due(one, again), False, gives=False)
+    return [*handed, *left]
+
+
+def writer(one: Handed) -> str:
+    return one.message["id"].partition("~")[0][9:]
+
+
+def _is_due(one: Handed, again: bool) -> bool:
+    return one.how != STILL_OPEN and (again or one.how != MAYBE_SEEN)
+
+
+def holds(reader: str, key: str, reason: str) -> None:
+    with _lock():
+        if MESSAGE.fullmatch(key) and _held(reader, key):
+            receipts = _part(key[9:], "receipt")
+            if reason:
+                _replace(receipts, {"at": time.time(), "reason": reason}, f"{key}~{HELD}")
+            else:
+                (receipts / f"{key}~{HELD}").unlink(missing_ok=True)
 
 
 def arrived(reader: str, number: int, prompt: str) -> list[str]:
@@ -357,7 +382,7 @@ def arrived(reader: str, number: int, prompt: str) -> list[str]:
     return found
 
 
-def _take(reader: str, number: int, rules: Rules, wants: Callable[[Handed], bool], is_seen: bool) -> tuple[list[Handed], list[str], list[Handed]]:
+def _take(reader: str, number: int, rules: Rules, wants: Callable[[Handed], bool], is_seen: bool, gives: bool = True) -> tuple[list[Handed], list[str], list[Handed]]:
     found: list[dict] = []
     held: Held = {}
     with _lock():
@@ -377,7 +402,8 @@ def _take(reader: str, number: int, rules: Rules, wants: Callable[[Handed], bool
         if one and (left or handed and not _fits([*handed, one])):
             left.append(one)
         elif one:
-            _give(reader, message, mark, now, is_seen)
+            if gives:
+                _give(reader, message, mark, now, is_seen)
             handed.append(one)
 
     with _lock():
@@ -891,8 +917,11 @@ def _give(box: str, message: dict, mark: str, now: dict | None, is_seen: bool) -
         _replace(given, {**held, "unsure": False}, mark)
     with contextlib.suppress(OSError):
         os.utime(given / mark, ns=(time.time_ns(), time.time_ns()))
-    if is_seen and message["kind"] != NOTICE:
-        _put(_part(message["from"], "receipt"), f"{message['id']}~{DELIVERED}", {"at": time.time()})
+    if message["kind"] != NOTICE:
+        receipts = _part(message["from"], "receipt")
+        (receipts / f"{message['id']}~{HELD}").unlink(missing_ok=True)
+        if is_seen:
+            _put(receipts, f"{message['id']}~{DELIVERED}", {"at": time.time()})
 
 
 def _left(name: str, asked: str) -> str:
@@ -938,6 +967,9 @@ def _state(sender: str, message: dict) -> tuple[str, str]:
         return state, f"{message['to']} has ended, and nobody takes its messages yet" if message["kind"] == ANSWER else _ended(box, message)
     if state == READ and message["kind"] in RESULTS and time.time() - _load(receipts / f"{key}~{READ}")["at"] > ANSWER_SECONDS:
         return state, "no answer yet"
+    if state == "stored":
+        with contextlib.suppress(FileNotFoundError):
+            return state, _load(receipts / f"{key}~{HELD}")["reason"]
     return state, "not known if read" if state == DELIVERED else ""
 
 
@@ -1099,7 +1131,7 @@ def _is_whole(path: Path, found: dict) -> bool:
     if path.parent.name == "out":
         return not _sound(path.name[9:], path.name, found)["wrong"]
     if path.parent.name == "receipt":
-        return _is_end(found) if path.name.endswith(f"~{END}") else _has_time(found)
+        return _is_end(found) if path.name.endswith(f"~{END}") else _has_time(found) and (not path.name.endswith(f"~{HELD}") or isinstance(found.get("reason"), str))
     return _is_message(path.name, found) if MESSAGE.fullmatch(path.name) else found.get("id") == path.name and _is_notice(found)
 
 
@@ -1240,4 +1272,4 @@ def _locked(place: Path) -> Iterator[None]:
 
 def _plain(text: str) -> str:
     lines = "\n".join(text.splitlines())
-    return "".join(each for each in lines if each in "\n\t" or not unicodedata.category(each).startswith("C"))
+    return TAG.sub("&lt;", "".join(each for each in lines if each in "\n\t" or not unicodedata.category(each).startswith("C")))
