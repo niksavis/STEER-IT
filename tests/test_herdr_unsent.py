@@ -3,6 +3,7 @@ from pathlib import Path
 from unittest import mock
 
 from steer_it import herdr, host_tab, own_tab, restart
+from steer_it.session import SourceError
 from tests.test_move import IDENTITY
 from tests import test_restart
 from tests.test_restart import Restarting
@@ -110,6 +111,41 @@ class InHerdr(Restarting):
             self.shows(real("claude-stashed-named"), pane="w1:p2", runs=runs)
             with self.subTest(runs):
                 self.ends_nothing(window, DRAFT)
+
+    def test_a_second_tab_that_shows_the_session_counts_beside_a_tab_with_an_empty_line(self):
+        window = self.background()
+        self.patched(own_tab, "of", return_value=own_tab.Tab("w1:p1", os.getpid(), "1"))
+        self.shows(real("claude-empty-named"), session="", runs=["claude", "attach", IDENTITY[:8]])
+        named = f"{RULE} plum ─"
+        for runs, rule in ((["claude", "attach", "plum"], named), (["claude", "attach", "plu"], RULE), (["claude", "agents"], named), (["claude"], named)):
+            for screen, words in ((frame("❯\xa0fig", rule), TEXT), (frame("❯\xa0", rule, f"Ready.\r\n{' ' * 20}draft stashed"), DRAFT)):
+                self.shows(screen, session="", pane="w1:p2", runs=runs)
+                with self.subTest(runs, words=words):
+                    self.ends_nothing(window, words)
+            self.shows(frame("❯\xa0", rule), session="", pane="w1:p2", runs=runs)
+            with self.subTest(runs):
+                self.assertEqual((self.run_it("n")[0], len(self.asked), window.poll()), (0, 1, None))
+
+    def test_the_tab_that_herdr_names_is_read_when_herdr_lists_no_programs_there(self):
+        window = self.background()
+        self.screen.return_value = ("", False)
+        self.shows(real("claude-stashed-named"))
+        self.patched(herdr, "processes", side_effect=SourceError("no answer"))
+        self.ends_nothing(window, DRAFT)
+
+    def test_herdr_inside_a_tab_of_steer_it_hides_no_text_and_no_draft(self):
+        window = self.session()
+        self.patched(restart, "_host", return_value=mock.Mock(unclear="", in_shell=False, stays=False))
+        there = self.patched(restart, "_screen_there", return_value=(None, host_tab.INSIDE.format(other="herdr")))
+        for screen, words in ((real("claude-half-typed-unnamed"), TEXT), (real("claude-stashed-named"), DRAFT)):
+            self.shows(screen)
+            with self.subTest(words):
+                self.assertEqual((self.run_it("n")[0], self.asked), (1, []))
+                self.ends_nothing(window, words)
+        self.shows(real("claude-empty-named"))
+        code, out, _ = self.run_it("n")
+        self.assertEqual((code, len(self.asked), window.poll()), (0, 1, None))
+        self.assertIn(there.return_value[1], out)
 
     def test_text_in_a_frame_without_the_name_ends_nothing(self):
         window = self.session()

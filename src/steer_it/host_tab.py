@@ -135,11 +135,14 @@ def unsent_in_herdr(session_id: str, attach_id: str, name: str, pid: int, listed
                 continue
             with contextlib.suppress(SourceError, OSError, KeyError, TypeError, ValueError):
                 reported = herdr.session_id(agent) == session_id
-                programs = _in_herdr(pane) if attach_id else {}
-                own = reported or (any(attaches(words, session_id) for words in programs.values()) if attach_id else pid in _front(pane))
-                if not own and not (every and programs):
+                front = _front(pane, reported)
+                programs = _in_herdr(front) if attach_id else {}
+                own = reported or (any(_attached(words) and _can_show(words, name, session_id) for words in programs.values()) if attach_id else pid in front)
+                if not own and not programs:
                     continue
                 text = _to_frame(herdr.screen(pane, "ansi"), name)
+                if not (own or every or _shown(text, name) == name):
+                    continue
                 left = _left(text, INPUT_BEGINS, _frame(text, name)[1] + 1, IN_HERDR if attach_id else ITSELF_IN_HERDR, name)
                 can = own or any(_can_show(words, name, session_id) for words in programs.values())
                 if left and (can or not _is_of_another(text, name, names, _one(list(programs)) in running)):
@@ -152,12 +155,17 @@ def _of_others(listed: Iterable[dict], session_id: str) -> tuple[set[object], se
     return {entry["name"] for entry in others if entry.get("name")}, {entry.get("pid") for entry in others if entry.get("kind") == "interactive"}
 
 
-def _front(pane: str) -> list[int]:
-    return [int(process["pid"]) for process in herdr.processes(pane)["foreground_processes"]]
+def _front(pane: str, is_optional: bool) -> list[int]:
+    try:
+        return [int(process["pid"]) for process in herdr.processes(pane)["foreground_processes"]]
+    except (SourceError, OSError, KeyError, TypeError, ValueError):
+        if is_optional:
+            return []
+        raise
 
 
-def _in_herdr(pane: str) -> dict[int, list[str]]:
-    found = {pid: _of_claude(_words(pid)) for pid in _front(pane)}
+def _in_herdr(front: list[int]) -> dict[int, list[str]]:
+    found = {pid: _of_claude(_words(pid)) for pid in front}
     return {pid: words for pid, words in found.items() if words and "--json" not in words}
 
 
@@ -305,7 +313,8 @@ def _views(pane: engine.Pane, known: dict[int, processes.Process]) -> dict[int, 
 
 
 def _can_show(words: list[str], name: str, session_id: str) -> bool:
-    return words[1:2] == ["agents"] or (words[1:2] == ["attach"] and any(word.casefold() in name.casefold() or session_id.startswith(word.casefold()) for word in words[2:3]))
+    word = _attached(words)
+    return words[1:2] == ["agents"] or bool(word and (word in name.casefold() or session_id.startswith(word)))
 
 
 def _attached(words: list[str]) -> str:
@@ -348,12 +357,16 @@ def _frame(text: str, name: str) -> tuple[list[str], int, re.Match[str] | None, 
     return plain, top, frame, lines[top + 1].partition("❯")[2]
 
 
-def _is_of_another(text: str, name: str, names: set[object], runs_there: bool) -> bool:
+def _shown(text: str, name: str) -> str:
     plain, top, frame, _ = _frame(text, name)
     shown = (frame["name"] or "") if frame else ""
     shown = shown if plain[top].endswith(f" {shown} ─") else ""
-    is_own = shown == name or (shown.endswith("…") and name.startswith(shown[:-1]))
-    return not is_own and (runs_there or shown in names)
+    return name if shown.endswith("…") and name.startswith(shown[:-1]) else shown
+
+
+def _is_of_another(text: str, name: str, names: set[object], runs_there: bool) -> bool:
+    shown = _shown(text, name)
+    return shown != name and (runs_there or shown in names)
 
 
 def _is_placeholder(line: str) -> bool:
