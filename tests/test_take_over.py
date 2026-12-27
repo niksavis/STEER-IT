@@ -45,7 +45,7 @@ from steer_it import (
 )
 from steer_it.session import Group, Session, SourceError, state_folder
 from tests import tool_settings
-from tests.test_move import IDENTITY
+from tests.test_move import ATTACH, IDENTITY
 from tests.test_own_tab import OwnTab
 from tests.test_unknown_process import hidden
 
@@ -213,7 +213,7 @@ class TakeOver(OwnTab):
         self.assertEqual((entries.read("plum")["role"], entries.state(entries.read("plum"))), ("worker", entries.RUNS))
 
     def test_a_session_that_was_in_the_background_goes_on_in_its_tab_under_its_id(self):
-        self.job("beef1234", "--model", "small")
+        self.job(ATTACH, "--model", "small")
         self.pid = self.window_in_tab()
         self.screen.return_value = ("─────\n ❯ \n─────\n  ", "w1:p1")
         self.assertIn("would open a copy of it under another id", self.run_it()[2])
