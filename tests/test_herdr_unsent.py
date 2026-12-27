@@ -63,12 +63,31 @@ class InHerdr(Restarting):
 
     def test_a_stashed_draft_ends_nothing(self):
         window = self.session()
-        for name in ("claude-stashed-named", "claude-stashed"):
+        for name in ("claude-stashed-named", "claude-stashed", "claude-stashed-48", "claude-stashed-44", "claude-stashed-22"):
             self.shows(real(name))
             for shown in (("", True), ("", False)):
                 self.screen.return_value = shown
                 with self.subTest(name, shown=shown):
                     self.ends_nothing(window, DRAFT)
+
+    def test_a_stashed_draft_without_a_hint_in_a_narrow_tab_ends_nothing(self):
+        window = self.session()
+        self.screen.return_value = ("", False)
+        for words in ("draft stashed", "2 drafts stashed"):
+            self.shows(f"Ready.\r\n  {words}\r\n{'─' * (len(words) + 4)}\r\n❯\xa0\r\n{'─' * (len(words) + 4)}")
+            with self.subTest(words):
+                self.ends_nothing(window, DRAFT)
+
+    def test_the_process_of_the_session_is_enough_when_herdr_reports_no_id_or_another_one(self):
+        window = self.session()
+        self.screen.return_value = ("", False)
+        for session in ("", "other"):
+            for screen, words in ((real("claude-half-typed-unnamed"), TEXT), (real("claude-stashed"), DRAFT)):
+                self.panes["w1:p1"] = (session, screen, [window.pid])
+                with self.subTest(session, words=words):
+                    self.ends_nothing(window, words)
+        self.panes["w1:p1"] = ("", real("claude-stashed"), [window.pid + 1])
+        self.is_as_before(window)
 
     def test_text_in_a_frame_without_the_name_ends_nothing(self):
         window = self.session()
@@ -80,7 +99,7 @@ class InHerdr(Restarting):
 
     def test_an_empty_line_gives_the_same_result_as_before(self):
         window = self.session()
-        for screen in (real("claude-empty"), real("claude-empty-named"), real("claude-question"), real("claude-permission"), frame("❯\xa0", above="The words draft stashed stand in an answer."), "ready> "):
+        for screen in (real("claude-empty"), real("claude-empty-named"), real("claude-question"), real("claude-permission"), frame("❯\xa0", above="The words draft stashed stand in an answer."), frame("❯\xa0", above="  draft stashed"), "ready> "):
             self.shows(screen)
             with self.subTest(screen):
                 self.is_as_before(window)

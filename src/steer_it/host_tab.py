@@ -48,7 +48,9 @@ SILENT = "the engine of STEER-IT did not answer"
 NOT_SEEN = "STEER-IT does not see it there"
 RUNS_A_SCRIPT = re.compile(r"node|bun|deno|python[\d.]*")
 ANSWERS = re.compile(r"\s*\d: \S.*\s{2,}\d: \S.*")
-STASH = re.compile(r"\s{4,}(?:\S.* · )?draft stashed(?: · .*)?")
+STASH = re.compile(r"(?:\s{4,}|\s*\S.* · )(?:draft|\d+ drafts) stashed(?: · .*)?")
+STASH_ALONE = re.compile(r"\s*(?:draft|\d+ drafts) stashed")
+RIGHT_MARGIN = 2
 HINT = re.compile(r"\s*(?:\x1b\[[0-9;]*m)*\x1b\[2m(?:\x1b\[[1-9][0-9;]*m)*(?P<words>[^\x1b]*)(?:\x1b\[[0-9;]*m)*\s*")
 COLORS = re.compile(r"\x1b\[([0-9;]*)m")
 PLACEHOLDER = re.compile(r"38;[0-9;]+|[39][0-7]")
@@ -123,7 +125,7 @@ def unsent(session_id: str, attach_id: str, name: str, pid: int, listed: Iterabl
     return ""
 
 
-def unsent_in_herdr(session_id: str, attach_id: str, name: str, listed: Iterable[dict], every: bool) -> str:
+def unsent_in_herdr(session_id: str, attach_id: str, name: str, pid: int, listed: Iterable[dict], every: bool) -> str:
     names, running = _of_others(listed, session_id)
     with contextlib.suppress(SourceError, OSError):
         for agent in herdr.agents():
@@ -133,7 +135,7 @@ def unsent_in_herdr(session_id: str, attach_id: str, name: str, listed: Iterable
             with contextlib.suppress(SourceError, OSError, KeyError, TypeError, ValueError):
                 reported = herdr.session_id(agent) == session_id
                 programs = _in_herdr(pane) if attach_id else {}
-                own = any(attaches(words, session_id) for words in programs.values()) if attach_id else reported
+                own = any(attaches(words, session_id) for words in programs.values()) if attach_id else reported or pid in _front(pane)
                 if not own and not (attach_id and every and (programs or reported)):
                     continue
                 text = herdr.screen(pane, "ansi")
@@ -149,8 +151,12 @@ def _of_others(listed: Iterable[dict], session_id: str) -> tuple[set[object], se
     return {entry["name"] for entry in others if entry.get("name")}, {entry.get("pid") for entry in others if entry.get("kind") == "interactive"}
 
 
+def _front(pane: str) -> list[int]:
+    return [int(process["pid"]) for process in herdr.processes(pane)["foreground_processes"]]
+
+
 def _in_herdr(pane: str) -> dict[int, list[str]]:
-    found = {pid: _of_claude(_words(pid)) for pid in (int(process["pid"]) for process in herdr.processes(pane)["foreground_processes"])}
+    found = {pid: _of_claude(_words(pid)) for pid in _front(pane)}
     return {pid: words for pid, words in found.items() if words and "--json" not in words}
 
 
@@ -372,7 +378,7 @@ def _left(text: str, across: int, down: int, tab: Tab, name: str) -> str:
 
 
 def _is_stashed(plain: list[str], top: int) -> bool:
-    return any(STASH.fullmatch(line) for line in plain[max(0, top - STASHED_WITHIN) : top])
+    return any(STASH.fullmatch(line) or (STASH_ALONE.fullmatch(line) and len(line) + RIGHT_MARGIN >= len(plain[top])) for line in plain[max(0, top - STASHED_WITHIN) : top])
 
 
 def _input(text: str, across: int, down: int, tab: Tab, name: str) -> tuple[str, str]:
