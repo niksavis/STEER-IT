@@ -393,6 +393,8 @@ def report(sessions: list[Session], now: float, width: int) -> str:
 
 
 def text_of(session: Session) -> str:
+    if session.asked and session.text == claude.UNSAID:
+        return session.asked
     return f"{session.text}: {session.asked}" if session.asked else session.text
 
 
