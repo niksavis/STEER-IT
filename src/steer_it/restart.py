@@ -76,6 +76,7 @@ class Offer:
     entry: dict | None = None
     host: host_tab.Tab | None = None
     doubt: str = ""
+    keepers: str = ""
 
 
 def run(name: str, autocompact: str | None = None, hard: bool = False, role: str = "") -> int:
@@ -106,6 +107,7 @@ def run(name: str, autocompact: str | None = None, hard: bool = False, role: str
         offer = look(name, autocompact, person, role)
         if not hard and _is_stopped(offer):
             raise _stopped(name, role)
+        _frees_its_tab(offer)
         if role and offer.tab is None:
             raise _into_a_tab(offer.session, f"STEER-IT finds no tab in which it could open it again{'. ' + _unseen(offer.doubt) if offer.doubt else ''}", "End it, then run in a free tab, without the other options of its start: ", person, offer.ends, offer.unknown)
         if offer.entry and offer.attach_id:
@@ -146,6 +148,12 @@ def _is_stopped(offer: Offer) -> bool:
 def _stopped(name: str, role: str | None) -> SourceError:
     did, _ = _named_as(name, "restart", role or "")
     return SourceError(f"{did}: it is stopped, and a stopped session cannot end. Let it go on in its tab, for example with fg, then run the command again. Nothing changed")
+
+
+def _frees_its_tab(offer: Offer) -> None:
+    if offer.keepers:
+        did, _ = _named_as(offer.session.name, "restart", offer.role)
+        raise SourceError(f"{did}: {offer.keepers} runs in its tab too and keeps the tab when the session ends, so the conversation could not open again there. End that first, then run the command again. Nothing changed")
 
 
 def _without_that_tab(offer: Offer) -> str:
@@ -298,12 +306,15 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
     commands, stamp = _commands(pid, began, below, known), _stamp(session_id, pid, began)
     tab = own_tab.of(session_id, pid, attach_id)
     host = _host(name, session_id, attach_id, pid) if tab is None and not (attach_id and kind) else None
+    is_shown = bool(tab or (host and not host.unclear))
     if host and host.in_shell and not host.stays:
         tab = own_tab.within(host, 0 if attach_id else pid)
     screen, unseen = _screen_there(host, name) if host else (None, "")
     still = not unseen
     if not host:
         screen, still = _screen(name, session_id)
+    if attach_id and not kind and not (is_shown and still) and (typed := _unsent(name, session_id, attach_id, pid, listed)):
+        raise _refused(name, typed)
     shown = _on_screen(screen)
     last = _named(stamp.get("mode")) or (shown or move.MANUAL if kind and shown is not None else "")
     mode, why = _mode(_named(started), last, shown, _default(folder if attach_id else ""))
@@ -342,8 +353,9 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
         unknown = (*unknown, "its tracker session name")
     elif attach_id and tracked != saved.get("tracker", ""):
         ends = (*ends, f"its tracker session name {seen.clean(tracked, 128)}")
+    keepers = own_tab.keepers(tab, pid) if tab and only_in_its_tab and not attach_id else ""
     inner = tuple(str(each.get("name") or "a session without a name") for each in listed if each["pid"] in {process.pid for process in below})
-    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()), opens_in, window, tab, timers - due, last, kind, held, host, unseen)
+    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()), opens_in, window, tab, timers - due, last, kind, held, host, unseen, keepers)
 
 
 def _keeps_its_role(name: str, session_id: str, process: tuple[int, int], kind: str) -> None:
@@ -489,6 +501,13 @@ def _screen(name: str, session_id: str) -> tuple[str | None, bool]:
 def _host(name: str, session_id: str, attach_id: str, pid: int) -> host_tab.Tab | None:
     try:
         return host_tab.of(session_id, attach_id, name, pid)
+    except SourceError as error:
+        raise _refused(name, str(error)) from None
+
+
+def _unsent(name: str, session_id: str, attach_id: str, pid: int, listed: list[dict]) -> str:
+    try:
+        return host_tab.unsent(session_id, attach_id, name, pid, listed)
     except SourceError as error:
         raise _refused(name, str(error)) from None
 
@@ -649,6 +668,7 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
             raise _refused(name, f"{changed} since you read this. Run the command again to read the new state")
         if not hard and _is_stopped(now):
             raise _stopped(name, offer.role)
+        _frees_its_tab(now)
         with _held(now, session) as sent, _listed_as(offer, session) as ticket, _note(way, person, _kept_open(offer, offer.below if hard else (), beside, single) if offer.attach_id else None) as marks:
 
             def saves(below: Iterable[Program]) -> None:

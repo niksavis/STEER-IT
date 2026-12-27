@@ -1,4 +1,5 @@
 import contextlib
+import json
 import os
 import pty
 import shlex
@@ -17,6 +18,8 @@ from tests.test_killed_restart import ATTACH, Killing, dies
 
 RULE = "\N{BOX DRAWINGS LIGHT HORIZONTAL}"
 PROMPT = "\N{HEAVY RIGHT-POINTING ANGLE QUOTATION MARK ORNAMENT}\N{NO-BREAK SPACE}"
+OTHER_FRAMES = (f"{RULE * 40} pear {RULE}", RULE * 50, f"{RULE * 3} History 96/100 {RULE * 20}")
+SECOND_VIEWS = ((["attach", "plum"], OTHER_FRAMES[2]), (["attach", "pear"], f"{RULE * 3} \N{UPWARDS ARROW} 16 more {RULE * 20}"), (["agents"], RULE * 50))
 SLEEPS = "    time.sleep(60)\n"
 OLD_ATTACH = """        (root / "attached").write_text(words[1])
         first = [entry["pid"] for entry in saved() if entry.get("id") == words[1]][-1]
@@ -105,11 +108,12 @@ class InATab(Asking):
         os.close(its)
         return window
 
-    def draws(self, text="", name="plum", above="Ready.", line=None, cursor=None, before=RULE * 40):
+    def draws(self, text="", name="plum", above="Ready.", line=None, cursor=None, before=RULE * 40, rule=None):
         across, down = cursor or (3 + len(text), 3 + above.count("\n"))
         line = f"{PROMPT}{text}" if line is None else line
         drawn = self.root / "drawn"
-        drawn.write_text(f"{above}\r\n{before} {name} {RULE}\r\n{line}\r\n{RULE * 40}\r\n  manual mode on\033[{down};{across}H")
+        rule = f"{before} {name} {RULE}" if rule is None else rule
+        drawn.write_text(f"{above}\r\n{rule}\r\n{line}\r\n{RULE * 40}\r\n  manual mode on\033[{down};{across}H")
         drawn.rename(self.root / "screen")
 
     def background(self, mode="default"):
@@ -237,6 +241,17 @@ class InATab(Asking):
         self.sees("2 drafts", above=f"Ready.\r\n{' ' * 30}2 drafts stashed")
         self.is_not_proven(lambda: window.poll() is None, 'the word "stashed"')
 
+    def test_numbered_answers_above_an_empty_line_are_an_open_question(self):
+        window = self.background()
+        beside = f"{' ' * 60}medium"
+        for shown in ("  1: Bad    2: Fine   3: Good   0: Dismiss", "  1: Learn more   2: Know this already   0: Dismiss"):
+            self.sees(shown.split()[1], above=f"Ready.\r\nA question (optional)\r\n{shown}\r\n{beside}")
+            for options in ({}, {"hard": True}):
+                with self.subTest(shown, **options):
+                    self.is_not_proven(lambda: window.poll() is None, "a question with numbered answers", "Answer it", **options)
+        self.sees("one answer", above="one answer\r\n  1: Bad\r\nat 10: 30")
+        self.is_proven()
+
     def background_in_a_terminal_tab(self, first="", then=""):
         window = super().background()
         self.handle = self.hosting.open("shell", ["bash", "--norc", "--noprofile"], {"PS1": "ready> ", "PATH": os.environ["PATH"]}, "terminal:1")
@@ -328,6 +343,143 @@ class InATab(Asking):
                     for hard in (False, True):
                         self.ends_nothing(window, "its input line in its tab of STEER-IT holds text", *(['The tab is "shell" and runs claude agents'] if words[0] == "agents" else []), hard=hard)
                     self.assertEqual(self.asked, [])
+
+    def is_text(self, window, *parts):
+        for hard in (False, True):
+            self.ends_nothing(window, "its input line in its tab of STEER-IT holds text", *parts, hard=hard)
+            self.assertEqual(self.asked, [])
+        code, out, err = self.an_agent()
+        self.assertEqual((code, self.calls(), window.poll(), self.notes()), (1, [], None, []), out)
+        self.assertIn("its input line in its tab of STEER-IT holds text", err)
+
+    def test_text_in_a_frame_with_another_name_or_none_ends_nothing(self):
+        window = self.background()
+        for rule in OTHER_FRAMES:
+            with self.subTest(rule):
+                self.sees("half a thought", text="half a thought", rule=rule)
+                self.is_text(window)
+                self.sees("Empty now.", above="Empty now.", rule=rule)
+                if "History" not in rule:
+                    self.is_not_proven(lambda: window.poll() is None, "shows no input line of the session")
+
+    def test_a_question_below_the_heading_of_an_old_prompt_is_not_text(self):
+        window = self.background()
+        heading = f"{RULE * 2} you \N{MIDDLE DOT} 1 \N{MIDDLE DOT} 22:08 {RULE * 30}"
+        for shown in (f"{PROMPT}Say pear.\r\nplum calls a tool\r\n", f"{PROMPT}Say pear."):
+            self.sees("Say pear.", line=shown, rule=heading, cursor=(1, 8))
+            for options in ({}, {"hard": True}):
+                with self.subTest(shown, **options):
+                    self.is_not_proven(lambda: window.poll() is None, "shows no input line of the session", "Answer the question", **options)
+        self.sees("half a thought", text="half a thought", above=f"{heading}\r\n{PROMPT}Say pear.\r\nplum")
+        self.is_text(window)
+        self.sees("a second thought", text="a second thought", rule=f"{RULE * 2} plum {RULE * 30}")
+        self.is_text(window)
+
+    def test_text_in_a_view_with_another_name_or_none_ends_nothing(self):
+        window = super().background()
+        for words in (["attach", "LU"], ["agents"]):
+            for rule in OTHER_FRAMES:
+                self.draws()
+                with self.subTest(words, rule=rule), self.viewed(*words):
+                    self.sees("half a thought", text="half a thought", rule=rule)
+                    self.is_text(window, f'The tab is "shell" and runs claude {words[0]}')
+
+    def test_an_empty_line_in_a_view_with_another_name_or_none_is_a_question(self):
+        window = super().background()
+        for rule in OTHER_FRAMES[:2]:
+            self.draws()
+            with self.subTest(rule), self.viewed("agents"):
+                self.sees("Empty now.", above="Empty now.", rule=rule)
+                code, out, _ = self.run_it("n")
+                self.assertEqual((code, len(self.asked), self.calls(), window.poll()), (0, 1, [], None), out)
+                self.assertIn("text that was typed and not sent", out)
+                self.assertEqual((self.an_agent()[0], self.calls(), window.poll()), (1, [], None))
+
+    def test_grey_words_in_the_empty_line_of_the_list_are_not_text(self):
+        window = super().background()
+        grey = "\033[38;5;248m❯ describe a task\033[39m"
+        ansi = [(f"\033[{color}m❯ describe a task\033[0m", cursor, text) for color in (37, 90) for cursor, text in (((3, 3), False), ((18, 3), True))]
+        wrapped = [(f"\033[{color}m❯ describe a\033[0m\r\n{dim}\033[{color}mtask\033[0m", cursor, text) for color, dim in (("37", "\033[2m"), ("90", ""), ("38;5;248", "")) for cursor, text in (((3, 3), False), ((5, 4), True))]
+        for line, cursor, text in (*ansi, *wrapped, ("\033[37m❯ describe a\033[0m\r\ntask", (3, 3), True), ("\033[37m❯ describe a\033[0m\r\n\033[90mtask\033[0m", (3, 3), True), (grey, (3, 3), False), (grey, (18, 3), True), ("\033[37m❯ \033[39mdescribe a task", (3, 3), True), ("\033[1m❯ describe a task\033[0m", (3, 3), True), ("❯ describe a task", (3, 3), True), ("\033[38;5;248m❯ \033[39mdescribe a task", (3, 3), True)):
+            self.draws()
+            with self.subTest(line, cursor=cursor), self.viewed("agents"):
+                self.sees("describe", line=line, cursor=cursor, rule=RULE * 50)
+                if text:
+                    self.is_text(window, 'The tab is "shell" and runs claude agents')
+                    continue
+                self.assertEqual((self.run_it("n")[0], len(self.asked), self.calls(), window.poll()), (0, 1, [], None))
+                self.assertEqual((self.an_agent()[0], self.calls(), window.poll()), (1, [], None))
+
+    def lists(self, pid, name="pear"):
+        path = self.root / "listed" / f"{pid}.json"
+        path.write_text(json.dumps({"pid": pid, "sessionId": "other", "name": name, "kind": "interactive", "status": "idle", "cwd": str(self.root / "work")}))
+        return path
+
+    def goes_on_to_the_question(self, window):
+        self.assertEqual((self.run_it("n")[0], len(self.asked), self.calls(), window.poll()), (0, 1, [], None))
+
+    def test_text_in_a_frame_without_a_name_ends_nothing_in_each_view(self):
+        window = super().background()
+        for words, runs in ((["attach", "pear"], "claude attach"), (["attach", "d0000000"], "claude attach"), (["--model", "haiku"], "claude")):
+            for rule in (f"{RULE * 3} History 96/100 {RULE * 20}", f"{RULE * 3} \N{UPWARDS ARROW} 16 more {RULE * 20}", RULE * 50):
+                self.draws()
+                with self.subTest(words, rule=rule), self.viewed(*words):
+                    self.sees("half a thought", text="half a thought", rule=rule)
+                    self.is_text(window, f'The tab is "shell" and runs {runs}.')
+                    for name in ("pear", "pear-2"):
+                        other = self.lists(os.getpid(), name)
+                        self.is_text(window)
+                        other.unlink()
+                    self.sees("Empty now.", above="Empty now.", rule=RULE * 50)
+                    self.goes_on_to_the_question(window)
+
+    def test_text_in_the_tab_of_another_listed_session_does_not_count(self):
+        window = super().background()
+        self.draws()
+        with self.viewed("--model", "haiku", shell=False):
+            self.sees("half a thought", text="half a thought", rule=RULE * 50)
+            self.is_text(window)
+            other = self.lists(int(self.asks_tmux("#{pane_pid}")))
+            self.goes_on_to_the_question(window)
+            self.sees("half a thought", text="half a thought")
+            self.is_text(window)
+            other.unlink()
+
+    def test_text_in_a_view_beside_another_listed_session_in_the_same_shell_ends_nothing(self):
+        window = super().background()
+        self.draws()
+        with self.viewed("attach", "pear", first=f"{shlex.quote(str(self.root / 'view' / 'claude'))} --name apple & "):
+            pane = next(each for each in self.hosting.panes() if each.id == self.pane)
+            beside = [pid for pid, words in host_tab._views(pane, processes.every()).items() if "apple" in words]
+            self.assertEqual(len(beside), 1)
+            other = self.lists(beside[0], "apple")
+            self.sees("half a thought", text="half a thought", rule=f"{RULE * 3} History 96/100 {RULE * 20}")
+            self.is_text(window)
+            other.unlink()
+
+    def test_a_shell_command_and_a_cut_name_in_a_view_opened_with_an_older_name_end_nothing(self):
+        window = super().background()
+        for drawn in ({"line": "! make deploy"}, {"text": "make deploy", "name": "pl\N{HORIZONTAL ELLIPSIS}"}, {"text": "make deploy", "rule": f"{RULE * 3} Search 3/9 {RULE * 20}"}):
+            self.draws()
+            with self.subTest(drawn), self.viewed("attach", "pear"):
+                self.sees("make deploy", **drawn)
+                self.is_text(window)
+
+    def test_only_the_heading_of_an_old_prompt_is_no_input_line(self):
+        window = self.background()
+        self.sees("half a thought", text="half a thought", rule=f"{RULE * 3} Search 3/9 {RULE * 20}")
+        self.is_text(window)
+
+    def test_text_in_a_view_of_a_session_with_no_part_of_its_name_does_not_count(self):
+        window = super().background()
+        self.draws()
+        with self.viewed("attach", "pear"):
+            self.sees("half a thought", text="half a thought", name="pear")
+            self.is_text(window)
+            other = self.lists(os.getpid())
+            self.assertEqual(self.run_it("y")[0], 0)
+            self.assertEqual(len(self.calls()), 1)
+            other.unlink()
 
     def test_text_that_is_longer_than_its_frame_ends_nothing_in_a_view_too(self):
         window = super().background()
@@ -435,6 +587,48 @@ class InATab(Asking):
         (self.root / "screen").write_text(drawn.replace("manual mode on", "Esc to cancel"))
         wait_until(lambda: "Esc to cancel" in self.text(), "the new screen")
         self.is_not_proven(lambda: window.poll() is None, "words that Claude Code uses in a question")
+
+    def text_in_a_second_view(self, window):
+        for words, rule in SECOND_VIEWS:
+            self.draws()
+            with self.subTest(words), self.viewed(*words):
+                self.sees("Empty now.", above="Empty now.", rule=RULE * 50)
+                self.goes_on_to_the_question(window)
+                self.sees("half a thought", text="half a thought", rule=rule)
+                self.is_text(window, f'The tab is "shell" and runs claude {words[0]}')
+                self.assertIn("in the background already", move.look(self.identity).why_not)
+
+    def test_text_in_a_second_view_ends_nothing_when_the_first_was_stopped(self):
+        window = self.background_in_a_terminal_tab()
+        self.hosting.tmux("send-keys", "-t", self.pane, "C-z")
+        wait_until(lambda: "Stopped" in self.text(), "the first view to stop")
+        self.assertIn("waits behind", host_tab.read(self.found(), "plum").doubt)
+        self.text_in_a_second_view(window)
+
+    def test_text_in_a_second_view_ends_nothing_when_the_first_holds_the_note_of_a_restart(self):
+        window = self.background()
+        self.assertEqual(host_tab.hold(self.found(), "plum", ATTACH), "")
+        self.assertEqual(host_tab.read(self.found(), "plum").doubt, host_tab.HALF_WAY)
+        self.text_in_a_second_view(window)
+
+    def test_text_in_a_second_view_ends_nothing_when_the_tab_in_herdr_cannot_be_read(self):
+        window = super().background()
+        self.patched(own_tab, "of", return_value=own_tab.Tab("w1:p1", os.getpid(), move._began(os.getpid())))
+        self.text_in_a_second_view(window)
+
+    def test_an_empty_line_in_the_first_tab_is_enough(self):
+        window = self.background()
+        with self.viewed("attach", "pear"), mock.patch.object(host_tab, "read", return_value=host_tab.Screen("Ready.")):
+            self.sees("half a thought", text="half a thought", rule=OTHER_FRAMES[2])
+            self.goes_on_to_the_question(window)
+
+    def test_an_empty_name_in_the_list_is_not_the_name_of_a_frame(self):
+        window = super().background()
+        self.draws()
+        with self.viewed("attach", "pear"):
+            self.sees("half a thought", text="half a thought", rule=RULE * 50)
+            self.addCleanup(self.lists(os.getpid(), "").unlink)
+            self.is_text(window)
 
     def test_two_tabs_with_the_session_end_nothing(self):
         window = self.background()
