@@ -616,6 +616,27 @@ class TakeOver(OwnTab):
                 self.assertIn(why, out)
                 self.assertIn(f"--permission-mode={opens}", entries.read("plum")["start"])
 
+    def test_an_ended_session_without_a_saved_conversation_opens_nothing_and_names_the_new_start(self):
+        self.taken()
+        self.ends("default")
+        before = entries.read("plum")
+        place = next((self.root / "home" / "projects").glob(f"*/{IDENTITY}.jsonl"))
+        kept = place.rename(place.with_suffix(".away"))
+        for person in (True, False):
+            if not person:
+                self.as_agent("overseer")
+            for count in (0, 2, None):
+                with self.subTest(person=person, count=count), mock.patch.object(restart.boxes, "waiting", return_value=count):
+                    code, _, err = self.run_it(person=person)
+                    self.assertEqual((code, len(self.tab_calls()), entries.read("plum")), (1, 1, before))
+                    self.assertIn(f"plum ended, and STEER-IT finds no saved conversation {IDENTITY} of it, so there is none to open and nothing changed", err)
+                    self.assertIn("A person takes the ended one off the list in a terminal: steer set-aside plum. Then: steer start plum", err)
+                    self.assertEqual("its box holds 2 open messages that steer set-aside ends" in err, count == 2)
+                    self.assertNotIn("steer restart plum", err)
+        kept.rename(place)
+        code, out, err = self.run_it()
+        self.assertEqual((code, err, len(self.tab_calls())), (0, "", 2), out + self.tab.text)
+
     def test_an_agent_opens_an_ended_session_only_in_the_mode_of_its_last_turn(self):
         self.taken()
         self.as_agent("overseer")
