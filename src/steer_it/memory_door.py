@@ -95,6 +95,8 @@ LIFE = re.compile(
     r"|\b(?:parental|maternity|paternity|sick|medical)\s+leave\b|\bon\s+(?:leave|holiday|vacation)\b|\b(?:hospital|surgery|pregnan\w+|diagnos(?:ed|is)\s+with|divorc\w+|burnout)\b",
     re.IGNORECASE,
 )
+DOES = re.compile(r"(?<![\w./@-])([^\W\d_]{3,})\s+(?:wrote|says|said|wants|wanted|asks|asked|thinks|thought|told|likes|prefers|left|quit|joined|lives|knows|owns|agreed|decided|suggested|reported|complained|promised|works\s+(?:at|for|in|on|from))\b")
+HE = re.compile(r"\b(?:he|she|his|hers?|him)\b", re.IGNORECASE)
 INITIAL = re.compile(r"(?<![\w.])[a-z]\.\s?([^\W\d_]{3,})", re.IGNORECASE)
 MIXED = re.compile(r"(?<![\w/])[\w-]*(?=[a-zA-Z]*\d)(?=[a-z\d]*[A-Z])(?=[A-Z\d]*[a-z])[a-zA-Z\d]{14,}|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|(?<![\w.])\d{12}(?![\w.])")
 DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?\b|\b\d{1,2}[./]\d{1,2}[./]\d{4}\b")
@@ -270,7 +272,7 @@ def _maybe_person(text: str, known: Known) -> bool:
         return True
     if any(not (known.word(found[1]) or found[2].lower() in ("latest", "main", "master", "lts", "next", "stable")) for found in AT_A_WORD.finditer(text)):
         return True
-    if any(not known.word(found[1]) for found in INITIAL.finditer(text)):
+    if HE.search(text) or any(not known.word(found[1]) for pattern in (INITIAL, DOES) for found in pattern.finditer(text)):
         return True
     words = [found[0] for found in WORD.finditer(text)]
     return any(word.lower() in BEFORE_A_NAME and other.islower() and not known.word(other) for word, other in zip(words, words[1:]))

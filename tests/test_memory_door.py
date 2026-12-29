@@ -46,7 +46,7 @@ DOUBTED = {
     TELEPHONE: ("the number +46 70 123 45 67", "the number 070-123 45 67", "555-010-4477 is open", "call 555-0148 first", "the number 0148 ext 12"),
     AMOUNT: ("it was $1,200", "it was 40 EUR", "it needs 30 per month", "the quote was 18k", "it is 95 an hour"),
     LINK: ("read https://github.com/other/place",),
-    MAYBE_PERSON: ("we asked torvik", "ping @torvik", "the writer (p. quillfeather) ran it"),
+    MAYBE_PERSON: ("we asked torvik", "ping @torvik", "the writer (p. quillfeather) ran it", "Torvik wrote the reader", "torvik left the repository", "a writer said that he is not in"),
     PRIVATE_LIFE: ("this was a gig", "it is for my day job", "the writer is on sick leave", "the writer is in the hospital"),
 }
 FREE = (
