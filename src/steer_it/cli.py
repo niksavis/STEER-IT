@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, goal_start, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, mail_command, migration, move, needs, note_command, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
+from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_propose, goal_set, goal_start, goals, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, mail_command, migration, move, needs, note_command, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -130,6 +130,20 @@ def main() -> int:
     command = changes.add_parser("start", help="show the goals of a file, ask once and start them; each runs until a person ends it; runs only in a terminal of the owner")
     command.set_defaults(run=goal_start.start)
     command.add_argument("--file", required=True, help="a TOML file with each goal as [[goal]] and each part as [[goal.part]]")
+    command = changes.add_parser("propose", help="propose a new, changed, reached or stopped goal from a coding agent; a person answers in the cockpit, and no goal changes before that")
+    command.set_defaults(run=goal_propose.propose, ended="")
+    command.add_argument("--goal", dest="goal_text", default="", help="the title or the id of the goal to change or end; leave it out for a new goal")
+    command.add_argument("--title", help="the title of the goal, at most 60 characters")
+    command.add_argument("--text", help="what is true when the goal is reached")
+    command.add_argument("--next", dest="following", help="the next milestone that can be checked")
+    command.add_argument("--records", help="task ids with a comma between them; their closed tasks are counted")
+    command.add_argument("--since", default="", help="the day YYYY-MM-DD on which the goal started; today for a new goal when left out")
+    command.add_argument("--project", default="", help="the workspace project of a new goal")
+    command.add_argument("--part-of", default="", help="the title or the id of the goal that gets the new goal as a part")
+    ends = command.add_mutually_exclusive_group()
+    ends.add_argument("--reached", dest="ended", action="store_const", const=goals.REACHES, help="propose that the goal is reached")
+    ends.add_argument("--stopped", dest="ended", action="store_const", const=goals.STOPS, help="propose to stop the goal without being reached")
+    command.add_argument("--reason", required=True, help="why, in one line; the person reads it")
     command = commands.add_parser("pace", help="print the used percent and reset time of the 5-hour and 7-day usage windows")
     command.set_defaults(run=pace.show)
     stop = command.add_subparsers().add_parser("stop", help="set the stop of a UTC day, as the owner gave it; steer pace and steer send use it")

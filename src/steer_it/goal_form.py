@@ -1,10 +1,10 @@
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 
-from steer_it import bundle, cockpit, goal_yes, goals, needs, team
+from steer_it import bundle, cockpit, goal_propose, goal_yes, goals, needs, team
 from steer_it.cockpit import BOLD, GREY, Bar, Line, clip, width_of
 from steer_it.goal_page import NOT_READ, NOT_READ_AGAIN, READING, Found, Row, day_of, moment_of
 from steer_it.goals import Event, Goal, History
@@ -15,9 +15,9 @@ from steer_it.start_panel import BACK_TAB, CARET, CLEAR, ENTER, ERASE, ERROR, ES
 
 ADD, CHANGE, END, CHOOSE, DISCARD = "add", "change", "end", "choose", "discard"
 KEYS = {"a": ADD, "c": CHANGE, "x": END}
-CLOSE, YES = "close", "yes"
+CLOSE, YES, NO = "close", "yes", "no"
 BELONGS, TITLE, TEXT, NEXT, TASKS, SINCE, STATE, VERSION, REASON = "Belongs to", "Title", "Goal", "Next milestone", "Named tasks", "Runs since", "It is", "Version", "Reason"
-COCKPIT = "cockpit"
+COCKPIT = goal_propose.COCKPIT
 LABEL = 17
 LEAST, ASKS_LEAST = 14, 4
 MOST_TASKS = 1000
@@ -39,7 +39,10 @@ QUESTIONS = {ADD: "Store this goal?", CHANGE: "Store this change?", END: "End th
 TOLD = {ADD: f"the goal is added; {goal_yes.NOT_YET}", CHANGE: f"the goal is changed; {goal_yes.NOT_YET}", END: f"the goal has ended; {goal_yes.NOT_YET}", CHOOSE: f"the version is chosen; {goal_yes.NOT_YET}", DISCARD: "the change is discarded"}
 WARNED = "Your text is not stored. Press Esc again to close and lose it"
 MORE = ". Press ↓ to read on"
-AGAIN = "Press y again when you have read it"
+READ_FIRST = "Read the proposal to its last line first. Press ↓"
+AGAIN = {YES: "Press y again when you have read it", NO: "Press n again when you have read it"}
+REFUSED = "the proposal is refused; no goal is changed"
+GONE = "this proposal does not fit any more, because the goal was changed after it"
 ONLY_A_PERSON = "only a person sets a goal, so this does not work in a cockpit inside a coding agent"
 
 type Place = tuple[str, str]
@@ -161,6 +164,33 @@ def opened(key: str, found: Found, rows: Sequence[Row], row: Row | None, workspa
     return Form(END, root, found.history, [Field(STATE, choices=ENDS), _reason()], goal)
 
 
+def proposed(proposal: goal_propose.Proposal, history: History | None, workspace: Path | None, names: dict[str, str], scan: Callable[[], Callable[[str], str | None]] = bundle.secret_scan) -> "Form":
+    if goal_yes.in_agent():
+        raise SourceError(ONLY_A_PERSON)
+    if history is None:
+        raise SourceError(f"{READING}. Try again in a moment")
+    if not goal_propose.stands(proposal, history):
+        raise SourceError(GONE)
+    asked = proposal.event
+    kind = {goals.STARTS: ADD, goals.CHANGES: CHANGE}.get(asked.action, END)
+    parent = history.find(asked.parent) if asked.parent else None
+    where = f"the project {visible(asked.project)}" if asked.project else f"a part of {visible(parent.now.title)}" if parent else f"the workspace {visible(workspace.name) if workspace else ''}"
+    form = Form(kind, Path(proposal.root), history, [Field(BELONGS, choices=((where, (asked.project, asked.parent)),))], history.find(asked.goal), scan=scan, proposal=proposal)
+    ledger_write(form.root)
+    looks = form.scan()
+    for asker in proposal.askers(names.get(proposal.session, "")):
+        form.event = proposal.stored(asker)
+        try:
+            goal_yes.fits([form.event], looks)
+        except SourceError as error:
+            form.said = form.blocked = f"This proposal cannot be stored. Press n to refuse it. The reason: {error}"
+            continue
+        form.said = form.blocked = ""
+        break
+    form.asks = True
+    return form
+
+
 def _written(title: str = "", text: str = "", following: str = "", tasks: str = "", since: str = "") -> list[Field]:
     longest = goals.LONGEST
     return [Field(TITLE, title, longest["title"]), Field(TEXT, text, longest["text"]), Field(NEXT, following, longest["next"]), Field(TASKS, tasks, MOST_TASKS), Field(SINCE, since or date.today().isoformat(), 10)]
@@ -202,12 +232,15 @@ class Form:
     fields: list[Field]
     goal: Goal | None = None
     kept: goal_yes.Kept | None = None
+    proposal: goal_propose.Proposal | None = None
     scan: Callable[[], Callable[[str], str | None]] = bundle.secret_scan
     focus: int = 0
     asks: bool = False
     is_shown: bool = False
+    is_read: bool = False
     event: Event | None = None
     said: str = ""
+    blocked: str = ""
     warned: bool = False
     width: int = 60
     page: int = 1
@@ -218,11 +251,15 @@ class Form:
     def __post_init__(self) -> None:
         self.before = [one.shown for one in self.fields]
 
+    @property
+    def has_no_form(self) -> bool:
+        return self.kind == DISCARD or self.proposal is not None
+
     def sees(self, history: History | None) -> None:
         self.history = history if history is not None else self.history
 
     def back(self) -> None:
-        self.asks = self.kind == DISCARD and self.asks
+        self.asks = self.has_no_form and self.asks
         self.is_shown, self.scroll = False, 0
 
     def paste(self, text: str) -> None:
@@ -256,10 +293,18 @@ class Form:
 
     def _answered(self, key: str) -> str:
         steps = {**dict.fromkeys(cockpit.UP, -1), **dict.fromkeys(cockpit.DOWN, 1), cockpit.PAGE_UP: -self.page, cockpit.PAGE_DOWN: self.page}
+        if key == "y" and self.blocked:
+            self.said = self.blocked
+            return ""
+        if key == "y" and self.proposal is not None and not self.is_read:
+            self.said = READ_FIRST
+            return ""
         if key == "y":
             return YES
+        if key == "n" and self.proposal is not None:
+            return NO
         if key in (ESCAPE, "n"):
-            if self.kind == DISCARD:
+            if self.has_no_form:
                 return CLOSE
             self.said = ""
             self.back()
@@ -328,17 +373,22 @@ class Form:
 
     def _stands(self, event: Event) -> None:
         if self.kind == ADD:
-            same = (one for one in self.history.goals if one.id != event.goal and one.state == goals.RUNNING)
-            if any((one.now.project, one.now.parent, one.now.title) == (event.project, event.parent, event.title) for one in same):
-                raise SourceError(f"a goal with the title {event.title!r} runs here already. Give this one another title")
-            if event.parent and self.history.find(event.parent) is None:
-                raise SourceError("the goal that gets this part is gone. Choose another one")
+            goals.starts(self.history, event)
         elif self.goal:
             now = self.history.find(self.goal.id)
             known = {one.key for one in self.goal.events}
             waits = {event.key for kept in goal_yes.waiting(self.root) for event in kept.events if event.goal == self.goal.id}
             if now is None or {one.key for one in now.versions} != {one.key for one in self.goal.versions} or waits - known:
                 raise SourceError("this goal was changed in the meantime. Close this form with Esc, read the new text and start again")
+
+    def refuse(self) -> bool:
+        try:
+            if self.proposal is not None:
+                goal_propose.refuse(self.proposal)
+        except OSError as error:
+            self.said = f"The proposal is not refused: {error.strerror or type(error).__name__}"
+            return False
+        return True
 
     def store(self) -> bool:
         try:
@@ -350,9 +400,13 @@ class Form:
         except (SourceError, OSError) as error:
             self.said = f"Nothing was stored: {error}" if self.kept is None else f"Nothing was discarded: {error}"
             return False
+        if self.proposal is not None:
+            goal_propose.drop(self.proposal)
         return True
 
     def bar(self) -> Bar:
+        if self.proposal is not None:
+            return [*([] if self.blocked else [("y", "yes, store it")]), ("n", "no, refuse it"), ("Esc", "answer later"), *([("↑↓", "read on")] if self.last else [])]
         if self.asks:
             return [("y", "yes, discard it" if self.kind == DISCARD else "yes, store it"), ("Esc", "no, keep it" if self.kind == DISCARD else "back to the form"), *([("↑↓", "read on")] if self.last else [])]
         chooses = [("←→", "choose")] if self.fields[self.focus].choices else []
@@ -363,6 +417,8 @@ class Form:
         named = visible(self.goal.now.title) if self.goal else ""
         titles = {ADD: "New goal", CHANGE: "Change a goal", END: "End a goal", CHOOSE: "Choose a version", DISCARD: "Discard a change"}
         way_out = "[Esc] back to the form" if self.asks and self.kind != DISCARD else "[Esc] close, nothing is stored" if self.kind != DISCARD else "[Esc] close, nothing is lost"
+        if self.proposal is not None:
+            titles, way_out = {ADD: "Proposed goal", CHANGE: "Proposed change of a goal", END: "Proposed end of a goal"}, "[Esc] answer later"
         return Opened(titles[self.kind], named, way_out, self.fill, self._wants(), least=LEAST)
 
     def _wants(self) -> int:
@@ -421,20 +477,27 @@ class Form:
         self.last, self.page = max(len(told) - left, 0), max(left - 1, 1)
         self.scroll = min(self.scroll, self.last)
         self.is_shown = room >= ASKS_LEAST and left > 0
+        self.is_read = self.is_read or (self.is_shown and self.scroll >= self.last)
         more = f"  lines {self.scroll + 1} to {self.scroll + left} of {len(told)}{MORE if self.scroll < self.last else ""}" if self.last else ""
         return [Line(more, GREY), *told[self.scroll : self.scroll + left], Line(""), *said, *asked][:room]
 
     def _told(self, width: int) -> list[Line]:
         if self.kept is not None:
             many = f"{len(self.kept.events)} changes were confirmed with one yes, and all that are not in the task store yet are discarded:" if len(self.kept.events) > 1 else "This change is not in the task store yet:"
-            return [*_flowing(many, width), *(line for event in self.kept.events for line in [Line(""), Line(clip(visible(event.title), width), BOLD), *_flowing(event.text, width)])]
+            return [*_flowing(many, width), *(line for event in self.kept.events for line in [Line(""), *_flowing(event.title, width, BOLD), *_flowing(event.text, width)])]
         event = self.event
         if event is None:
             return []
+        if self.proposal is not None:
+            called = _flowing(self.goal.now.title, width, BOLD) if self.kind == CHANGE and self.goal else [Line("")]
+            return [*_flowing(f"{event.proposed_by[:1].upper()}{event.proposed_by[1:]} proposed this on {_when(replace(event, at=self.proposal.at))}.", width, GREY), *called, *self._told_of(event, width)]
+        return self._told_of(event, width)
+
+    def _told_of(self, event: Event, width: int) -> list[Line]:
         reason = [Line(""), *_flowing(f"{REASON}: {event.reason}", width)] if event.reason else []
         if self.kind == ADD:
             facts = [(NEXT, event.next), (TASKS, ", ".join(event.records)), (SINCE, event.since)]
-            return [Line(clip(f"New goal. It belongs to: {self._of(BELONGS).shown}", width), GREY), Line(clip(visible(event.title), width), BOLD), *_flowing(event.text, width), Line(""), *(line for name, text in facts if text for line in _flowing(f"{name}: {text}", width))]
+            return [*_flowing(f"New goal. It belongs to: {self._of(BELONGS).shown}", width, GREY), *_flowing(event.title, width, BOLD), *_flowing(event.text, width), Line(""), *(line for name, text in facts if text for line in _flowing(f"{name}: {text}", width)), *reason]
         if self.kind == CHANGE and self.goal:
             state = [("State", self.goal.state, goals.RUNNING)] if self.goal.state != goals.RUNNING else []
             changes = [*state, *goals.differences(self.goal.now, event)]
@@ -443,12 +506,12 @@ class Form:
             parts = sum(one.state == goals.RUNNING for one in self.history.below(self.goal.id))
             many = "1 part of it still runs. The page goes on showing it, and you end it by itself." if parts == 1 else f"{parts} parts of it still run. The page goes on showing them, and you end each one by itself."
             stay = [Line(""), *_flowing(many, width)] if parts else []
-            return [Line(clip(visible(event.title), width), BOLD), *_flowing(f"State before: {goals.RUNNING}", width, GREY), *_flowing(f"State after: {goals.STATES[event.action]}", width), *reason, *stay, Line(""), *_flowing(event.text, width, GREY)]
-        return [*_flowing("This version stays, and the other one can still be read in the list of changes:", width, GREY), Line(clip(visible(event.title), width), BOLD), Line(f"State: {goals.STATES[event.action]}", GREY), *_flowing(event.text, width), *reason]
+            return [*_flowing(event.title, width, BOLD), *_flowing(f"State before: {goals.RUNNING}", width, GREY), *_flowing(f"State after: {goals.STATES[event.action]}", width), *reason, *stay, Line(""), *_flowing(event.text, width, GREY)]
+        return [*_flowing("This version stays, and the other one can still be read in the list of changes:", width, GREY), *_flowing(event.title, width, BOLD), Line(f"State: {goals.STATES[event.action]}", GREY), *_flowing(event.text, width), *reason]
 
 
 def _flowing(text: str, width: int, style: str = "") -> list[Line]:
-    return [Line(line.text.strip(), style) for part in text.split("\n") for line in team.wrapped(visible(part), width, 60) or [Line("")]]
+    return [Line(line.text.strip(), style) for part in text.split("\n") for line in team.wrapped(visible(part), width, len(part) + 1) or [Line("")]]
 
 
 def _when(event: Event) -> str:
