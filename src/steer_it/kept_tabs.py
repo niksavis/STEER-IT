@@ -91,6 +91,10 @@ def before() -> Path:
     return state_folder() / BEFORE
 
 
+def can_keep() -> bool:
+    return entries.BOOT.exists()
+
+
 def identity(hosting: engine.Engine) -> str:
     pid = hosting.server()
     return f"{_boot()} {pid} {seat.started(pid)}"

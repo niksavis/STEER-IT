@@ -11,7 +11,7 @@ from collections import Counter
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, codex, control, copilot, engine, herdr, kept_tabs, opening, role, tracker, up, up_tab, wall
+from steer_it import claude, codex, control, copilot, engine, entries, herdr, kept_tabs, opening, role, tracker, up, up_tab, wall
 from steer_it.session import Group, Session
 from tests.test_engine import wait_until
 from tests.test_host_start import BACKGROUND_ID, Started
@@ -237,6 +237,13 @@ class UpTab(Started):
                 self.assertEqual(len(self.hosting.windows()), 6 if stuck else 3)
                 for window in self.hosting.windows():
                     self.hosting.close(window.handle)
+
+    def test_a_system_that_keeps_no_list_of_tabs_starts_every_entry(self):
+        self._open_steer_it()
+        self._write(*TOOLS)
+        with mock.patch.object(entries, "BOOT", self.workspace / "no-such-file"):
+            said = self._up()
+        self.assertEqual(self._keys(), Counter(KEYS.values()), said)
 
     def test_a_long_name_that_the_list_of_tabs_cuts_is_still_the_same_session(self):
         self._open_steer_it()

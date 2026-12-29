@@ -57,7 +57,7 @@ class Tabs:
         return True
 
     def _came_back(self, name: str, tool: str, folder: Path) -> bool:
-        kept = kept_tabs.opened(kept_tabs.identity(self.hosting))
+        kept = kept_tabs.opened(kept_tabs.identity(self.hosting)) if kept_tabs.can_keep() else []
         there = {window.handle for window in self.hosting.windows() if not window.ended}
         return any(tab.handle in there and fits(tab, name, tool, folder) for tab in kept)
 
@@ -86,6 +86,8 @@ def key(name: str, tool: str, folder: Path) -> str:
 
 
 def due(tabs: Tabs | None) -> list[kept_tabs.Tab]:
+    if not kept_tabs.can_keep():
+        return []
     with _told():
         return kept_tabs.due(kept_tabs.identity(tabs.hosting) if tabs else "")
 
