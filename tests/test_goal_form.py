@@ -347,6 +347,17 @@ class Typing(Cockpit):
         self.assertRegex(self.said(), "word199.*Runs since.*Store this goal\\?")
         self.assertNotIn(goal_form.MORE, self.said())
 
+    def test_a_small_window_shows_every_key_that_changes_the_chosen_goal(self):
+        offers = ([("a", "add"), ("c", "change"), ("x", "end")], [("a", "add"), ("c", "choose a version")], [("a", "add"), ("x", "discard")], [("a", "add")])
+        for columns in (72, 80, 109, 110, 160):
+            for entered, back in ((False, "front page"), (True, "list of goals")):
+                for offered in offers:
+                    with self.subTest(columns=columns, entered=entered, offered=offered):
+                        (line,) = cockpit.key_lines(watch._goal_bar(back, entered, offered, columns), columns, 1)
+                        self.assertTrue(line.text.startswith(f" [Esc] {back} "))
+                        for key, word in offered:
+                            self.assertIn(f"[{key}] {word}", line.text)
+
     def test_the_keys_on_the_page_are_the_ones_that_work_on_the_chosen_goal(self):
         for title, shown in ((START.title, "acx"), (WATER.title, "ac"), ("", "a")):
             row = next((row for row in self.goals.rows if row.goal and row.goal.now.title == title), None)

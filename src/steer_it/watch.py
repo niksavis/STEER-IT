@@ -78,6 +78,7 @@ BOARD_KEYS = [("↑↓", "goal"), ("Enter", "open")]
 BOARD_KEYS_LAST = [("←→", "project"), ("PgDn", "read on"), ("s", "new session")]
 OPENED_KEYS = [("↑↓", "one line"), ("PgDn", "page down")]
 OPENED_KEYS_LAST = [("PgUp", "page up"), ("←→", "another project"), ("s", "new session")]
+GOAL_BAR_WIDE = 110
 STOP_BAR = [("y", "yes, stop it"), ("n", "no, let it run")]
 TYPING_BAR = [("F12", "back to the lanes"), ("F6", "next waiting")]
 ESCAPE = "\x1b"
@@ -680,6 +681,13 @@ def _notices(notice: passkey_notice.Notice, exchange: exchange_notice.Notice, co
     return noticed, confirmable, held_back, holding
 
 
+def _goal_bar(way_out: str, entered: bool, offered: cockpit.Bar, columns: int) -> cockpit.Bar:
+    first, last = (OPENED_KEYS, OPENED_KEYS_LAST) if entered else (BOARD_KEYS, BOARD_KEYS_LAST)
+    if columns >= (80 if len(offered) < 2 else GOAL_BAR_WIDE):
+        return [("Esc", way_out), *first, *offered, *last]
+    return [("Esc", way_out), *first[entered or columns < 80 :], *offered]
+
+
 def _fits(columns: int, text: str) -> bool:
     return len(cockpit.told_lines(text, columns, NOTICE_LINES + 1)) <= NOTICE_LINES
 
@@ -779,7 +787,7 @@ def _opened(
         standing = known.standing.result
         page = goal_page.Page(standing, goal_page.rows(standing.history, root.name, [name for name, *_ in places]), known.progress.result, found.aims, known.goals.agreed)
         entered = goals.entered
-        return goals.opened(page, places, view, time.time(), unread), [("Esc", "list of goals" if entered else team.back(view)), *(OPENED_KEYS if entered else BOARD_KEYS), *goal_form.keys(goals.chosen), *(OPENED_KEYS_LAST if entered else BOARD_KEYS_LAST)]
+        return goals.opened(page, places, view, time.time(), unread), _goal_bar("list of goals" if entered else team.back(view), bool(entered), goal_form.keys(goals.chosen), columns)
     if docking:
         return openings.docked(row, typing, team.back(view)), TYPING_BAR if typing else team.keys(view, True)
     if reading and row is not None:
