@@ -200,19 +200,23 @@ def joined(before: dict[str, list[dict]], added: dict[str, list[dict]]) -> dict[
     found = {}
     for event, more in added.items():
         old = before.get(event) or []
-        ours = [_own(each) for each in more]
-        kept = [each for each in old if each in more or _own(each) is None or _own(each) not in ours]
+        ours = [_any_program(each) for each in more]
+        kept = [each for each in old if each in more or _any_program(each) not in ours]
         found[event] = [*kept, *(each for each in more if each not in old)]
     return before | found
 
 
-def _own(entry: object) -> list[tuple[str, ...]] | None:
+def _any_program(entry: object) -> object:
     try:
-        commands = [shlex.split(each["command"]) for each in entry["hooks"]]
-        ours = [Path(program).name in NAMES and (first, second.rstrip(";")) for program, first, second, *_ in commands]
-    except (AttributeError, KeyError, TypeError, ValueError):
-        return None
-    return ours if ours and all(ours) else None
+        return {**entry, "hooks": [{**each, "command": _after_program(each["command"])} for each in entry["hooks"]]}
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return entry
+
+
+def _after_program(command: str) -> str:
+    program = shlex.split(command)[0]
+    start = f"{shlex.quote(program)} "
+    return command.removeprefix(start) if Path(program).name in NAMES and command.startswith(start) else f"other {command}"
 
 
 def shipped_parts(folder: Path) -> dict[str, list[str]]:

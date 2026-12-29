@@ -55,6 +55,9 @@ class Brought(Boxes):
         self.bring()
         self.arrive()
         self.assertEqual(self.bring(number=2), [("which tree?", mail.AGAIN)])
+        self.assertEqual(self.bring(number=2, again=True), [("which tree?", mail.MAYBE_SEEN)])
+        self.assertEqual(len(self.arrive(number=2)), 1)
+        self.assertEqual(self.bring(number=2, again=True), [])
 
     def test_a_notice_is_brought_once(self) -> None:
         key = self.send("O1", "W1", mail.QUESTION, "which tree?")

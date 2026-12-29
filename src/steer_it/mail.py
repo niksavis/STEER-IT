@@ -362,18 +362,24 @@ def holds(reader: str, key: str, reason: str) -> None:
 
 
 def arrived(reader: str, number: int, prompt: str) -> list[str]:
-    lines, found = set(prompt.split("\n")), []
+    lines, found, first = set(prompt.split("\n")), [], []
     with _lock():
         for entry in filter(GIVEN.fullmatch, _names(_part(reader, "given"))):
             key, _, start = entry.rpartition("~")
             if start != f"{number}-{reader}" or not _held(reader, key):
                 continue
             message = _copy(reader, key)
-            if _first(message) in lines and not _has_read(reader, message) and not _was_read(reader, message):
+            if _first(message) not in lines or _was_read(reader, message):
+                continue
+            given = _load(_part(reader, "given") / entry)
+            if given.get("unsure"):
+                _replace(_part(reader, "given"), {**given, "unsure": False}, entry)
+                found.append(key)
+            if not _has_read(reader, message):
                 if message["kind"] != NOTICE:
                     _put(_part(message["from"], "receipt"), f"{key}~{DELIVERED}", {"at": time.time()})
-                found.append(key)
-    for key in found:
+                first.append(key)
+    for key in first:
         tell(reader, key, READ)
     return found
 
@@ -893,7 +899,7 @@ def _next(box: str, message: dict, mark: str, now: dict | None) -> Handed | None
         return None
     if mark in earlier:
         read = _has_read(box, message)
-        return Handed(message, MAYBE_SEEN if not read and _load(given / mark).get("unsure") else STILL_OPEN, read)
+        return Handed(message, MAYBE_SEEN if _load(given / mark).get("unsure") else STILL_OPEN, read)
     how = AGAIN if earlier else NEW
     if message["kind"] == ORDER:
         if now and now.get("over"):

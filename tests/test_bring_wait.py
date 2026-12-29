@@ -227,6 +227,14 @@ class Rows(Waits):
                 self.assertEqual(self.event("PostToolUse", tool_name="Bash", **more), (0, ""))
                 self.assertEqual(bring_wait._kept(OWNER).wakes, wakes)
 
+    def test_a_working_session_without_the_receipt_waits_and_the_sender_reads_why(self) -> None:
+        bring_wait._change(OWNER, lambda _: bring.Kept(wakes=8, session="plum"))
+        key = self.send("O1", "W1", mail.NOTE, "rain")
+        self.assertEqual(self.event("UserPromptSubmit", lives=8, prompt="<x>"), (0, ""))
+        self.assertIn(bring.RECEIPT, self.state(key)[1])
+        code, said = self.event("Stop")
+        self.assertEqual((code, "> rain" in said, self.state(key)), (bring.WAKES, True, ("stored", "")))
+
     def test_a_permission_dialog_for_the_receipt_turns_it_off(self) -> None:
         self.assertEqual(self.event("PermissionRequest", tool_name="Bash", tool_input={"command": f"{bring.RECEIPT}"}), (0, ""))
         self.assertTrue(bring_wait._kept(OWNER).asked)
@@ -301,6 +309,36 @@ class Again(Waits):
         self.assertEqual([code for code, _ in said], [bring.WAKES, bring.WAKES, 0])
         self.assertEqual([sum(each * 4000 in text for _, text in said) for each in "abc"], [1, 1, 1])
 
+    def test_a_message_near_the_limit_of_a_hook_comes_again_or_never_came(self) -> None:
+        for number, size in enumerate(range(bring_wait.MOST_TEXT - 300, bring_wait.MOST_TEXT, 10)):
+            with self.subTest(size), self.process((4242, 300 + number, "claude")):
+                key = self.send("O1", "W1", mail.NOTE, "\n".join(["ab"] * (size // 5)) + "a" * (size % 5))
+                code, _ = self.event("SessionStart", source="startup")
+                self.event("UserPromptSubmit", lives=4, prompt="hello")
+                self.assertEqual(self.event("Stop")[0], code)
+                self.assertEqual("steer mail read" in self.state(key)[1], code == 0)
+                self.take("W1")
+
+    def test_a_message_that_comes_again_from_a_stopped_sender_says_why(self) -> None:
+        key = self.send("O1", "W1", mail.QUESTION, "which tree?")
+        self.assertEqual(self.event("SessionStart", source="startup")[0], bring.WAKES)
+        bring_wait._change(OWNER, lambda kept: replace(kept, sent={"O1": (self.now,) * bring.MOST_FROM_ONE}))
+        self.assertEqual(self.event("SessionStart", source="clear"), (0, ""))
+        self.assertIn("20 messages from O1", self.state(key)[1])
+
+    def test_an_open_order_that_was_read_before_a_restart_comes_again_when_its_wake_was_lost(self) -> None:
+        self.send("O1", "W1", mail.ORDER, "plant", record="demo-1")
+        _, said = self.event("SessionStart", source="startup")
+        self.turn(said)
+        self.who = {"name": "W1", "number": 2}
+        self.assertEqual(self.event("SessionStart", source="resume")[0], bring.WAKES)
+        self.event("UserPromptSubmit", prompt="hello")
+        code, said = self.event("Stop")
+        self.assertEqual((code, "> plant" in said), (bring.WAKES, True))
+        self.turn(said)
+        self.event("UserPromptSubmit", prompt="hello")
+        self.assertEqual(self.event("Stop"), (0, ""))
+
     def test_a_wake_that_held_no_turn_is_offered_once_more_after_a_prompt_of_the_person(self) -> None:
         self.send("O1", "W1", mail.QUESTION, "which tree?")
         self.assertEqual(self.event("SessionStart", source="startup")[0], bring.WAKES)
@@ -374,16 +412,17 @@ class Hooks(Boxes):
                 done = subprocess.run(["sh", "-c", line["command"]], capture_output=True, text=True)
                 self.assertEqual((done.returncode, done.stderr), (wakes, "mail wait\n"))
 
-    def test_a_hook_of_another_program_name_or_an_older_version_is_replaced(self) -> None:
-        own = {"hooks": [{"type": "command", "command": "steer-my-boat mail wait"}]}
+    def test_only_the_same_hook_of_another_program_name_is_replaced(self) -> None:
+        state = role.state_hooks()["Stop"][0]
+        commands = ("steer-my-boat mail wait", "/opt/steer hook --state && notify", "/opt/steer hook --state; notify", "/opt/steer mail wait")
+        own = [*({"hooks": [{**state["hooks"][0], "command": each}]} for each in commands), {**state, "matcher": "*"}]
         with mock.patch.object(role, "_program", return_value="/a b/steerly"):
             old = role.with_messages(role.state_hooks())
-        old["Stop"][-1]["hooks"][0]["rewakeMessage"] = "an older text"
-        old["Stop"].insert(1, own)
+        old["Stop"][1:1] = own
         with mock.patch.object(role, "_program", return_value="/c/steer"):
             new = role.with_messages(role.state_hooks())
             both = role.joined(old, new)
-        self.assertEqual(both, new | {"Stop": [own, *new["Stop"]]})
+        self.assertEqual(both, new | {"Stop": [*own, *new["Stop"]]})
         self.assertEqual(role.joined(both, new), both)
 
     def test_no_hook_waits_in_front_of_a_tool_or_answers_a_dialog(self) -> None:
