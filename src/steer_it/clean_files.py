@@ -35,7 +35,8 @@ def check(tree: Tree, main: Path) -> Files:
         raise Unproved(f"another folder is mounted in it at {clean_git.shown(mounted)}")
     found = Files()
     top = os.lstat(tree.path)
-    for path, about, cache in _walk(tree.path, "", False, top.st_dev):
+    committed = {str(folder) for path in named for folder in Path(path).parents}
+    for path, about, cache in _walk(tree.path, "", False, top.st_dev, committed):
         found.size += about.st_blocks * BLOCK if about.st_nlink == 1 else 0
         if cache:
             _check_secret(path, PATTERN.fullmatch(path) is None)
@@ -84,7 +85,7 @@ def _below(path: str, ignored: list[str]) -> bool:
     return any(path == one or path.startswith(one + "/") for one in ignored)
 
 
-def _walk(top: Path, below: str, cache: bool, device: int) -> Iterator[tuple[str, os.stat_result, bool]]:
+def _walk(top: Path, below: str, cache: bool, device: int, committed: set[str]) -> Iterator[tuple[str, os.stat_result, bool]]:
     try:
         entries = sorted(os.scandir(top / below), key=lambda entry: entry.name)
     except OSError:
@@ -92,14 +93,14 @@ def _walk(top: Path, below: str, cache: bool, device: int) -> Iterator[tuple[str
     names = {entry.name for entry in entries}
     if below and (".git" in names or BARE <= names):
         raise Unproved(f"another Git repository lies in it at {clean_git.shown(below)}")
-    cache = cache or (bool(below) and _tagged(top / below, entries))
+    cache = cache or (bool(below) and below not in committed and _tagged(top / below, entries))
     for entry in entries:
         path = f"{below}/{entry.name}" if below else entry.name
         about = entry.stat(follow_symlinks=False)
         if about.st_dev != device:
             raise Unproved(f"another disk is mounted in it at {clean_git.shown(path)}")
         if stat.S_ISDIR(about.st_mode):
-            yield from _walk(top, path, cache or entry.name in CACHES, device)
+            yield from _walk(top, path, cache or (entry.name in CACHES and path not in committed), device, committed)
         yield path, about, cache
 
 

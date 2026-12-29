@@ -271,6 +271,30 @@ class Kept(Workspace):
         (self.place / "cache" / clean_files.TAG).write_bytes(clean_files.SIGNATURE)
         self.assertEqual(self.goes("merged").saves, "1 ignored file, 6 bytes")
 
+    def test_a_folder_with_a_committed_file_is_no_cache(self):
+        named, tagged = self.place / "node_modules" / "pkg", self.place / "made" / "deep"
+        for folder in (named, tagged):
+            folder.mkdir(parents=True)
+            (folder / "index.js").write_text("work")
+        (self.place / "made" / clean_files.TAG).write_bytes(clean_files.SIGNATURE)
+        self.commit(self.place, "packages")
+        self.land()
+        self.assertEqual(self.goes("merged").saves, "")
+        (named / "result.log").write_text("result")
+        (tagged / "result.log").write_text("result")
+        self.assertEqual(self.goes("merged").saves, "2 ignored files, 12 bytes")
+        with mock.patch.object(clean_files, "MOST_SAVED", 3):
+            self.stays("no known cache")
+
+    def test_a_named_cache_inside_a_committed_folder_is_a_cache(self):
+        inner = self.place / "node_modules" / "pkg" / "node_modules"
+        inner.mkdir(parents=True)
+        (inner.parent / "index.js").write_text("work")
+        self.commit(self.place, "packages")
+        self.land()
+        (inner / "x.log").write_text("cached")
+        self.assertEqual(self.goes("merged").saves, "")
+
     def test_a_settings_file_with_secrets_stays_unless_a_package_brought_it(self):
         (self.place / ".venv").mkdir()
         (self.place / ".venv" / ".env.example").write_text("x")
