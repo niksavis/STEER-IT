@@ -28,7 +28,7 @@ def world(pid: int | str) -> World:
     return World(os.readlink(home / "ns" / "mnt"), tuple(Mount(each[2], _plain(each[3]), _plain(each[4])) for each in fields))
 
 
-def seen_from(here: World, pid: int, places: tuple[str, ...]) -> tuple[str, ...]:
+def seen_from(here: World, pid: int | str, places: tuple[str, ...]) -> tuple[str, ...]:
     there = here if os.readlink(processes.PROCESSES / str(pid) / "ns" / "mnt") == here.name else world(pid)
     return (*places, *(found for place in places for found in _translated(here, there, place)))
 

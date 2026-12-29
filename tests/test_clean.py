@@ -494,6 +494,33 @@ class Kept(Workspace):
         self.place.rename(self.top / "away")
         self.stays("its folder is gone")
 
+    def test_a_worktree_of_an_unknown_form_stays(self):
+        admin = clean_git.own(self.place)
+        for name in ("modules", "config.worktree"):
+            with self.subTest(name):
+                (admin / name).mkdir()
+                self.stays(f"it has a form that STEER-IT does not know: {name} lies in its Git folder")
+                (admin / name).rmdir()
+        self.goes("merged")
+        (self.place / ".git").rename(self.top / "link")
+        self.stays("the link between Git and its folder is broken")
+        (self.top / "link").rename(self.place / ".git")
+        git(self.place, "checkout", "--quiet", "--orphan", "empty")
+        self.stays("its branch has no commit")
+
+    def test_a_commit_in_a_submodule_that_the_lane_removed_keeps_it(self):
+        other = self.top / "other"
+        git(self.top, "clone", "--quiet", str(self.origin), str(other))
+        git(self.place, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", str(other), "sub")
+        self.commit(self.place, "add sub")
+        (self.place / "sub" / "own").write_text("x")
+        self.commit(self.place / "sub", "only here")
+        git(self.place, "rm", "--quiet", "-f", "sub")
+        self.commit(self.place, "remove sub")
+        self.land()
+        self.assertFalse((self.place / "sub").exists())
+        self.stays("modules lies in its Git folder")
+
     def test_commits_that_only_the_history_names_are_saved_first(self):
         (self.place / "dropped").write_text("x")
         self.commit(self.place, "dropped")
@@ -559,6 +586,30 @@ class Used(Workspace):
                         child.wait(10)
                     self.workers.return_value = (mine, [])
                     self.stays(f"process {child.pid}) works in it")
+
+    def test_a_program_whose_first_thread_ended_keeps_it(self):
+        words = "import ctypes, sys, threading, time; log = open('run.log', 'w'); threading.Thread(target=lambda: (print('up', flush=True), time.sleep(60))).start(); ctypes.CDLL(None).pthread_exit(None)"
+        with subprocess.Popen([sys.executable, "-c", words], cwd=self.place, stdout=subprocess.PIPE, text=True) as child:
+            self.addCleanup(child.kill)
+            self.assertEqual(child.stdout.readline(), "up\n")
+            until = time.monotonic() + 30
+            while (state := clean_use.processes.every()[child.pid].state) != "Z" and time.monotonic() < until:
+                time.sleep(0.01)
+            self.assertEqual(state, "Z")
+            mine = [worker for worker in REAL_WORKERS()[0] if worker.pid == child.pid]
+            child.kill()
+        self.assertIn(str(self.place / "run.log"), mine[0].places)
+        self.workers.return_value = (mine, [])
+        self.stays(f"process {child.pid}) works in it")
+
+    def test_a_program_that_names_it_below_the_home_folder_keeps_it(self):
+        with mock.patch.dict(os.environ, {"HOME": str(self.top)}):
+            for start in ("~", "$HOME", "${HOME}"):
+                with self.subTest(start):
+                    self.workers.return_value = ([clean_use.Worker(7, "bash", ("/",), (f"sleep 20; echo x > {start}/lanes/lane/late",))], [])
+                    self.stays("bash (process 7) works in it")
+            self.workers.return_value = ([clean_use.Worker(7, "bash", ("/",), ("cat ~/lanes/lane-2/late",))], [])
+            self.goes("merged")
 
     def test_a_session_keeps_it_until_it_is_done(self):
         entry = {"name": "worker", "cwd": str(self.place), "pid": 5, "state": "working"}
@@ -748,10 +799,13 @@ class Command(Workspace):
 
     def test_a_project_that_cannot_be_read_does_not_hide_the_others(self):
         self.lane()
-        with mock.patch.object(clean, "_places", return_value=[("gone", self.top / "missing"), ("app", self.main)]):
+        git(self.top, "init", "--quiet", str(self.top / "broken"))
+        (self.top / "broken" / ".git" / "HEAD").unlink()
+        with mock.patch.object(clean.resolver, "workspace", return_value=self.top), mock.patch.object(clean.resolver, "projects", return_value=["broken", "app"]):
             items, problems = clean.listed(self.main)
-        self.assertEqual(([item.name for item in items], len(problems)), (["lane"], 1))
-        self.assertIn("gone: ", problems[0])
+        self.assertEqual([item.name for item in items], ["lane"])
+        self.assertEqual([problem.partition(":")[0] for problem in problems], ["broken"])
+        self.assertIn("broken: Git cannot read this repository", problems[0])
 
     def test_names_cannot_write_to_the_screen(self):
         item = clean.Item("app", "branch", "a\x1b[2Jb", "", "", "", None, clean.KEEP, "r\x1b]0;x\x07")

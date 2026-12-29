@@ -89,9 +89,9 @@ def _removed(each: Candidate) -> Item:
 
 def _candidates(start: Path, prepare: Callable[[Path], None] = lambda place: None) -> tuple[list[Candidate], list[str]]:
     found: list[Candidate] = []
-    problems: list[str] = []
+    places, problems = _places(start)
     users = clean_use.users()
-    for name, place in _places(start):
+    for name, place in places:
         try:
             found += _in(name, place, users, prepare)
         except (SourceError, OSError) as error:
@@ -99,7 +99,7 @@ def _candidates(start: Path, prepare: Callable[[Path], None] = lambda place: Non
     return found, problems
 
 
-def _places(start: Path) -> list[tuple[str, Path]]:
+def _places(start: Path) -> tuple[list[tuple[str, Path]], list[str]]:
     try:
         root = resolver.workspace(start)
         folders = [(root.name, root), *((path, root / path) for path in resolver.projects(root))]
@@ -110,10 +110,14 @@ def _places(start: Path) -> list[tuple[str, Path]]:
             raise SourceError(NOWHERE) from None
         folders = [(top.name, top)]
     found: dict[Path, tuple[str, Path]] = {}
+    problems = []
     for name, folder in folders:
-        if (folder / ".git").exists():
-            found.setdefault(clean_git.common(folder), (name, folder))
-    return list(found.values())
+        try:
+            if (folder / ".git").exists():
+                found.setdefault(clean_git.common(folder), (name, folder))
+        except (SourceError, OSError) as error:
+            problems.append(f"{visible(name)}: Git cannot read this repository ({visible(str(error))})")
+    return list(found.values()), problems
 
 
 def _in(name: str, place: Path, users: clean_use.Users, prepare: Callable[[Path], None]) -> list[Candidate]:

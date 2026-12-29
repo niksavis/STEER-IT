@@ -23,6 +23,7 @@ OFFLINE = dict(repository.QUIET)
 ONLINE = {name: value for name, value in OFFLINE.items() if name != "GIT_ALLOW_PROTOCOL"} | {"GIT_TERMINAL_PROMPT": "0", "SSH_ASKPASS_REQUIRE": "never", "GCM_INTERACTIVE": "never"}
 OPEN_STEPS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_LOG", "BISECT_START")
 NAMED_BY_A_STEP = ("rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START")
+KNOWN = frozenset({"HEAD", "ORIG_HEAD", "FETCH_HEAD", "REBASE_HEAD", "AUTO_MERGE", "COMMIT_EDITMSG", "MERGE_RR", "index", "logs", "refs", "commondir", "gitdir", "locked"})
 OWN_STEPS = ("commit", "cherry-pick", "revert", "am")
 OWN_MERGE = "Merge made by"
 
@@ -38,6 +39,7 @@ class Tree:
     branch: str
     locked: str | None
     gone: bool
+    lost: bool = False
 
 
 @dataclass(frozen=True)
@@ -104,7 +106,7 @@ def trees(place: Path) -> list[Tree]:
         facts = dict(part.partition(" ")[::2] for part in block.strip("\0").split("\0") if part)
         if "worktree" in facts:
             path = Path(facts["worktree"])
-            found.append(Tree(path, facts.get("HEAD", ""), facts.get("branch", "").removeprefix(HEADS), facts.get("locked"), "prunable" in facts or not path.is_dir()))
+            found.append(Tree(path, facts.get("HEAD", ""), facts.get("branch", "").removeprefix(HEADS), facts.get("locked"), not path.is_dir(), "prunable" in facts))
     return found
 
 
@@ -236,13 +238,17 @@ def open_step(admin: Path) -> str:
     return next((name for name in OPEN_STEPS if (admin / name).exists()), "")
 
 
+def unknown(admin: Path) -> str:
+    return next((name for name in sorted(os.listdir(admin)) if name not in KNOWN), "")
+
+
 def named_by_a_step(place: Path) -> set[str]:
     home = common(place)
     found = set()
     for admin in (home, *(home / "worktrees").glob("*")):
         for name in NAMED_BY_A_STEP:
             try:
-                found.add((admin / name).read_text(encoding="utf-8").strip().removeprefix(HEADS))
+                found.add(os.fsdecode((admin / name).read_bytes()).strip().removeprefix(HEADS))
             except (FileNotFoundError, NotADirectoryError):
                 continue
     return found
@@ -258,7 +264,7 @@ def commits_in(place: Path, ref: str) -> list[str]:
 
 def commits_of(admin: Path) -> list[str]:
     found = []
-    for path in (admin / "ORIG_HEAD", admin / "FETCH_HEAD", *_files(admin / "refs")):
+    for path in (admin / "ORIG_HEAD", admin / "FETCH_HEAD", admin / "REBASE_HEAD", *_files(admin / "refs")):
         try:
             found += [line.split()[0] for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if COMMIT.match(line)]
         except FileNotFoundError:

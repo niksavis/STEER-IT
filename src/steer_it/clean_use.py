@@ -43,7 +43,7 @@ class Users:
 
     def check(self, *places: Path) -> None:
         roots = [Path(os.path.realpath(place)) for place in places]
-        named = re.compile("|".join(rf"{re.escape(str(place))}(?![\w-])" for place in (*places, *roots)))
+        named = re.compile("|".join(rf"{re.escape(form)}(?![\w-])" for place in {*places, *roots} for form in _forms(place)))
         for worker in self.workers:
             if any(_inside(place, roots) for place in worker.places) or any(named.search(word) for word in worker.words):
                 raise Taken(f"{worker.name} (process {worker.pid}) works in it")
@@ -54,6 +54,11 @@ class Users:
             raise Taken(f"STEER-IT cannot see where {self.unread[0].name} (process {self.unread[0].pid}) works")
         if self.unlisted:
             raise Taken(f"STEER-IT cannot see every session: {self.unlisted[0]}")
+
+
+def _forms(place: Path) -> list[str]:
+    home = Path.home()
+    return [str(place), *(f"{start}/{place.relative_to(home)}" for start in ("~", "$HOME", "${HOME}") if place.is_relative_to(home))]
 
 
 def _inside(place: str, roots: Iterable[Path]) -> bool:
@@ -70,18 +75,32 @@ def _workers() -> tuple[list[Worker], list[Worker]]:
     seen, unread = [], []
     here = clean_mounts.world("self")
     for process in processes.every().values():
-        if process.state in processes.GONE or not _is_mine(process.pid):
+        at = _living(process)
+        if not at or not _is_mine(process.pid):
             continue
         name = visible(process.name)[:LONGEST]
         try:
-            words = _words(process.pid)
-            seen.append(Worker(process.pid, name, clean_mounts.seen_from(here, process.pid, _places(process.pid, words)), tuple({form for word in words for form in (word, word.replace("\\", ""), unquote(word))})))
+            words = _words(at)
+            seen.append(Worker(process.pid, name, clean_mounts.seen_from(here, at, _places(at, words)), tuple({form for word in words for form in (word, word.replace("\\", ""), unquote(word))})))
         except (FileNotFoundError, ProcessLookupError):
             continue
         except OSError:
             if not _at_the_top(process):
                 unread.append(Worker(process.pid, name, ()))
     return seen, unread
+
+
+def _living(process: processes.Process) -> str:
+    if process.state not in processes.GONE:
+        return str(process.pid)
+    for place in (processes.PROCESSES / str(process.pid) / "task").glob("[0-9]*"):
+        try:
+            state = (place / "stat").read_text(encoding="utf-8", errors="replace").rpartition(")")[2].split()[0]
+        except (OSError, IndexError):
+            continue
+        if state not in processes.GONE:
+            return f"{process.pid}/task/{place.name}"
+    return ""
 
 
 def _is_mine(pid: int) -> bool:
@@ -92,12 +111,12 @@ def _is_mine(pid: int) -> bool:
     return any(line.startswith("Uid:") and str(os.getuid()) in line.split()[1:] for line in lines)
 
 
-def _words(pid: int) -> list[str]:
-    return [os.fsdecode(word) for word in (processes.PROCESSES / str(pid) / "cmdline").read_bytes().split(b"\0") if word]
+def _words(at: str) -> list[str]:
+    return [os.fsdecode(word) for word in (processes.PROCESSES / at / "cmdline").read_bytes().split(b"\0") if word]
 
 
-def _places(pid: int, words: list[str]) -> tuple[str, ...]:
-    home = processes.PROCESSES / str(pid)
+def _places(at: str, words: list[str]) -> tuple[str, ...]:
+    home = processes.PROCESSES / at
     here = os.readlink(home / "cwd")
     found = {here}
     for link in ("exe", *(f"fd/{name}" for name in os.listdir(home / "fd"))):

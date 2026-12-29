@@ -9,6 +9,7 @@ from steer_it.clean_git import Origin, Tree
 from steer_it.session import visible
 
 QUIET_SECONDS = 300
+UNKNOWN = "it has a form that STEER-IT does not know"
 UNUSED_SECONDS = 86400
 UNTOUCHED_SECONDS = 3 * 86400
 RECORDS = ".basicly/usage/"
@@ -36,7 +37,9 @@ class Verdict:
 
 def worktree(repository: Repository, tree: Tree, users: clean_use.Users, *before: Path) -> Verdict:
     if tree.gone:
-        raise Taken("its folder is gone; to clear the entry, run: git worktree prune")
+        raise Taken("its folder is gone from this place")
+    if tree.lost or not tree.head.strip("0"):
+        raise Unproved(f"{UNKNOWN}: {'the link between Git and its folder is broken' if tree.lost else 'its branch has no commit'}")
     if tree.branch == repository.origin.default:
         raise Taken(f"it is on {tree.branch}, the default branch")
     if tree.branch and sum(tree.branch == other.branch for other in repository.trees) > 1:
@@ -48,6 +51,8 @@ def worktree(repository: Repository, tree: Tree, users: clean_use.Users, *before
         raise Unproved("another worktree entry has its folder too, so Git does not know whose work is in it")
     if step := clean_git.open_step(admin):
         raise Unproved(f"a merge, rebase or bisect is open in it ({step})")
+    if other := clean_git.unknown(admin):
+        raise Unproved(f"{UNKNOWN}: {visible(other)} lies in its Git folder")
     clean_use.check_lock(tree)
     users.check(tree.path, *before)
     moment = clean_git.last_touch(admin)
