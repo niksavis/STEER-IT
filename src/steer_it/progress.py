@@ -92,6 +92,26 @@ def read(root: Path, records: list[dict], words: dict[str, str], goals: dict[str
     return Progress(done, sorted(finished, key=lambda one: -one.at), following, True, tuple(name for name in every if name not in ledgers))
 
 
+def closed_since(start: Path, sessions: Collection[str], since: float) -> dict[str, float]:
+    root, found = needs.workspace_of(start), {}
+    for folder in (root, *(root / path for path in needs.projects_of(root))) if root else ():
+        if not (folder / needs.VAULT).is_file() and not (folder / bundle.LEDGER).is_dir():
+            continue
+        closed = {str(entry.get("record")): at for entry in _entries(folder) or () if _is_done(entry) and (at := _moment(entry, "closed")) is not None and at >= since}
+        for entry in _held(folder) if closed else ():
+            session, at = needs.held_by(entry), closed.get(str(entry.get("id")), 0.0)
+            if session in sessions and at > found.get(session, 0.0):
+                found[session] = at
+    return found
+
+
+def _held(folder: Path) -> list[dict]:
+    try:
+        return goal.Ledger(folder).held()
+    except (SourceError, OSError, ValueError):
+        return []
+
+
 def _entries(folder: Path) -> list[dict] | None:
     try:
         return goal.Ledger(folder).every()

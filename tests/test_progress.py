@@ -48,6 +48,33 @@ class OneRule(unittest.TestCase):
         self.close("beside", close_resolution="wont-do")
         self.assertEqual(self.counts(), ((1, 2), 0))
 
+    def closed(self, since: float, *sessions: str) -> dict[str, float]:
+        holders = {"grove-a1.2": "W1", "grove-b2": "O1", "grove-a1.1": "W1", "grove-c3": "O1"}
+        held = [{"id": record, "holder": {"session": name}} for record, name in holders.items()] + [{"id": "grove-a1"}]
+        with mock.patch.object(goal.Ledger, "every", return_value=list(self.entries.values())), mock.patch.object(goal.Ledger, "held", return_value=held) as asked, mock.patch.object(needs, "projects_of", return_value=[]), mock.patch.object(needs, "workspace_of", return_value=self.root):
+            found = progress.closed_since(self.root, sessions, since)
+        self.asked = asked.call_count
+        return found
+
+    def test_the_newest_closed_task_of_each_named_session_since_a_time(self):
+        self.assertEqual((self.closed(self.start, "W1", "O1"), self.asked), ({}, 0))
+        self.assertEqual(self.closed(self.start - 7300, "W1", "O1"), {"W1": self.start - 3600, "O1": self.start - 7200})
+        self.close("part")
+        self.assertEqual(list(self.closed(self.start, "W1", "O1")), ["W1"])
+        self.assertEqual(self.closed(self.start, "O1"), {})
+        self.close("beside", close_resolution="wont-do")
+        self.assertEqual(self.closed(self.start, "O1"), {})
+
+    def test_no_workspace_and_a_tracker_that_cannot_be_read_finish_nothing(self):
+        with mock.patch.object(needs, "workspace_of", return_value=None):
+            self.assertEqual(progress.closed_since(self.root, ["W1"], 0.0), {})
+        self.close("part")
+        with mock.patch.object(needs, "workspace_of", return_value=self.root), mock.patch.object(needs, "projects_of", return_value=[]):
+            with mock.patch.object(goal.Ledger, "every", side_effect=OSError("gone")):
+                self.assertEqual(progress.closed_since(self.root, ["W1"], 0.0), {})
+            with mock.patch.object(goal.Ledger, "every", return_value=list(self.entries.values())), mock.patch.object(goal.Ledger, "held", side_effect=OSError("gone")):
+                self.assertEqual(progress.closed_since(self.root, ["W1"], 0.0), {})
+
     def test_a_project_without_a_goal_has_no_total(self):
         self.close("beside")
         self.assertEqual(self.counts("Ship it"), (None, 1))

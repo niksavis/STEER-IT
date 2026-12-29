@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
+from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, exchange_notice, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
 from steer_it.cockpit_rules import Place
 from steer_it.needs import collect, visible
 from steer_it.question import open_by, stamp
@@ -153,7 +153,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     asking = consent.Asking(sys.stdin.isatty() and sys.stdout.isatty())
     gate = held.Held()
     gate.start()
-    notice = passkey_notice.Notice()
+    notice, exchange = passkey_notice.Notice(), exchange_notice.Notice()
     news = visibility.News()
     mice = mouse.Mouse()
     pasting = Pasting()
@@ -209,11 +209,15 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         columns, rows = size.columns or 80, size.lines or 24
         view.roomy = spotlight.fits(columns, rows)
         notice.refresh(CHECK_EVERY)
+        exchange.refresh(CHECK_EVERY)
         starter.hear(news)
         noticed, confirmable = notice.shown(partial(_fits, columns)) if rows >= NOTICE_AT_LEAST else ("", [])
         if noticed and starter.told == passkey_notice.CONFIRMED:
             starter.told = ""
-        confirms = [(passkey_notice.KEY, passkey_notice.LABEL)] if confirmable else []
+        confirms, holding = [(passkey_notice.KEY, passkey_notice.LABEL)] if confirmable else [], []
+        if not noticed and rows >= NOTICE_AT_LEAST:
+            noticed, holding = exchange.shown(partial(_fits, columns))
+            confirms = [(exchange_notice.KEY, exchange_notice.LABEL)] if holding else []
         calls = gate.calls()
         view.unheard = gate.silent()
         if asked_for and told_then in (starter.told, starter.noted) and not any(call["id"] == asked_for for held_calls in calls.values() for call in held_calls):
@@ -410,6 +414,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     break
                 if key == passkey_notice.KEY and confirmable:
                     starter.told = notice.confirm(confirmable)
+                    break
+                if key == exchange_notice.KEY and holding:
+                    starter.told = exchange.confirm(holding)
                     break
                 if key == "b" or (key == ESCAPE and level == "goals"):
                     current = view.selected()
