@@ -126,7 +126,7 @@ steer start Overseer --role overseer
 
 [Roles](roles.md) says how to start a worker and how to choose the tool, the model and your own text. See [what works across tools today](design/metaharness.md) for the limits of automatic delivery.
 
-When you leave sessions alone for long, look at the cockpit from time to time. After 20 messages from one sender without a word of yours in the receiving session, the next ones wait. No message is lost. A marked line above the keys names the sessions, as many as fit, and counts the others. Press `g` to let the named ones go on, and again for the next ones. Or write in the receiving session. [Messages between sessions](usage.md#send-messages-between-sessions) says why.
+When you leave sessions alone for long, look at the cockpit from time to time. After 20 messages from one sender without a word of yours in the receiving session, the next ones wait. No message is lost. A marked line above the keys names the sessions. Press `g` to let the named ones go on. Then the next ones show, if there are more. Or write in the receiving session. [Messages between sessions](usage.md#send-messages-between-sessions) says why.
 
 ## Privacy
 
