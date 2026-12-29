@@ -1,3 +1,4 @@
+import contextlib
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
@@ -39,8 +40,8 @@ QUESTIONS = {ADD: "Store this goal?", CHANGE: "Store this change?", END: "End th
 TOLD = {ADD: f"the goal is added; {goal_yes.NOT_YET}", CHANGE: f"the goal is changed; {goal_yes.NOT_YET}", END: f"the goal has ended; {goal_yes.NOT_YET}", CHOOSE: f"the version is chosen; {goal_yes.NOT_YET}", DISCARD: "the change is discarded"}
 WARNED = "Your text is not stored. Press Esc again to close and lose it"
 MORE = ". Press ↓ to read on"
-AGAIN = "Press y again when you have read it"
-AGAIN_NO = "Press n again when you have read it"
+READ_FIRST = "Read the proposal to its last line first. Press ↓"
+AGAIN = {YES: "Press y again when you have read it", NO: "Press n again when you have read it"}
 REFUSED = "the proposal is refused; no goal is changed"
 GONE = "this proposal does not fit any more, because the goal was changed after it"
 ONLY_A_PERSON = "only a person sets a goal, so this does not work in a cockpit inside a coding agent"
@@ -229,6 +230,7 @@ class Form:
     focus: int = 0
     asks: bool = False
     is_shown: bool = False
+    is_read: bool = False
     event: Event | None = None
     said: str = ""
     warned: bool = False
@@ -283,6 +285,9 @@ class Form:
 
     def _answered(self, key: str) -> str:
         steps = {**dict.fromkeys(cockpit.UP, -1), **dict.fromkeys(cockpit.DOWN, 1), cockpit.PAGE_UP: -self.page, cockpit.PAGE_DOWN: self.page}
+        if key == "y" and self.proposal is not None and not self.is_read:
+            self.said = READ_FIRST
+            return ""
         if key == "y":
             return YES
         if key == "n" and self.proposal is not None:
@@ -384,6 +389,9 @@ class Form:
         except (SourceError, OSError) as error:
             self.said = f"Nothing was stored: {error}" if self.kept is None else f"Nothing was discarded: {error}"
             return False
+        if self.proposal is not None:
+            with contextlib.suppress(OSError):
+                goal_propose.drop(self.proposal)
         return True
 
     def bar(self) -> Bar:
@@ -459,6 +467,7 @@ class Form:
         self.last, self.page = max(len(told) - left, 0), max(left - 1, 1)
         self.scroll = min(self.scroll, self.last)
         self.is_shown = room >= ASKS_LEAST and left > 0
+        self.is_read = self.is_read or (self.is_shown and self.scroll >= self.last)
         more = f"  lines {self.scroll + 1} to {self.scroll + left} of {len(told)}{MORE if self.scroll < self.last else ""}" if self.last else ""
         return [Line(more, GREY), *told[self.scroll : self.scroll + left], Line(""), *said, *asked][:room]
 
@@ -470,14 +479,14 @@ class Form:
         if event is None:
             return []
         if self.proposal is not None:
-            return [*_flowing(f"{event.proposed_by[:1].upper()}{event.proposed_by[1:]} asks this since {_when(replace(event, at=self.proposal.at))}.", width, GREY), Line(""), *self._told_of(event, width)]
+            return [*_flowing(f"{event.proposed_by[:1].upper()}{event.proposed_by[1:]} proposed this on {_when(replace(event, at=self.proposal.at))}.", width, GREY), Line(""), *self._told_of(event, width)]
         return self._told_of(event, width)
 
     def _told_of(self, event: Event, width: int) -> list[Line]:
         reason = [Line(""), *_flowing(f"{REASON}: {event.reason}", width)] if event.reason else []
         if self.kind == ADD:
             facts = [(NEXT, event.next), (TASKS, ", ".join(event.records)), (SINCE, event.since)]
-            return [Line(clip(f"New goal. It belongs to: {self._of(BELONGS).shown}", width), GREY), Line(clip(visible(event.title), width), BOLD), *_flowing(event.text, width), Line(""), *(line for name, text in facts if text for line in _flowing(f"{name}: {text}", width))]
+            return [Line(clip(f"New goal. It belongs to: {self._of(BELONGS).shown}", width), GREY), Line(clip(visible(event.title), width), BOLD), *_flowing(event.text, width), Line(""), *(line for name, text in facts if text for line in _flowing(f"{name}: {text}", width)), *reason]
         if self.kind == CHANGE and self.goal:
             state = [("State", self.goal.state, goals.RUNNING)] if self.goal.state != goals.RUNNING else []
             changes = [*state, *goals.differences(self.goal.now, event)]

@@ -38,7 +38,7 @@ STEER-IT has two kinds of goals:
 
 `title` and `goal` are needed. `since` is the day from which the goal counts; without it, that is today. `records` names the tasks that belong to the goal, and the page counts the tasks below each of them. It counts a named task itself only when no task is below it. `next`, `reason` and `proposed_by` are texts that the page shows.
 
-The goals are stored in the task store of the workspace, in a task with the title "Goals of this workspace". Who can read the task store can read the goals. When you share or publish the task store, you share the goals with it. STEER-IT writes your yes to its own folder on this computer first. When the task store cannot be reached, the yes stays there, and the cockpit tries again each minute. The page then says "not stored yet" and why.
+The goals are stored in the task store of the workspace, in a task with the title "Goals of this workspace". Who can read the task store can read the goals. When you share or publish the task store, you share the goals with it. STEER-IT writes your yes to its own folder on this computer first. When the task store cannot be reached, the yes stays there, and the cockpit tries again about every 30 seconds. The page then says "not stored yet" and why.
 
 `steer goal start` refuses a goal with the same title that runs already, a text with a path or a secret that the task store would hide, and every start inside a coding agent. The task store does not know each form of a path or a password, so read the text before you answer yes. An agent can write to the task store itself, but the page does not count a goal that an agent wrote there. A program of your user account that sets out to look like you can still get around this.
 
@@ -60,6 +60,26 @@ When you end a goal, its parts go on until you end each of them. The earlier tex
 A change that is not stored yet waits on this computer. Press `x` on the goal to discard it. STEER-IT first reads the task store, and does not discard a change that is stored already. Changes that you confirmed with one yes are discarded together.
 
 When two computers changed the same goal, the page shows both versions. Press `c` on the goal, choose the version that stays, and give a reason.
+
+## Goals that an agent proposes
+
+A coding agent cannot set, change or end a goal that runs. It can propose one:
+
+```sh
+steer goal propose --title "Open the shop" --text "A customer can order and pay on the start page." --reason "The payments are ready"
+steer goal propose --goal "Open the shop" --text "A customer can order, pay and return." --reason "Returns were asked for"
+steer goal propose --goal "Open the shop" --reached --reason "The first order was paid"
+```
+
+`--project` or `--part-of` says where a new goal belongs. Without them, it belongs to the workspace. `--next`, `--records` and `--since` are optional, and `--stopped` proposes to stop the goal.
+
+The last lines of the cockpit then name the proposal. Press `v` to read it. The question shows which session proposed it, its reason, and for a change the old and the new text.
+
+- `y` stores it. It counts only after the last line was on the screen, so press `↓` when the text is longer than the box.
+- `n` refuses it. The same proposal cannot come back.
+- `Esc` closes the question, and the proposal waits. It does not end with the day.
+
+A newer proposal for the same goal takes the place of the older one. When the goal is changed in the meantime, STEER-IT no longer offers the proposal. At most 20 proposals wait at a time. They stay on this computer, and only a yes writes to the task store. The name of the session comes from the session itself. A program of your user account that sets out to look like you or like another session can still get around this.
 
 ## Goals of today
 

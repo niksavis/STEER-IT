@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, exchange_notice, goal, goal_form, goal_page, goal_yes, goals as goal_records, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
+from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, exchange_notice, goal, goal_form, goal_page, goal_propose, goal_yes, goals as goal_records, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
 from steer_it.cockpit_rules import Place
 from steer_it.needs import collect, visible
 from steer_it.question import open_by, stamp
@@ -157,7 +157,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     asking = consent.Asking(sys.stdin.isatty() and sys.stdout.isatty())
     gate = held.Held()
     gate.start()
-    notice, exchange = passkey_notice.Notice(), exchange_notice.Notice()
+    notice, exchange, proposals = passkey_notice.Notice(), exchange_notice.Notice(), goal_propose.Notice()
     news = visibility.News()
     mice = mouse.Mouse()
     pasting = Pasting()
@@ -214,11 +214,12 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         view.roomy = spotlight.fits(columns, rows)
         notice.refresh(CHECK_EVERY)
         exchange.refresh(CHECK_EVERY)
+        proposals.refresh(CHECK_EVERY, starter.workspace, known.standing.result.history)
         starter.hear(news)
-        noticed, confirmable, held_back, holding = _notices(notice, exchange, columns) if rows >= NOTICE_AT_LEAST else ("", [], "", [])
+        noticed, confirmable, held_back, holding, proposed = _notices(notice, exchange, proposals, columns) if rows >= NOTICE_AT_LEAST else ("", [], "", [], None)
         if noticed and starter.told == passkey_notice.CONFIRMED:
             starter.told = ""
-        confirms = [(passkey_notice.KEY, passkey_notice.LABEL)] if confirmable else [(exchange_notice.KEY, exchange_notice.LABEL)] if holding else []
+        confirms = [(passkey_notice.KEY, passkey_notice.LABEL)] if confirmable else [(exchange_notice.KEY, exchange_notice.LABEL)] if holding else [(goal_propose.KEY, goal_propose.LABEL)] if proposed else []
         calls = gate.calls()
         view.unheard = gate.silent()
         if asked_for and told_then in (starter.told, starter.noted) and not any(call["id"] == asked_for for held_calls in calls.values() for call in held_calls):
@@ -420,6 +421,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     break
                 if key == exchange_notice.KEY and holding:
                     starter.told = exchange.confirm(holding)
+                    break
+                if key == goal_propose.KEY and proposed:
+                    starter.answer(proposed, proposals, goals, known.standing.result.history, {one.id: one.name for one in listed if one.id and one.name})
                     break
                 if key == ESCAPE and level == "goals" and goals.leave():
                     continue
@@ -675,10 +679,13 @@ class Pasting:
         return keys
 
 
-def _notices(notice: passkey_notice.Notice, exchange: exchange_notice.Notice, columns: int) -> tuple[str, list[passkey_notice.Change], str, list[exchange_notice.Held]]:
+def _notices(
+    notice: passkey_notice.Notice, exchange: exchange_notice.Notice, proposals: goal_propose.Notice, columns: int
+) -> tuple[str, list[passkey_notice.Change], str, list[exchange_notice.Held], goal_propose.Proposal | None]:
     noticed, confirmable = notice.shown(partial(_fits, columns))
     held_back, holding = ("", []) if confirmable else exchange.shown(partial(_fits, columns))
-    return noticed, confirmable, held_back, holding
+    asks, proposed = ("", None) if confirmable or holding else proposals.shown(partial(_fits, columns))
+    return noticed, confirmable, held_back or asks, holding, proposed
 
 
 def _goal_bar(way_out: str, entered: bool, offered: cockpit.Bar, columns: int) -> cockpit.Bar:
@@ -905,6 +912,7 @@ class Starter:
         self.panel: start_panel.Panel | None = None
         self.form: goal_form.Form | None = None
         self.goals: openings.Goals | None = None
+        self.proposals: goal_propose.Notice | None = None
         self.stopping: Session | None = None
         self.stopping_as = ""
         self.stopped: set[str] = set()
@@ -968,6 +976,13 @@ class Starter:
         except (SourceError, OSError) as error:
             self.told = str(error)
 
+    def answer(self, proposal: goal_propose.Proposal, waiting: goal_propose.Notice, shown: openings.Goals, history: goal_records.History | None, names: dict[str, str]) -> None:
+        self.told, self.seen_at = "", None
+        try:
+            self.form, self.goals, self.proposals = goal_form.proposed(proposal, history, self.workspace, names), shown, waiting
+        except (SourceError, OSError) as error:
+            self.told = str(error)
+
     def _fill(self, form: goal_form.Form, key: str) -> None:
         if key.startswith(start_panel.PASTED):
             form.paste(key.removeprefix(start_panel.PASTED))
@@ -975,15 +990,17 @@ class Starter:
         asked = form.asks
         done = form.press(key)
         self.seen_at = self.seen_at if asked and form.asks else None
-        if done == goal_form.YES and (not form.is_shown or self.seen_at is None or time.monotonic() - self.seen_at < SEEN_FOR):
-            form.said = goal_form.AGAIN
+        if done in goal_form.AGAIN and (not form.is_shown or self.seen_at is None or time.monotonic() - self.seen_at < SEEN_FOR):
+            form.said = goal_form.AGAIN[done]
         elif done == goal_form.CLOSE:
             self.form = None
-        elif done == goal_form.YES and form.store():
-            self.form, self.told = None, goal_form.TOLD[form.kind]
+        elif (done == goal_form.YES and form.store()) or (done == goal_form.NO and form.refuse()):
+            self.form, self.told = None, goal_form.TOLD[form.kind] if done == goal_form.YES else goal_form.REFUSED
             self.closed_at, self.closed_told = time.monotonic(), self.told
             if self.goals is not None:
                 self.goals.again = True
+            if self.proposals is not None:
+                self.proposals.checked_at = None
 
     @property
     def told(self) -> str:

@@ -261,7 +261,7 @@ class Refusing(Cockpit):
         self.write(reason="The town is full")
         self.press("\r")
         self.press("y")
-        self.assertIn(goal_form.AGAIN, self.said())
+        self.assertIn(goal_form.AGAIN[goal_form.YES], self.said())
         self.starter.seen()
         self.clock += watch.SEEN_FOR / 2
         self.press("y")
