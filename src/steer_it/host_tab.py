@@ -1,5 +1,6 @@
 import contextlib
 import itertools
+import os
 import re
 import shlex
 import subprocess
@@ -20,6 +21,7 @@ STASHED_WITHIN = 3
 ANSWERS_WITHIN = 6
 STAYS = 600
 NAME_LIMIT = 60
+ATTACH_ID = 8
 FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
 NOTICE = ("sh", "-c", f"trap '' INT QUIT TSTP; stty -echo 2>/dev/null; printf '%s\\n' \"$1\"; exec sleep {STAYS}", "sh")
 WORDS = "STEER-IT restarts {name}. This tab shows it again in a moment. When it does not, run in another tab: steer restart {command}"
@@ -50,12 +52,12 @@ HAS_TEXT = "The tab {title} holds text in its input line: {next}."
 HAS_DRAFT = "The tab {title} shows {drafts} above its input line: {next}."
 SEND, BRING_BACK = "send or clear it there", "bring {each} back with Ctrl+S there, then send or clear it"
 ENDED = "the session ended, so "
-COPY, BRING_AND_COPY = "copy the text before you close that tab", "try Ctrl+S there on an empty line to bring {each} back, and copy it before you close that tab"
+COPY, BRING_AND_COPY, CLEAR_FIRST = "copy the text before you close that tab", "try Ctrl+S there on an empty line to bring {each} back, and copy it before you close that tab", "copy the text and clear the line, then try Ctrl+S there to bring {each} back, and copy it before you close that tab"
 CAN_SHOW = ", which runs {view} and can show this session or another one"
 HAS_NOTE = "The tab {title} shows the note of a restart that did not come to its end. Keep that tab, because STEER-IT opens the session there."
 CANNOT_SEE = UNSEEN + " in the tab {title}."
 CANNOT_SEE_MORE = UNSEEN + " in the other tabs."
-LOOK_FIRST = "Look for unsent text or a stashed draft in each tab before you close one. Then close all but one of the tabs that show it"
+LOOK_FIRST = "Look for unsent text or a stashed draft in each tab before you close one. Then close all but one of the tabs that show it: {titles}"
 SILENT = "the engine of STEER-IT did not answer"
 NOT_SEEN = "STEER-IT does not see it there"
 RUNS_A_SCRIPT = re.compile(r"node|bun|deno|python[\d.]*")
@@ -146,8 +148,8 @@ def every_view(session_id: str, attach_id: str, name: str, pid: int, listed: Ite
         raise SourceError(f"STEER-IT cannot see if a tab of STEER-IT shows it ({error})") from None
 
 
-def _view_of(hosting: engine.TmuxEngine, pane: engine.Pane, session_id: str, attach_id: str, name: str, pid: int, known: dict[int, processes.Process], others: tuple[set[object], set[object]]) -> View | None:
-    names, running = others
+def _view_of(hosting: engine.TmuxEngine, pane: engine.Pane, session_id: str, attach_id: str, name: str, pid: int, known: dict[int, processes.Process], others: tuple[set[object], set[object], set[str]]) -> View | None:
+    names, running, ids = others
     programs = _views(pane, known) if attach_id else {}
     can = [words for words in programs.values() if _can_show(words, name, session_id)]
     tab = replace(_kept(pane, programs, pid), unclear=_view([*can, *programs.values()][0])) if programs else None if attach_id else _around(pane, pid, known)
@@ -158,9 +160,9 @@ def _view_of(hosting: engine.TmuxEngine, pane: engine.Pane, session_id: str, att
     if attach_id and not can and _is_of_another(text, name, names, tab.program in running):
         return None
     left = _left(text, across, down, tab, name)
-    plain, top, frame, _ = _frame(text, name)
-    is_view = any(words[1:2] in (["agents"], ["attach"]) for words in programs.values())
-    is_unclear = is_view and (frame is None or any("stashed" in line.casefold() for line in plain[max(0, top - STASHED_WITHIN) : top]))
+    plain, top, frame, rest = _frame(text, name)
+    is_view = any(words[1:2] == ["agents"] or (words[1:2] == ["attach"] and (words in can or not _names_another(words, ids))) for words in programs.values())
+    is_unclear = is_view and (frame is None or bool(_doubts(plain, top, rest)))
     return View(tab, left, (*_drafts(plain, top), *_box(text)[top:]) if left else (), is_unclear)
 
 
@@ -183,7 +185,7 @@ def began(known: set[str], now: Iterable[View]) -> str:
 
 
 def unsent_in_herdr(session_id: str, attach_id: str, name: str, pid: int, listed: Iterable[dict], is_proven: bool, empty: str) -> tuple[str, bool]:
-    names, running = _of_others(listed, session_id)
+    names, running, _ = _of_others(listed, session_id)
     always, others = [], []
     with contextlib.suppress(SourceError, OSError):
         for agent in herdr.agents():
@@ -208,9 +210,14 @@ def unsent_in_herdr(session_id: str, attach_id: str, name: str, pid: int, listed
     return next(iter(always if is_proven else [*always, *others]), ""), is_proven
 
 
-def _of_others(listed: Iterable[dict], session_id: str) -> tuple[set[object], set[object]]:
+def _of_others(listed: Iterable[dict], session_id: str) -> tuple[set[object], set[object], set[str]]:
     others = [entry for entry in listed if entry.get("sessionId") != session_id]
-    return {entry["name"] for entry in others if entry.get("name")}, {entry.get("pid") for entry in others if entry.get("kind") == "interactive"}
+    return {entry["name"] for entry in others if entry.get("name")}, {entry.get("pid") for entry in others if entry.get("kind") == "interactive"}, {str(entry["sessionId"]) for entry in others if entry.get("sessionId")}
+
+
+def _names_another(words: list[str], ids: set[str]) -> bool:
+    word = _attached(words)
+    return len(word) >= ATTACH_ID and any(each.startswith(word) for each in ids)
 
 
 def _front(pane: str, is_optional: bool) -> list[int]:
@@ -224,7 +231,7 @@ def _front(pane: str, is_optional: bool) -> list[int]:
 
 def _in_herdr(front: list[int]) -> dict[int, list[str]]:
     found = {pid: _of_claude(_words(pid)) for pid in front}
-    return {pid: words for pid, words in found.items() if words and "--json" not in words}
+    return {pid: words for pid, words in found.items() if words and "--json" not in words and not has_another_list(pid)}
 
 
 def _many(panes: list[Tab], session_id: str, attach_id: str, name: str, pid: int, listed: Callable[[], Iterable[dict]]) -> str:
@@ -247,7 +254,7 @@ def _many(panes: list[Tab], session_id: str, attach_id: str, name: str, pid: int
             texts += _finds(tab, own[tab.pane], shown.typed, _drafts(*_frame(shown.text or "", name)[:2]), True, pid)
         elif shown.doubt:
             unread.append((HAS_NOTE if tab.waits else CANNOT_SEE).format(title=_shows(tab, own[tab.pane])))
-    return " ".join([f"{len(panes)} tabs of STEER-IT show it.", *texts, *unread, *lost, LOOK_FIRST])
+    return " ".join([f"{len(panes)} tabs of STEER-IT show it.", *texts, *unread, *lost, LOOK_FIRST.format(titles=" and ".join(map(_title, panes)))])
 
 
 def _shows(tab: Tab, runs: str) -> str:
@@ -260,7 +267,7 @@ def _finds(tab: Tab, runs: str, left: str, box: tuple[str, ...], is_own: bool, p
     count = box[0].partition(" ")[0] if box and STASHES.fullmatch(box[0]) else ""
     drafts, each = (f"{count} stashed drafts", "each one") if count.isdecimal() else ("a stashed draft", "it")
     text = HAS_TEXT.format(title=title, next=SEND if pid else ended + COPY)
-    draft = HAS_DRAFT.format(title=title, drafts=drafts, next=(BRING_BACK if pid else ended + BRING_AND_COPY).format(each=each))
+    draft = HAS_DRAFT.format(title=title, drafts=drafts, next=(BRING_BACK if pid else ended + (BRING_AND_COPY if left == STASHED else CLEAR_FIRST)).format(each=each))
     return [draft] if left == STASHED else [text, draft] if count else [text]
 
 
@@ -368,6 +375,25 @@ def can_open(words: list[str], session_id: str, name: str, listed: Callable[[], 
     return stopped or not any(word in other or known.startswith(word) for other, known in others)
 
 
+def has_another_list(pid: int) -> bool:
+    process = processes.PROCESSES / str(pid)
+    try:
+        theirs = dict(line.partition("=")[::2] for line in os.fsdecode((process / "environ").read_bytes()).split("\0"))
+        place = theirs.get("CLAUDE_CONFIG_DIR") or os.path.join(theirs.get("HOME") or "", ".claude")
+        ours = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+        seen_there = Path(f"{process / 'root'}{place}")
+        return os.path.isabs(place) and not seen_there.samefile(ours) and not any(_is_shared(seen_there / part, ours / part) for part in ("jobs", "sessions"))
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
+def _is_shared(theirs: Path, ours: Path) -> bool:
+    try:
+        return theirs.samefile(ours)
+    except FileNotFoundError:
+        return False
+
+
 def unlock(tab: Tab) -> None:
     with contextlib.suppress(*FAILED):
         own_engine().unlock(tab.pane)
@@ -401,7 +427,7 @@ def _one(found: list[int]) -> int:
 
 def _views(pane: engine.Pane, known: dict[int, processes.Process]) -> dict[int, list[str]]:
     found = {each.pid: _of_claude(_words(each.pid)) for each in processes.tree(pane.pid, known)} if pane.pid else {}
-    return {pid: words for pid, words in found.items() if words and "--json" not in words}
+    return {pid: words for pid, words in found.items() if words and "--json" not in words and not has_another_list(pid)}
 
 
 def _can_show(words: list[str], name: str, session_id: str) -> bool:
@@ -508,13 +534,16 @@ def _input(text: str, across: int, down: int, tab: Tab, name: str) -> tuple[str,
     begins = (across, down) == (INPUT_BEGINS, top + 1)
     if _waits_empty("\n".join(_box(text)[top + 1 : -1]), frame, begins, tab) or (frame["name"] != name and (frame["name"] or tab.program != tab.session)):
         return "", missing
+    doubt = _doubts(plain, top, rest)
+    return "", doubt if begins or doubt == QUEUED else missing
+
+
+def _doubts(plain: list[str], top: int, rest: str) -> str:
     if (hint := HINT.fullmatch(rest)) and "queued" in hint["words"]:
-        return "", QUEUED
-    if not begins:
-        return "", missing
+        return QUEUED
     if any(ANSWERS.fullmatch(line) for line in plain[max(0, top - ANSWERS_WITHIN) : top]):
-        return "", NUMBERED
-    return "", MAYBE_STASHED if any("stashed" in line.casefold() for line in plain[max(0, top - STASHED_WITHIN) : top]) else ""
+        return NUMBERED
+    return MAYBE_STASHED if any("stashed" in line.casefold() for line in plain[max(0, top - STASHED_WITHIN) : top]) else ""
 
 
 def _from_frame(plain: str) -> str:
