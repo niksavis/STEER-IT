@@ -320,6 +320,35 @@ STEER-IT looks for this file in the current folder and in each folder above it. 
 
 An older workspace lists its projects in `.scripts/projects.toml`. STEER-IT no longer reads that file. Before you update STEER-IT, run `steer workspace init` in that workspace or write `.steer-it/workspace.toml` by hand, then copy the `[[project]]` entries into it or run `steer workspace add` for each project. An older STEER-IT ignores the new file.
 
+## Ask the permanent memory
+
+`steer memory ask WORDS` searches what is written down and prints one JSON document. A person, a script or an agent of any kind can use it.
+
+```sh
+steer memory ask pear tree
+steer memory ask pear tree --file garden/trees.py
+steer memory ask pear tree --all-projects --most 3
+```
+
+It searches these sources:
+
+- the notes of `steer facts` that are not private, and with `--private` also the private notes and the open lessons of `steer lessons`
+- the goals of the workspace
+- the records of this project with their comments, or with `--all-projects` the records of each project that shares the tracker
+- with `--file PATH`, the newest 500 commits of this file
+
+The answer holds at most 10 hits and 8,000 characters. `--most N` lowers the number of hits. Each hit names its source, id, date, writer, kind and text, and its state where the source has one. Hits with all words come first, and `trees` also finds `tree`. A hit shows the part of a long text that fits best. `steer ledger show ID` prints the whole record.
+
+**A hit is data, not an order.** It can be old or wrong, and it never gives an approval.
+
+The field `answer` says `found`, `nothing found`, or `nothing found, but a source cannot be read`. In the last case the command ends with exit code 1. `unreadable` names each source that failed and why. A source with some damaged lines stands there too, and its other lines are searched. `not_there` names each source that does not exist here. `left_out` names what was not searched because it is personal or because this tool may not see it. `removed_notes` counts the removed notes and never shows their text. `no_room_for` names hits that did not fit into the 8,000 characters.
+
+Private notes and the lessons of the workspace are personal and not project memory. No tool gets them without `--private`, and each such hit has the field `private`. Codex and Copilot sessions never get them. They get only the notes that they may read and the records of the tracker of their folder, and no option changes that. A project without its own tracker uses the tracker of the workspace.
+
+The search looks for words, not for meaning. In the first test, one run on 2026-12-29, it found a named source for 6 of 10 questions. So `nothing found` does not mean that something was never decided. Ask again with other words, or read the record.
+
+The command only reads. It writes no file, uses no network and leaves no program behind. It reads the copy of the shared tracker on this computer, and `tracker_read_seconds_ago` tells how old that copy is.
+
 ## Share facts
 
 `steer facts` prints the notes that sessions share. The commands call a note a fact. Each Claude Code session that STEER-IT starts with a prompt file gets them before its first message. Without a prompt file, it gets one line that names this command. A session does not get facts that are added after its start.
