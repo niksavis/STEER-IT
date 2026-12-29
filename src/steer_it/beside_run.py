@@ -95,7 +95,7 @@ def _end_sessions() -> list[str]:
     for entry in _sessions():
         session, named = str(entry.get("sessionId")), str(entry.get("name") or entry.get("sessionId"))
         alone = entry.get("kind") == "background" and claude.session_ids(named) == [session]
-        if alone and _is_own(entry) and control.stop(named, "claude") == 0:
+        if alone and _is_own(entry) and control.stop(named, "claude", f"the second STEER-IT {name} ends") == 0:
             print(f"Ended {named}")
         else:
             left.append(named)

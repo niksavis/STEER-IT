@@ -23,7 +23,9 @@ steer start launch-work --role worker
 
 In the workspace folder itself, STEER-IT refuses `--role worker` and names the projects, once the workspace has one. For work on the workspace itself, start a Claude Code worker in a Git worktree of it. STEER-IT refuses to start Codex and Copilot there. This check is newer than version 0.0.3.
 
-The Orchestrator and the Overseer run in the background. To leave an attached Claude Code session, close its window: the session runs on. A Codex or Copilot session ends with its window. `steer stop NAME` ends a session. The Orchestrator and the Overseer can stop only a Claude Code session of their workspace that would lose nothing.
+The Orchestrator and the Overseer run in the background. To leave an attached Claude Code session, close its window: the session runs on. A Codex or Copilot session ends with its window. `steer stop NAME` ends a session. The Orchestrator and the Overseer can stop only a Claude Code session of their workspace that would lose nothing, and they give a reason: `steer stop NAME --reason TEXT`. `steer status` shows who closed which session and why, for 24 hours.
+
+To make a session that runs already the Orchestrator, run `steer move NAME --role orchestrator` once in a terminal and answer the question. The session goes on with its conversation, and it keeps the role after a restart. It does not get the text of the role or the check on edits: those come only with a start.
 
 `--tool` chooses `claude`, `codex` or `copilot`, `--model` the model, and `--prompt FILE` the first message. Then talk to the Orchestrator. Tell it what you want in your own words.
 
@@ -53,7 +55,7 @@ In the cockpit, press `s`, then `Ctrl+R`, and choose the role. The panel shows t
 
 ## One task, one session
 
-The built-in Orchestrator starts a new worker for each new task, and gives a running worker only more work on the same task. A long session costs more: it is shortened again and again. When the task is delivered and cleaned up, the Orchestrator closes the worker with `steer stop NAME`. It cannot close a Codex or Copilot worker, so it asks you to do that. A resting session stays open only when its task is open and the rest is shorter than about 4 hours.
+The built-in Orchestrator starts a new worker for each new task, and gives a running worker only more work on the same task. A long session costs more: it is shortened again and again. When the task is delivered and cleaned up, the Orchestrator closes the worker in the same turn with `steer stop NAME --reason TEXT`. It cannot close a Codex or Copilot worker, so it asks you to do that. A resting session stays open only when its task is open and the rest is shorter than about 4 hours.
 
 ## The Orchestrator changes no project
 
@@ -61,7 +63,7 @@ This check is newer than version 0.0.3. There, only the text of the role tells t
 
 In Claude Code, STEER-IT refuses each edit that the Orchestrator makes in a file of a listed project or of a worktree of it. The refusal names the project and the way through a worker. This also holds for its subagents and for a role file of your own. Files of the workspace itself stay free, and a worker is never refused.
 
-The check belongs to `--role orchestrator` and `--agent orchestrator`; a session with only the name `Orchestrator` does not have it. It covers the tools that edit a file. It does not read shell commands, so it stops a mistake, not an agent that sets out to get around it. When the check cannot read the list of projects, it refuses each edit and says so. A session that runs already gets the check at its next start.
+The check belongs to `--role orchestrator` and `--agent orchestrator`; a session with only the name `Orchestrator`, or one that got the role while it ran, does not have it. It covers the tools that edit a file. It does not read shell commands, so it stops a mistake, not an agent that sets out to get around it. When the check cannot read the list of projects, it refuses each edit and says so. A session that runs already gets the check at its next start.
 
 ## The Orchestrator hears that the computer is overloaded
 

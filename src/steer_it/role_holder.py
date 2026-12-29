@@ -98,6 +98,26 @@ def lead(process: tuple[int, int], listed: Iterable[dict]) -> str:
     return ""
 
 
+def held_by_another(process: tuple[int, int]) -> bool:
+    kept = _older(_place())
+    if kept and not _is_process(kept.get("process")):
+        raise _unread(_place())
+    return bool(kept) and kept.get("process") != [*process] and not _ended(kept.get("process"))
+
+
+def named(process: tuple[int, int] | None, listed: Iterable[dict]) -> tuple[str, str]:
+    found = [entry for entry in listed if process and entry.get("pid") == process[0]]
+    return (str(found[0].get("name") or ""), str(found[0].get("sessionId") or "")) if len(found) == 1 else ("", "")
+
+
+def step(name: str) -> str:
+    return f"steer move {shlex.quote(seen.clean(name, 64)) if name else 'NAME'} --role {seen.ORCHESTRATOR.casefold()}"
+
+
+def way(process: tuple[int, int] | None, listed: Iterable[dict]) -> str:
+    return "" if process is None else f". A person makes this session the Orchestrator once, in a terminal, and it goes on: {step(named(process, listed)[0])}"
+
+
 def _own(process: tuple[int, int], listed: Iterable[dict]) -> str:
     found = {str(entry["sessionId"]) for entry in listed if entry.get("sessionId") and entry.get("pid") == process[0]}
     return found.pop() if len(found) == 1 else ""

@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TextIO
 
-from steer_it import caller, claude, codex, copilot, copilot_list, engine, half_way, herdr, lifecycle, resolver, restart, role, role_choice, role_holder, start_values, still_runs, tracker, up_tab, wall
+from steer_it import caller, claude, codex, copilot, copilot_list, engine, half_way, herdr, lifecycle, resolver, restart, role, role_choice, role_holder, seen, start_values, still_runs, tracker, up_tab, wall
 from steer_it.session import FULL_ACCESS, NAMES, SourceError, check_state_folder, private, prompt_text, state_folder
 
 DRIVERS = {"claude": claude, "codex": codex, "copilot": copilot}
@@ -26,6 +26,7 @@ HAS_A_TAB = "has a tab of STEER-IT already."
 FIRST_MESSAGES = "first-messages"
 FIRST_MESSAGE_KEPT = 3600
 CODEX_DROPS = "Codex drops the first message if you go back at its question about folder trust."
+A_PERSON, REASON = "a person", 200
 TRACKER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 
@@ -147,9 +148,9 @@ def _attach(name: str, tool: str, sandbox: str | None) -> None:
     attach(name, sandbox, **({"opens": copilot_list.again(name)} if tool == "copilot" else {}))
 
 
-def stop(name: str, tool: str) -> int:
+def stop(name: str, tool: str, reason: str | None = None) -> int:
     reap()
-    return _refusable(_stop, name, tool)
+    return _refusable(_stop, name, tool, reason)
 
 
 def reap() -> None:
@@ -430,10 +431,11 @@ def _end_kept(prompt: str | None) -> None:
             Path(prompt).unlink()
 
 
-def _stop(name: str, tool: str) -> None:
+def _stop(name: str, tool: str, reason: str | None = None) -> None:
     end = _action(tool, "stop")
-    if not (who := caller.find()).person:
-        restart.may_stop(name, tool, who)
+    who, why = caller.find(), seen.clean(reason or "", REASON)
+    by = {"by": A_PERSON} if who.person else _agent(name, tool, who, why)
+    said = {**by, **({"reason": why} if why else {}), "name": name}
     tab, session = herdr.find(name, tool, codex.tabs() if tool == "codex" else {}) or (None, "")
     chosen = _codex_record(codex.process(session or name)) if tool == "codex" else None
     if tool == "codex" and tab:
@@ -442,7 +444,7 @@ def _stop(name: str, tool: str) -> None:
         end = _patient(end) if not session or codex.saved(session) else _ended
     with _event_log() as log:
         ended = end(name)
-        _write(log, "stop", tool, ended)
+        _write(log, "stop", tool, ended, said=said)
     if tool == "claude":
         half_way.forget(ended)
     if tab:
@@ -451,6 +453,14 @@ def _stop(name: str, tool: str) -> None:
         _end_codex_record(chosen)
         return
     _end_record(tool, name, ended)
+
+
+def _agent(name: str, tool: str, who: caller.Caller, why: str) -> dict[str, str]:
+    restart.may_stop(name, tool, who)
+    if not why:
+        raise SourceError(f"{name} did not stop: an agent says why it closes a session. Run: steer stop {name} --reason TEXT")
+    own, session = role_holder.named(who.process, claude._entries())
+    return {"by": seen.clean(own or session, 64), "by_session": session}
 
 
 def _codex_record(process: int | None) -> str | None:
@@ -535,10 +545,10 @@ def _event_log() -> Iterator[TextIO]:
         yield log
 
 
-def _write(log: TextIO, event: str, tool: str, session: str, kind: str | None = None, name: str | None = None, folder: str | None = None) -> None:
+def _write(log: TextIO, event: str, tool: str, session: str, kind: str | None = None, name: str | None = None, folder: str | None = None, said: dict[str, str] | None = None) -> None:
     started = {"folder": folder or os.getcwd(), "pid": os.getpid()} if kind or tool == "codex" and event == "start" else {}
     if kind:
         started["role"] = kind
     named = {"name": name} if name else {}
-    log.write(json.dumps({"time": time.time(), "event": event, "tool": tool, "id": session, **started, **named}) + "\n")
+    log.write(json.dumps({"time": time.time(), "event": event, "tool": tool, "id": session, **started, **named, **(said or {})}) + "\n")
     log.flush()

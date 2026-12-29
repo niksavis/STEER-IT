@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, caller, claude, cli, control, delivery, herdr, hook, idle, lifecycle, move, needs, processes, restart, role, role_holder, seat, seen, start_values, state, tracker, turn_end, watch
+from steer_it import asked, caller, claude, cli, control, delivery, herdr, hook, idle, lifecycle, move, needs, processes, restart, role, role_holder, seat, seen, start_values, state, status, tracker, turn_end, watch
 from steer_it.session import Group, SourceError, state_folder
 from tests.test_move import ATTACH, COPIED, IDENTITY, Window
 
@@ -1015,18 +1015,88 @@ class ByAgents(Restarting):
         self.patched(herdr, "find", return_value=None)
         self.patched(herdr, "inside", return_value=True)
 
-    def background(self, mode="default", *flags, **held):
-        window = self.session(f"--permission-mode={mode}", *flags, kind="background", id=ATTACH)
+    def background(self, mode="default", *flags, cwd=None, **held):
+        window = self.session(f"--permission-mode={mode}", *flags, kind="background", id=ATTACH, **({"cwd": str(cwd)} if cwd else {}))
         self.job(ATTACH, f"--permission-mode={mode}", "--name=plum", *flags)
         self.status(window.pid, move._began(window.pid), jobId=ATTACH)
         self.turn(window, mode, **held)
         return window
 
-    def stop(self, tool="claude"):
+    def stop(self, tool="claude", reason="its task is delivered"):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = control.stop("plum", tool)
+            code = control.stop("plum", tool, reason)
         return code, err.getvalue()
+
+    def stops(self):
+        place = state_folder() / control.role.EVENTS
+        return [one for one in map(json.loads, place.read_text().splitlines()) if one["event"] == "stop"] if place.exists() else []
+
+    def git(self, *words, folder=None):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *words], cwd=folder or self.root, check=True, capture_output=True, env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")})
+
+    def in_a_worktree(self):
+        self.git("init", "-q")
+        self.git("commit", "-q", "--allow-empty", "-m", "first")
+        self.git("worktree", "add", "-q", str(self.root / "lane"))
+        return self.root / "lane"
+
+    def test_the_log_and_the_list_name_who_closed_a_session_and_why(self):
+        self.background()
+        self.assertEqual(self.stop(reason="  delivered\x1b[31m\n"), (0, ""))
+        (kept,) = self.stops()
+        self.assertEqual((kept["name"], kept["by"], kept["by_session"]), ("plum", "Overseer", "own"))
+        self.assertTrue(kept["reason"].startswith("delivered"))
+        self.assertNotIn("\x1b", kept["reason"])
+        with mock.patch.object(status.facts, "_codex_or_copilot", return_value=False):
+            text = "".join(status._closed(time.time() + 60))
+            self.assertIn("Closed by an agent in the last 24 hours:\nclaude plum: 1m ago by Overseer, because: delivered", text)
+            self.assertEqual(status._closed(time.time() + status.CLOSED_FOR + 1), [])
+        with mock.patch.object(status.facts, "_codex_or_copilot", return_value=True):
+            self.assertEqual(status._closed(time.time()), [])
+
+    def test_an_agent_that_gives_no_reason_stops_nothing(self):
+        window = self.background()
+        for reason in (None, "", " \n"):
+            self.assertEqual(self.stop(reason=reason), (1, "steer: plum did not stop: an agent says why it closes a session. Run: steer stop plum --reason TEXT\n"))
+        self.assertIsNone(window.poll())
+        self.as_a_person()
+        with mock.patch.object(caller, "find", return_value=caller.Caller(person=True)):
+            self.assertEqual(self.stop(reason=None), (0, ""))
+        self.assertEqual([(one["by"], "by_session" in one, "reason" in one) for one in self.stops()], [("a person", False, False)])
+        self.assertEqual(status._closed(time.time()), [])
+
+    def test_changes_without_a_commit_in_a_worktree_stop_an_agent_and_not_a_person(self):
+        lane = self.in_a_worktree()
+        window = self.background(cwd=lane)
+        (lane / "new.txt").write_text("work")
+        code, err = self.stop()
+        self.assertEqual(code, 1)
+        self.assertIn(f"plum did not stop: its worktree {lane} holds 1 changed file that no commit has. Let the session save them first. A person can decide it in a terminal: steer stop plum", err)
+        self.assertIsNone(window.poll())
+        with mock.patch.object(caller, "find", return_value=caller.Caller(person=True)):
+            self.assertEqual(self.stop(), (0, ""))
+        self.assertEqual(window.wait(5), -signal.SIGTERM)
+
+    def test_the_changes_of_a_folder_are_judged_only_where_they_belong_to_the_session(self):
+        lane = self.in_a_worktree()
+        self.assertEqual(restart._unsaved(lane), "")
+        self.assertEqual(restart._unsaved(self.root / "gone"), "")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(restart._unsaved(self.root), "")
+        self.assertIn("is a main checkout with", err.getvalue())
+        (lane / "new.txt").write_text("work")
+        with mock.patch.object(restart.readers, "git", return_value=None):
+            self.assertIn("does not tell if", restart._unsaved(lane))
+
+    def test_a_refusal_names_the_one_step_that_gives_the_role(self):
+        self.background()
+        (state_folder() / role_holder.OVERSEERS).unlink()
+        self.own[0]["name"] = "red plum"
+        step = "A person makes this session the Orchestrator once, in a terminal, and it goes on: steer move 'red plum' --role orchestrator"
+        for refused in (self.run_it()[2], self.stop()[1]):
+            self.assertIn(step, refused)
 
     def test_an_agent_names_a_size_only_from_150k_to_500k(self):
         window = self.session()
