@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import json
 import os
 import shlex
@@ -144,6 +145,36 @@ class Removed(Removal):
         self.assertEqual(self.kept(), [saved])
         clean_saved.expire(until + 1)
         self.assertEqual(self.kept(), [])
+
+    def test_the_records_of_checks_are_copied_before_the_folder_goes(self):
+        usage = self.place / ".basicly" / "usage"
+        (usage / "steps").mkdir(parents=True)
+        given = {".gitignore": "*\n", "check-passes.json": "{}", "guard-failures.log": "one\n", "steps/a.json": "[]"}
+        for name, text in given.items():
+            (usage / name).write_text(text)
+        seen = []
+
+        def remove(place, *words, **more):
+            if words[:2] == ("worktree", "remove"):
+                (saved,) = self.kept()
+                with tarfile.open(saved / clean_saved.ARCHIVE) as archive:
+                    seen.append({name: archive.extractfile(f".basicly/usage/{name}").read().decode() for name in given})
+                self.assertTrue(Path(words[2], ".basicly", "usage", "check-passes.json").is_file())
+            return real(place, *words, **more)
+
+        real = clean_git.run
+        with mock.patch.object(clean_git, "run", side_effect=remove):
+            items, _ = self.clean()
+        self.assertEqual(items[clean.WORKTREE, "lane"].action, clean.REMOVED)
+        self.assertEqual(seen, [given])
+        self.assertFalse(self.place.exists())
+
+    def test_a_copy_that_fails_keeps_the_worktree(self):
+        with mock.patch.object(tarfile.TarFile, "add", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+            self.stopped("No space left on device")
+        (self.top / "state" / "steer-it" / "clean" / "saved").chmod(0o500)
+        self.addCleanup((self.top / "state" / "steer-it" / "clean" / "saved").chmod, 0o700)
+        self.stopped("Permission denied")
 
     def test_two_runs_at_the_same_time_do_not_meet(self):
         with clean_saved.alone(), self.assertRaisesRegex(clean.SourceError, "another clean-up"):
@@ -298,7 +329,7 @@ class OnOrigin(Removal):
             self.commit(self.saved, "more")
             self.rest("saved")
 
-        for act, reason, person in ((changed, "one of its files changed 0 min ago", False), (ignored, "no known cache, such as own.log", True), (ahead, "no branch of origin that this copy has fetched holds its last commit", True)):
+        for act, reason, person in ((changed, "one of its files changed 0 min ago", False), (ignored, "no known cache, such as own.log", True), (ahead, "no pull request of origin holds its last commit", True)):
             act()
             with self.subTest(reason):
                 item = self.clean()[0][clean.WORKTREE, "saved"]
@@ -307,14 +338,111 @@ class OnOrigin(Removal):
                 self.assertTrue(self.saved.is_dir())
                 self.assertEqual(item.needs_a_person, person)
 
-    def test_the_list_of_passed_checks_keeps_it(self):
+    def records(self):
         usage = self.saved / ".basicly" / "usage"
         usage.mkdir(parents=True)
-        (usage / ".gitignore").write_text("*\n")
-        (usage / "check-passes.json").write_text("{}")
+        for name, words in ((".gitignore", "*\n"), ("check-passes.json", '{"one": 1}'), ("guard-failures.log", "refused\n")):
+            (usage / name).write_text(words)
         self.rest("saved")
-        item = self.stays("it holds 2 ignored files that are no known cache, such as .basicly/usage/.gitignore", "saved")
-        self.assertTrue(item.needs_a_person)
+        return {str(path.relative_to(self.saved)): path.read_bytes() for path in usage.iterdir()}
+
+    def test_the_records_of_checks_are_copied_before_the_folder_goes(self):
+        records = self.records()
+        seen = []
+        real = clean_git.run
+
+        def run(place, *words, **more):
+            if words[:2] == ("worktree", "remove") and Path(words[2]).name.startswith("saved"):
+                (kept,) = self.kept()
+                with tarfile.open(kept / clean_saved.ARCHIVE) as archive:
+                    seen.append({member.name: archive.extractfile(member).read() for member in archive})
+            return real(place, *words, **more)
+
+        with mock.patch.object(clean_git, "run", side_effect=run):
+            items, _ = self.clean_without_lane()
+        item = items[clean.WORKTREE, "saved"]
+        self.assertEqual((item.action, item.saves), (clean.REMOVED, "3 ignored files, 20 bytes"), item.reason)
+        self.assertEqual(seen, [records])
+        self.assertFalse(self.saved.exists())
+        self.assertIn(f"saved 3 ignored files, 20 bytes until {item.until} in {item.saved}", clean.report([item], False))
+        self.assertTrue((Path(item.saved) / clean_saved.ARCHIVE).is_file())
+
+    def test_a_copy_of_the_records_that_fails_keeps_the_worktree(self):
+        records = self.records()
+        for error in (OSError(errno.ENOSPC, "No space left on device"), PermissionError(errno.EACCES, "Permission denied")):
+            with self.subTest(error), mock.patch.object(clean_saved, "_archive", side_effect=error):
+                item = self.clean_without_lane()[0][clean.WORKTREE, "saved"]
+                self.assertEqual(item.action, clean.KEEP)
+                self.assertIn(error.strerror, item.reason)
+                self.assertEqual({name: (self.saved / name).read_bytes() for name in records}, records)
+                self.assertEqual([path for path in self.kept() if "saved" in (path / clean_saved.ABOUT).read_text()], [])
+                self.rest("saved")
+
+    def test_records_do_not_excuse_another_ignored_file(self):
+        self.records()
+        (self.saved / "own.log").write_text("result")
+        self.rest("saved")
+        self.stays("it holds 1 ignored file that is no known cache, such as own.log", "saved")
+
+    def clean_without_lane(self):
+        if self.place.exists():
+            (self.place / "run.log").unlink()
+            git(self.main, "worktree", "remove", str(self.place))
+        return self.clean()
+
+    def only_asked(self, *words):
+        git(self.origin, "update-ref", "-d", "refs/heads/kept/saved")
+        self.ask("saved", *words)
+
+    def test_a_worktree_of_an_open_pull_request_goes_and_opens_again(self):
+        for words, name in (((), "pull request 7"), (("refs/merge-requests/12/head",), "merge request 12")):
+            with self.subTest(name):
+                self.only_asked(*words)
+                item = self.clean()[0][clean.WORKTREE, "saved"]
+                self.assertEqual(item.action, clean.REMOVED, item.reason)
+                self.assertIn(f"{name} of origin holds its last commit", item.reason)
+                self.assertEqual(clean_git.branches(self.main)["saved"], self.tip)
+                git(self.main, *shlex.split(item.again)[1:])
+                self.assertEqual((self.saved / "part").read_text(), "half\n")
+                git(self.origin, "update-ref", "-d", *(words or ("refs/pull/7/head",)))
+                self.rest("saved")
+                git(self.origin, "branch", "kept/saved", "trunk")
+
+    def test_a_lock_with_other_words_keeps_the_worktree_of_an_open_pull_request(self):
+        self.only_asked()
+        git(self.main, "worktree", "lock", "--reason", "the person needs it", str(self.saved))
+        self.rest("saved")
+        self.stays("the person needs it", "saved")
+
+    def test_a_pull_request_that_lacks_the_last_commit_is_no_proof(self):
+        self.only_asked()
+        (self.saved / "more").write_text("x")
+        self.commit(self.saved, "more")
+        self.rest("saved")
+        self.stays("no pull request of origin holds its last commit", "saved")
+
+    def test_a_branch_below_a_pull_request_goes_and_comes_back_in_a_fresh_copy(self):
+        (self.saved / "more").write_text("x")
+        self.commit(self.saved, "more")
+        self.only_asked()
+        git(self.saved, "reset", "--quiet", "--keep", "HEAD~1")
+        self.rest("saved")
+        self.stays("no pull request of origin holds its last commit", "saved")
+        git(self.main, "worktree", "remove", str(self.saved))
+        item = self.clean()[0][clean.BRANCH, "saved"]
+        self.assertEqual((item.action, item.saves), (clean.REMOVED, "2 commits that trunk does not have"), item.reason)
+        self.assertIn("pull request 7 of origin holds its last commit", item.reason)
+        fresh = self.top / "fresh"
+        git(self.top, "clone", "--quiet", str(self.origin), str(fresh))
+        for command in item.again.split(" && "):
+            git(fresh, *shlex.split(command)[1:])
+        self.assertEqual(clean_git.branches(fresh)["saved"], self.tip)
+
+    def test_the_commit_of_a_worktree_on_no_branch_is_saved(self):
+        git(self.saved, "checkout", "--quiet", "--detach")
+        self.rest("saved")
+        item = self.clean()[0][clean.WORKTREE, "saved"]
+        self.assertEqual((item.action, item.saves), (clean.REMOVED, "1 commit that trunk does not have"), item.reason)
 
     def test_work_two_days_ago_keeps_it(self):
         self.rest("saved", int(time.time()) - 2 * 86400)
@@ -325,7 +453,7 @@ class OnOrigin(Removal):
         git(self.origin, "update-ref", "-d", "refs/heads/kept/saved")
         self.assertTrue(clean_git.has(self.main, "refs/remotes/origin/kept/saved"))
         item = self.clean()[0][clean.WORKTREE, "saved"]
-        self.assertIn("no branch of origin that this copy has fetched holds its last commit", item.reason)
+        self.assertIn("no pull request of origin holds its last commit", item.reason)
         self.assertTrue(self.saved.is_dir())
 
     def test_a_branch_without_a_worktree_goes_and_its_commits_are_saved(self):
