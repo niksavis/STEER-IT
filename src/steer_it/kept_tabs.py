@@ -15,7 +15,7 @@ from pathlib import Path
 
 from steer_it import codex, copilot, engine, entries, half_way, seat, terminal, wall
 from steer_it.masking import masked_lines
-from steer_it.session import SourceError, process_folder, state_folder, visible
+from steer_it.session import Group, Session, SourceError, process_folder, state_folder, visible
 
 FILE, BEFORE, ASIDE = "tabs.json", "tabs-before.json", "tabs-unreadable-{number}.json"
 PROCESSES = Path("/proc")
@@ -48,6 +48,7 @@ TERMINAL_AGAIN = "steer: this terminal opened again in its folder after a restar
 LINKED = "steer: the tab {name} cannot go on: {reason}"
 NOT_OPENED = "the tab {name} did not open again: {reason}"
 READS = "Codex is read-only in: {names}. To let it change files, type /permissions there"
+CUT = "at work when STEER-IT last saw them: {names}. A command that ran at the stop is lost. Look there, and send a message when the session does not go on by itself"
 NOTE = "Opened again read-only. To let Codex change files, type /permissions"
 OTHER_RUNS = "another STEER-IT with the same state folder still runs, so the tabs of this one do not come back after a restart"
 UNREADABLE = "the list of tabs could not be read"
@@ -82,6 +83,7 @@ class Kept:
     tabs: list[Tab] = field(default_factory=list)
     lost: int = 0
     broken: bool = False
+    turns: dict[str, str] = field(default_factory=dict)
 
 
 def place() -> Path:
@@ -92,8 +94,15 @@ def before() -> Path:
     return state_folder() / BEFORE
 
 
+def can_keep() -> bool:
+    return entries.BOOT.exists()
+
+
 def identity(hosting: engine.Engine) -> str:
-    pid = hosting.server()
+    return _process(hosting.server())
+
+
+def _process(pid: int) -> str:
     return f"{_boot()} {pid} {seat.started(pid)}"
 
 
@@ -113,6 +122,18 @@ def read() -> tuple[str, list[Tab]]:
     return kept.running, kept.tabs
 
 
+def due(running: str) -> list[Tab]:
+    known, tabs = read()
+    if known != running and lives(known):
+        return []
+    return [tab for tab in tabs if tab.id and (known != running or not tab.handle)]
+
+
+def opened(running: str) -> list[Tab]:
+    known, tabs = read()
+    return [tab for tab in tabs if known == running and tab.id and tab.handle and not tab.stuck]
+
+
 def _best(*versions: Kept | None) -> Kept:
     return next((one for one in versions if one and not one.broken), Kept())
 
@@ -125,11 +146,15 @@ def _load(path: Path) -> Kept | None:
         if not isinstance(running, str) or not isinstance(listed, list):
             return Kept(broken=True)
         tabs = [tab for one in listed[:MOST] if (tab := _sound(one))]
-        return Kept(running, tabs, len(listed[:MOST]) - len(tabs))
+        return Kept(running, tabs, len(listed[:MOST]) - len(tabs), turns=_turns(found.get("turns")))
     except FileNotFoundError:
         return Kept(broken=True) if path.is_symlink() else None
     except FAULTS:
         return Kept(broken=True)
+
+
+def _turns(found: object) -> dict[str, str]:
+    return {one: turn for one, turn in found.items() if isinstance(turn, str)} if isinstance(found, dict) else {}
 
 
 def _lost(newest: Kept | None, older: Kept | None) -> list[str]:
@@ -223,13 +248,13 @@ def _sound(one: object) -> Tab | None:
         return None
 
 
-def _write(running: str, tabs: list[Tab]) -> None:
+def _write(running: str, tabs: list[Tab], turns: dict[str, str] | None = None) -> None:
     target = place()
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     handle, part = tempfile.mkstemp(dir=target.parent, prefix=".tabs-", suffix=".part")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as file:
-            file.write(json.dumps({"engine": running, "tabs": [_entry(tab) for tab in tabs[:MOST]]}))
+            file.write(json.dumps({"engine": running, "tabs": [_entry(tab) for tab in tabs[:MOST]], "turns": turns or {}}))
             file.flush()
             os.fsync(file.fileno())
         if target.exists() and not _spoiled(target):
@@ -298,7 +323,9 @@ class Tabs:
         self.hosting, self.waits = hosting, waits
         self.running = ""
         self.tabs: list[Tab] = []
-        self.saved: list[Tab] | None = None
+        self.turns: dict[str, str] = {}
+        self.cut: list[str] = []
+        self.saved: tuple[list[Tab], dict[str, str]] | None = None
         self.missing: dict[str, float] = {}
         self.returned: set[str] = set()
         self.until = time.monotonic() + OLD_ENDS_WITHIN
@@ -318,20 +345,23 @@ class Tabs:
         self.said += _still_aside()
         self.running = running
         self.tabs = tabs if known == running else _once([replace(tab, handle="", stuck=False) for tab in tabs if tab.id or tab.seen or not tab.stuck])
+        self.turns = kept.turns
         self._save()
         self.said += _lost(newest, older)
         if self.waits and (names := [tab.name for tab in self.tabs if not tab.handle]):
             self.said.append(WAITS.format(names=", ".join(names)))
 
     def _save(self) -> None:
-        if not self.running or self.tabs == self.saved:
+        ids = {tab.id for tab in self.tabs}
+        self.turns = {one: turn for one, turn in self.turns.items() if one in ids}
+        if not self.running or (self.tabs, self.turns) == self.saved:
             return
         try:
             self.said.extend(_put_aside())
-            _write(self.running, self.tabs)
+            _write(self.running, self.tabs, self.turns)
         except OSError as error:
             self.said.append(NOT_SAVED.format(reason=error.strerror or type(error).__name__))
-        self.saved = list(self.tabs)
+        self.saved = list(self.tabs), dict(self.turns)
 
     def open_due(self, windows: list[engine.Window]) -> dict[str, Tab]:
         if self.waits or all(tab.handle for tab in self.tabs):
@@ -362,6 +392,8 @@ class Tabs:
             tab = replace(tab, handle=handle, stuck=argv[: len(SAYS)] == list(SAYS) or argv[: len(PROGRAM) + 2] == _told_by(LIST))
             self.tabs[at] = opened[handle] = replace(tab, full=False)
             self.returned.add(handle)
+            if (turn := self.turns.pop(tab.id, "")) and not tab.stuck and not lives(turn):
+                self.cut.append(tab.name)
             self._save()
             self.back.append(tab)
             if tab.tool == "codex" and not tab.stuck:
@@ -381,6 +413,8 @@ class Tabs:
             words.append(f"without full access: {', '.join(full)}")
         if reads := [tab.name for tab in opened if tab.tool == "codex"]:
             words.append(READS.format(names=", ".join(reads)))
+        if self.cut:
+            words.append(CUT.format(names=", ".join(self.cut)))
         return "; ".join(words)
 
     def holds(self, handle: str) -> bool:
@@ -405,6 +439,18 @@ class Tabs:
                 tabs.append(tab)
         tabs += [_found(window, held.get(window.handle, [])) for window in there.values() if not window.ended]
         self.tabs = tabs
+        self._save()
+
+    def at_work(self, sessions: list[Session], told: bool) -> None:
+        live = {one: session for session in sessions if session.group is not Group.STOPPED for one in (session.id, session.attach_id) if one}
+        for tab in self.tabs:
+            session = live.get(tab.id) if tab.handle else None
+            if session is None:
+                continue
+            if session.group is Group.IDLE or (session.group is Group.UNKNOWN and not told):
+                self.turns.pop(tab.id, None)
+            elif pid := session.pid or (not lives(self.turns.get(tab.id, "")) and writers().get(tab.id)):
+                self.turns[tab.id] = _process(pid)
         self._save()
 
     def news(self) -> str:

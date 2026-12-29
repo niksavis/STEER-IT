@@ -12,10 +12,10 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import codex, consent, engine, kept_tabs, opening
+from steer_it import codex, consent, copilot, engine, kept_tabs, opening
 from steer_it.session import Group, Session
 from tests.test_engine import wait_until
-from tests.test_host_start import Started
+from tests.test_host_start import COCKPIT, Started
 
 THREAD = "01a2ad14-80ad-75e3-86da-d42eb9653a80"
 OTHER_THREAD = "01a2ad14-80ad-75e3-86da-d42eb9653a81"
@@ -166,6 +166,121 @@ class Back(Kept):
         self.assertIsNone(self.hosting.shown())
         self.assertEqual(opener.came_back(), "3 tabs of the last time are open again; Codex is read-only in: orchard. To let it change files, type /permissions there")
         self.assertEqual(opener.came_back(), "")
+
+    def _works(self, *groups: Group, reads: bool = True) -> subprocess.Popen:
+        self._consents(reads)
+        opener = self._opener()
+        self._claude(opener)
+        process = subprocess.Popen(["/bin/sleep", "600"])
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        for group in groups:
+            opener.at_work([Session(group, "claude", "plum", "workspace", "", None, id="plum42-long", pid=process.pid, attach_id="plum42")])
+        opener.at_work([])
+        return process
+
+    def test_the_cockpit_names_the_session_whose_work_the_stop_ended(self):
+        for groups, named in (((Group.WORKING,), True), ((Group.WAITING,), True), ((Group.WORKING, Group.IDLE), False), ((Group.IDLE,), False)):
+            with self.subTest(groups=groups):
+                process = self._works(*groups)
+                process.kill()
+                process.wait()
+                self._crash()
+                self.assertEqual("; at work when STEER-IT last saw them: plum. A command that ran at the stop is lost." in self._opener().came_back(), named)
+                self._crash()
+                self.assertEqual(self._opener().came_back(), "1 tab of the last time is open again")
+                self._crash(starts=False)
+                kept_tabs.forget()
+                self._cockpit()
+
+    def test_a_codex_session_at_work_is_named_whoever_began_its_conversation(self):
+        self._consents(True)
+        for source in ("cli", "exec"):
+            with self.subTest(source=source):
+                opener = self._opener()
+                self._codex(opener)
+                self._records(THREAD, source=source)
+                [place] = (self.root / ".codex" / "sessions").glob(f"**/*-{THREAD}.jsonl")
+                with place.open("a") as file:
+                    file.write(json.dumps({"timestamp": "2026-12-25T14:30:00.000Z", "type": "event_msg", "payload": {"type": "task_started"}}) + "\n")
+                opener.at_work(codex.read())
+                os.kill(kept_tabs.writers()[THREAD], signal.SIGKILL)
+                wait_until(lambda: THREAD not in kept_tabs.writers(), "the stand-in for Codex to end")
+                self._crash()
+                self.assertIn("at work when STEER-IT last saw them: orchard.", self._opener().came_back())
+                self._crash(starts=False)
+                kept_tabs.forget()
+                self._cockpit()
+
+    def test_a_copilot_session_at_work_is_named_too(self):
+        for reads in (True, False):
+            with self.subTest(reads=reads):
+                self._consents(reads)
+                opener = self._opener()
+                self._copilot(opener)
+                (self.root / ".copilot" / "session-state" / TALK / "events.jsonl").write_text(json.dumps({"type": "user.message", "data": {"content": "go"}}) + "\n")
+                opener.at_work(seen := copilot.read())
+                os.kill(copilot.processes()[TALK], signal.SIGKILL)
+                wait_until(lambda: TALK not in copilot.processes(), "the stand-in for Copilot to end")
+                opener.at_work(seen)
+                self._crash()
+                self.assertEqual("at work when STEER-IT last saw them: pear." in self._opener().came_back(), reads)
+                self._crash(starts=False)
+                kept_tabs.forget()
+                self._cockpit()
+
+    def test_the_cockpit_marks_a_copilot_session_at_work_also_while_its_view_hides_the_name(self):
+        self._consents(True)
+        self._copilot(self._opener())
+        events = self.root / ".copilot" / "session-state" / TALK / "events.jsonl"
+        (events.parent / "workspace.yaml").write_text(f"name: pear\ncwd: {self.orchard}\n")
+        lines = [json.dumps({"type": "user.message", "data": {"content": "go"}})]
+        events.write_text("\n".join(lines) + "\n")
+        cockpit = self._engine("show-options", "-gqv", "@cockpit")
+        self._engine("respawn-pane", "-k", "-t", cockpit, shlex.join(["env", "-C", str(self.workspace), f"XDG_CONFIG_HOME={os.environ['XDG_CONFIG_HOME']}", self.python, "-B", "-c", COCKPIT, str(self.hosting.folder)]))
+        wait_until(lambda: "Copilot, no name" in self._engine("capture-pane", "-p", "-t", cockpit), "the cockpit to hide the name")
+        wait_until(lambda: list(json.loads(self.file.read_text())["turns"]) == [TALK], "the mark of the session at work")
+        events.write_text("\n".join([*lines, json.dumps({"type": "assistant.turn_end", "data": {}}), json.dumps({"type": "session.idle", "data": {}})]) + "\n")
+        wait_until(lambda: json.loads(self.file.read_text())["turns"] == {}, "the mark to go when the session rests")
+        shown = self._engine("capture-pane", "-p", "-t", cockpit)
+        self.assertIn("Copilot, no name", shown)
+        self.assertNotIn("pear", shown)
+
+    def test_without_the_permission_to_read_sessions_only_known_work_is_named(self):
+        for group, named in ((Group.WORKING, True), (Group.UNKNOWN, False)):
+            with self.subTest(group=group):
+                process = self._works(group, reads=False)
+                process.kill()
+                process.wait()
+                self._crash()
+                self.assertEqual("at work when STEER-IT last saw them: plum." in self._opener().came_back(), named)
+                self._crash(starts=False)
+                kept_tabs.forget()
+                self._cockpit()
+
+    def test_a_session_that_ran_on_while_the_engine_stopped_lost_nothing(self):
+        self._works(Group.WORKING)
+        self._crash()
+        self.assertEqual(self._opener().came_back(), "1 tab of the last time is open again")
+
+    def test_a_restart_of_the_computer_ended_the_work_also_when_another_process_has_its_number(self):
+        self._works(Group.WORKING)
+        self._crash()
+        with mock.patch.object(kept_tabs, "_boot", return_value="another-start"):
+            self.assertIn("at work when STEER-IT last saw them: plum.", self._opener().came_back())
+
+    def test_a_note_on_work_that_cannot_be_read_costs_no_tab(self):
+        for damage in ("x", ["plum42"], {"plum42": 7}, {"plum42": "x"}):
+            with self.subTest(damage=damage):
+                self._works(Group.WORKING)
+                self._crash(starts=False)
+                self.file.write_text(json.dumps({**json.loads(self.file.read_text()), "turns": damage}))
+                self._cockpit()
+                self.assertIn("1 tab of the last time is open again", self._opener().came_back())
+                self.assertEqual(self._names(), ["plum"])
+                self._crash(starts=False)
+                kept_tabs.forget()
+                self._cockpit()
 
     def test_a_started_codex_tab_says_who_approves_and_how_to_change_it(self):
         opener = self._opener()
@@ -342,7 +457,7 @@ class Back(Kept):
         wait_until(lambda: self.hosting.windows()[0].ended, "the tab to end")
         self._refresh(opener)
         session = Session(Group.IDLE, "copilot", "pear", str(self.orchard), "", None, id=THREAD)
-        opener.know([session])
+        opener.at_work([session])
         for opens in (opener.attend, lambda one: opener.open(one, lambda _: 0)):
             opens(session)
             self._refresh(opener)
@@ -951,10 +1066,10 @@ class Back(Kept):
             did.append(("name", Path(new).name))
             rename(old, new)
 
-        kept_tabs._write("x 2 3", [kept_tabs.Tab("claude", "plum")])
+        kept_tabs._write("x 2 3", [kept_tabs.Tab("claude", "plum")], {})
         first = self.file.read_text()
         with mock.patch.object(os, "fsync", flushed), mock.patch.object(os, "replace", renamed):
-            kept_tabs._write("x 2 3", [kept_tabs.Tab("claude", "pear")])
+            kept_tabs._write("x 2 3", [kept_tabs.Tab("claude", "pear")], {})
         folder = ("folder", self.file.parent.name)
         self.assertEqual(did, [("file", self.file.read_text()), ("name", "tabs-before.json"), ("name", "tabs.json"), folder])
         self.assertEqual(self.file.with_name("tabs-before.json").read_text(), first)
@@ -1122,7 +1237,7 @@ class Back(Kept):
     def test_a_damaged_list_does_not_replace_the_version_before(self):
         before, older, _ = self._two_versions()
         self.file.write_text("{")
-        kept_tabs._write("x 2 3", [kept_tabs.Tab("claude", "plum")])
+        kept_tabs._write("x 2 3", [kept_tabs.Tab("claude", "plum")], {})
         self.assertEqual(before.read_text(), older)
         self.assertEqual([tab.name for tab in kept_tabs.read()[1]], ["plum"])
 

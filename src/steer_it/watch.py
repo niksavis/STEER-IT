@@ -229,6 +229,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         shown = held.joined(listed, calls)
         starter.tidy(shown)
         opener.know(shown)
+        opener.at_work(held.joined(sessions + others, calls))
         starter.poll()
         note_room = scene.note_room(view, columns, rows)
         acting.look()

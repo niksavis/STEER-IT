@@ -10,6 +10,7 @@ from steer_it.session import FULL_ACCESS, SourceError, check_state_folder, check
 TASK = ("prompt", "agent", "role", "model", "effort", "autocompact")
 FIELDS = {"name", "folder", "tool", "here", "access", *TASK}
 FULL = "full"
+COMES_BACK = "{name} is not started: its tab {tab} comes back in STEER-IT with its conversation. When STEER-IT is not open, run steer."
 
 
 def run(file: str) -> int:
@@ -22,6 +23,7 @@ def run(file: str) -> int:
             wall.refuse_linked_start(path)
         running = claude.names() if any(entry["tool"] == "claude" for entry in entries) else set()
         tabs, why_not = up_tab.of_steer_it()
+        due = up_tab.due(tabs) if tabs or not (why_not or herdr.inside()) else []
     except SourceError as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
@@ -30,7 +32,10 @@ def run(file: str) -> int:
     failed = False
     for entry in sorted(entries, key=lambda entry: "here" in entry):
         try:
-            failed |= _open(entry, running, tabs, why_not)
+            if tab := next((tab for tab in due if up_tab.fits(tab, entry["name"], entry["tool"], Path(entry["folder"]))), None):
+                print(COMES_BACK.format(name=entry["name"], tab=tab.name))
+            else:
+                failed |= _open(entry, running, tabs, why_not)
         except SourceError as error:
             print(f"steer: {entry['name']} was not started. {error}", file=sys.stderr)
             failed = True
@@ -71,7 +76,7 @@ def _open(entry: dict[str, str], running: set[str], tabs: up_tab.Tabs | None = N
             resolver.workspace(Path.cwd())
             print(f"{name} ran before. It opens again.")
             return bool(control.open_again(name, tool, access, tabs))
-    if tool == "codex" and codex.runs_in(Path(entry["folder"]).resolve()):
+    if tool == "codex" and (codex.runs_in(Path(entry["folder"]).resolve()) or (tabs and tabs.by_hand(Path(entry["folder"])))):
         print(f"{name}: a Codex session runs in its folder already.{kept}")
         return False
     task = {option: entry[option] for option in TASK if option in entry}
