@@ -1,6 +1,7 @@
 import os
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 from steer_it import processes
 
@@ -28,10 +29,13 @@ def world(pid: int | str) -> World:
 
 
 def seen_from(here: World, pid: int, places: tuple[str, ...]) -> tuple[str, ...]:
-    if os.readlink(processes.PROCESSES / str(pid) / "ns" / "mnt") == here.name:
-        return places
-    there = world(pid)
+    there = here if os.readlink(processes.PROCESSES / str(pid) / "ns" / "mnt") == here.name else world(pid)
     return (*places, *(found for place in places for found in _translated(here, there, place)))
+
+
+def inside(place: Path) -> str:
+    top = os.path.realpath(place)
+    return next((mount.point for mount in world("self").mounts if _below(mount.point, top) is not None), "")
 
 
 def _translated(here: World, there: World, place: str) -> list[str]:

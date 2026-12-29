@@ -99,8 +99,8 @@ def _in(name: str, place: Path, users: clean_use.Users) -> list[Item]:
     try:
         repository = _repository(name, place, trees)
     except GitError as error:
-        loose = [branch for branch in branches if branch not in taken]
-        return [_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path), str(error)) for tree in trees[1:]] + [_item(name, BRANCH, branch, branch, branches[branch], "", str(error)) for branch in loose]
+        items = [_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path), str(error)) for tree in trees[1:]] + [_item(name, BRANCH, branch, branch, tip, "", str(error)) for branch, tip in branches.items() if branch not in taken]
+        return [replace(item, size=_size(item, place, trees[0].head)) for item in items]
     found = [_judged(_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path)), repository, lambda tree=tree: _worktree(repository, tree, users)) for tree in trees[1:]]
     for branch, tip in branches.items():
         if branch not in taken and branch != repository.origin.default:
@@ -126,14 +126,14 @@ def _judged(item: Item, repository: Repository, judge: Callable[[], tuple[int | 
     try:
         size, reason, saves = judge()
     except (Unproved, SourceError, OSError) as error:
-        return replace(item, reason=str(error), size=_size(item, repository))
+        return replace(item, reason=str(error), size=_size(item, repository.place, repository.known))
     return replace(item, size=size, action=REMOVE, reason=reason, saves=saves)
 
 
-def _size(item: Item, repository: Repository) -> int | None:
+def _size(item: Item, place: Path, known: str) -> int | None:
     try:
         if item.kind == BRANCH:
-            return clean_git.weight(repository.place, item.tip, repository.known)
+            return clean_git.weight(place, item.tip, known)
         return clean_files.size(Path(item.path)) if Path(item.path).is_dir() else None
     except (SourceError, OSError):
         return None
@@ -149,6 +149,8 @@ def _worktree(repository: Repository, tree: Tree, users: clean_use.Users) -> tup
     if sum(tree.branch == other.branch for other in repository.trees) > 1:
         raise Unproved(f"another worktree is on {visible(tree.branch)} too")
     admin = clean_git.own(tree.path)
+    if admin.parent != clean_git.common(repository.place) / "worktrees":
+        raise Unproved("its folder now belongs to another repository, so this entry says nothing about the work in it")
     if step := clean_git.open_step(admin):
         raise Unproved(f"a merge, rebase or bisect is open in it ({step})")
     clean_use.check_lock(tree)

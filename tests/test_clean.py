@@ -1,11 +1,13 @@
 import contextlib
 import io
+import itertools
 import json
 import os
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,11 +18,12 @@ from steer_it.session import SourceError
 
 NAME = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 REAL_WORKERS = clean_use._workers
+CLOCK = itertools.count(int(time.time()) - 40_000)
 
 
 def git(place, *words):
     kept = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-    done = subprocess.run(["git", *words], cwd=place, env=kept | NAME, capture_output=True, text=True, check=False)
+    done = subprocess.run(["git", *words], cwd=place, env=kept | NAME | {"GIT_COMMITTER_DATE": f"@{next(CLOCK)} +0000"}, capture_output=True, text=True, check=False)
     if done.returncode:
         raise AssertionError(f"{words}: {done.stderr}")
     return done.stdout.strip()
@@ -158,8 +161,71 @@ class Merged(Workspace):
                     (place / name).write_text(left)
                 self.commit(place, "undo")
                 self.stays("not on trunk")
-                git(place, "revert", "--no-edit", "HEAD")
+                git(place, "reset", "--quiet", "--hard", "HEAD~1")
                 self.goes("by a squash or a rebase")
+
+    def test_a_part_that_was_undone_after_a_second_squash_or_a_rebase_is_no_proof(self):
+        whole = (self.main / "text").read_text()
+        for how in ("two squashes", "rebase"):
+            for undone in ("text", "new"):
+                name = f"{how}-{undone}".replace(" ", "-")
+                with self.subTest(name):
+                    place = self.lane(name, files=(("text", "ONE\n\n\ntwo\n\n\nthree\n"),))
+                    if how == "two squashes":
+                        self.squash(name)
+                    (place / "new").write_text(name)
+                    self.commit(place, "second part")
+                    if how == "two squashes":
+                        self.squash(name)
+                    else:
+                        (self.main / "other").write_text(name)
+                        self.commit(self.main, "other")
+                        git(self.main, "cherry-pick", f"trunk..{name}")
+                        git(self.main, "push", "--quiet")
+                    self.goes("by a squash or a rebase", name)
+                    if undone == "text":
+                        (place / "text").write_text(whole)
+                    else:
+                        (place / "new").unlink()
+                    self.commit(place, "undo")
+                    self.stays("not on trunk", name)
+                    with mock.patch.object(clean_git, "_when", return_value=0):
+                        self.stays("took back or changed something that trunk still has", name)
+                    git(self.main, "worktree", "remove", str(place))
+                    self.stays("not on trunk", name, clean.BRANCH)
+                    (self.main / "text").write_text(whole)
+                    (self.main / "new").unlink()
+                    self.commit(self.main, "start again")
+                    git(self.main, "push", "--quiet")
+
+    def test_a_squash_that_is_older_than_the_last_commit_is_no_proof(self):
+        place = self.lane(files=(("text", "ONE\n\n\ntwo\n\n\nthree\n"),))
+        self.squash()
+        (place / "new").write_text("x\n")
+        self.commit(place, "second part")
+        (self.main / "new").write_text("x\nand more\n")
+        self.commit(self.main, "the second part with a change")
+        git(self.main, "push", "--quiet")
+        (place / "new").unlink()
+        self.commit(place, "undo")
+        self.stays("its last commit is not older than the squash or rebase that trunk has")
+
+    def test_a_squash_of_a_branch_that_took_trunk_in_and_changed_its_mind_is_a_proof(self):
+        place = self.lane(files=(("new", "first\n"), ("new", "second\n"), ("more", "x\n")))
+        (self.main / "text").write_text("one\n\n\nTWO\n\n\nthree\n")
+        self.commit(self.main, "other")
+        git(self.main, "push", "--quiet")
+        git(place, "merge", "--quiet", "-m", "take trunk in", "trunk")
+        (place / "more").unlink()
+        self.commit(place, "not needed")
+        self.squash()
+        self.goes("by a squash or a rebase")
+
+    def test_too_many_commits_are_no_proof(self):
+        self.lane()
+        self.squash()
+        with mock.patch.object(clean_git, "MOST_COMPARED", 1):
+            self.stays("too many commits to compare")
 
     def test_a_squash_that_origin_took_back_later_is_still_a_proof(self):
         self.lane()
@@ -205,8 +271,10 @@ class Merged(Workspace):
     def test_an_origin_that_does_not_answer_keeps_everything(self):
         self.lane()
         self.land()
+        git(self.main, "branch", "loose", "lane")
         self.origin.rename(self.top / "away")
-        self.stays("origin gave no answer")
+        self.assertGreater(self.stays("origin gave no answer").size, 0)
+        self.assertIsNotNone(self.stays("origin gave no answer", "loose", clean.BRANCH).size)
 
     def test_a_newer_origin_is_no_proof_until_it_is_fetched(self):
         self.lane()
@@ -264,8 +332,24 @@ class Kept(Workspace):
         (self.place / ".venv").mkdir()
         (self.place / ".venv" / ".env.example").write_text("x")
         self.goes("merged")
-        (self.place / ".env.local").write_text("x")
-        self.stays(".env.local, which can hold secrets")
+        for name in (".venv/.env", ".env.local"):
+            (self.place / name).write_text("x")
+            self.stays(f"{name}, which can hold secrets")
+            (self.place / name).unlink()
+
+    def test_a_folder_that_now_belongs_to_another_repository_stays(self):
+        self.place.rename(self.top / "away")
+        other = self.top / "other"
+        git(self.top, "clone", "--quiet", str(self.origin), str(other))
+        git(other, "worktree", "add", "--quiet", "-b", "lane", str(self.place))
+        (self.place / "late").write_text("x")
+        self.commit(self.place, "only here")
+        self.stays("now belongs to another repository")
+
+    def test_a_folder_that_is_mounted_in_it_stays(self):
+        disk = clean_mounts.Mount("8:1", "/data", str(self.place / ".venv"))
+        with mock.patch.object(clean_mounts, "world", return_value=clean_mounts.World("here", (disk,))):
+            self.stays("another folder is mounted in it")
 
     def test_many_ignored_bytes_stay(self):
         (self.place / "run.log").write_text("result")
@@ -398,7 +482,8 @@ class Used(Workspace):
     def test_a_real_program_is_found_by_its_folder_its_words_and_its_open_file(self):
         held = self.place / "new"
         with open(held) as file:
-            for where, words, given in ((self.place, (), ()), (self.top, (str(held),), ()), (self.top, (f"--file={held}",), ()), (self.top, (), (file.fileno(),))):
+            near = held.relative_to(self.top)
+            for where, words, given in ((self.place, (), ()), (self.top, (str(held),), ()), (self.top, (f"--file={held}",), ()), (self.top, (str(near),), ()), (self.top, (f"--file={near}",), ()), (self.top, (f"of={near}",), ()), (self.top, (f"--open=file://{held}",), ()), (self.top, (), (file.fileno(),))):
                 with self.subTest(where=where, words=words, given=given):
                     child = subprocess.Popen([sys.executable, "-c", "import sys; print('up', flush=True); sys.stdin.read()", *words], cwd=where, stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=given)
                     self.addCleanup(child.stdout.close)
@@ -454,6 +539,19 @@ class Used(Workspace):
             (proc / "7" / "mountinfo").unlink()
             with self.assertRaises(OSError):
                 clean_mounts.seen_from(here, 7, ("/mnt/my work",))
+
+    def test_a_program_that_uses_a_second_name_of_the_folder_keeps_it(self):
+        mounts = (clean_mounts.Mount("8:1", "/", "/"), clean_mounts.Mount("8:1", str(self.place), "/mnt/work"))
+        here = clean_mounts.World(os.readlink("/proc/self/ns/mnt"), mounts)
+        self.assertIn(str(self.place / "new"), clean_mounts.seen_from(here, os.getpid(), ("/mnt/work/new",)))
+
+    def test_a_live_codex_session_with_the_name_of_an_ended_session_works(self):
+        self.entries.return_value = [{"name": "one", "cwd": str(self.place), "state": "done"}]
+        session = mock.Mock(place=str(self.top))
+        session.name = "one"
+        self.assertEqual(clean_use.users().resting, {"one"})
+        with mock.patch.object(clean_use.codex, "_home", return_value=self.top), mock.patch.object(clean_use.codex, "read", return_value=[session]):
+            self.assertEqual(clean_use.users().resting, frozenset())
 
     def test_a_waiting_session_without_a_folder_keeps_everything(self):
         self.entries.return_value = [{"name": "lost", "state": "blocked"}]

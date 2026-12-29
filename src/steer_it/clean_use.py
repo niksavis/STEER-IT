@@ -90,16 +90,17 @@ def _is_mine(pid: int) -> bool:
 
 def _places(pid: int) -> tuple[str, ...]:
     home = processes.PROCESSES / str(pid)
-    found = {os.readlink(home / "cwd")}
+    here = os.readlink(home / "cwd")
+    found = {here}
     for link in ("exe", *(f"fd/{name}" for name in os.listdir(home / "fd"))):
         try:
             found.add(os.readlink(home / link))
         except FileNotFoundError:
             continue
     for word in (home / "cmdline").read_bytes().split(b"\0"):
-        path = os.fsdecode(word.rpartition(b"=")[2] if word.startswith(b"-") else word)
-        if path.startswith("/"):
-            found.add(os.path.realpath(path))
+        for part in {word, word.partition(b"=")[2], word.rpartition(b"=")[2], word.rpartition(b"file://")[2]} - {b""}:
+            path = os.path.join(here, os.fsdecode(part))
+            found |= {os.path.normpath(path), os.path.realpath(path)}
     for line in (home / "maps").read_text(encoding="utf-8", errors="surrogateescape").splitlines():
         if (at := line.find("/")) > 0:
             found.add(line[at:])
@@ -116,13 +117,14 @@ def _at_the_top(process: processes.Process) -> bool:
 
 
 def _sessions() -> tuple[list[Holder], set[str], list[str]]:
-    holders, resting, unlisted = [], set(), []
+    holders, resting, working, unlisted = [], set(), set(), []
     try:
         for entry in claude._entries(every=True):
             name = visible(str(entry.get("name") or entry.get("sessionId") or "a session"))[:LONGEST]
             if not entry.get("pid") and entry.get("state") in AT_REST:
                 resting.add(name)
                 continue
+            working.add(name)
             why = "works in it" if entry.get("pid") else "has no process now, but it can go on in it"
             place = _real(entry.get("cwd"))
             if place or entry.get("pid"):
@@ -142,13 +144,13 @@ def _sessions() -> tuple[list[Holder], set[str], list[str]]:
         try:
             for each in source.read():
                 name, place = visible(each.name)[:LONGEST], _real(each.place)
+                working.add(name)
                 if place:
                     holders.append(Holder(f"the {tool} session {name}", place, "works in it"))
                 else:
                     unlisted.append(f"{tool} names no folder for {name}")
         except (SourceError, OSError) as error:
             unlisted.append(visible(str(error)))
-    working = {holder.name.removeprefix("the session ") for holder in holders}
     return holders, resting - working, unlisted
 
 
