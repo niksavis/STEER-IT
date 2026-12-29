@@ -214,7 +214,7 @@ class Damaged(Workspace):
             before = log.read_bytes()
             lines = before.splitlines(keepends=True)
             first, last = lines[-2], lines[-1]
-            for harm, row in {"zero": b"\0" * len(first), "zero with its end": b"\0" * (len(first) - 1) + b"\n", "cut": first[:60] + b"\n", "wrong": first[:50] + b"x" + first[51:], "one word": first[:40] + b"\n"}.items():
+            for harm, row in {"zero": b"\0" * len(first), "zero with its end": b"\0" * (len(first) - 1) + b"\n", "cut": first[:60] + b"\n", "wrong": first[:50] + b"x" + first[51:], "one word": first[:40] + b"\n", "empty": b"\n"}.items():
                 with self.subTest(name=name, harm=harm):
                     log.write_bytes(b"".join([*lines[:-2], row, last]))
                     self.assertEqual(next(item.action for item in clean.listed(self.main)[0] if item.name == name), clean.KEEP)

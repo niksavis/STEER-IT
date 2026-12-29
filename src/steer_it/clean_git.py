@@ -315,11 +315,16 @@ def _not_read(error: OSError) -> None:
 
 
 def _log(path: Path) -> list[tuple[str, float, str]]:
-    return [_entry(line) for line in rows(content(path))]
+    return [_entry(line) for line in _whole(path)]
 
 
 def _both(path: Path) -> list[str]:
-    return [word for line in rows(content(path)) for word in _pair(line)]
+    return [word for line in _whole(path) for word in _pair(line)]
+
+
+def _whole(path: Path) -> list[str]:
+    data = content(path)
+    return [os.fsdecode(line) for line in data.removesuffix(b"\n").split(b"\n")] if data else []
 
 
 def _pair(line: str) -> list[str]:
