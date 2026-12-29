@@ -33,10 +33,10 @@ STEER-IT has two kinds of goals:
    steer goal start --file goals.toml
    ```
 
-3. STEER-IT shows each goal and asks once. Only `yes` starts them. With any other answer, no goal starts.
+3. STEER-IT shows each goal and asks once. Only `yes` or `y` starts them. With any other answer, no goal starts.
 4. Press `b` in the cockpit to see them.
 
-`title` and `goal` are needed. `since` is the day from which the goal counts; without it, that is today. `records` names the tasks that belong to the goal, and the page counts them with all tasks below them. `next`, `reason` and `proposed_by` are texts that the page shows.
+`title` and `goal` are needed. `since` is the day from which the goal counts; without it, that is today. `records` names the tasks that belong to the goal, and the page counts the tasks below each of them. It counts a named task itself only when no task is below it. `next`, `reason` and `proposed_by` are texts that the page shows.
 
 The goals are stored in the private task store of the workspace, in a task with the title "Goals of this workspace". STEER-IT writes your yes to its own folder on this computer first. When the task store cannot be reached, the yes stays there, and the cockpit tries again each minute. The page then says "not stored yet" and why.
 

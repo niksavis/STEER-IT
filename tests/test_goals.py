@@ -141,6 +141,8 @@ class OneHistory(unittest.TestCase):
         broken = [text.replace("fruit", "stones"), text.replace("event 1", "event 2"), text[:-1]]
         self.assertEqual((goals.joined(map(entry, broken)).unreadable, goals.joined(map(entry, broken)).goals), (3, ()))
         self.assertEqual(goals.joined([entry("a comment of a person")]).unreadable, 0)
+        half = text.replace("Orchard", "\\ud800")
+        self.assertEqual([(len(found.goals), found.unreadable) for found in [goals.joined([entry(half), entry(text)])]], [(1, 1)])
 
     def test_parts_and_projects_are_found_by_their_goal(self):
         top = event("Acme")
@@ -232,6 +234,16 @@ class NoYesIsLost(Case):
         self.assertIn("cannot be read", self.finish(Store())[0].why)
         self.assertTrue(file.exists())
 
+    def test_a_half_written_yes_of_a_killed_run_goes_away(self):
+        goal_yes.keep(self.root, [event()])
+        old, young, other = (self.folder() / name for name in (f".{'a' * 32}.json.part", f".{'b' * 32}.json.part", ".notes.json.part"))
+        for file in (old, young, other):
+            file.write_text("half")
+        for file in (old, other):
+            os.utime(file, (1, 1))
+        self.finish(Store())
+        self.assertEqual([file.exists() for file in (old, young, other)], [False, True, True])
+
     def test_the_yes_of_another_workspace_is_left_alone(self):
         other = self.base / "other"
         other.mkdir()
@@ -268,6 +280,21 @@ class BeforeTheQuestion(Case):
             self.fits(event(text="turn\u202e back"))
         with self.assertRaisesRegex(SourceError, "secret scanner"):
             self.fits(event(), scan=lambda line: "made-up-rule")
+
+    def test_each_text_that_the_person_reads_is_checked_as_it_is(self):
+        hides, elsewhere = "a helper\x1b[3A\x1b[J", "/mnt" + "/plum/notes"
+        for name in goals.LONGEST:
+            first = "Orchard\n" if name == "text" else ""
+            for value, why in ((hides, "does not show"), (first + elsewhere, "a path of this computer"), (f'{first}{"pass" + "word"} = "made-up-plum-9"', "a secret")):
+                with self.subTest(name=name, why=why), self.assertRaisesRegex(SourceError, why):
+                    self.fits(event(**{name: value}))
+            with self.subTest(name=name), self.assertRaisesRegex(SourceError, "secret scanner"):
+                self.fits(event(**{name: "made-up"}), scan=lambda line: "made-up-rule" if line == "made-up" else None)
+            if name != "text":
+                with self.subTest(name=name), self.assertRaisesRegex(SourceError, "in one line"):
+                    self.fits(event(**{name: "one\ntwo"}))
+        with self.assertRaisesRegex(SourceError, "proposed_by has 101 characters"):
+            event(proposed_by="a" * 101)
 
 
 class RealStore(Case):

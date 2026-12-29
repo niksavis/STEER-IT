@@ -22,7 +22,7 @@ EVENT_ID, DIGEST = re.compile(r"[0-9a-f]{32}"), re.compile(r"[0-9a-f]{64}")
 RECORD = re.compile(register.RECORD_ID.pattern)
 LINES = ("parent", "project", "title", "text", "next", "since", "reason", "by", "proposed_by", "previous", "id")
 LISTS = ("records", "settles")
-LONGEST = {"title": 60, "text": 2000, "next": 300, "reason": 300}
+LONGEST = {"title": 60, "text": 2000, "next": 300, "reason": 300, "proposed_by": 100}
 MOST_RECORDS = 20
 SHOWN = {"title": "Title", "text": "Goal", "next": "Next milestone", "records": "Named tasks", "since": "Runs since"}
 
@@ -144,7 +144,10 @@ def parse(entry: dict) -> Event | None:
         return None
     lines, lists = {name: said[name] for name in LINES}, {name: tuple(said[name]) for name in LISTS}
     event = Event(action=found[1], goal=found[2], at=str(entry.get("at") or ""), writer=str(entry.get("writer") or ""), **lines, **lists)
-    return event if said.get("digest") == event.digest and not _wrong(event) else None
+    try:
+        return event if said.get("digest") == event.digest and not _wrong(event) else None
+    except UnicodeEncodeError:
+        return None
 
 
 def joined(notes: Iterable[dict], kept: Iterable[Event] = ()) -> History:
