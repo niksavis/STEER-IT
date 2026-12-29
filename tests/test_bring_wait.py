@@ -11,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import bring, bring_wait, engine, host_tab, idle, mail, processes, role
+from steer_it import bring, bring_kept, bring_wait, engine, host_tab, idle, mail, processes, role
 from steer_it.session import SourceError, state_folder
 from tests.test_mail import Boxes
 
@@ -234,7 +234,7 @@ class Rows(Waits):
             with self.subTest(more):
                 bring_wait._change(OWNER, lambda _: bring.Kept(wakes=8))
                 self.assertEqual(self.event("PostToolUse", tool_name="Bash", **more), (0, ""))
-                self.assertEqual(bring_wait._kept(OWNER).wakes, wakes)
+                self.assertEqual(bring_kept.read(OWNER).wakes, wakes)
 
     def test_a_working_session_without_the_receipt_waits_and_the_sender_reads_why(self) -> None:
         bring_wait._change(OWNER, lambda _: bring.Kept(wakes=8, session="plum"))
@@ -261,12 +261,12 @@ class Rows(Waits):
 
     def test_a_permission_dialog_for_the_receipt_turns_it_off(self) -> None:
         self.assertEqual(self.event("PermissionRequest", tool_name="Bash", tool_input={"command": f"{bring.RECEIPT}"}), (0, ""))
-        self.assertTrue(bring_wait._kept(OWNER).asked)
+        self.assertTrue(bring_kept.read(OWNER).asked)
 
     def test_a_state_that_cannot_be_read_waits_for_the_pause(self) -> None:
         self.event("Stop", lives=2)
         (state_folder() / bring_wait.FOLDER / "4242-7.json").write_text("{")
-        self.assertEqual(bring_wait._kept(OWNER).wakes, bring.MOST_IN_A_ROW)
+        self.assertEqual(bring_kept.read(OWNER).wakes, bring.MOST_IN_A_ROW)
 
     def test_a_turn_that_was_broken_off_counts_as_a_rest_by_the_state_of_the_session(self) -> None:
         bring_wait._change(OWNER, lambda _: bring.Kept(wakes=8, session="plum"))
@@ -289,12 +289,12 @@ class Rows(Waits):
         state, why = self.state(key)
         self.assertEqual(state, "stored")
         self.assertIn("W1 got 20 messages from O1", why)
-        self.assertEqual(bring_wait._kept(OWNER).waits, ("O1",))
+        self.assertEqual(bring_kept.read(OWNER).waits, ("O1",))
         self.send("O2", "W1", mail.NOTE, "of another")
         self.assertEqual(self.event("Stop")[0], bring.WAKES)
         code, said = self.event("UserPromptSubmit", prompt="go on")
         self.assertEqual(code, bring.WAKES)
-        self.assertEqual((self.state(key), bring_wait._kept(OWNER).waits), (("stored", ""), ()))
+        self.assertEqual((self.state(key), bring_kept.read(OWNER).waits), (("stored", ""), ()))
 
     def ring(self, *names: str) -> tuple[int, str]:
         places = {name: {"name": name, "number": 1} for name in names}
@@ -334,7 +334,7 @@ class Rows(Waits):
                 self.about |= {"sessionId": session}
                 self.assertEqual(self.event("SessionStart", session_id=session, source="resume")[0] == bring.WAKES, comes)
                 self.assertEqual("got 20 messages from O1" in self.state(key)[1], not comes)
-                self.assertEqual(bring_wait._kept(OWNER).scheduled_it("look"), not comes)
+                self.assertEqual(bring_kept.read(OWNER).scheduled_it("look"), not comes)
 
     def test_the_count_of_a_conversation_goes_with_a_word_of_the_person_and_after_a_month(self) -> None:
         self.stopped()
@@ -536,7 +536,7 @@ class Again(Waits):
 
     def test_a_compaction_is_no_new_start(self) -> None:
         self.event("SessionStart", lives=2, source="compact")
-        self.assertFalse(bring_wait._kept(OWNER).again)
+        self.assertFalse(bring_kept.read(OWNER).again)
 
 
 class Hooks(Boxes):

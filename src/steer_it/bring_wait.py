@@ -8,7 +8,7 @@ from collections.abc import Callable, Collection
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from steer_it import bring, claude, hook, host_tab, idle, mail, mail_command, own_text, processes, role_holder, seen
+from steer_it import bring, bring_kept, claude, hook, host_tab, idle, mail, mail_command, own_text, processes, role_holder, seen
 from steer_it.session import SourceError, private, state_folder
 
 FOLDER = idle.BRING
@@ -18,7 +18,6 @@ LAST_AGAIN = 5.0
 SELDOM = 60.0
 BETWEEN = 0.2
 TRIES = 5
-HOLDS = "{name} got {most} messages from {sender} since the person last wrote there. This one waits. It comes when the person writes to {name} or lets it go on in the cockpit"
 LONG = "a message of {sender} to {name} has more text or lines than STEER-IT can bring into a session. This one waits until {name} runs steer mail read"
 NO_TURN = "STEER-IT brought this message to {name} and did not see a turn begin with it. STEER-IT brings it once more when {name} rests after the person wrote there or after {name} started again"
 TYPED = "the input line of {name} holds text that was not sent. STEER-IT brings this message when that line is empty"
@@ -27,8 +26,6 @@ NO_VIEW = "STEER-IT cannot find the one tab that shows {name}, or the session is
 WORKS = "the count of messages and notices in a row for {name} is at {most} or more, and STEER-IT did not see the command {receipt} run. STEER-IT brings this message when {name} has rested for about 2 seconds"
 MOST_TEXT = 9_300
 LASTS = 30 * 86_400
-
-type Owner = tuple[int, int, str]
 
 
 def run() -> int:
@@ -49,7 +46,7 @@ def run() -> int:
         return 0
 
 
-def _applies(owner: Owner, event: dict) -> None:
+def _applies(owner: bring_kept.Owner, event: dict) -> None:
     name, now = event.get("hook_event_name"), time.monotonic()
     command = str((event.get("tool_input") or {}).get("command") or "")
     session = str(event.get("session_id") or "")
@@ -69,7 +66,7 @@ def _applies(owner: Owner, event: dict) -> None:
         _change(owner, lambda kept: replace(kept.rests(now), session=session))
 
 
-def _arrived(owner: Owner, prompt: str) -> bool:
+def _arrived(owner: bring_kept.Owner, prompt: str) -> bool:
     if bring.LEAD not in prompt:
         return False
     for _ in range(TRIES):
@@ -79,7 +76,7 @@ def _arrived(owner: Owner, prompt: str) -> bool:
     return False
 
 
-def _waits(owner: Owner) -> int:
+def _waits(owner: bring_kept.Owner) -> int:
     told: dict[str, str] = {}
     before, step, due = None, FIRST_AGAIN, 0.0
     while seen.started(owner[0]) == owner[1]:
@@ -100,7 +97,7 @@ def _waits(owner: Owner) -> int:
     return 0
 
 
-def _look(owner: Owner, told: dict[str, str] | None = None) -> tuple[str, float]:
+def _look(owner: bring_kept.Owner, told: dict[str, str] | None = None) -> tuple[str, float]:
     entry = role_holder.who(owner[:2])
     if entry is None:
         return "", FIRST_AGAIN
@@ -125,8 +122,8 @@ def _look(owner: Owner, told: dict[str, str] | None = None) -> tuple[str, float]
     return f"{bring.ASKS if kept.asks() else bring.FOLLOW}\n\n{mail.together(handed)}", 0.0
 
 
-def _holds(owner: Owner, unread: list[mail.Handed]) -> bring.Kept:
-    kept, writers = _kept(owner), {mail.writer(one) for one in unread}
+def _holds(owner: bring_kept.Owner, unread: list[mail.Handed]) -> bring.Kept:
+    kept, writers = bring_kept.read(owner), {mail.writer(one) for one in unread}
     return kept if kept.holds(writers) == kept else _change(owner, lambda found: found.holds(writers))
 
 
@@ -166,7 +163,7 @@ def _keys(found: list[mail.Handed]) -> set[str]:
 def _stopped(name: str, due: list[mail.Handed], braked: Collection[str]) -> dict[str, str]:
     first = {mail.writer(one): one for one in reversed(due)}
     long = {sender: LONG.format(sender=sender, name=name) for sender, one in first.items() if _longest(one) > MOST_TEXT}
-    return long | {sender: HOLDS.format(most=bring.MOST_FROM_ONE, sender=sender, name=name) for sender in braked}
+    return long | {sender: bring_kept.holds(name, sender) for sender in braked}
 
 
 def _longest(one: mail.Handed) -> int:
@@ -188,7 +185,7 @@ def _rested(kept: bring.Kept, about: dict) -> bring.Kept:
     return kept.rests(time.monotonic() - max(0.0, time.time() - since / 1000))
 
 
-def _unclear(owner: Owner, about: dict, session: str) -> str:
+def _unclear(owner: bring_kept.Owner, about: dict, session: str) -> str:
     name, kind = about.get("name"), about.get("kind")
     job = about.get("jobId") if kind == "bg" else ""
     if not session or about.get("sessionId") != session or not isinstance(name, str) or not name:
@@ -222,29 +219,18 @@ def _is_seen_elsewhere(tab: host_tab.Tab, name: str, session: str) -> bool:
     return False
 
 
-def _marks(owner: Owner) -> list[int]:
+def _marks(owner: bring_kept.Owner) -> list[int]:
     boxes = mail._boxes()
     folders = [boxes / name / part for name in mail._names(boxes) for part in ("out", "in")]
-    return [mail._changed(each) for each in (*folders, _file(owner))]
+    return [mail._changed(each) for each in (*folders, bring_kept.place(owner))]
 
 
-def _file(owner: Owner) -> Path:
-    return idle._place(owner[0], owner[1], FOLDER).with_suffix(".json")
-
-
-def _kept(owner: Owner) -> bring.Kept:
-    place = _file(owner)
-    if not place.exists():
-        return bring.Kept()
-    return bring.Kept.of(seen.read(place))
-
-
-def _change(owner: Owner, work: Callable[[bring.Kept], bring.Kept]) -> bring.Kept:
-    place = _file(owner)
+def _change(owner: bring_kept.Owner, work: Callable[[bring.Kept], bring.Kept]) -> bring.Kept:
+    place = bring_kept.place(owner)
     seen._private(place.parent)
     with open(place.with_suffix(".change"), "w", encoding="utf-8", opener=private) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        before = _kept(owner)
+        before = bring_kept.read(owner)
         kept = work(before)
         seen._replace(place, asdict(kept))
         if kept.session and (kept.session, kept.sent, kept.scheduled) != (before.session, before.sent, before.scheduled):

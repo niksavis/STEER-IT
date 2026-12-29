@@ -6,7 +6,7 @@ from dataclasses import asdict
 from pathlib import Path
 from unittest import mock
 
-from steer_it import bring, bring_wait, consent, entries, exchange_notice, idle, privacy, role_holder, seen, watch
+from steer_it import bring, bring_kept, consent, entries, exchange_notice, idle, privacy, role_holder, seen, watch
 from steer_it.session import state_folder
 
 FULL = {"O1": bring.MOST_FROM_ONE}
@@ -30,7 +30,7 @@ class ExchangeNotice(unittest.TestCase):
         self.notice = exchange_notice.Notice()
 
     def put(self, pid: int, began: int, *waits: str) -> Path:
-        place = bring_wait._file((pid, began, "claude"))
+        place = bring_kept.place((pid, began, "claude"))
         place.parent.mkdir(parents=True, exist_ok=True)
         place.write_text(json.dumps(asdict(bring.Kept(sent=dict.fromkeys(waits, FULL["O1"]), waits=waits))))
         return place
