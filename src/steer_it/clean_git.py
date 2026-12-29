@@ -14,7 +14,7 @@ from steer_it.session import SourceError, visible
 ORIGIN = "origin"
 COMMIT = re.compile(r"[0-9a-f]{40,64}\b")
 HEADS = "refs/heads/"
-SECONDS = 60
+SECONDS, LONG = 60, 600
 MOST_COMMITS = 400
 OFFLINE = dict(repository.QUIET)
 ONLINE = {name: value for name, value in OFFLINE.items() if name != "GIT_ALLOW_PROTOCOL"} | {"GIT_TERMINAL_PROMPT": "0", "SSH_ASKPASS_REQUIRE": "never", "GCM_INTERACTIVE": "never"}
@@ -50,13 +50,13 @@ class Proof:
     how: str
 
 
-def run(place: Path, *words: str, given: bytes | None = None, good: tuple[int, ...] = (0,), online: bool = False, extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[bytes]:
+def run(place: Path, *words: str, given: bytes | None = None, good: tuple[int, ...] = (0,), online: bool = False, extra: dict[str, str] | None = None, seconds: int = SECONDS) -> subprocess.CompletedProcess[bytes]:
     kept = {name: value for name, value in os.environ.items() if not name.startswith("GIT_") and name != "SSH_ASKPASS"}
     source = {"input": given} if given is not None else {"stdin": subprocess.DEVNULL}
     try:
-        done = subprocess.run(["git", "-c", "core.fsmonitor=false", *words], cwd=place, env=kept | (ONLINE if online else OFFLINE) | (extra or {}), capture_output=True, timeout=SECONDS, start_new_session=True, **source)
+        done = subprocess.run(["git", "-c", "core.fsmonitor=false", *words], cwd=place, env=kept | (ONLINE if online else OFFLINE) | (extra or {}), capture_output=True, timeout=seconds, start_new_session=True, **source)
     except subprocess.TimeoutExpired:
-        raise GitError(f"git {words[0]} gave no answer in {SECONDS} seconds") from None
+        raise GitError(f"git {words[0]} gave no answer in {seconds} seconds") from None
     except OSError as error:
         raise GitError(f"git did not start: {error.strerror}") from None
     if done.returncode not in good:
@@ -89,6 +89,15 @@ def trees(place: Path) -> list[Tree]:
 def branches(place: Path) -> dict[str, str]:
     lines = text(place, "for-each-ref", "--format=%(objectname) %(refname)", HEADS).splitlines()
     return {name.removeprefix(HEADS): tip for tip, _, name in (line.partition(" ") for line in lines)}
+
+
+def fetch(place: Path) -> None:
+    if ORIGIN not in text(place, "remote").split("\n"):
+        return
+    try:
+        run(place, "-c", "maintenance.auto=false", "fetch", "--quiet", "--no-write-fetch-head", "--no-recurse-submodules", ORIGIN, online=True, seconds=LONG)
+    except GitError as error:
+        raise GitError(f"{ORIGIN} gave no answer ({error}), so nothing proves that work is saved") from None
 
 
 def origin(place: Path) -> Origin:
@@ -150,7 +159,7 @@ def _landed(place: Path, paths: bytes, base: str, tip: str, default: str, ahead:
     lines = text(place, "rev-list", "--first-parent", "--format=%H %T %P", "--no-commit-header", default, f"^{base}").splitlines()
     history = [line.split() for line in lines]
     after = [tree for _, tree, *_ in history]
-    with _objects_aside(place) as aside:
+    with objects_aside(place) as aside:
         for at, (commit, _, *parents) in enumerate(history):
             if commit not in touched or not parents:
                 continue
@@ -163,7 +172,7 @@ def _landed(place: Path, paths: bytes, base: str, tip: str, default: str, ahead:
 
 
 @contextmanager
-def _objects_aside(place: Path) -> Iterator[dict[str, str]]:
+def objects_aside(place: Path) -> Iterator[dict[str, str]]:
     objects = str(common(place) / "objects")
     if os.pathsep in objects or objects.startswith('"'):
         raise GitError("the folder name of the repository has a character that Git needs for itself")

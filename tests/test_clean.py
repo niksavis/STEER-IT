@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import clean, clean_files, clean_git, clean_mounts, clean_use, cli, guard, lifecycle
+from steer_it import clean, clean_files, clean_git, clean_judge, clean_mounts, clean_use, cli, guard, lifecycle
 from steer_it.clean_files import Unproved
 from steer_it.session import SourceError
 
@@ -50,7 +50,7 @@ class Workspace(unittest.TestCase):
         self.workers = self.set(mock.patch.object(clean_use, "_workers", return_value=([], [])))
         for tool in (clean_use.codex, clean_use.copilot):
             self.set(mock.patch.object(tool, "_home", return_value=self.top / "none"))
-        self.set(mock.patch.object(clean, "QUIET_SECONDS", 0))
+        self.set(mock.patch.object(clean_judge, "QUIET_SECONDS", 0))
         self.origin = self.top / "origin.git"
         self.main = self.top / "app"
         git(self.top, "init", "--quiet", "--bare", "--initial-branch=trunk", str(self.origin))
@@ -308,14 +308,14 @@ class Kept(Workspace):
         self.stays("it holds a submodule")
 
     def test_work_in_the_last_minutes_stays(self):
-        with mock.patch.object(clean, "QUIET_SECONDS", 300):
+        with mock.patch.object(clean_judge, "QUIET_SECONDS", 300):
             self.stays("it stays for 5 min after that")
 
     def test_a_step_of_git_that_only_its_folder_shows_stays(self):
         admin = clean_git.own(self.place)
         for log in ((clean_git.common(self.main) / "logs" / "refs" / "heads" / "lane"), admin / "logs" / "HEAD"):
             log.write_text("".join(f"{line.rpartition('> ')[0]}> 1000000000 +0000\t{line.partition(chr(9))[2]}" for line in log.read_text().splitlines(keepends=True)))
-        with mock.patch.object(clean, "QUIET_SECONDS", 300):
+        with mock.patch.object(clean_judge, "QUIET_SECONDS", 300):
             for path in sorted(admin.rglob("*")):
                 os.utime(path, (1_000_000_000, 1_000_000_000))
             self.goes("merged")
@@ -344,7 +344,7 @@ class Kept(Workspace):
     def test_a_new_worktree_without_a_commit_stays_for_a_day(self):
         self.lane("fresh", files=())
         self.stays("it stays for 24 h", "fresh")
-        with mock.patch.object(clean, "UNUSED_SECONDS", 0):
+        with mock.patch.object(clean_judge, "UNUSED_SECONDS", 0):
             self.goes("merged", "fresh")
 
     def test_a_branch_without_a_history_stays(self):
@@ -563,7 +563,7 @@ class Command(Workspace):
         self.assertEqual((item["repository"], item["kind"], item["name"], item["branch"], item["action"]), ("app", "worktree", "lane", "lane", "remove"))
         self.assertGreater(item["size"], 0)
 
-    def test_without_the_dry_run_it_removes_nothing_and_says_so(self):
+    def test_an_agent_cannot_start_a_removal_and_is_told_what_it_can_do(self):
         self.lane()
         self.land()
         before = everything(self.top)

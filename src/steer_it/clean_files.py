@@ -39,6 +39,12 @@ def check(tree: Tree, main: Path) -> Files:
     return found
 
 
+def check_writable(top: Path) -> None:
+    for folder, _, _ in os.walk(top):
+        if not os.access(folder, os.W_OK | os.X_OK):
+            raise Unproved(f"its folder {clean_git.shown(os.path.relpath(folder, top))} is read-only, so Git could not delete all of it")
+
+
 def size(top: Path) -> int:
     found, folders = 0, [str(top)]
     while folders:

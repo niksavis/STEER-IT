@@ -389,9 +389,11 @@ For a Claude Code session, `steer hook --state` and `steer start` also keep the 
 
 `steer health` names each running session that is over a limit, with the value and one next step. It only reads: it ends, compacts and starts nothing. It looks at five things: the size of the context, the memory of the session with all its programs, the average processor time since the last turn of an idle session ended, a suspended process, and a session that may hang. A session may hang when it has worked for 10 minutes or more, its last entry is as old, it waits for no tool, and it used no processor time in 3 seconds. For a context over the limit it also says when the session has no autocompact size, and how to give it one. What STEER-IT could not measure is listed as "Not known" with the reason. The context and the hang are read only for Claude Code, from numbers and times in its session file, and only with `steer activity on`. The processor time of an idle session needs `steer hook --state` on the Stop event: it keeps the time, the processor time of each process of the session, the permission mode and the number of background tasks in `turn-ends` in the STEER-IT state folder, and no text. It is not known while the session waits for your answer, in the first 10 minutes after a turn, and when several sessions share one process or a Codex helper session may run in it. For a Copilot session STEER-IT does not know the process, so its memory and processor time are not known. Processes are read only on Linux. `--all` also shows the values of the sessions below each limit, and `--json` prints everything for another program.
 
-`steer clean --dry-run` lists the worktrees and branches that coding agents left behind, in the workspace and in each of its projects, whatever tool made them. Outside a workspace it looks at the repository of the current folder. Each line has the action, the size, the reason and what would be saved first. It changes nothing: it asks origin for its branches, it fetches nothing, and this version has no removal yet. Git may renew the time of an object file that it compares, never its content. `--json` prints the list for another program.
+`steer clean` removes the merged worktrees and their branches that coding agents left behind, in the workspace and in each of its projects, whatever tool made them. Outside a workspace it looks at the repository of the current folder. It first runs `git fetch origin` in each repository. Each line of the answer has the action, the size and the reason. Only a person at a terminal, or the cockpit that a person started, can start it. An agent gets a refusal.
 
-It says `remove` only when all of this is proved:
+`steer clean --dry-run` lists the same items with what would happen and what would be saved first, and an agent may run it. It changes nothing: it asks origin for its branches and fetches nothing. Git may renew the time of an object file that it compares, never its content. `--json` prints the list for another program.
+
+It removes an item only when all of this is proved:
 
 - Each commit of the branch is on the default branch of origin, by a merge, a squash or a rebase. A closed pull request or a branch that is gone on origin is no proof. When origin is newer than your copy, nothing is proved until you run `git fetch origin`.
 - The worktree has no unsaved or new file, no open merge or rebase, no submodule, no other repository and no file that a filter of Git changes in it, and Git did not work in it in the last 5 minutes.
@@ -399,6 +401,17 @@ It says `remove` only when all of this is proved:
 - It has no `.env` file of its own and at most 100 MB of ignored files that are no known cache.
 
 Everything else is `keep`, with the first reason that was found. A branch without a commit of its own stays for 24 hours. A branch without a worktree also stays while origin has a branch of the same name. STEER-IT does not see programs that another user of the computer runs, for example in a container, and it does not see a program on another computer that uses the folder over the network. The size is what a removal frees: a file that has a second name elsewhere counts as nothing. For a branch it is the size of the objects that the default branch does not have, and Git frees them only later.
+
+Before it removes a worktree, it gives the folder a new name next to the old one, so that a program that comes late does not find it, and looks at everything again. When something changed, it puts the folder back and says what changed. When a run is stopped half way, the next run puts the folder back or ends the removal, and says which.
+
+What only the worktree or the branch holds is saved first and kept for 30 days: commits that the default branch does not have, also those of an earlier state of the branch, and ignored files that are no known cache. The line of the item names the folder and the last day. The next `steer clean` after that day deletes it. To get something back, go to the repository and use the folder that the line names:
+
+```sh
+git fetch FOLDER/commits.bundle 'refs/steer-it/*:refs/heads/saved/*'
+tar -xf FOLDER/ignored-files.tar -C EMPTY_FOLDER
+```
+
+`about.json` in the same folder has the name of the branch and its last commit. The files are readable only for your user. An ignored file can hold a secret, so do not share the folder.
 
 To change a limit, add it to `config.toml` in the STEER-IT settings folder. These are the values that count when you set none:
 
