@@ -1,10 +1,10 @@
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 
-from steer_it import bundle, cockpit, goal_yes, goals, needs, team
+from steer_it import bundle, cockpit, goal_propose, goal_yes, goals, needs, team
 from steer_it.cockpit import BOLD, GREY, Bar, Line, clip, width_of
 from steer_it.goal_page import NOT_READ, NOT_READ_AGAIN, READING, Found, Row, day_of, moment_of
 from steer_it.goals import Event, Goal, History
@@ -15,7 +15,7 @@ from steer_it.start_panel import BACK_TAB, CARET, CLEAR, ENTER, ERASE, ERROR, ES
 
 ADD, CHANGE, END, CHOOSE, DISCARD = "add", "change", "end", "choose", "discard"
 KEYS = {"a": ADD, "c": CHANGE, "x": END}
-CLOSE, YES = "close", "yes"
+CLOSE, YES, NO = "close", "yes", "no"
 BELONGS, TITLE, TEXT, NEXT, TASKS, SINCE, STATE, VERSION, REASON = "Belongs to", "Title", "Goal", "Next milestone", "Named tasks", "Runs since", "It is", "Version", "Reason"
 COCKPIT = "cockpit"
 LABEL = 17
@@ -40,6 +40,9 @@ TOLD = {ADD: f"the goal is added; {goal_yes.NOT_YET}", CHANGE: f"the goal is cha
 WARNED = "Your text is not stored. Press Esc again to close and lose it"
 MORE = ". Press ↓ to read on"
 AGAIN = "Press y again when you have read it"
+AGAIN_NO = "Press n again when you have read it"
+REFUSED = "the proposal is refused; no goal is changed"
+GONE = "this proposal does not fit any more, because the goal was changed after it"
 ONLY_A_PERSON = "only a person sets a goal, so this does not work in a cockpit inside a coding agent"
 
 type Place = tuple[str, str]
@@ -161,6 +164,25 @@ def opened(key: str, found: Found, rows: Sequence[Row], row: Row | None, workspa
     return Form(END, root, found.history, [Field(STATE, choices=ENDS), _reason()], goal)
 
 
+def proposed(proposal: goal_propose.Proposal, history: History | None, workspace: Path | None, names: dict[str, str], scan: Callable[[], Callable[[str], str | None]] = bundle.secret_scan) -> "Form":
+    if goal_yes.in_agent():
+        raise SourceError(ONLY_A_PERSON)
+    if history is None:
+        raise SourceError(f"{READING}. Try again in a moment")
+    if not goal_propose.stands(proposal, history):
+        raise SourceError(GONE)
+    asked, by = proposal.event, proposal.by(names)
+    given = replace(asked, id=proposal.yes, by=COCKPIT, proposed_by=by, at="", writer="", waits="", settles=())
+    kind = {goals.STARTS: ADD, goals.CHANGES: CHANGE}.get(asked.action, END)
+    parent = history.find(asked.parent) if asked.parent else None
+    where = f"the project {visible(asked.project)}" if asked.project else f"a part of {visible(parent.now.title)}" if parent else f"the workspace {visible(workspace.name) if workspace else ''}"
+    form = Form(kind, Path(proposal.root), history, [Field(BELONGS, choices=((where, (asked.project, asked.parent)),))], history.find(asked.goal), scan=scan, proposal=proposal, event=given)
+    ledger_write(form.root)
+    goal_yes.fits([given], form.scan())
+    form.asks = True
+    return form
+
+
 def _written(title: str = "", text: str = "", following: str = "", tasks: str = "", since: str = "") -> list[Field]:
     longest = goals.LONGEST
     return [Field(TITLE, title, longest["title"]), Field(TEXT, text, longest["text"]), Field(NEXT, following, longest["next"]), Field(TASKS, tasks, MOST_TASKS), Field(SINCE, since or date.today().isoformat(), 10)]
@@ -202,6 +224,7 @@ class Form:
     fields: list[Field]
     goal: Goal | None = None
     kept: goal_yes.Kept | None = None
+    proposal: goal_propose.Proposal | None = None
     scan: Callable[[], Callable[[str], str | None]] = bundle.secret_scan
     focus: int = 0
     asks: bool = False
@@ -218,11 +241,15 @@ class Form:
     def __post_init__(self) -> None:
         self.before = [one.shown for one in self.fields]
 
+    @property
+    def has_no_form(self) -> bool:
+        return self.kind == DISCARD or self.proposal is not None
+
     def sees(self, history: History | None) -> None:
         self.history = history if history is not None else self.history
 
     def back(self) -> None:
-        self.asks = self.is_shown = self.kind == DISCARD and self.asks
+        self.asks = self.is_shown = self.has_no_form and self.asks
         self.scroll = 0
 
     def paste(self, text: str) -> None:
@@ -257,8 +284,10 @@ class Form:
         steps = {**dict.fromkeys(cockpit.UP, -1), **dict.fromkeys(cockpit.DOWN, 1), cockpit.PAGE_UP: -self.page, cockpit.PAGE_DOWN: self.page}
         if key == "y":
             return YES
+        if key == "n" and self.proposal is not None:
+            return NO
         if key in (ESCAPE, "n"):
-            if self.kind == DISCARD:
+            if self.has_no_form:
                 return CLOSE
             self.said = ""
             self.back()
@@ -327,15 +356,20 @@ class Form:
 
     def _stands(self, event: Event) -> None:
         if self.kind == ADD:
-            same = (one for one in self.history.goals if one.id != event.goal and one.state == goals.RUNNING)
-            if any((one.now.project, one.now.parent, one.now.title) == (event.project, event.parent, event.title) for one in same):
-                raise SourceError(f"a goal with the title {event.title!r} runs here already. Give this one another title")
-            if event.parent and self.history.find(event.parent) is None:
-                raise SourceError("the goal that gets this part is gone. Choose another one")
+            goals.starts(self.history, event)
         elif self.goal:
             now = self.history.find(self.goal.id)
             if now is None or {one.key for one in now.versions} != {one.key for one in self.goal.versions}:
                 raise SourceError("this goal was changed in the meantime. Close this form with Esc, read the new text and start again")
+
+    def refuse(self) -> bool:
+        try:
+            if self.proposal is not None:
+                goal_propose.refuse(self.proposal)
+        except OSError as error:
+            self.said = f"The proposal is not refused: {error.strerror or type(error).__name__}"
+            return False
+        return True
 
     def store(self) -> bool:
         try:
@@ -350,6 +384,8 @@ class Form:
         return True
 
     def bar(self) -> Bar:
+        if self.proposal is not None:
+            return [("y", "yes, store it"), ("n", "no, refuse it"), ("Esc", "answer later"), *([("↑↓", "read on")] if self.last else [])]
         if self.asks:
             return [("y", "yes, discard it" if self.kind == DISCARD else "yes, store it"), ("Esc", "no, keep it" if self.kind == DISCARD else "back to the form"), *([("↑↓", "read on")] if self.last else [])]
         chooses = [("←→", "choose")] if self.fields[self.focus].choices else []
@@ -359,6 +395,8 @@ class Form:
         named = visible(self.goal.now.title) if self.goal else ""
         titles = {ADD: "New goal", CHANGE: "Change a goal", END: "End a goal", CHOOSE: "Choose a version", DISCARD: "Discard a change"}
         way_out = "[Esc] back to the form" if self.asks and self.kind != DISCARD else "[Esc] close, nothing is stored" if self.kind != DISCARD else "[Esc] close, nothing is lost"
+        if self.proposal is not None:
+            titles, way_out = {ADD: "Proposed goal", CHANGE: "Proposed change of a goal", END: "Proposed end of a goal"}, "[Esc] answer later"
         return Opened(titles[self.kind], named, way_out, self.fill, self._wants(), least=LEAST)
 
     def _wants(self) -> int:
@@ -427,6 +465,11 @@ class Form:
         event = self.event
         if event is None:
             return []
+        if self.proposal is not None:
+            return [*_flowing(f"{event.proposed_by[:1].upper()}{event.proposed_by[1:]} asks this since {_when(replace(event, at=self.proposal.at))}.", width, GREY), Line(""), *self._told_of(event, width)]
+        return self._told_of(event, width)
+
+    def _told_of(self, event: Event, width: int) -> list[Line]:
         reason = [Line(""), *_flowing(f"{REASON}: {event.reason}", width)] if event.reason else []
         if self.kind == ADD:
             facts = [(NEXT, event.next), (TASKS, ", ".join(event.records)), (SINCE, event.since)]

@@ -1,0 +1,242 @@
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+from steer_it import bundle, goal, goal_request, goal_set, goal_yes, goals, resolver, seen, state
+from steer_it.goals import Event, Goal, History
+from steer_it.session import SourceError
+
+FOLDER, FORMAT = "goal-proposals", 1
+KEY, LABEL = "v", "read the proposed goal"
+WAITS, REFUSED = goal_request.WAITS, goal_request.REFUSED
+MOST_WAITING, OLD = 20, timedelta(days=90)
+NAME = re.compile(r"[0-9a-f]{64}\.json")
+TEXTS = ("root", "note", "session", "at", "state", "digest")
+DOES = {goals.STARTS: "proposes a new goal", goals.CHANGES: "proposes to change the goal", goals.REACHES: "proposes that this goal is reached", goals.STOPS: "proposes to stop the goal"}
+KEPT = f"A person answers this proposal in the cockpit of STEER-IT, with the key {KEY}. No goal is changed until then."
+BY_A_PERSON = "only a coding agent proposes a goal. You set one yourself: press b in the cockpit of STEER-IT, then a, c or x"
+
+
+@dataclass(frozen=True)
+class Proposal:
+    store: str
+    session: str
+    at: str
+    event: Event
+    digest: str
+    state: str
+    root: str
+
+    @property
+    def yes(self) -> str:
+        return hashlib.sha256(f"{self.digest} {self.at}".encode()).hexdigest()[:32]
+
+    @property
+    def target(self) -> tuple[str, ...]:
+        event = self.event
+        return (event.project, event.parent, event.title.casefold()) if event.action == goals.STARTS else (event.goal,)
+
+    def by(self, names: dict[str, str]) -> str:
+        if not self.session:
+            return "a coding agent"
+        named = seen.clean(names.get(self.session, ""), 60) or seen.clean(self.session, 8) or "unknown"
+        return f"the {state.STORES[self.store].capitalize()} session {named}"[: goals.LONGEST["proposed_by"]]
+
+
+def propose(goal_text: str, title: str | None, text: str | None, following: str | None, records: str | None, since: str, project: str, part_of: str, ended: str, reason: str) -> int:
+    try:
+        if not goal_yes.in_agent():
+            raise SourceError(BY_A_PERSON)
+        root = resolver.workspace(Path.cwd())
+        history = goals.read(root, [event for kept in goal_yes.waiting(root) for event in kept.shown()])
+        given = {"title": title, "text": text, "next": following, "since": _day(since)}
+        fields: dict[str, object] = {name: value.strip() for name, value in given.items() if value is not None}
+        fields |= {"records": tuple(dict.fromkeys(one for one in re.split(r"[,\s]+", records) if one))} if records is not None else {}
+        event = _of_a_goal(history, goal_text, fields, project or part_of, ended, reason.strip()) if goal_text else _new(root, history, fields, project, part_of, ended, reason.strip())
+        goal_yes.fits([event], bundle.secret_scan())
+        _keep(root, event)
+    except goal_set.UNREADABLE as error:
+        print(f"steer: {error}", file=sys.stderr)
+        return 1
+    print(KEPT)
+    return 0
+
+
+def _day(since: str) -> str | None:
+    if not since:
+        return None
+    try:
+        day = date.fromisoformat(since)
+    except ValueError:
+        raise SourceError(f"--since: {since!r} is no day such as 2026-01-31") from None
+    if day > date.today():
+        raise SourceError(f"--since: {since} has not come yet")
+    return day.isoformat()
+
+
+def _of_a_goal(history: History, name: str, fields: dict[str, object], place: str, ended: str, reason: str) -> Event:
+    now = _named(history, name)
+    if place:
+        raise SourceError("a goal keeps its place, so leave out --project and --part-of, or leave out --goal to propose a new goal")
+    if ended and fields:
+        raise SourceError("propose the end of a goal and a new text for it one after the other")
+    if ended and now.state != goals.RUNNING:
+        raise SourceError(f"the goal {now.now.title!r} is {now.state} already")
+    event = goals.changed(now, ended or goals.CHANGES, reason, "", **fields)
+    if not ended and now.state == goals.RUNNING and not goals.differences(now.now, event):
+        raise SourceError("the goal has this text already. Give what changes, such as --text")
+    return event
+
+
+def _named(history: History, name: str) -> Goal:
+    found = [one for one in history.goals if name in (one.id, one.now.title)]
+    if not found:
+        raise SourceError(f"no goal has the title or the id {name!r}. The goals are:{_list(history.goals)}")
+    if len(found) > 1:
+        raise SourceError(f"more than one goal has the title {name!r}. Give its id:{_list(found)}")
+    if found[0].is_split:
+        raise SourceError(f"the goal {name!r} has two versions. A person chooses one of them first, in the cockpit of STEER-IT")
+    return found[0]
+
+
+def _list(found: tuple[Goal, ...] | list[Goal]) -> str:
+    return "".join(f"\n  {one.id}  {one.state}  {one.now.project or 'workspace'}: {one.now.title}" for one in found) or " none"
+
+
+def _new(root: Path, history: History, fields: dict[str, object], project: str, part_of: str, ended: str, reason: str) -> Event:
+    if ended:
+        raise SourceError("name the goal that ends with --goal")
+    if project and part_of:
+        raise SourceError("a goal of a project is no part of another goal. Give --project or --part-of, not both")
+    if project and not (goal.NAME.fullmatch(project) and (goal.project_root(root, project) / ".git").exists()):
+        raise SourceError(f"the workspace {root.name} has no git repository with the name {project!r}")
+    empty = Event(goals.STARTS, goals.new_goal(), "", "", date.today().isoformat(), goals.new_yes(), parent=_named(history, part_of).id if part_of else "", project=project, reason=reason)
+    event = goals.checked(replace(empty, **fields))
+    goals.starts(history, event)
+    return event
+
+
+def _digest(root: str, event: Event) -> str:
+    said = {**event.said, "id": "", "since": "" if event.action == goals.STARTS else event.since}
+    whole = json.dumps([root, event.action, "" if event.action == goals.STARTS else event.goal, said], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(whole.encode("utf-8")).hexdigest()
+
+
+def _keep(root: Path, event: Event) -> None:
+    store, session = goal_request.asker()
+    given = Proposal(store, session, datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"), event, _digest(str(root.resolve()), event), WAITS, str(root.resolve()))
+    mine = [one for one in _of(store) if one.root == given.root]
+    if any(one.digest == given.digest and one.state == REFUSED for one in mine):
+        raise SourceError("a person refused this proposal. Propose something else, or ask why")
+    older = [one for one in mine if one.state == WAITS and one.target == given.target and one.digest != given.digest]
+    if len([one for one in mine if one.state == WAITS and one not in older and one.digest != given.digest]) >= MOST_WAITING:
+        raise SourceError(f"{MOST_WAITING} proposals wait for an answer already. Wait until a person answers them")
+    _write(store, given)
+    for one in older:
+        drop(one)
+
+
+def waiting(root: Path, history: History) -> list[Proposal]:
+    every = [one for store in state.STORES for one in _of(store) if one.root == str(root.resolve())]
+    refused = {one.digest for one in every if one.store == goal_request.OF_THE_OWNER and one.state == REFUSED}
+    found = [one for one in every if one.state == WAITS and one.digest not in refused and stands(one, history)]
+    return sorted({one.digest: one for one in found}.values(), key=lambda one: (one.at, one.digest))
+
+
+def stands(proposal: Proposal, history: History) -> bool:
+    event = proposal.event
+    if event.action == goals.STARTS:
+        try:
+            goals.starts(history, event)
+        except SourceError:
+            return False
+        return history.find(event.goal) is None
+    now = history.find(event.goal)
+    return now is not None and not now.is_split and not now.now.waits and now.now.id == event.previous
+
+
+def refuse(proposal: Proposal) -> None:
+    for store in dict.fromkeys((goal_request.OF_THE_OWNER, proposal.store)):
+        _write(store, replace(proposal, state=REFUSED))
+
+
+def drop(proposal: Proposal) -> None:
+    try:
+        with goal_request._folder(proposal.store, last=FOLDER) as folder:
+            os.unlink(f"{proposal.digest}.json", dir_fd=folder)
+    except FileNotFoundError:
+        return
+
+
+def tidy(root: Path, history: History) -> None:
+    oldest = (datetime.now(UTC) - OLD).isoformat()
+    for one in (one for store in state.STORES for one in _of(store) if one.root == str(root.resolve())):
+        if one.at < oldest and (one.state == REFUSED or not stands(one, history)):
+            drop(one)
+
+
+def _write(store: str, proposal: Proposal) -> None:
+    said = {"v": FORMAT, "root": proposal.root, "note": goals.note(proposal.event), "session": proposal.session, "at": proposal.at, "state": proposal.state, "digest": proposal.digest}
+    goal_request._write(store, said, FOLDER)
+
+
+def _of(store: str) -> list[Proposal]:
+    try:
+        with goal_request._folder(store, last=FOLDER) as folder:
+            return [found for name in sorted(os.listdir(folder)) if NAME.fullmatch(name) and (found := _read(store, folder, name))]
+    except OSError:
+        return []
+
+
+def _read(store: str, folder: int, name: str) -> Proposal | None:
+    try:
+        said = json.loads(goal_request._bytes(folder, name))
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(said, dict) or said.get("v") != FORMAT or not all(isinstance(said.get(text), str) for text in TEXTS):
+        return None
+    event = goals.parse({"text": said["note"]})
+    if event is None or said["digest"] != name.removesuffix(".json") or _digest(said["root"], event) != said["digest"] or not _is_time(said["at"]):
+        return None
+    return Proposal(store, said["session"], said["at"], event, said["digest"], said["state"], said["root"])
+
+
+def _is_time(at: str) -> bool:
+    try:
+        return datetime.fromisoformat(at).tzinfo is not None
+    except ValueError:
+        return False
+
+
+@dataclass
+class Notice:
+    waits: list[Proposal] = field(default_factory=list)
+    checked_at: float | None = None
+    is_tidy: bool = False
+
+    def refresh(self, every: float, root: Path | None, history: History | None) -> None:
+        if self.checked_at is not None and time.monotonic() - self.checked_at < every:
+            return
+        self.checked_at = time.monotonic()
+        if root is None or history is None:
+            self.waits = []
+            return
+        if not self.is_tidy:
+            self.is_tidy = True
+            tidy(root, history)
+        self.waits = waiting(root, history)
+
+    def shown(self, fits: Callable[[str], bool]) -> tuple[str, Proposal | None]:
+        if not self.waits:
+            return "", None
+        first, more = self.waits[0], len(self.waits) - 1
+        text = f"! An agent {DOES[first.event.action]}: {first.event.title}"
+        full = f"{text}. {more} more {'waits' if more == 1 else 'wait'}" if more else text
+        return full if fits(full) else text, first

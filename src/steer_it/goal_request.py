@@ -45,6 +45,10 @@ def in_agent() -> bool:
     return any(os.environ.get(name) for name in AGENTS)
 
 
+def asker() -> tuple[str, str]:
+    return next(((store, os.environ[name]) for name, _, store in state.OWN if os.environ.get(name)), (OF_THE_OWNER, ""))
+
+
 def terminal() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
@@ -59,7 +63,7 @@ def ask(question: str) -> str:
 
 
 def keep(given: dict, stamp: str) -> None:
-    store, session = next(((store, os.environ[name]) for name, _, store in state.OWN if os.environ.get(name)), ("", ""))
+    store, session = asker()
     held = next((one for one in _of(store) if one.digest == given["digest"]), None)
     if held and held.state == REFUSED and held.root == given["root"]:
         raise SourceError("the owner refused this goal; no goal was written. Ask for another goal")
@@ -117,14 +121,14 @@ def _of(store: str) -> list[Request]:
 
 
 @contextlib.contextmanager
-def _folder(store: str, make: bool = False) -> Iterator[int]:
+def _folder(store: str, make: bool = False, last: str = FOLDER) -> Iterator[int]:
     base = state_folder()
     if make:
         base.parent.mkdir(parents=True, exist_ok=True)
         base.mkdir(mode=0o700, exist_ok=True)
     held = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
-        for part in (*Path(store).parts, FOLDER):
+        for part in (*Path(store).parts, last):
             if make:
                 with contextlib.suppress(FileExistsError):
                     os.mkdir(part, 0o700, dir_fd=held)
@@ -136,8 +140,8 @@ def _folder(store: str, make: bool = False) -> Iterator[int]:
         os.close(held)
 
 
-def _write(store: str, record: dict) -> None:
-    with _folder(store, make=True) as folder:
+def _write(store: str, record: dict, last: str = FOLDER) -> None:
+    with _folder(store, make=True, last=last) as folder:
         part = f".{secrets.token_hex(16)}.part"
         handle = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=folder)
         try:
