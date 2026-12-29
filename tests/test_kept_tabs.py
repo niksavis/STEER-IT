@@ -15,7 +15,7 @@ from unittest import mock
 from steer_it import codex, consent, copilot, engine, kept_tabs, opening
 from steer_it.session import Group, Session
 from tests.test_engine import wait_until
-from tests.test_host_start import Started
+from tests.test_host_start import COCKPIT, Started
 
 THREAD = "01a2ad14-80ad-75e3-86da-d42eb9653a80"
 OTHER_THREAD = "01a2ad14-80ad-75e3-86da-d42eb9653a81"
@@ -175,8 +175,8 @@ class Back(Kept):
         self.addCleanup(process.wait)
         self.addCleanup(process.kill)
         for group in groups:
-            opener.know([Session(group, "claude", "plum", "workspace", "", None, id="plum42-long", pid=process.pid, attach_id="plum42")])
-        opener.know([])
+            opener.at_work([Session(group, "claude", "plum", "workspace", "", None, id="plum42-long", pid=process.pid, attach_id="plum42")])
+        opener.at_work([])
         return process
 
     def test_the_cockpit_names_the_session_whose_work_the_stop_ended(self):
@@ -200,15 +200,32 @@ class Back(Kept):
                 opener = self._opener()
                 self._copilot(opener)
                 (self.root / ".copilot" / "session-state" / TALK / "events.jsonl").write_text(json.dumps({"type": "user.message", "data": {"content": "go"}}) + "\n")
-                opener.know(seen := copilot.read())
+                opener.at_work(seen := copilot.read())
                 os.kill(copilot.processes()[TALK], signal.SIGKILL)
                 wait_until(lambda: TALK not in copilot.processes(), "the stand-in for Copilot to end")
-                opener.know(seen)
+                opener.at_work(seen)
                 self._crash()
                 self.assertEqual("at work when STEER-IT last saw them: pear." in self._opener().came_back(), reads)
                 self._crash(starts=False)
                 kept_tabs.forget()
                 self._cockpit()
+
+    def test_the_cockpit_marks_a_copilot_session_at_work_also_while_its_view_hides_the_name(self):
+        self._consents(True)
+        self._copilot(self._opener())
+        events = self.root / ".copilot" / "session-state" / TALK / "events.jsonl"
+        (events.parent / "workspace.yaml").write_text(f"name: pear\ncwd: {self.orchard}\n")
+        lines = [json.dumps({"type": "user.message", "data": {"content": "go"}})]
+        events.write_text("\n".join(lines) + "\n")
+        cockpit = self._engine("show-options", "-gqv", "@cockpit")
+        self._engine("respawn-pane", "-k", "-t", cockpit, shlex.join(["env", "-C", str(self.workspace), f"XDG_CONFIG_HOME={os.environ['XDG_CONFIG_HOME']}", self.python, "-B", "-c", COCKPIT, str(self.hosting.folder)]))
+        wait_until(lambda: "Copilot, no name" in self._engine("capture-pane", "-p", "-t", cockpit), "the cockpit to hide the name")
+        wait_until(lambda: list(json.loads(self.file.read_text())["turns"]) == [TALK], "the mark of the session at work")
+        events.write_text("\n".join([*lines, json.dumps({"type": "assistant.turn_end", "data": {}}), json.dumps({"type": "session.idle", "data": {}})]) + "\n")
+        wait_until(lambda: json.loads(self.file.read_text())["turns"] == {}, "the mark to go when the session rests")
+        shown = self._engine("capture-pane", "-p", "-t", cockpit)
+        self.assertIn("Copilot, no name", shown)
+        self.assertNotIn("pear", shown)
 
     def test_without_the_permission_to_read_sessions_only_known_work_is_named(self):
         for group, named in ((Group.WORKING, True), (Group.UNKNOWN, False)):
@@ -406,7 +423,7 @@ class Back(Kept):
         wait_until(lambda: self.hosting.windows()[0].ended, "the tab to end")
         self._refresh(opener)
         session = Session(Group.IDLE, "copilot", "pear", str(self.orchard), "", None, id=THREAD)
-        opener.know([session])
+        opener.at_work([session])
         for opens in (opener.attend, lambda one: opener.open(one, lambda _: 0)):
             opens(session)
             self._refresh(opener)
