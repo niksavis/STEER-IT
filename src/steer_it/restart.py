@@ -519,7 +519,7 @@ def _host(name: str, session_id: str, attach_id: str, pid: int, listed: list[dic
     try:
         return host_tab.of(session_id, attach_id, name, pid, lambda: listed)
     except host_tab.SeveralTabs as error:
-        raise _refused(name, str(error)) from None
+        raise _refused(name, f"{error}, and run the command again") from None
     except SourceError as error:
         raise _refused(name, _unsent(name, session_id, attach_id, pid, listed) or str(error)) from None
 

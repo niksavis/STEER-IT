@@ -22,7 +22,7 @@ PROMPT = "\N{HEAVY RIGHT-POINTING ANGLE QUOTATION MARK ORNAMENT}\N{NO-BREAK SPAC
 OTHER_FRAMES = (f"{RULE * 40} pear {RULE}", RULE * 50, f"{RULE * 3} History 96/100 {RULE * 20}")
 SECOND_VIEWS = ((["attach", NAME], OTHER_FRAMES[2]), (["attach", "pear"], f"{RULE * 3} \N{UPWARDS ARROW} 16 more {RULE * 20}"), (["agents"], RULE * 50))
 PART = NAME[1:].upper()
-FIRST_LOOK = "Look for unsent text in each tab before you close one. Then close all but one of the tabs that show it"
+FIRST_LOOK = "Look for unsent text or a stashed draft in each tab before you close one. Then close all but one of the tabs that show it"
 SECOND_SHELL = '"shell" (number 2 of 2 with this title, from the left)'
 SECOND = f'"{NAME}" (number 2 of 2 with this title, from the left)'
 SLEEPS = "    time.sleep(60)\n"
@@ -798,6 +798,9 @@ class InATab(Asking):
     def test_a_stashed_draft_only_in_the_second_of_two_tabs_with_one_title_is_found_there(self):
         self.in_two_tabs(NAME, f"The tab {SECOND} shows a stashed draft above its input line: bring it back with Ctrl+S there, then send or clear it.", above=f"Ready.\r\n{' ' * 30}draft stashed")
 
+    def test_two_stashed_drafts_in_the_second_of_two_tabs_are_counted(self):
+        self.in_two_tabs(NAME, f"The tab {SECOND} shows 2 stashed drafts above its input line: bring each one back with Ctrl+S there, then send or clear it.", above=f"Ready.\r\n{' ' * 28}2 drafts stashed")
+
     def test_text_and_a_stashed_draft_in_the_second_of_two_tabs_are_both_named(self):
         self.in_two_tabs(NAME, f"The tab {SECOND} holds text in its input line: send or clear it there. The tab {SECOND} shows a stashed draft above its input line: bring it back with Ctrl+S there, then send or clear it.", text="half a thought", above=f"Ready.\r\n{' ' * 30}draft stashed")
 
@@ -806,14 +809,33 @@ class InATab(Asking):
         self.draws(screen="second")
         self.opens_a_tab(screen="second")
         self.opens_a_tab(screen="second")
-        third = 'the tab "shell", which runs claude agents and can show another session'
+        third = 'the tab "shell", which runs claude agents and can show this session or another one'
         with self.viewed("agents"):
             self.sees("half a thought", text="half a thought", rule=RULE * 50)
             self.ends_nothing(window, f"2 tabs of STEER-IT show it. T{third[1:]}, holds text in its input line: send or clear it there. {FIRST_LOOK}")
             self.sees("Do you want to go on?", line="Do you want to go on?", rule="")
             self.ends_nothing(window, f"2 tabs of STEER-IT show it. STEER-IT cannot see if there is unsent text in {third}. {FIRST_LOOK}")
+            self.sees("something stashed", above="Ready.\r\nsomething stashed", rule=RULE * 50)
+            self.ends_nothing(window, f"2 tabs of STEER-IT show it. STEER-IT cannot see if there is unsent text in {third}. {FIRST_LOOK}, and run the command again")
             with mock.patch.object(host_tab, "every_view", side_effect=restart.SourceError("a tab closed")):
                 self.ends_nothing(window, f"STEER-IT cannot see if there is unsent text in the other tabs. {FIRST_LOOK}")
+
+    def test_a_third_tab_with_an_old_name_at_a_menu_is_named_as_not_seen(self):
+        window = super().background()
+        self.draws(screen="second")
+        self.opens_a_tab(screen="second")
+        self.opens_a_tab(screen="second")
+        with self.viewed("attach", "pear"):
+            self.sees("Do you want to go on?", line="Do you want to go on?", rule="")
+            self.ends_nothing(window, 'cannot see if there is unsent text in the tab "shell", which runs claude attach and can show this session or another one.')
+
+    def test_text_in_a_list_that_shows_the_session_says_what_runs_there(self):
+        window = super().background()
+        self.draws(screen="second")
+        self.opens_a_tab(screen="second")
+        with self.viewed("agents"):
+            self.sees("half a thought", text="half a thought")
+            self.ends_nothing(window, f'2 tabs of STEER-IT show it. The tab "shell", which runs claude agents and can show this session or another one, holds text in its input line: send or clear it there. {FIRST_LOOK}')
 
     def test_text_in_a_view_is_named_when_one_look_at_the_tabs_failed(self):
         window = super().background()

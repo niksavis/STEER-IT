@@ -47,15 +47,15 @@ CLOSED = "its tab closed"
 BEGAN = "the tab {title} of STEER-IT began to show it in this moment. Run the command again"
 ONE_OF_SOME = "{title} (number {number} of {count} with this title, from the left)"
 HAS_TEXT = "The tab {title} holds text in its input line: {next}."
-HAS_DRAFT = "The tab {title} shows a stashed draft above its input line: {next}."
-SEND, BRING_BACK = "send or clear it there", "bring it back with Ctrl+S there, then send or clear it"
+HAS_DRAFT = "The tab {title} shows {drafts} above its input line: {next}."
+SEND, BRING_BACK = "send or clear it there", "bring {each} back with Ctrl+S there, then send or clear it"
 ENDED = "the session ended, so "
-COPY, BRING_AND_COPY = "copy the text before you close that tab", "try Ctrl+S there and copy the draft before you close that tab"
-CAN_SHOW = ", which runs {view} and can show another session"
+COPY, BRING_AND_COPY = "copy the text before you close that tab", "try Ctrl+S there on an empty line to bring {each} back, and copy it before you close that tab"
+CAN_SHOW = ", which runs {view} and can show this session or another one"
 HAS_NOTE = "The tab {title} shows the note of a restart that did not come to its end. Keep that tab, because STEER-IT opens the session there."
 CANNOT_SEE = UNSEEN + " in the tab {title}."
 CANNOT_SEE_MORE = UNSEEN + " in the other tabs."
-LOOK_FIRST = "Look for unsent text in each tab before you close one. Then close all but one of the tabs that show it"
+LOOK_FIRST = "Look for unsent text or a stashed draft in each tab before you close one. Then close all but one of the tabs that show it"
 SILENT = "the engine of STEER-IT did not answer"
 NOT_SEEN = "STEER-IT does not see it there"
 RUNS_A_SCRIPT = re.compile(r"node|bun|deno|python[\d.]*")
@@ -159,7 +159,9 @@ def _view_of(hosting: engine.TmuxEngine, pane: engine.Pane, session_id: str, att
         return None
     left = _left(text, across, down, tab, name)
     plain, top, frame, _ = _frame(text, name)
-    return View(tab, left, (*STASHES.findall("\n".join(_stashed(plain, top))), *_box(text)[top:]) if left else (), bool(can) and frame is None)
+    is_view = any(words[1:2] in (["agents"], ["attach"]) for words in programs.values())
+    is_unclear = is_view and (frame is None or any("stashed" in line.casefold() for line in plain[max(0, top - STASHED_WITHIN) : top]))
+    return View(tab, left, (*_drafts(plain, top), *_box(text)[top:]) if left else (), is_unclear)
 
 
 def lock(views: Iterable[View]) -> str:
@@ -226,33 +228,40 @@ def _in_herdr(front: list[int]) -> dict[int, list[str]]:
 
 
 def _many(panes: list[Tab], session_id: str, attach_id: str, name: str, pid: int, listed: Callable[[], Iterable[dict]]) -> str:
-    own = {tab.pane for tab in panes}
+    own = {tab.pane: AGENTS if tab.stays else "" for tab in panes}
     texts, unread, seen_there = [], [], set()
     try:
         views, lost = every_view(session_id, attach_id, name, pid, listed()), []
     except SourceError:
         views, lost = [], [CANNOT_SEE_MORE]
     for view in views:
+        runs = own.get(view.tab.pane, view.tab.unclear)
         if view.left:
             seen_there.add(view.tab.pane)
-            texts += _finds(view.tab, view.left, view.box, view.tab.pane in own, pid)
+            texts += _finds(view.tab, runs, view.left, view.box, view.tab.pane in own, pid)
         elif view.tab.pane not in own and view.is_unclear:
-            unread.append(CANNOT_SEE.format(title=_title(view.tab) + CAN_SHOW.format(view=view.tab.unclear)))
+            unread.append(CANNOT_SEE.format(title=_shows(view.tab, runs)))
     for tab in panes:
         shown = Screen(None) if tab.pane in seen_there else read(tab, name)
         if shown.typed:
-            texts += _finds(tab, shown.typed, (), True, pid)
+            texts += _finds(tab, own[tab.pane], shown.typed, _drafts(*_frame(shown.text or "", name)[:2]), True, pid)
         elif shown.doubt:
-            unread.append((HAS_NOTE if tab.waits else CANNOT_SEE).format(title=_title(tab)))
+            unread.append((HAS_NOTE if tab.waits else CANNOT_SEE).format(title=_shows(tab, own[tab.pane])))
     return " ".join([f"{len(panes)} tabs of STEER-IT show it.", *texts, *unread, *lost, LOOK_FIRST])
 
 
-def _finds(tab: Tab, left: str, box: tuple[str, ...], is_own: bool, pid: int) -> list[str]:
-    title = _title(tab) + ("" if is_own else f"{CAN_SHOW.format(view=tab.unclear)},")
+def _shows(tab: Tab, runs: str) -> str:
+    return _title(tab) + (CAN_SHOW.format(view=runs) if runs else "")
+
+
+def _finds(tab: Tab, runs: str, left: str, box: tuple[str, ...], is_own: bool, pid: int) -> list[str]:
+    title = _shows(tab, runs) + ("," if runs else "")
     ended = ENDED if is_own else ""
+    count = box[0].partition(" ")[0] if box and STASHES.fullmatch(box[0]) else ""
+    drafts, each = (f"{count} stashed drafts", "each one") if count.isdecimal() else ("a stashed draft", "it")
     text = HAS_TEXT.format(title=title, next=SEND if pid else ended + COPY)
-    draft = HAS_DRAFT.format(title=title, next=BRING_BACK if pid else ended + BRING_AND_COPY)
-    return [draft] if left == STASHED else [text, draft] if box and STASHES.fullmatch(box[0]) else [text]
+    draft = HAS_DRAFT.format(title=title, drafts=drafts, next=(BRING_BACK if pid else ended + BRING_AND_COPY).format(each=each))
+    return [draft] if left == STASHED else [text, draft] if count else [text]
 
 
 def read(tab: Tab, name: str) -> Screen:
@@ -478,6 +487,10 @@ def _left(text: str, across: int, down: int, tab: Tab, name: str) -> str:
         return HOLDS
     plain, top, frame, _ = _frame(text, name)
     return STASHED if frame and _stashed(plain, top) else ""
+
+
+def _drafts(plain: list[str], top: int) -> tuple[str, ...]:
+    return tuple(STASHES.findall("\n".join(_stashed(plain, top))))
 
 
 def _stashed(plain: list[str], top: int) -> list[str]:
