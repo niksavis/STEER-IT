@@ -10,7 +10,7 @@ from unittest import mock
 from steer_it import goal_request, goal_start, goal_yes, goals
 from steer_it.session import SourceError
 
-from tests.test_goals import Case, Store, told
+from tests.test_goals import Case, Store, event, told
 
 TODAY = date(2026, 12, 29)
 FARM = """
@@ -138,6 +138,14 @@ class Start(StartCase):
         self.answers = ["yes"]
         self.assertEqual(self.run_it()[0], 1)
         self.assertEqual(len(goal_yes.waiting(self.root)), 1)
+
+    def test_a_goal_that_another_terminal_started_during_the_question_is_not_started_twice(self):
+        other = goals.note(event("Fruit all year"))
+        with mock.patch.object(goal_request, "ask", lambda question: self.store.comment(self.store.create(), other) or "yes"):
+            code, out, err = self.run_it()
+        self.assertEqual((code, len(self.store.notes)), (1, 1))
+        self.assertIn("'Fruit all year' runs already", err)
+        self.assertNotIn("Started", out)
 
     def test_goals_that_cannot_be_read_start_nothing(self):
         def away(root, kept=()):

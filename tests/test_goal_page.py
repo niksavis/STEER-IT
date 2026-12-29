@@ -1,8 +1,10 @@
 import time
 import unittest
 from datetime import date, datetime
+from pathlib import Path
+from unittest import mock
 
-from steer_it import cockpit, goal_page, goals, openings
+from steer_it import cockpit, goal_page, goal_yes, goals, needs, openings, watch
 from steer_it.progress import Progress, Tasks
 
 NOW = datetime(2026, 12, 29, 12).timestamp()
@@ -78,6 +80,38 @@ class Screens(unittest.TestCase):
                 self.assertRegex(shown, r"(?s)before: Ten trees give fruit.*after: Twenty trees give fruit.*1 Dec 2026 \d\d:\d\d +set by you")
                 self.assertTrue(self.goals.leave())
                 self.assertFalse(self.goals.leave())
+
+    def test_goals_that_cannot_be_read_say_so_on_each_screen_at_each_place(self):
+        parts = [goal(event(f"part{number}", f"Part {number}", parent="farm")) for number in range(12)]
+        page = page_of(goals.History((goal(event("farm", "The farm")), *parts)), why="the store is away")
+        for size in (BIG, SMALL):
+            self.goals = openings.Goals()
+            for place in range(len(page.rows)):
+                with self.subTest(size=size, place=place):
+                    lines = self.lines(page, size)
+                    self.assertRegex(" ".join(line.split("│")[0].strip() for line in lines[:4]), "the goals cannot be read: the store is away. Press Enter to read +again")
+                    self.assertTrue(any("►" in line for line in lines))
+                self.goals.press(cockpit.DOWN[0])
+            with self.subTest(size=size):
+                self.assertIn("the goals cannot be read: the store is away", "\n".join(self.opened(page, size)))
+
+    def test_a_yes_shows_while_the_store_that_was_read_before_is_away(self):
+        known, new = (event(goals.new_goal(), title, id=goals.new_yes()) for title in ("The farm", "The well"))
+        kept = goal_yes.Kept("a", "2026-12-29T08:00:00Z", (new,))
+        standing = watch.Standing()
+        with mock.patch.object(needs, "workspace_of", return_value=Path("/none")), mock.patch.object(needs, "tracked", return_value=Path("/none")), mock.patch.object(goal_yes, "finish", side_effect=[[], [kept]]):
+            with mock.patch.object(goals, "notes", side_effect=[[{"text": goals.note(known), "at": "2026-12-01T08:00:00Z", "writer": "operator"}], OSError("gone")]):
+                standing._read()
+                standing._read()
+        self.assertEqual({one.now.title: bool(one.now.waits) for one in standing.result.history.goals}, {"The farm": False, "The well": True})
+        self.assertEqual(standing.result.why, "gone")
+
+    def test_the_chosen_project_stays_chosen_when_the_goals_arrive(self):
+        self.lines(page_of(None), BIG)
+        self.goals.press(cockpit.DOWN[0])
+        self.assertEqual(self.goals.rows[self.goals.place].place, "shop")
+        self.lines(page_of(), BIG)
+        self.assertEqual(self.goals.rows[self.goals.place].place, "shop")
 
     def opened(self, page, size, row=0):
         self.goals = openings.Goals()

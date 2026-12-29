@@ -40,8 +40,7 @@ class Found:
     @property
     def notes(self) -> list[str]:
         history = self.history or History()
-        told = [self.told] if self.why else []
-        told += [f"A stored yes waits: {why}" for why in self.waits]
+        told = [f"A stored yes waits: {why}" for why in self.waits]
         told += [f"{_many(history.unreadable, 'note')} of the goals cannot be read: changed later, or written by a newer STEER-IT"] if history.unreadable else []
         return told + ([f"{_many(len(history.ignored), 'change')} by an agent: only a person changes a goal, so it does not count"] if history.ignored else [])
 
@@ -117,6 +116,7 @@ def aims(today: dict[str, str], history: History | None, root: str) -> dict[str,
 def listed(page: Page, chosen: int, width: int, room: int, today: date) -> list[Line]:
     named = max(width - 2 - STATE - TASKS - SINCE, 8)
     at = (2, 2 + named, 2 + named + STATE, 2 + named + STATE + TASKS)
+    failed = _failed(page, width - 4, "  ")
     lines, places = [laid(width, [(start, words, GREY) for start, words in zip(at, ("Goal", "State", "Closed tasks", "Since"), strict=True)])], {}
     is_project = is_past = False
     for number, row in enumerate(page.rows):
@@ -131,8 +131,13 @@ def listed(page: Page, chosen: int, width: int, room: int, today: date) -> list[
             lines.append(Line(f"  {clip('Next: ' + visible(row.goal.now.next), width - 3)}", GREY))
     if notes := page.found.notes:
         lines += [Line(""), *(Line(f"  {line.text.strip()}", GREY) for text in notes for line in team.wrapped(visible(text), width - 4, 3))]
-    first = min(max(places.get(chosen, 0) - room + 2, 0), max(len(lines) - room, 0))
-    return [lines[0], *lines[first + 1 : first + room]] if room > 0 else []
+    left = max(room - len(failed), 0)
+    first = min(max(places.get(chosen, 0) - left + 2, 0), max(len(lines) - left, 0))
+    return [*failed[:room], *lines[:min(left, 1)], *lines[first + 1 : first + left]]
+
+
+def _failed(page: Page, width: int, indent: str = "") -> list[Line]:
+    return [Line(f"{indent}{line.text.strip()}", BOLD) for line in team.wrapped(visible(page.found.told), width, 3)] if page.found.why else []
 
 
 def _row(page: Page, row: Row, is_chosen: bool, width: int, at: tuple[int, ...], today: date) -> Line:
@@ -193,7 +198,7 @@ def detail(page: Page, row: Row, width: int, is_whole: bool, today: date) -> lis
     if goal is None:
         said = f"{NO_GOAL}. {HOW}" if is_whole and page.found.words == NO_GOAL else page.found.told
         return [laid(width, [(0, "Goal of ", GREY), (8, name, BOLD)]), *_flowing(said, width), *_today(page, row, width)]
-    lines = [Line(clip(f"{name}: {visible(goal.now.title)}" if row.is_project else visible(goal.now.title), width), BOLD), *_flowing(_stands(goal, today), width)]
+    lines = [Line(clip(f"{name}: {visible(goal.now.title)}" if row.is_project else visible(goal.now.title), width), BOLD), *(_failed(page, width) if is_whole else []), *_flowing(_stands(goal, today), width)]
     if goal.is_split:
         lines += [*_flowing(f"This goal has {len(goal.versions)} versions, because two computers changed it at the same time. Each one is shown here.", width)]
     lines += _flowing(_counted(page, goal), width)

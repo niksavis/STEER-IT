@@ -200,6 +200,7 @@ class Goals:
         before = self.rows[self.place] if self.place < len(self.rows) else None
         self.rows, self.failed = page.rows, bool(page.found.why)
         same = next((at for at, row in enumerate(self.rows) if before and row.goal and before.goal and row.goal.id == before.goal.id), None)
+        same = next((at for at, row in enumerate(self.rows) if before and before.goal is None and row.place == before.place), None) if same is None else same
         self.place = next((at for at, row in enumerate(self.rows) if row.place == self.wanted), min(self.place, len(self.rows) - 1) if same is None else same)
         self.wanted = ""
         chosen = self.rows[self.place]
