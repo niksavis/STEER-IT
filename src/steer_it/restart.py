@@ -273,7 +273,7 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
     listed = [entry for entry in claude._entries(move.QUICK_SECONDS) if entry.get("pid")]
     found = [entry for entry in listed if entry.get("name") == name]
     if len(found) != 1:
-        raise SourceError(f"{len(found)} running Claude Code sessions have the name {name}. Run: claude agents")
+        raise SourceError(f"{len(found)} running Claude Code sessions have the name {name}. Run: claude agents. For a Copilot session, add: --tool copilot")
     entry = found[0]
     session_id, folder, pid = str(entry.get("sessionId") or ""), str(entry.get("cwd") or ""), int(entry["pid"])
     if sum(each.get("sessionId") == session_id for each in listed) != 1:

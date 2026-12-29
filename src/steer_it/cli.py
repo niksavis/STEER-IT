@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, aside, beside, beside_build, beside_run, brief, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, mail_command, migration, move, needs, note_command, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
+from steer_it import answer, aside, beside, beside_build, beside_run, brief, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, mail_command, migration, move, needs, note_command, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tool_restart, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -287,10 +287,11 @@ def main() -> int:
                 help="for Codex and Copilot; the session runs every tool and command without asking you",
             )
         command.set_defaults(run=run)
-    command = commands.add_parser("restart", help="end a running Claude Code session and open the same conversation again, in its tab when that is free, else in the background; it names first what would be lost")
-    command.set_defaults(run=restart.run)
+    command = commands.add_parser("restart", help="end a running session and open the same conversation again, in its tab when that is free, else, for Claude Code, in the background; it names first what would be lost")
+    command.set_defaults(run=tool_restart.of)
     command.add_argument("name", type=_name)
     command.add_argument("--autocompact", metavar="SIZE", help="the autocompact size after the restart, such as 200k; the size of its start when not given")
+    command.add_argument("--tool", choices=("claude", *tool_restart.TOOLS), default="claude", help="the tool of the session; claude when not given. A Copilot session restarts only in a tab of STEER-IT, and only a person can restart it")
     command.add_argument("--hard", action="store_true", help="only for a person: end the session at once when it does not end within 10 seconds, then stop the programs below it that still run")
     command = commands.add_parser("ready", help="a session that will be restarted says with this command that its work is saved")
     command.set_defaults(run=ready.answer)
