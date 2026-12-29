@@ -42,6 +42,8 @@ def worktree(repository: Repository, tree: Tree, users: clean_use.Users, *before
     admin = clean_git.own(tree.path)
     if admin.parent != clean_git.common(repository.place) / "worktrees":
         raise Unproved("its folder now belongs to another repository, so this entry says nothing about the work in it")
+    if sum(tree.path.resolve() == other.path.resolve() for other in repository.trees) > 1 or clean_git.stands_on(tree.path) != (tree.head, tree.branch):
+        raise Unproved("another worktree entry has its folder too, so Git does not know whose work is in it")
     if step := clean_git.open_step(admin):
         raise Unproved(f"a merge, rebase or bisect is open in it ({step})")
     clean_use.check_lock(tree)
@@ -52,7 +54,7 @@ def worktree(repository: Repository, tree: Tree, users: clean_use.Users, *before
     how = _merged(repository, tree.branch, tree.head)
     clean_use.check_lane(tree, repository.place, users.resting)
     files = clean_files.check(tree, repository.trees[0].path)
-    logged = clean_git.commits_of(admin) + [commit for commit, _, _ in clean_git.log_of(repository.place, clean_git.HEADS + tree.branch)]
+    logged = clean_git.commits_of(admin) + clean_git.commits_in(repository.place, clean_git.HEADS + tree.branch)
     return Verdict(how, _only_here(repository, [tree.head, *logged]), files, files.size)
 
 
@@ -60,7 +62,7 @@ def branch(repository: Repository, branch: str, tip: str) -> Verdict:
     if branch in repository.origin.branches:
         raise Unproved(f"{clean_git.ORIGIN} still has a branch of this name")
     how = _merged(repository, branch, tip)
-    return Verdict(how, _only_here(repository, [tip, *(commit for commit, _, _ in clean_git.log_of(repository.place, clean_git.HEADS + branch))]), Files(), clean_git.weight(repository.place, tip, repository.known))
+    return Verdict(how, _only_here(repository, [tip, *clean_git.commits_in(repository.place, clean_git.HEADS + branch)]), Files(), clean_git.weight(repository.place, tip, repository.known))
 
 
 def _merged(repository: Repository, branch: str, tip: str) -> str:
@@ -72,7 +74,7 @@ def _merged(repository: Repository, branch: str, tip: str) -> str:
         raise Unproved(f"its branch changed {clean_git.ago(log[-1][1])} ago; it stays for {QUIET_SECONDS // 60} min after that")
     if repository.older:
         raise Unproved(f"{clean_git.ORIGIN} is newer than this copy, so nothing is proved here. Run: git fetch {clean_git.ORIGIN}")
-    proof = clean_git.merged(repository.place, tip, repository.known, repository.origin.default)
+    proof = clean_git.merged(repository.place, tip, repository.known, repository.origin)
     if not proof.merged:
         raise Unproved(proof.how)
     if since < UNUSED_SECONDS and not any(clean_git.is_own(message) for _, _, message in log):

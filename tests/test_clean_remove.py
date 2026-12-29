@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import json
 import os
 import tarfile
@@ -132,6 +133,36 @@ class Removed(Removal):
         self.assertEqual(self.kept(), [saved])
         clean_saved.expire(until + 1)
         self.assertEqual(self.kept(), [])
+
+    def test_the_records_of_checks_are_copied_before_the_folder_goes(self):
+        usage = self.place / ".basicly" / "usage"
+        (usage / "steps").mkdir(parents=True)
+        given = {".gitignore": "*\n", "check-passes.json": "{}", "guard-failures.log": "one\n", "steps/a.json": "[]"}
+        for name, text in given.items():
+            (usage / name).write_text(text)
+        seen = []
+
+        def remove(place, *words, **more):
+            if words[:2] == ("worktree", "remove"):
+                (saved,) = self.kept()
+                with tarfile.open(saved / clean_saved.ARCHIVE) as archive:
+                    seen.append({name: archive.extractfile(f".basicly/usage/{name}").read().decode() for name in given})
+                self.assertTrue(Path(words[2], ".basicly", "usage", "check-passes.json").is_file())
+            return real(place, *words, **more)
+
+        real = clean_git.run
+        with mock.patch.object(clean_git, "run", side_effect=remove):
+            items, _ = self.clean()
+        self.assertEqual(items[clean.WORKTREE, "lane"].action, clean.REMOVED)
+        self.assertEqual(seen, [given])
+        self.assertFalse(self.place.exists())
+
+    def test_a_copy_that_fails_keeps_the_worktree(self):
+        with mock.patch.object(tarfile.TarFile, "add", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+            self.stopped("No space left on device")
+        (self.top / "state" / "steer-it" / "clean" / "saved").chmod(0o500)
+        self.addCleanup((self.top / "state" / "steer-it" / "clean" / "saved").chmod, 0o700)
+        self.stopped("Permission denied")
 
     def test_two_runs_at_the_same_time_do_not_meet(self):
         with clean_saved.alone(), self.assertRaisesRegex(clean.SourceError, "another clean-up"):
