@@ -113,7 +113,7 @@ ACTIONS = (
     Action("goal-line", "goal", ("Up", "Down"), "go to the line above or below, and from the first or last line to the next field", NOT_NEEDED),
     Action("goal-choice", "goal", ("Left", "Right"), "change the choice of the field", NOT_NEEDED, "the field has choices"),
     Action("goal-caret", "goal", ("Left", "Right", "Home", "End"), "move inside the text", NOT_NEEDED, "the field takes text"),
-    Action("goal-text", "goal", ("a character", "a pasted text"), "type into the field; a pasted text becomes one line", NOT_NEEDED, "the field takes text"),
+    Action("goal-text", "goal", ("a character", "a pasted text"), "type into the field; a pasted text keeps its lines in the field for the goal and becomes one line in the others", NOT_NEEDED, "the field takes text"),
     Action("goal-erase", "goal", ("Backspace", "Del", "Ctrl+U"), "delete the character before or after, or the whole text", NOT_NEEDED, "the field takes text"),
     Action("goal-yes", "goal-question", ("y",), "store the change, or discard it; y only counts after the question stood on the screen", PERSON),
     Action("goal-no", "goal-question", ("Esc", "n"), "go back to the form with its text; from the question to discard, close it and keep the change", NOT_NEEDED),

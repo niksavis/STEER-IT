@@ -11,7 +11,7 @@ from steer_it.goals import Event, Goal, History
 from steer_it.needs import visible
 from steer_it.scene import Opened
 from steer_it.session import SourceError, ledger_write
-from steer_it.start_panel import BACK_TAB, CARET, CLEAR, ENTER, ERASE, ERROR, ESCAPE, FOCUS, FOCUSED, LEFT, PLACEHOLDER, RIGHT, TAB
+from steer_it.start_panel import BACK_TAB, CARET, CLEAR, ENTER, ERASE, ERROR, ESCAPE, FOCUS, FOCUSED, LEFT, PLACEHOLDER, RIGHT, TAB, pasted_text
 
 ADD, CHANGE, END, CHOOSE, DISCARD = "add", "change", "end", "choose", "discard"
 KEYS = {"a": ADD, "c": CHANGE, "x": END}
@@ -222,14 +222,15 @@ class Form:
         self.history = history if history is not None else self.history
 
     def back(self) -> None:
-        self.asks = self.is_shown = self.kind == DISCARD and self.asks
-        self.scroll = 0
+        self.asks = self.kind == DISCARD and self.asks
+        self.is_shown, self.scroll = False, 0
 
     def paste(self, text: str) -> None:
         if self.asks or self.fields[self.focus].choices:
             return
         self.warned = False
-        self.said = self.fields[self.focus].put(text)
+        now = self.fields[self.focus]
+        self.said = now.put(text if now.name == TEXT else pasted_text(text))
 
     def press(self, key: str) -> str:
         if self.asks:
@@ -340,7 +341,7 @@ class Form:
     def store(self) -> bool:
         try:
             if self.kept is not None:
-                goal_yes.discard(self.kept)
+                goal_yes.discard(self.root, self.kept)
             elif self.event is not None:
                 self._stands(self.event)
                 goal_yes.keep(self.root, [self.event])
@@ -356,6 +357,7 @@ class Form:
         return [("Enter", "check and ask"), ("Tab", "next field"), *chooses, ("Shift+Tab", "field before"), ("Ctrl+U", "empty the field"), ("Esc", "close")]
 
     def opened(self) -> Opened:
+        self.is_shown = False
         named = visible(self.goal.now.title) if self.goal else ""
         titles = {ADD: "New goal", CHANGE: "Change a goal", END: "End a goal", CHOOSE: "Choose a version", DISCARD: "Discard a change"}
         way_out = "[Esc] back to the form" if self.asks and self.kind != DISCARD else "[Esc] close, nothing is stored" if self.kind != DISCARD else "[Esc] close, nothing is lost"

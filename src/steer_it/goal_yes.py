@@ -24,6 +24,8 @@ PART = re.compile(r"\.[0-9a-f]{32}\.json\.part")
 LEFT_OVER = 60
 STANDING = "[standing goals of the workspace] STEER-IT keeps each goal and each change here. This task stays."
 NOT_YET = "it is stored at the next look"
+IN_THE_STORE = "it is in the task store by now, so it cannot be discarded"
+NOT_KNOWN = "the task store cannot be read now, and it can hold this change already. Try again when it can be read"
 ALTERED = "the task store holds it with other words, because it hides paths and secrets. Start it again without them"
 
 type Open = Callable[[Path], "Store"]
@@ -109,15 +111,21 @@ def waiting(root: Path) -> list[Kept]:
     return sorted((kept for kept in found if kept is not None), key=lambda one: (one.at, one.name))
 
 
-def discard(kept: Kept) -> None:
+def discard(root: Path, kept: Kept, store: Open = Store) -> None:
     place = _place()
     with _alone(place) as held:
         if not held:
             raise SourceError("another STEER-IT stores this change now. Look again in a moment")
         try:
+            held_there = goals.joined(goals.notes(store(root))).keys
+        except (SourceError, OSError, ValueError):
+            raise SourceError(NOT_KNOWN) from None
+        if kept.events and all(event.key in held_there for event in kept.events):
+            raise SourceError(IN_THE_STORE)
+        try:
             (place / kept.name).unlink()
         except FileNotFoundError:
-            raise SourceError("it is in the task store by now, so it cannot be discarded") from None
+            raise SourceError(IN_THE_STORE) from None
         _settle_folder(place)
 
 

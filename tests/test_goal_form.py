@@ -45,6 +45,9 @@ class Cockpit(unittest.TestCase):
         patch = mock.patch.dict(os.environ, {**person, "XDG_STATE_HOME": str(base / "state")}, clear=True)
         patch.start()
         self.addCleanup(patch.stop)
+        self.notes = mock.patch.object(goal_yes.goals, "notes", return_value=[])
+        self.notes.start()
+        self.addCleanup(self.notes.stop)
         self.clock = 100.0
         time = mock.patch.object(watch.time, "monotonic", side_effect=lambda: self.clock)
         time.start()
@@ -75,7 +78,7 @@ class Cockpit(unittest.TestCase):
             while self.form.fields[self.form.focus].name != wanted:
                 self.press("\t")
             self.press(start_panel.CLEAR)
-            self.press(start_panel.PASTED + text)
+            self.press(*watch.Pasting().grouped([start_panel.PASTED, *text, start_panel.PASTE_END]))
 
     @property
     def form(self):
@@ -297,11 +300,34 @@ class Leaving(Cockpit):
                 self.yes()
                 self.assertEqual((self.stored(), self.starter.told), ([], goal_form.TOLD[goal_form.DISCARD]))
 
+    def test_a_question_that_went_off_the_screen_takes_no_yes_until_it_is_read_again(self):
+        kept = goal_yes.keep(self.root, [event(goals.new_goal(), "The mill grinds")])
+        self.looks(goals.History(tuple(goals.Goal(one.goal, (one,), (one,)) for one in kept.shown())))
+        gone = {"hidden": self.starter.hide, "too small": lambda: (self.form.opened().fill(36, 2), self.starter.seen())}
+        for name, goes in gone.items():
+            with self.subTest(name):
+                self.edit("x", "The mill grinds")
+                self.picture()
+                self.starter.seen()
+                self.clock += 1
+                goes()
+                self.press("y")
+                self.assertEqual(len(self.stored()), 1)
+        self.yes()
+        self.assertEqual(self.stored(), [])
+
+    def test_only_the_field_of_the_goal_keeps_the_lines_of_a_pasted_text(self):
+        self.edit("a", START.title)
+        self.write(title="The mill\ngrinds", text="Flour\r\nand bread\r\rfor a year\x1b\u202e", next="Buy\na stone")
+        self.press("\r")
+        self.yes()
+        self.assertEqual([(one.title, one.text, one.next) for one in self.stored()], [("The mill grinds", "Flour\nand bread\n\nfor a year", "Buy a stone")])
+
     def test_a_change_that_got_into_the_store_meanwhile_is_not_discarded(self):
         kept = goal_yes.keep(self.root, [event(goals.new_goal(), "The mill grinds")])
         self.looks(goals.History(tuple(goals.Goal(one.goal, (one,), (one,)) for one in kept.shown())))
         self.edit("x", "The mill grinds")
-        goal_yes.discard(kept)
+        goal_yes.discard(self.root, kept)
         self.yes()
         self.assertIn("Nothing was discarded: it is in the task store by now", self.said())
 

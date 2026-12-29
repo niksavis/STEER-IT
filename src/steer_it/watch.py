@@ -664,14 +664,14 @@ class Pasting:
             if token == start_panel.PASTED:
                 self.open, text = True, []
             elif self.open and token == start_panel.PASTE_END:
-                keys.append(start_panel.PASTED + start_panel.pasted_text("".join(text)))
+                keys.append(start_panel.PASTED + start_panel.pasted_lines("".join(text)))
                 self.open, ended = False, True
             elif self.open:
                 text.append(token)
             elif token != start_panel.PASTE_END and not ended:
                 keys.append(token)
         if self.open:
-            keys.append(start_panel.PASTED + start_panel.pasted_text("".join(text)))
+            keys.append(start_panel.PASTED + start_panel.pasted_lines("".join(text)))
         return keys
 
 
@@ -974,7 +974,7 @@ class Starter:
         asked = form.asks
         done = form.press(key)
         self.seen_at = self.seen_at if asked and form.asks else None
-        if done == goal_form.YES and (self.seen_at is None or time.monotonic() - self.seen_at < SEEN_FOR):
+        if done == goal_form.YES and (not form.is_shown or self.seen_at is None or time.monotonic() - self.seen_at < SEEN_FOR):
             form.said = goal_form.AGAIN
         elif done == goal_form.CLOSE:
             self.form = None
@@ -1023,6 +1023,7 @@ class Starter:
         self.panel = None
         if self.form is not None:
             self.form.back()
+            self.seen_at = None
         if self.stopping is not None:
             self._close("the stop question was cancelled; nothing changed")
         self.told = self.noted = ""
@@ -1072,7 +1073,9 @@ class Starter:
 
     def seen(self) -> None:
         asks = self.stopping is not None or (self.form is not None and self.form.asks and self.form.is_shown)
-        if asks and self.seen_at is None:
+        if not asks:
+            self.seen_at = None
+        elif self.seen_at is None:
             self.seen_at = time.monotonic()
 
     def _listed(self, held: Session) -> Session:
