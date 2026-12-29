@@ -1581,6 +1581,8 @@ class NeedsCommand(unittest.TestCase):
             start, end, total = ends[-1]
             shown.append(self.press(reader, began, (b"j", f"lines {end} to " if 2 * end - start < total else f" to {total} of ")))
             ends.append(tuple(map(int, re.findall(r"lines (\d+) to (\d+) of (\d+)", shown[-1])[-1])))
+        if "orchard-119 " not in "".join(shown):
+            shown.append(self.press(reader, began, (b"", "orchard-119 ")))
         self.quit(process, reader)
         self.assertTrue(all(after[0] <= before[1] + 1 for before, after in itertools.pairwise(ends)), ends)
         self.assertEqual({int(number) for number in re.findall(r"orchard-1(\d\d) ", "".join(shown))}, set(range(20)))
@@ -1594,7 +1596,7 @@ class NeedsCommand(unittest.TestCase):
         total = re.findall(r"lines 1 to \d+ of (\d+)", top)[-1]
         self.assertNotIn(f"lines 1 to {total} of", top)
         os.write(reader, b"k")
-        bottom = self.press(reader, began, (b"jjjjj", f" to {total} of {total}"))
+        bottom = self.press(reader, began, (b"jjjjj", f" to {total} of {total}"), (b"", "Task 19 done"))
         self.assertIn("Task 19 done", bottom)
         self.press(reader, began, (b"k", "Task 0 done"), (b"", "lines 1 to "))
         self.quit(process, reader)

@@ -106,13 +106,13 @@ class Screens(unittest.TestCase):
         words = [f"word{number:03}" for number in range(300)]
         page = page_of(goals.History((goal(event("farm", "The farm", text=" ".join(words))),)))
         for size in ((160, 12), SMALL):
-            seen = self.opened(page, size)
+            seen = [self.opened(page, size)]
             for _ in range(40):
                 self.goals.press(cockpit.PAGE_DOWN)
-                seen += self.lines(page, size)
+                seen.append(self.lines(page, size))
             with self.subTest(size=size):
-                self.assertEqual([word for word in words if word not in " ".join(seen)], [])
-                self.assertRegex(seen[-1], r"^[ │]*lines \d+ to (\d+) of \1$")
+                self.assertEqual([word for word in words if word not in " ".join(line for lines in seen for line in lines)], [])
+                self.assertRegex(seen[-1][0], r"^[ │]*lines \d+ to (\d+) of \1$")
 
     def test_each_named_task_has_its_state_and_title_and_open_ones_come_first(self):
         records = ("shop-2", "shop-3", "shop-9", "farm-1", "shop-1")

@@ -218,19 +218,16 @@ class Goals:
                 return [Line(""), *left]
             at = listed + 3 if listed else 2
             lines = detail(width - at - 2)
-            height = max(room - 1 - (len(lines) >= room), 1)
-            self.page = max(height - 1, 1)
-            self.last = max(len(lines) - height, 0)
+            self.page = max(room - 2, 1)
+            self.last = max(len(lines) - room + 1, 0)
             self.scroll = min(self.scroll, self.last)
-            shown = lines[self.scroll : self.scroll + height]
-            out = [laid(width, [(at - 2, BORDER, GREY)] if listed else [])]
+            shown = lines[self.scroll : self.scroll + room - 1]
+            told = f"lines {self.scroll + 1} to {self.scroll + len(shown)} of {len(lines)}" if self.last else ""
+            out = [laid(width, [*([(at - 2, BORDER, GREY)] if listed else []), *([(width - len(told) - 1, told, GREY)] if told else [])])]
             for place in range(room - 1):
                 pieces: list[Piece] = [(0, left[place], "")] if place < len(left) else []
                 pieces += [(at - 2, BORDER, GREY)] if listed else []
                 pieces += [(at, shown[place], "")] if place < len(shown) else []
-                if self.last and place == room - 2:
-                    told = f"  lines {self.scroll + 1} to {self.scroll + len(shown)} of {len(lines)}"
-                    pieces.append((width - len(told) - 1, told, GREY))
                 out.append(laid(width, pieces))
             return out
 
