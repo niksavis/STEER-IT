@@ -300,6 +300,21 @@ class Back(Kept):
         self._refresh(opener)
         self.assertEqual(self._names(), ["orchard"])
 
+    def test_the_tabs_of_the_person_wait_while_an_agent_has_the_cockpit(self):
+        opener = self._opener()
+        self._codex(opener)
+        self._claude(opener)
+        self._crash()
+        with mock.patch.object(opening, "of_an_agent", return_value=True):
+            opener = self._opener()
+            self.assertEqual(self._names(), [])
+            self.assertIn("stay closed here: orchard, plum.", opener.came_back())
+            self._claude(opener)
+            self._refresh(opener)
+        self._crash()
+        self.assertIn("2 tabs of the last time are open again", self._opener().came_back())
+        self.assertEqual(self._names(), ["orchard", "plum"])
+
     def test_the_tabs_come_back_again_after_a_second_crash(self):
         self._codex(self._opener())
         for _ in range(2):

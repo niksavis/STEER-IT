@@ -3,6 +3,10 @@ from steer_it import cockpit_rules as rules
 OTHER_USER, NOT_KNOWN, LEFT, CODEX, ONLY, STILL, NOT_LISTED, NOT_CHECKED = "other-user", "not-known", "left", "codex", "only", "still", "not-listed", "not-checked"
 NO_COCKPIT, NO_ANSWER, RECEIVER = "no-cockpit", "no-answer", "receiver"
 ONLY_LEAD, NOBODY, TWO, HIDDEN, NO_WAIT, NO_LEAD, HELD, LOG = "only-lead", "nobody", "two", "hidden", "no-wait", "no-lead", "held", "log"
+NO_LIST, NO_TABS, NO_TMUX, CRASHED, NOT_OPEN, OTHER_FOLDERS = "no-list", "no-tabs", "no-tmux", "crashed", "not-open", "other-folders"
+NO_SESSION, NO_TAB, TWO_TABS, OTHER_TAB, OPENS, IN_FRONT, NOT_FREE = "no-session", "no-tab", "two-tabs", "other-tab", "opens", "in-front", "not-free"
+BUSY, TYPED, TEXT = "busy-session", "typed", "text"
+SEEN, OF_A_PERSON, HAS_TABS, STILL_RUNS = "seen", "of-a-person", "has-tabs", "still-runs"
 UNSURE = rules.UNSURE
 REFUSED = (OTHER_USER, NOT_KNOWN, LEFT, CODEX)
 WORDS = {
@@ -15,7 +19,7 @@ WORDS = {
     STILL: "the cockpit drew nothing in the last 5 seconds: a session has the whole window, or the cockpit is busy",
     NOT_LISTED: "the cockpit does not list your session yet, so it cannot check it. Ask again in some seconds",
     NOT_CHECKED: "the cockpit could not check who asks. A state file of STEER-IT can be damaged",
-    NO_COCKPIT: "no open cockpit listens. Open one with steer. A cockpit that opened while another one ran does not listen",
+    NO_COCKPIT: "no open cockpit listens. Open one with steer, or without a terminal with: steer cockpit open. A cockpit that opened while another one ran does not listen",
     NO_ANSWER: "the cockpit gave no answer that this version of STEER-IT knows",
     RECEIVER: "the program that listens is not a cockpit of STEER-IT that a person started. A person opens one with steer in a terminal of its own",
     rules.KEY: "busy: the person pressed a key or clicked in the last 10 seconds",
@@ -34,5 +38,25 @@ WORDS = {
     NO_WAIT: "no session waits for the person",
     NO_LEAD: "no Orchestrator runs",
     HELD: "a session waits on a permission or a choice, so an action can choose only a session that waits",
+    NO_LIST: "STEER-IT could not read the running sessions or their tabs",
+    NO_TABS: "the tabs of STEER-IT did not answer",
+    NO_TMUX: "the cockpit needs tmux for its tabs",
+    CRASHED: "the cockpit stopped with an error that no terminal showed. A person reads it and starts the cockpit again with steer",
+    NOT_OPEN: "no cockpit with tabs runs. Open one with: steer cockpit open",
+    OTHER_FOLDERS: "the running cockpit has another value than this session for",
+    NO_SESSION: "not exactly one running background session of Claude Code has this name. To see the names, run: steer needs --json",
+    NO_TAB: "no tab that steer cockpit open or a person opened shows this session. Open one with: steer cockpit open NAME",
+    TWO_TABS: "two tabs or more show this session, so STEER-IT cannot tell which one is meant",
+    OTHER_TAB: "another tab of STEER-IT shows this session already",
+    OPENS: "the tab does not show the session yet. Ask again in some seconds",
+    IN_FRONT: "busy: the person has this tab in front",
+    NOT_FREE: "the input of the session is not free",
+    BUSY: "the session does not rest. It takes a text when it is idle",
+    TYPED: "not known: the text was typed, and STEER-IT did not see that the session took it. Look at the tab before you try again: steer cockpit read NAME",
+    TEXT: "the text must be one line of 1 to 2000 characters and must not start with / ! # @ or &",
+    SEEN: "busy: a terminal shows the cockpit",
+    OF_A_PERSON: "a person opened this cockpit, so only a person closes it",
+    HAS_TABS: "the cockpit still has open tabs. Close them first",
+    STILL_RUNS: "the cockpit got the signal to end and still runs",
     LOG: "STEER-IT cannot write the log of the actions, so the action did not run",
 }
