@@ -23,10 +23,10 @@ from steer_it.needs import collect, visible
 from steer_it.question import open_by, stamp
 from steer_it.session import COULD_NOT_START, NAME, NOT_ON_PATH, Group, Session, SourceError, installed_program, not_started
 from steer_it.start_steps import RECORD_PREFIX
-from steer_it.state import as_saved, stamps, still_open
+from steer_it.state import as_saved, folder_stamps, stamps, still_open
 
 CHECK_EVERY = 1
-PREVIEW_EVERY = 0.25
+STATES_EVERY = 0.25
 DOCK_REST = 0.3
 SOON_RELEASED = 0.7
 CLAUDE_AT_LEAST_EVERY = 30
@@ -181,6 +181,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     rest = Rest()
     bottom: list[cockpit.Line] = []
     while True:
+        saved_at = folder_stamps()
         if collected_at is None or time.monotonic() - collected_at >= CHECK_EVERY:
             sessions, problems = claude_sessions.read()
             others, other_problems = collect((codex, copilot))
@@ -317,12 +318,15 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             starter.seen()
         prompts.shown_now(seen, marked)
         watching = reading and not (starter.mode or starter.popup or goals.open)
+        wait = min(collected_at + CHECK_EVERY - time.monotonic(), digits.left(time.monotonic()))
+        until = time.monotonic() + (min(wait, DOCK_REST) if docking and rest.moving else wait)
         while True:
-            wait = min(max(collected_at + CHECK_EVERY - time.monotonic(), 0), digits.left(time.monotonic()))
-            ready = select.select([sys.stdin, woken], [], [], min(wait, PREVIEW_EVERY) if watching else min(wait, DOCK_REST) if docking and rest.moving else wait)[0]
-            if ready or not watching or wait <= PREVIEW_EVERY:
+            left = max(until - time.monotonic(), 0)
+            ready = select.select([sys.stdin, woken], [], [], min(left, STATES_EVERY))[0]
+            if ready or left <= STATES_EVERY or folder_stamps() != saved_at:
                 break
-            drawn = _paint(picture().lines, columns, rows, colour, drawn)
+            if watching:
+                drawn = _paint(picture().lines, columns, rows, colour, drawn)
         if woken in ready:
             with contextlib.suppress(BlockingIOError):
                 os.read(woken, 1024)
