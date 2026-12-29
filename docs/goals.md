@@ -27,7 +27,7 @@ STEER-IT has two kinds of goals:
    goal = "The start page is online."
    ```
 
-2. Run this in a terminal in the workspace:
+2. Run this in a new terminal in the workspace. A command that you type with `!` in the chat of an agent does not count:
 
    ```sh
    steer goal start --file goals.toml
