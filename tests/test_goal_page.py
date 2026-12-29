@@ -1,0 +1,178 @@
+import time
+import unittest
+from datetime import date, datetime
+
+from steer_it import cockpit, goal_page, goals, openings
+from steer_it.progress import Progress, Tasks
+
+NOW = datetime(2026, 12, 29, 12).timestamp()
+TODAY = date(2026, 12, 29)
+BIG, SMALL = (160, 40), (80, 18)
+
+
+def event(name, title, action=goals.STARTS, day=1, **fields):
+    return goals.Event(action=action, goal=name, title=title, text=fields.pop("text", f"{title} is done"), since=fields.pop("since", "2026-12-01"), id=fields.pop("id", f"{name}-{action}-{day}"), at=f"2026-12-{day:02}T10:00:00+00:00", writer=fields.pop("writer", "operator"), **fields)
+
+
+def goal(*events, versions=None):
+    return goals.Goal(events[0].goal, versions or events[:1], events)
+
+
+def follow(before, action, day, **fields):
+    return event(before.goal, fields.pop("title", before.title), action, day, previous=before.id, parent=before.parent, project=before.project, **fields)
+
+
+START = event("farm", "The farm feeds the town", records=("farm-1",), next="Open the shop")
+OLD = event("trees", "The trees give fruit", parent="farm", records=("farm-2",), text="Ten trees give fruit")
+NEW = follow(OLD, goals.CHANGES, 20, text="Twenty trees give fruit", reason="The field is larger", by="terminal", proposed_by="lime", records=("farm-2",))
+SHOP = event("shop", "People can buy fruit", project="shop", records=("shop-1",))
+WELL = event("well", "The well has water")
+DONE = follow(WELL, goals.REACHES, 22, reason="The pump runs", by="cockpit")
+HISTORY = goals.History((goal(START), goal(NEW, OLD), goal(SHOP), goal(DONE, WELL)))
+TASKS = Tasks({"farm-1": {"farm-1.1", "farm-1.2"}, "farm-2": {"farm-2.1"}}, {"farm-1": False, "farm-1.1": True, "farm-1.2": False, "farm-2": False, "farm-2.1": True, "shop-1": False})
+
+
+def page_of(history=HISTORY, why="", waits=(), progress=None, today=None, names=("farm", "shop", "barn")):
+    found = goal_page.Found(history, why, waits)
+    return goal_page.Page(found, goal_page.rows(history, "farm", names), progress or Progress(is_read=True, tasks=TASKS), today or {})
+
+
+class Screens(unittest.TestCase):
+    def setUp(self):
+        self.goals, self.view = openings.Goals(), cockpit.View()
+        self.places = [("farm", None, [], [{"id": "farm-9", "title": "Rake the leaves"}]), ("shop", None, [], []), ("barn", None, [], [])]
+
+    def lines(self, page, size=BIG):
+        opened = self.goals.opened(page, self.places, self.view, NOW, "")
+        lines = [line.text for line in opened.fill(*size)]
+        self.assertLessEqual(len(lines), size[1])
+        self.assertLessEqual(max(map(cockpit.width_of, lines)), size[0])
+        return lines
+
+    def shown(self, page, size=BIG):
+        return "\n".join(self.lines(page, size))
+
+    def test_the_page_shows_each_goal_with_state_start_and_closed_tasks(self):
+        for size in (BIG, SMALL):
+            self.goals = openings.Goals()
+            shown = self.shown(page_of(), size)
+            with self.subTest(size=size):
+                self.assertRegex(shown, r"► The farm feeds the town +running +2 of 4 +1 Dec")
+                self.assertRegex(shown, r"Next: Open the shop")
+                self.assertRegex(shown, r"  The trees give fruit +changed 20 Dec +1 of 1 +1 Dec")
+                self.assertRegex(shown, r"shop: People can buy fruit +running +0 of 1 +1 Dec")
+                self.assertRegex(shown, r"barn: no goal set")
+                self.assertRegex(shown, r"(?s)Reached and stopped.*The well has water +reached +- +22 Dec")
+
+    def test_an_opened_goal_shows_each_change_with_the_earlier_text(self):
+        for size in (BIG, SMALL):
+            self.goals = openings.Goals()
+            self.lines(page_of(), size)
+            self.goals.press(cockpit.DOWN[0])
+            self.goals.press("\r")
+            shown = self.shown(page_of(), (size[0], 60))
+            with self.subTest(size=size):
+                self.assertRegex(shown, r"● running since 1 Dec 2026, 28 days, changed 1 time")
+                self.assertRegex(shown, r"20 Dec 2026 \d\d:\d\d +changed by you, in a terminal, proposed by lime")
+                self.assertIn("Reason: The field is larger", shown)
+                self.assertRegex(shown, r"(?s)before: Ten trees give fruit.*after: Twenty trees give fruit.*1 Dec 2026 \d\d:\d\d +set by you")
+                self.assertTrue(self.goals.leave())
+                self.assertFalse(self.goals.leave())
+
+    def test_a_goal_that_ended_long_ago_can_still_be_read(self):
+        self.lines(page_of())
+        self.goals.press(cockpit.END[0])
+        self.assertRegex(self.shown(page_of()), r"(?s)✓ reached since 22 Dec 2026.*confirmed as reached by you, in the cockpit.*Reason: The pump runs")
+
+    def test_no_goal_a_failed_reading_and_a_first_reading_have_different_words(self):
+        self.assertIn("no goal set. Press Enter to see how to add one", self.shown(page_of(goals.History())))
+        self.goals.press("\r")
+        self.assertFalse(self.goals.asks_again())
+        self.assertIn("steer goal start --file FILE", self.shown(page_of(goals.History())))
+        self.goals = openings.Goals()
+        shown = self.shown(page_of(None, "the store is away"))
+        self.assertIn("the goals cannot be read: the store is away. Press Enter to read again", shown)
+        self.assertNotIn("no goal set", shown)
+        self.goals.press("\r")
+        self.assertTrue(self.goals.asks_again())
+        self.assertFalse(self.goals.asks_again())
+        self.goals = openings.Goals()
+        shown = self.shown(page_of(None))
+        self.assertIn("reading the goals", shown)
+        self.assertNotRegex(shown, "no goal set|cannot be read")
+
+    def test_a_failed_reading_keeps_the_known_goals_and_says_so(self):
+        shown = self.shown(page_of(why="the store is away"))
+        self.assertIn("The farm feeds the town", shown)
+        self.assertIn("the goals cannot be read: the store is away", shown)
+
+    def test_two_versions_are_both_shown(self):
+        other = follow(OLD, goals.CHANGES, 21, text="Thirty trees give fruit")
+        split = goal(other, NEW, OLD, versions=(other, NEW))
+        self.lines(page_of(goals.History((goal(START), split))))
+        self.goals.press(cockpit.DOWN[0])
+        shown = self.shown(page_of(goals.History((goal(START), split))))
+        self.assertRegex(shown, r"The trees give fruit +2 versions")
+        self.assertRegex(shown, r"(?s)Version of 21 Dec.*Thirty trees give fruit.*Version of 20 Dec.*Twenty trees give fruit")
+
+    def test_every_goal_has_one_row_also_in_a_ring_or_without_its_parent(self):
+        ring = [goal(event("one", "One", parent="two")), goal(event("two", "Two", parent="one")), goal(event("lost", "Lost", parent="gone"))]
+        rows = goal_page.rows(goals.History(tuple(ring)), "farm", ["farm"])
+        self.assertEqual(sorted(row.goal.id for row in rows), ["lost", "one", "two"])
+        self.assertEqual(goal_page.named_for(goals.History(tuple(ring)), ring[0]), ())
+
+    def test_the_part_that_runs_keeps_an_ended_parent_in_view(self):
+        history = goals.History((goal(follow(START, goals.STOPS, 23, reason="Sold"), START), goal(OLD)))
+        self.assertEqual([(row.goal.id, row.is_past) for row in goal_page.rows(history, "farm", ["farm"])], [("farm", False), ("trees", False)])
+
+    def test_the_count_says_when_it_is_not_known(self):
+        for progress, words in ((Progress(), "not read yet"), (Progress(is_read=True, tasks=Tasks({}, {}, False)), "not read")):
+            with self.subTest(words=words):
+                self.goals = openings.Goals()
+                self.assertRegex(self.shown(page_of(progress=progress)), rf"The farm feeds the town +running +{words} +1 Dec")
+        self.assertIn("Not found in any task store: farm-1, farm-2, shop-1.", " ".join(self.shown(page_of(progress=Progress(is_read=True, tasks=Tasks({}, {}, True))), (400, 40)).split()))
+
+    def test_the_line_of_a_small_window_scrolls_with_the_choice(self):
+        many = goals.History((goal(START), *(goal(event(f"part-{number}", f"Part {number}", parent="farm")) for number in range(30))))
+        self.lines(page_of(many), SMALL)
+        self.goals.press(cockpit.END[0])
+        shown = self.lines(page_of(many), SMALL)
+        self.assertTrue(any("► barn" in line for line in shown), shown)
+        self.goals.press(cockpit.HOME[0])
+        self.assertTrue(any("► The farm" in line for line in self.lines(page_of(many), SMALL)))
+
+    def test_the_choice_stays_on_its_goal_when_a_goal_is_added_above(self):
+        self.lines(page_of())
+        self.goals.press(cockpit.DOWN[0])
+        more = goals.History((goal(START), goal(event("bees", "The bees fly", parent="farm")), *HISTORY.goals[1:]))
+        self.assertRegex(self.shown(page_of(more)), r"► +The trees give fruit")
+
+    def test_what_is_wrong_with_the_store_is_named(self):
+        history = goals.History(HISTORY.goals, ignored=(START, OLD), unreadable=1)
+        shown = " ".join(self.shown(page_of(history, waits=("the file is cut",)), SMALL).split())
+        self.assertIn("A stored yes waits: the file is cut", shown)
+        self.assertIn("1 note of the goals cannot be read", shown)
+        self.assertIn("2 changes by an agent: only a person changes a goal", shown)
+
+    def test_no_control_character_reaches_the_screen(self):
+        bad = "\x1b[31m\u202e\u200b\x07"
+        history = goals.History((goal(event("farm", f"Farm{bad}", text=f"Text{bad}", next=f"Next{bad}", reason=f"Why{bad}", writer=f"who{bad}", proposed_by=f"agent{bad}")),))
+        for enters in (False, True):
+            self.goals.entered = enters
+            for size in (BIG, SMALL):
+                self.assertNotRegex(self.shown(page_of(history, f"away{bad}", (f"cut{bad}",)), size), "[\x00-\x09\x0b-\x1f\u202e\u200b]")
+
+    def test_the_front_page_names_the_goal_and_the_order_of_today(self):
+        self.assertEqual(goal_page.aims({"farm": "Rake", "barn": "Paint"}, HISTORY, "farm"), {"farm": "The farm feeds the town. Today: Rake", "barn": "Paint", "shop": "People can buy fruit"})
+        self.assertEqual(goal_page.aims({"farm": "Rake"}, None, "farm"), {"farm": "Rake"})
+
+    def test_the_page_opens_on_the_project_that_was_chosen(self):
+        self.goals.turn("shop")
+        self.assertRegex(self.shown(page_of()), r"► shop: People can buy fruit")
+
+    def test_a_page_of_many_goals_is_drawn_fast(self):
+        many = goals.History(tuple(goal(event(f"part-{number}", f"Part {number}", parent=f"part-{number - 1}" if number else "", records=("farm-1",))) for number in range(60)))
+        page = page_of(many)
+        began = time.perf_counter()
+        self.lines(page)
+        self.assertLess(time.perf_counter() - began, 1)

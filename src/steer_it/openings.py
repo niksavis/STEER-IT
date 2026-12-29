@@ -1,7 +1,8 @@
 import re
 from collections.abc import Callable
+from datetime import datetime
 
-from steer_it import cells, cockpit, spotlight, tab_screen, team
+from steer_it import cells, cockpit, goal_page, spotlight, tab_screen, team
 from steer_it.cockpit import ASKED, BOLD, GREY, STATES, Line, Row, View, clip, state_of, width_of
 from steer_it.frames import NEED
 from steer_it.needs import held_by, visible
@@ -11,12 +12,12 @@ from steer_it.stage import READ, TYPE
 
 READING, NOT_READ = "reading the tracker records", "The tracker of this project could not be read, so its tasks are not known."
 HELP, SIGNS = "All keys", "Signs"
+TITLE = "Goals and tasks"
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 LEFT_RIGHT = ("\x1b[D", "\x1bOD", "\x1b[C", "\x1bOC")
 COLUMN, KEY = 40, 11
-BESIDE, COUNTS = 100, 18
+BESIDE, LEAST_LIST, MOST_LIST = 100, 58, 72
 BORDER = "│"
-SHORTEST_NAME, LONGEST_NAME = 14, 24
 
 type Place = tuple[str, str | None, list[dict] | None, list[dict]]
 
@@ -145,46 +146,86 @@ class Goals:
         self.scroll = 0
         self.page = 1
         self.last = 0
-        self.count = 1
         self.wanted = ""
+        self.entered = False
+        self.beside = True
+        self.rows: tuple[goal_page.Row, ...] = ()
+        self.failed = self.again = False
 
     def turn(self, project: str) -> None:
-        self.open, self.scroll, self.wanted = not self.open, 0, project
+        self.open, self.scroll, self.wanted, self.entered = not self.open, 0, project, False
+
+    def leave(self) -> bool:
+        left, self.entered = self.entered, False
+        self.scroll = 0 if left else self.scroll
+        return left
+
+    def asks_again(self) -> bool:
+        asked, self.again = self.again, False
+        return asked
 
     def press(self, key: str) -> bool:
-        step = {**dict.fromkeys(cockpit.UP, -1), **dict.fromkeys(cockpit.DOWN, 1), "k": -self.page, "j": self.page, cockpit.PAGE_UP: -self.page, cockpit.PAGE_DOWN: self.page, **dict.fromkeys(cockpit.HOME, -self.last), **dict.fromkeys(cockpit.END, self.last)}
+        ways = {**dict.fromkeys(cockpit.UP, -1), **dict.fromkeys(cockpit.DOWN, 1), **dict.fromkeys(cockpit.HOME, -self.last), **dict.fromkeys(cockpit.END, self.last)}
+        pages = {"k": -self.page, "j": self.page, cockpit.PAGE_UP: -self.page, cockpit.PAGE_DOWN: self.page}
         if key in LEFT_RIGHT:
-            self.place = (self.place + (1 if key in LEFT_RIGHT[2:] else -1)) % self.count
-            self.scroll = 0
-        elif key in step:
-            self.move(step[key])
+            self._turn_to_place(1 if key in LEFT_RIGHT[2:] else -1)
+        elif key in ("\r", "\n"):
+            self.again, self.entered, self.scroll = self.failed, True, 0
+        elif key in pages:
+            self.move(pages[key])
+        elif key in ways and self.entered:
+            self.move(ways[key])
+        elif key in ways:
+            self._choose(self.place + ways[key] if key in (*cockpit.UP, *cockpit.DOWN) else 0 if key in cockpit.HOME else len(self.rows) - 1)
         else:
             return False
         return True
 
     def move(self, step: int) -> None:
-        self.scroll = min(max(self.scroll + step, 0), self.last)
+        if self.entered or self.beside:
+            self.scroll = min(max(self.scroll + step, 0), self.last)
+        else:
+            self._choose(self.place + step)
 
-    def opened(self, places: list[Place], view: View, now: float, reading: str, unread: str, columns: int) -> Opened:
-        self.count = max(len(places), 1)
-        self.place = next((place for place, (name, *_) in enumerate(places) if name == self.wanted), min(self.place, self.count - 1))
+    def _choose(self, place: int) -> None:
+        self.place, self.scroll = min(max(place, 0), max(len(self.rows) - 1, 0)), 0
+
+    def _turn_to_place(self, step: int) -> None:
+        places = list(dict.fromkeys(row.place for row in self.rows))
+        if places:
+            wanted = places[(places.index(self.rows[self.place].place) + step) % len(places)]
+            self._choose(next(at for at, row in enumerate(self.rows) if row.place == wanted))
+
+    def opened(self, page: goal_page.Page, places: list[Place], view: View, now: float, reading: str) -> Opened:
+        before = self.rows[self.place] if self.place < len(self.rows) else None
+        self.rows, self.failed = page.rows, bool(page.found.why)
+        same = next((at for at, row in enumerate(self.rows) if before and row.goal and before.goal and row.goal.id == before.goal.id), None)
+        self.place = next((at for at, row in enumerate(self.rows) if row.place == self.wanted), min(self.place, len(self.rows) - 1) if same is None else same)
         self.wanted = ""
-        chosen = places[self.place] if places else None
+        chosen = self.rows[self.place]
+        work = next((place for place in places if place[0] == chosen.place), None)
+        today = datetime.fromtimestamp(now).date()
+
+        def detail(width: int) -> list[Line]:
+            told = goal_page.detail(page, chosen, width, self.entered, today)
+            return [*told, *([Line(""), *_tasks(work, view, now, width, reading)] if work and not chosen.is_past and not chosen.depth else [])]
 
         def fill(width: int, room: int) -> list[Line]:
-            if chosen is None:
-                return [Line(""), Line(f"  {clip(unread, width - 3)}")]
-            at = _text_at(places, width)
-            left = _projects(places, self.place, reading) if width >= BESIDE else []
-            lines = _tasks(chosen, view, now, width - at - 2, reading, unread)
+            self.beside = width >= BESIDE
+            listed = 0 if self.entered else min(max(width * 45 // 100, LEAST_LIST), MOST_LIST) if self.beside else width - 1
+            left = goal_page.listed(page, self.place, listed, room - 1, today) if listed else []
+            if listed and not self.beside:
+                return [Line(""), *left]
+            at = listed + 3 if listed else 2
+            lines = detail(width - at - 2)
             self.page = max(room - 2, 1)
             self.last = max(len(lines) - room + 1, 0)
             self.scroll = min(self.scroll, self.last)
             shown = lines[self.scroll : self.scroll + room - 1]
-            out = [laid(width, [(at - 2, BORDER, GREY)] if left else [])]
+            out = [laid(width, [(at - 2, BORDER, GREY)] if listed else [])]
             for place in range(room - 1):
                 pieces: list[Piece] = [(0, left[place], "")] if place < len(left) else []
-                pieces += [(at - 2, BORDER, GREY)] if left else []
+                pieces += [(at - 2, BORDER, GREY)] if listed else []
                 pieces += [(at, shown[place], "")] if place < len(shown) else []
                 if self.last and place == room - 2:
                     told = f"  lines {self.scroll + 1} to {self.scroll + len(shown)} of {len(lines)}"
@@ -192,39 +233,25 @@ class Goals:
                 out.append(laid(width, pieces))
             return out
 
-        tall = len(_tasks(chosen, view, now, columns - _text_at(places, columns) - 2, reading, unread)) if chosen else 2
-        return Opened("Goals and tasks", visible(chosen[0]) if chosen else "", f"[Esc] {team.back(view)}", fill, max(tall, len(places) + 1) + 2)
+        named = f"{visible(chosen.place)}: {visible(chosen.goal.now.title)}" if chosen.goal else visible(chosen.place)
+        back = "list of goals" if self.entered else team.back(view)
+        return Opened(TITLE, named, f"[Esc] {back}", fill, 999)
 
 
-def _name_room(places: list[Place]) -> int:
-    return min(max(SHORTEST_NAME, *(width_of(visible(name)) for name, *_ in places)), LONGEST_NAME)
+def without_goals(told: str, back: str) -> Opened:
+    return Opened(TITLE, "", f"[Esc] {back}", lambda width, room: [Line(""), Line(f"  {clip(told, width - 3)}")], 4)
 
 
-def _text_at(places: list[Place], width: int) -> int:
-    return _name_room(places) + COUNTS + 3 if width >= BESIDE else 2
-
-
-def _projects(places: list[Place], chosen: int, reading: str) -> list[Line]:
-    named = _name_room(places)
-    taken, free, wide = named + 2, named + 8, named + COUNTS
-    lines = [laid(wide, [(2, "Project", GREY), (taken, "taken", GREY), (free, "can start", GREY)])]
-    for place, (name, _, held, ready) in enumerate(places):
-        style = BOLD if place == chosen else ""
-        counts = [(taken + 1, "not read yet" if reading == READING else "not read", GREY)] if reading or held is None else [(taken, f"{len(held):>5}", style), (free, f"{len(ready):>9}", style)]
-        lines.append(laid(wide, [(0, "►" if place == chosen else " ", BOLD), (2, cockpit.middle(visible(name), named), style), *counts]))
-    return lines
-
-
-def _tasks(place: Place, view: View, now: float, width: int, reading: str, unread: str) -> list[Line]:
-    name, aim, held, ready = place
+def _tasks(place: Place, view: View, now: float, width: int, reading: str) -> list[Line]:
+    name, _, held, ready = place
     rows = {key: row for row in [*view.beyond, *view.hidden, *view.rows] for key in (row.name, row.session.id) if key}
-    lines = [laid(width, [(0, "Goal of ", GREY), (8, visible(name), BOLD)]), *(Line(line.text.strip(), BOLD if aim else "") for line in team.wrapped(visible(aim or unread or "no goal today"), width, 4)), Line("")]
+    lines = [laid(width, [(0, "Tasks of ", GREY), (9, visible(name), BOLD)])]
     if reading or held is None:
         return [*lines, *(Line(line.text.strip()) for line in team.wrapped(reading or NOT_READ, width, 3))]
     longest = min(max((width_of(str(entry["id"])) for entry in [*held, *ready]), default=0), max(width // 3, 12))
     left = [] if view.failed else [entry for entry in held if held_by(entry) not in rows]
     kept = [entry for entry in held if entry not in left]
-    lines.append(Line(f"Taken by a session  {len(kept)}" if kept else "No running session has taken a task of the tracker", GREY))
+    lines += _heading(f"Taken by a session  {len(kept)}" if kept else "No running session has taken a task of the tracker", width)
     holders: dict[tuple[bool, str, int], tuple[Row | None, list[dict]]] = {}
     for entry in kept:
         holder = held_by(entry)
@@ -237,10 +264,14 @@ def _tasks(place: Place, view: View, now: float, width: int, reading: str, unrea
         lines.append(laid(width, [(0, sign, colour), (2, visible(name), BOLD), (4 + width_of(visible(name)), f"{state} {team.since(row, now)}" if row else "not known", GREY)]))
         lines += [_task(entry, longest, width) for entry in entries]
     if left:
-        lines += [Line(""), Line(f"Left behind, the session that took it has ended  {len(left)}", GREY), *(_task(entry, longest, width, held_by(entry)) for entry in left)]
+        lines += [Line(""), *_heading(f"Left behind, the session that took it has ended  {len(left)}", width), *(_task(entry, longest, width, held_by(entry)) for entry in left)]
     if ready:
-        lines += [Line(""), Line(f"Can start, nobody has taken it  {len(ready)}", GREY), *(_task(entry, longest, width) for entry in ready)]
+        lines += [Line(""), *_heading(f"Can start, nobody has taken it  {len(ready)}", width), *(_task(entry, longest, width) for entry in ready)]
     return lines
+
+
+def _heading(text: str, width: int) -> list[Line]:
+    return [Line(text, GREY)] if width_of(text) <= width else [Line(line.text.strip(), GREY) for line in team.wrapped(text, width, 3)]
 
 
 def _task(entry: dict, longest: int, width: int, gone: str = "") -> Line:

@@ -37,6 +37,7 @@ BOLD, GREY = "1", "38;5;244"
 NO_REASON = "gives no reason"
 FRONT, NOT_READ = "front page", "not read"
 GOALS, GOALS_SHORT = "goals and tasks", "goals"
+NO_GOAL = "no goal set"
 FIRST_KEYS = ("y", "Esc", "b", "Tab", "w", "F6", "Enter", "l")
 NEEDS_YOU = "1;38;5;209"
 NEEDS_LINE, SELECTED_LINE = "38;5;203", "1;38;5;221"
@@ -170,6 +171,7 @@ class View:
         self.folded: list[Session] = []
         self.stopped: set[Key] = set()
         self.goals: dict[str, str] = {}
+        self.no_goal = NO_GOAL
         self.chosen: Key | None = None
         self.wanted: Key | None = None
         self.place = 0

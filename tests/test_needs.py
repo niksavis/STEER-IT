@@ -1,6 +1,7 @@
 import contextlib
 import fcntl
 import io
+import itertools
 import json
 import os
 import pty
@@ -1391,8 +1392,8 @@ class NeedsCommand(unittest.TestCase):
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.assertNotIn("keep the orchard green", self.press(reader, began, (b"", "lime"), (b"", "[?] all keys")))
-        shown = self.press(reader, began, (b"b", "GOALS AND TASKS"), (b"\x1b[C", "GOALS AND TASKS  orchard"), (b"", "reading the goals of today"))
-        self.assertNotIn("no goal today", shown)
+        shown = self.press(reader, began, (b"b", "GOALS AND TASKS"), (b"\x1b[C", "GOALS AND TASKS  orchard"), (b"", "reading the goals"))
+        self.assertNotIn("no goal set", shown)
         self.press(reader, began, (b"b", "[?] all keys"))
         answers.touch()
         self.press(reader, began, (b"", "keep the orchard green"))
@@ -1456,7 +1457,7 @@ class NeedsCommand(unittest.TestCase):
         work = self.press(reader, began, (b"\x1b[D", "GOALS AND TASKS  work"), (b"", "run the farm"), (b"", "Fix the fence"))
         self.quit(process, reader)
         self.assertRegex(work, r"(?s)No running session has taken a task of the tracker.*Left behind, the session that took it has ended  1\b.*dev-3 +Plan the harvest +left by pear.*Can start, nobody has taken it  1\b.*dev-5 +Fix the fence")
-        self.assertRegex(orchard, r"(?s)taken +can start.*► orchard +1 +0.*- lime +not read.*orchard-7 +Water the trees")
+        self.assertRegex(orchard, r"(?s)Goal +State +Closed tasks +Since.*► orchard: no goal set.*- lime +not read.*orchard-7 +Water the trees")
         for hidden in ("Old work", "Blocked work"):
             self.assertNotIn(hidden, work + orchard)
 
@@ -1465,13 +1466,13 @@ class NeedsCommand(unittest.TestCase):
         with mock.patch.object(select, "select", return_value=([0], [], [])), mock.patch.object(os, "read", side_effect=frame):
             self.assertIn(BOARD_TASK, self.press(0, time.monotonic(), BOARD_READ))
 
-    def test_watch_board_says_no_goal_today(self):
+    def test_watch_board_says_that_no_goal_is_set(self):
         workspace = self.board_workspace()
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"))
         self.press(reader, began, (b"b", "keep the orchard green"), (b"\x1b[D", "run the farm"), (b"\x1b[C", "GOALS AND TASKS  orchard"))
-        output = self.press(reader, began, (b"\x1b[C", "GOALS AND TASKS  meadow"), (b"", "no goal today"))
+        output = self.press(reader, began, (b"\x1b[C", "GOALS AND TASKS  meadow"), (b"", "no goal set"))
         self.quit(process, reader)
         self.assertNotIn("keep the orchard green", output[output.index("GOALS AND TASKS  meadow") :])
 
@@ -1540,7 +1541,7 @@ class NeedsCommand(unittest.TestCase):
         ]
         (workspace / "orchard" / "held.json").write_text(json.dumps({"records": held}))
         self.fake_claude(json.dumps([session(1, "lime", status="idle"), session(2, "pear", status="idle", id="id-2")]))
-        process, reader, _, _ = self.watch(columns=200, cwd=workspace)
+        process, reader, _, _ = self.watch(columns=200, rows=48, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"))
         output = self.press(reader, began, (b"b", "GOALS AND TASKS  orchard"), (b"", "Mend the gate"))
@@ -1574,13 +1575,15 @@ class NeedsCommand(unittest.TestCase):
         process, reader, _, _ = self.watch(columns=50, rows=14, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"))
-        first = self.press(reader, began, (b"b", "GOALS AND TASKS  orchard"), (b"", "lines 1 to "))
-        second = self.press(reader, began, (b"j", "lines "))
+        first = self.press(reader, began, (b"b", "GOALS AND TASKS  orchard"), (b"\r", "lines 1 to "), (b"", " of 3"))
+        shown, ends = [first], [tuple(map(int, re.findall(r"lines (\d+) to (\d+) of (\d+)", first)[-1]))]
+        while ends[-1][1] < ends[-1][2] and len(ends) < 20:
+            start, end, total = ends[-1]
+            shown.append(self.press(reader, began, (b"j", f"lines {end} to " if 2 * end - start < total else f" to {total} of ")))
+            ends.append(tuple(map(int, re.findall(r"lines (\d+) to (\d+) of (\d+)", shown[-1])[-1])))
         self.quit(process, reader)
-        before, after = (max(map(int, re.findall(r"orchard-1(\d\d) ", part))) for part in (first, second))
-        self.assertGreater(after, before)
-        tasks = [int(number) for number in re.findall(r"orchard-1(\d\d) ", first + second)]
-        self.assertEqual(sorted(set(tasks)), list(range(max(tasks) + 1)))
+        self.assertTrue(all(after[0] <= before[1] + 1 for before, after in itertools.pairwise(ends)), ends)
+        self.assertEqual({int(number) for number in re.findall(r"orchard-1(\d\d) ", "".join(shown))}, set(range(20)))
 
     def test_watch_board_scroll_stays_in_range(self):
         workspace = self.scroll_workspace()
