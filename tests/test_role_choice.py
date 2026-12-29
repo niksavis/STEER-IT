@@ -362,7 +362,7 @@ class Up(Workspace):
         role_choice.save("orchestrator", {"tool": "copilot"})
         with mock.patch.object(up.herdr, "inside", return_value=False):
             self.up('[[session]]\nname = "Orchestrator"\nrole = "orchestrator"\n', code=1)
-        self.assertIn("copilot opens in a tab, and STEER-IT is not open", self.said)
+        self.assertIn("copilot opens in a tab, and STEER-IT is not open with tabs", self.said)
 
     def test_a_list_that_no_tool_can_follow_is_refused(self):
         for rest, told in (('role = "a"\nagent = "b"\n', "not both"), ('autocompact = "5"\n', "is no size"), ('autocompact = "auto"\n', "is no size"), ('tool = "copilot"\nautocompact = "200k"\n', "Copilot has no such setting")):

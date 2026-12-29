@@ -114,7 +114,7 @@ class UpTab(Started):
         self.assertFalse(self.hosting.running())
         self.assertFalse(self.log.exists())
         for command in ("steer start --tool codex", "steer start fig --tool copilot"):
-            self.assertRegex(said, f"STEER-IT is not open. Run steer first, .*{command}")
+            self.assertRegex(said, f"STEER-IT is not open with tabs. Run steer in a terminal first, .*{command}")
         self.assertEqual(claude.names(), {"plum"})
 
     def test_a_session_that_runs_is_not_started_again(self):

@@ -49,7 +49,7 @@ def _open(entry: dict[str, str], running: set[str], tabs: up_tab.Tabs | None = N
         if tabs is None and not herdr.inside():
             command = "steer start --tool codex" if tool == "codex" else f"steer start {name} --tool {tool}"
             command += " --full-access" if access else ""
-            raise SourceError(f"{tool} opens in a tab, and STEER-IT is not open. Run steer first, then steer up again in another terminal. Or: {command}")
+            raise SourceError(f"{tool} opens in a tab, and STEER-IT is not open with tabs. Run steer in a terminal first, then steer up again in another one. Or: {command}")
         control.DRIVERS[tool].available()
     if tabs is not None and tabs.has(name, tool):
         print(f"{name} {control.HAS_A_TAB}{kept}")
