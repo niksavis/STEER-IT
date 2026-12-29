@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import stat
+import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -19,6 +20,8 @@ FOLDER, LOCK, FORMAT = "goal-yes", "lock", 1
 LARGEST, LIMIT = 1_048_576, 4096
 MARKERS = tuple(dict.fromkeys((*goal_request.AGENTS, "BR_AGENT_NAME", "AI_AGENT")))
 NAME = re.compile(r"[0-9a-f]{32}\.json")
+PART = re.compile(r"\.[0-9a-f]{32}\.json\.part")
+LEFT_OVER = 60
 STANDING = "[standing goals of the workspace] STEER-IT keeps each goal and each change here. This task stays."
 NOT_YET = "it is stored at the next look"
 ALTERED = "the task store holds it with other words, because it hides paths and secrets. Discard it and write it again without them"
@@ -62,12 +65,14 @@ def _masking() -> Callable[[str], str]:
 def fits(events: Sequence[goals.Event], scan: goal.Scan) -> None:
     for event in events:
         goals.checked(event)
+        texts = {name: getattr(event, name) for name in goals.LONGEST}
+        if long := next((name for name, text in texts.items() if name != "text" and "\n" in text), None):
+            raise SourceError(f"the goal {event.title!r}: write {long} in one line")
+        if not all(goal_set._shows(line) for text in texts.values() for line in text.split("\n")):
+            raise SourceError(f"the goal {event.title!r} holds characters that a terminal does not show. Write it again without them")
         said = goals.note(event)
-        for name in goals.LONGEST:
-            if not all(goal_set._shows(line) for line in getattr(event, name).split("\n")):
-                raise SourceError(f"the goal {event.title!r} holds characters that a terminal does not show. Write it again without them")
-        goal._scan("\n".join(getattr(event, name) for name in goals.LONGEST), scan)
-        if _masking()(said) != said:
+        goal._scan("\n".join(texts.values()), scan)
+        if any(_masking()(text) != text for text in (said, *texts.values())):
             raise SourceError(f"the goal {event.title!r} holds a path of this computer or a secret, and the task store hides it. Write it in other words")
         if (size := len(said.encode("utf-8"))) > LIMIT:
             raise SourceError(f"the goal {event.title!r} is {size - LIMIT} bytes too long for the task store. Make its text shorter")
@@ -114,10 +119,20 @@ def discard(kept: Kept) -> None:
 
 
 def finish(root: Path, store: Open = Store) -> list[Kept]:
+    if not in_agent():
+        _sweep()
     if not waiting(root) or in_agent():
         return waiting(root)
     with _alone(_place()) as held:
         return [left for kept in waiting(root) if (left := _finished(root, kept, store))] if held else waiting(root)
+
+
+def _sweep() -> None:
+    with contextlib.suppress(OSError):
+        for part in _place().glob(".*.json.part"):
+            with contextlib.suppress(FileNotFoundError):
+                if PART.fullmatch(part.name) and time.time() - part.lstat().st_mtime > LEFT_OVER:
+                    part.unlink()
 
 
 def _finished(root: Path, kept: Kept, store: Open) -> Kept | None:

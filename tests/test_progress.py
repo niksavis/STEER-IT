@@ -74,6 +74,14 @@ class OneRule(unittest.TestCase):
         self.assertEqual(tasks.count(["grove-b2", "grove-c3"]), progress.Count(1, 2))
         self.assertEqual(tasks.count(["grove-a1.2"]), progress.Count(0, 0))
 
+    def test_a_workspace_that_names_no_vault_counts_the_tasks_of_its_own_store(self):
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / ".basicly" / "ledger").mkdir(parents=True)
+            with mock.patch.object(progress, "_entries", return_value=[entry("fig-1"), entry("fig-2", "closed")]), mock.patch.object(needs, "projects_of", return_value=[]):
+                found = progress.read(Path(root), [], {}, {})
+        self.assertEqual((found.is_read, found.failed, found.done), (True, (), {}))
+        self.assertEqual(found.tasks.count(["fig-1", "fig-2", "fig-3"]), progress.Count(1, 2, ("fig-3",)))
+
     def test_a_named_task_of_no_store_is_named_and_of_an_unread_store_has_no_number(self):
         self.assertEqual(self.tasks().count(["grove-b2", "plum-1"]), progress.Count(0, 1, ("plum-1",)))
         (self.root / "plum").mkdir()

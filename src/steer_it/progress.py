@@ -83,9 +83,7 @@ def midnight(now: float) -> float:
 def read(root: Path, records: list[dict], words: dict[str, str], goals: dict[str, str], unread: Collection[str] | None = ()) -> Progress:
     places = {folder.name: folder for folder in (root, *(root / path for path in needs.projects_of(root)))}
     folders = {name: folder for name, folder in places.items() if (folder / needs.VAULT).is_file()}
-    if not folders:
-        return Progress(is_read=True)
-    with ThreadPoolExecutor(max_workers=len(folders)) as pool:
+    with ThreadPoolExecutor(max_workers=max(len(folders), 1)) as pool:
         every = dict(zip(folders, pool.map(_entries, folders.values()), strict=True))
         apart = {name: _entries(folder) for name, folder in places.items() if name not in folders and (folder / bundle.LEDGER).is_dir()}
     ledgers = {name: entries for name, entries in every.items() if entries is not None}

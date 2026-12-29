@@ -15,6 +15,10 @@ OF_A_PART = {"goal", "since", "records", *TEXTS}
 OF_A_GOAL = OF_A_PART | {"project", "part"}
 
 
+class Runs(SourceError):
+    pass
+
+
 def start(file: str) -> int:
     try:
         if goal_yes.in_agent():
@@ -41,6 +45,13 @@ def start(file: str) -> int:
 
 
 def _kept(root: Path, events: list[goals.Event]) -> int:
+    try:
+        _new(root, events)
+    except Runs as error:
+        print(f"steer: {error}", file=sys.stderr)
+        return 1
+    except goal_set.UNREADABLE:
+        pass
     try:
         kept = goal_yes.keep(root, events)
     except goal_set.UNREADABLE as error:
@@ -115,7 +126,7 @@ def _new(root: Path, events: list[goals.Event]) -> None:
     for event in events:
         key = event.project, event.title
         if not event.parent and key in running:
-            raise SourceError(f"the goal {event.title!r} runs already. No goal was started")
+            raise Runs(f"the goal {event.title!r} runs already. No goal was started")
         if not event.parent and key in seen:
             raise SourceError(f"the file has the goal {event.title!r} twice. No goal was started")
         seen |= set() if event.parent else {key}

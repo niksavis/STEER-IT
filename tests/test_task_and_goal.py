@@ -123,14 +123,14 @@ class GoalsPage(unittest.TestCase):
                     right = lines
                     if beside:
                         at = lines[0].index("│")
-                        self.assertEqual({line[at - 1 : at + 2] for line in lines}, {" │", " │ "})
+                        self.assertEqual({line[at - 1 : at + 2].rstrip() for line in lines}, {" │"})
                         self.assertTrue(all(any(line.startswith(name[:12], 2) for line in (part[:at] for part in lines)) for name in names))
                         right = [line[at + 1 :] for line in lines]
                     else:
                         self.assertNotIn("│", "".join(lines))
-                    self.assertEqual(next(line.strip() for line in right if line.strip()), f"Goal of {chosen}")
+                    self.assertEqual(right[1].strip(), f"Goal of {chosen}")
                     self.assertFalse([line for line in right for name in names if name != chosen and re.search(rf"\b{name}\b(?!-)", line)])
-                    self.assertRegex(lines[-1], r"…  lines 1 to 29 of \d+$")
+                    self.assertRegex(lines[0], r"lines 1 to 29 of \d+$")
 
     def test_a_card_with_a_task_of_its_own_words_leaves_the_sentence_about_the_tracker_true(self):
         view = crowds.view_of([(Session(Group.WORKING, "claude", "fig", "", "", crowds.NOW - 60, id="id-fig"), {"task": "Write the export"})])

@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, exchange_notice, goal_page, goal_yes, goals as goal_records, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
+from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, exchange_notice, goal, goal_page, goal_yes, goals as goal_records, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
 from steer_it.cockpit_rules import Place
 from steer_it.needs import collect, visible
 from steer_it.question import open_by, stamp
@@ -1359,6 +1359,7 @@ class Standing(Beside):
     def __init__(self) -> None:
         super().__init__()
         self.result = goal_page.Found()
+        self.notes: list[dict] | None = None
 
     def _read(self) -> None:
         root = needs.tracked(needs.workspace_of(Path.cwd()), below=False)
@@ -1369,9 +1370,10 @@ class Standing(Beside):
         events = [event for one in kept for event in one.shown()]
         waits = tuple(one.why for one in kept if not one.events)
         try:
-            self.result = goal_page.Found(goal_records.read(root, events), "", waits)
+            self.notes = goal_records.notes(goal.Ledger(root))
+            self.result = goal_page.Found(goal_records.joined(self.notes, events), "", waits)
         except (SourceError, OSError, ValueError) as error:
-            known = self.result.history or (goal_records.joined([], events) if events else None)
+            known = goal_records.joined(self.notes or [], events) if self.notes is not None or events else None
             self.result = goal_page.Found(known, visible(str(error)).rstrip("."), waits)
 
     def _failed(self, why: str) -> None:
