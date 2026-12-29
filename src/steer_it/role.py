@@ -11,7 +11,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import TypeGuard
 
-from steer_it import claude, codex, coordinator, decide_repo, idle, lifecycle, needs, privacy, resolver, role_holder, seat
+from steer_it import bring, claude, codex, coordinator, decide_repo, idle, lifecycle, needs, privacy, resolver, role_holder, seat
 from steer_it.session import EVENTS, NAMES, ROLES, Group, Session, SourceError, own_program, private, state_folder
 from steer_it.transcript import newest_records
 
@@ -192,12 +192,40 @@ def state_hooks() -> dict[str, list[dict]]:
     return {event: [state] for event in STATE_EVENTS}
 
 
+def with_messages(hooks: dict[str, list[dict]]) -> dict[str, list[dict]]:
+    return joined(hooks, bring.hooks(_program(), WATCH_SECONDS))
+
+
+def joined(before: dict[str, list[dict]], added: dict[str, list[dict]]) -> dict[str, list[dict]]:
+    found = {}
+    for event, more in added.items():
+        old = before.get(event) or []
+        ours = [_any_program(each) for each in more]
+        kept = [each for each in old if each in more or _any_program(each) not in ours]
+        found[event] = [*kept, *(each for each in more if each not in old)]
+    return before | found
+
+
+def _any_program(entry: object) -> object:
+    try:
+        return {**entry, "hooks": [{**each, "command": _after_program(each["command"])} for each in entry["hooks"]]}
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return entry
+
+
+def _after_program(command: str) -> str:
+    program = shlex.split(command)[0]
+    start = f"{shlex.quote(program)} "
+    return command.removeprefix(start) if Path(program).name in NAMES and command.startswith(start) else f"other {command}"
+
+
 def shipped_parts(folder: Path) -> dict[str, list[str]]:
     texts = [built_in(kind) or "" for kind in SHIPPED]
     try:
         hooks = [task("claude", {"agent": ORCHESTRATOR}, folder)["hooks"]]
     except (SourceError, OSError, ValueError):
         hooks = []
+    hooks += [_quoted(with_messages(before)) for before in (*map(json.loads, hooks), state_hooks())]
     return {"texts": texts, "hooks": hooks, "agents": [_overseer(built_in(OVERSEER) or "")["agents"]]}
 
 

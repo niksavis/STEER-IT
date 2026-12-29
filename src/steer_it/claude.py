@@ -10,7 +10,7 @@ from glob import escape
 from itertools import islice
 from pathlib import Path
 
-from steer_it import asked, beside, beside_build, consent, facts, state as saved_state
+from steer_it import asked, beside, beside_build, bring, consent, facts, state as saved_state
 from steer_it.masking import masked_lines
 from steer_it.open_question import OpenQuestions
 from steer_it.session import Call, Group, Kind, Latest, Session, SourceError, environment, not_started, prompt_text, run_as_itself, run_tool, tokens
@@ -99,7 +99,7 @@ def open_here(name: str, prompt: str | None = None, hooks: str | None = None, **
 
 
 def added_text(given: str) -> str:
-    return given.replace(facts.NOTICE, "").replace(TRUN, "").strip()
+    return given.replace(facts.NOTICE, "").replace(TRUN, "").replace(bring.TOLD, "").strip()
 
 
 def _options(name: str, prompt: str | None, system: str | None = None, **chosen: str | None) -> list[str]:
