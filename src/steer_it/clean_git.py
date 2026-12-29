@@ -5,8 +5,11 @@ import stat
 import subprocess
 import time
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from steer_it import repository
 from steer_it.session import SourceError, visible
@@ -14,8 +17,8 @@ from steer_it.session import SourceError, visible
 ORIGIN = "origin"
 COMMIT = re.compile(r"[0-9a-f]{40,64}\b")
 HEADS = "refs/heads/"
-SECONDS = 60
 PULL = "pull request"
+SECONDS, LONG = 60, 600
 REQUEST = re.compile(r"refs/(?P<kind>pull|merge-requests)/(?P<number>[0-9]+)/head")
 REQUESTS = ("refs/pull/*/head", "refs/merge-requests/*/head")
 OFFLINE = repository.QUIET | {"GIT_GRAFT_FILE": os.devnull}
@@ -54,13 +57,13 @@ class Origin:
     requests: dict[str, str]
 
 
-def run(place: Path, *words: str, given: bytes | None = None, good: tuple[int, ...] = (0,), online: bool = False, extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[bytes]:
+def run(place: Path, *words: str, given: bytes | None = None, good: tuple[int, ...] = (0,), online: bool = False, extra: dict[str, str] | None = None, seconds: int = SECONDS) -> subprocess.CompletedProcess[bytes]:
     kept = {name: value for name, value in os.environ.items() if not name.startswith("GIT_") and name != "SSH_ASKPASS"}
     source = {"input": given} if given is not None else {"stdin": subprocess.DEVNULL}
     try:
-        done = subprocess.run(["git", *STRICT, *words], cwd=place, env=kept | (ONLINE if online else OFFLINE) | (extra or {}), capture_output=True, timeout=SECONDS, start_new_session=True, **source)
+        done = subprocess.run(["git", *STRICT, *words], cwd=place, env=kept | (ONLINE if online else OFFLINE) | (extra or {}), capture_output=True, timeout=seconds, start_new_session=True, **source)
     except subprocess.TimeoutExpired:
-        raise GitError(f"git {words[0]} gave no answer in {SECONDS} seconds") from None
+        raise GitError(f"git {words[0]} gave no answer in {seconds} seconds") from None
     except OSError as error:
         raise GitError(f"git did not start: {error.strerror}") from None
     verb = next(word for word in words if word[0] != "-" and "=" not in word)
@@ -172,6 +175,14 @@ def branches(place: Path) -> dict[str, str]:
     return listed
 
 
+def fetch(place: Path) -> None:
+    default = origin(place).default
+    try:
+        run(place, "-c", "maintenance.auto=false", "fetch", "--quiet", "--no-write-fetch-head", "--no-recurse-submodules", "--no-prune", "--no-tags", "--refmap=", ORIGIN, f"+{HEADS}{default}:refs/remotes/{ORIGIN}/{default}", online=True, seconds=LONG)
+    except GitError as error:
+        raise GitError(f"{ORIGIN} gave no answer ({error}), so nothing proves that work is saved") from None
+
+
 def origin(place: Path) -> Origin:
     if ORIGIN not in text(place, "remote").split("\n"):
         raise GitError(f"it has no remote named {ORIGIN}, so nothing proves that work is saved")
@@ -203,6 +214,15 @@ def ahead(place: Path, tip: str, default: str, name: str) -> str:
 def attribute(place: Path, name: str, paths: bytes) -> list[str]:
     found = run(place, "check-attr", "-z", "--stdin", name, given=paths).stdout.split(b"\0")
     return [os.fsdecode(path) for path, value in zip(found[::3], found[2::3], strict=False) if value not in (b"unspecified", b"unset")]
+
+
+@contextmanager
+def objects_aside(place: Path) -> Iterator[dict[str, str]]:
+    objects = str(common(place) / "objects")
+    if os.pathsep in objects or objects.startswith('"'):
+        raise GitError("the folder name of the repository has a character that Git needs for itself")
+    with TemporaryDirectory(prefix="steer-it-clean-") as folder:
+        yield {"GIT_OBJECT_DIRECTORY": folder, "GIT_ALTERNATE_OBJECT_DIRECTORIES": objects}
 
 
 def compared(place: Path) -> list[str]:
@@ -294,11 +314,16 @@ def _not_read(error: OSError) -> None:
 
 
 def _log(path: Path) -> list[tuple[str, float, str]]:
-    return [_entry(line) for line in rows(content(path))]
+    return [_entry(line) for line in _whole(path)]
 
 
 def _both(path: Path) -> list[str]:
-    return [word for line in rows(content(path)) for word in _pair(line)]
+    return [word for line in _whole(path) for word in _pair(line)]
+
+
+def _whole(path: Path) -> list[str]:
+    data = content(path)
+    return [os.fsdecode(line) for line in data.removesuffix(b"\n").split(b"\n")] if data else []
 
 
 def _pair(line: str) -> list[str]:

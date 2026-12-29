@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import clean, clean_git
+from steer_it import clean, clean_git, clean_judge
 from tests.test_clean import Workspace, git
 
 SEED, SAMPLE = 20261229, 80
@@ -214,7 +214,7 @@ class Damaged(Workspace):
             before = log.read_bytes()
             lines = before.splitlines(keepends=True)
             first, last = lines[-2], lines[-1]
-            for harm, row in {"zero": b"\0" * len(first), "zero with its end": b"\0" * (len(first) - 1) + b"\n", "cut": first[:60] + b"\n", "wrong": first[:50] + b"x" + first[51:], "one word": first[:40] + b"\n"}.items():
+            for harm, row in {"zero": b"\0" * len(first), "zero with its end": b"\0" * (len(first) - 1) + b"\n", "cut": first[:60] + b"\n", "wrong": first[:50] + b"x" + first[51:], "one word": first[:40] + b"\n", "empty": b"\n"}.items():
                 with self.subTest(name=name, harm=harm):
                     log.write_bytes(b"".join([*lines[:-2], row, last]))
                     self.assertEqual(next(item.action for item in clean.listed(self.main)[0] if item.name == name), clean.KEEP)
@@ -285,7 +285,7 @@ class Damaged(Workspace):
         tip = git(self.main, "rev-parse", "done").strip()
         (steps / "update-refs").write_text(f"refs/heads/done\n{tip}\n{tip}\n")
         done = {(item.kind, item.name): item for item in clean.listed(self.main)[0]}[clean.BRANCH, "done"]
-        self.assertEqual((done.action, done.reason), (clean.KEEP, clean.OPEN))
+        self.assertEqual((done.action, done.reason), (clean.KEEP, clean_judge.OPEN))
 
 
 class Hidden(Workspace):

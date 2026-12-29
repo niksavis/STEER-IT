@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import clean, clean_files, clean_git, clean_github, clean_mounts, clean_use, cli, guard, lifecycle
+from steer_it import clean, clean_files, clean_git, clean_github, clean_judge, clean_mounts, clean_use, cli, guard, lifecycle
 from steer_it.clean_files import Unproved
 from steer_it.decide_premise import Done
 from steer_it.session import SourceError
@@ -53,7 +53,7 @@ class Workspace(unittest.TestCase):
         self.workers = self.set(mock.patch.object(clean_use, "_workers", return_value=([], [])))
         for tool in (clean_use.codex, clean_use.copilot):
             self.set(mock.patch.object(tool, "_home", return_value=self.top / "none"))
-        self.set(mock.patch.object(clean, "QUIET_SECONDS", 0))
+        self.set(mock.patch.object(clean_judge, "QUIET_SECONDS", 0))
         self.address = self.set(mock.patch.object(clean_github, "address", return_value="https://github.com/made-up/app.git"))
         self.requests = {}
         self.gh = self.set(mock.patch.object(clean_github.decide_premise, "read", side_effect=self.answer))
@@ -370,14 +370,14 @@ class Kept(Workspace):
         self.stays("it holds a submodule")
 
     def test_work_in_the_last_minutes_stays(self):
-        with mock.patch.object(clean, "QUIET_SECONDS", 300):
+        with mock.patch.object(clean_judge, "QUIET_SECONDS", 300):
             self.stays("it stays for 5 min after that")
 
     def test_a_step_of_git_that_only_its_folder_shows_stays(self):
         admin = clean_git.own(self.place)
         for log in ((clean_git.common(self.main) / "logs" / "refs" / "heads" / "lane"), admin / "logs" / "HEAD"):
             log.write_text("".join(f"{line.rpartition('> ')[0]}> 1000000000 +0000\t{line.partition(chr(9))[2]}" for line in log.read_text().splitlines(keepends=True)))
-        with mock.patch.object(clean, "QUIET_SECONDS", 300):
+        with mock.patch.object(clean_judge, "QUIET_SECONDS", 300):
             for path in sorted(admin.rglob("*")):
                 os.utime(path, (1_000_000_000, 1_000_000_000))
             self.goes("merged")
@@ -419,7 +419,7 @@ class Kept(Workspace):
     def test_a_new_worktree_without_a_commit_stays_for_a_day(self):
         self.lane("fresh", files=())
         self.stays("it stays for 24 h", "fresh")
-        with mock.patch.object(clean, "UNUSED_SECONDS", 0):
+        with mock.patch.object(clean_judge, "UNUSED_SECONDS", 0):
             self.goes("merged", "fresh")
 
     def test_a_branch_without_a_history_stays(self):
@@ -738,7 +738,7 @@ class Branches(Workspace):
         folder = clean_git.common(self.main) / "rebase-merge"
         folder.mkdir()
         (folder / "head-name").write_text("refs/heads/lane\n")
-        self.stays(clean.OPEN, kind=clean.BRANCH)
+        self.stays(clean_judge.OPEN, kind=clean.BRANCH)
 
     def test_a_worktree_on_a_branch_that_a_step_elsewhere_uses_stays(self):
         place = self.lane("low")
@@ -761,7 +761,7 @@ class Branches(Workspace):
                     with contextlib.suppress(AssertionError):
                         git(place, *start)
                     git(self.main, "worktree", "add", "--quiet", "--force", str(self.top / "lanes" / "again"), used)
-                    self.stays(clean.OPEN, "again")
+                    self.stays(clean_judge.OPEN, "again")
                     git(place, *end)
                     git(place, "checkout", "--quiet", "--detach", "trunk")
                     self.goes("merged", "again")
@@ -773,7 +773,7 @@ class Branches(Workspace):
         self.land("more")
         git(place, "bisect", "start", "more", "more~2")
         place.rename(self.top / "away")
-        self.stays(clean.OPEN, "more", clean.BRANCH)
+        self.stays(clean_judge.OPEN, "more", clean.BRANCH)
         self.stays("its folder is gone", "more")
 
     def test_work_that_began_at_a_merged_branch_stays_and_the_branch_goes(self):
@@ -799,7 +799,7 @@ class Branches(Workspace):
             self.stays("only another name for a branch", name, clean.BRANCH)
 
 
-class EveryKind(Workspace):
+class Kinds(Workspace):
     def setUp(self):
         super().setUp()
         remove, keep, tree, branch = clean.REMOVE, clean.KEEP, clean.WORKTREE, clean.BRANCH
@@ -859,7 +859,7 @@ class EveryKind(Workspace):
             (branch, "bare-branch"): (remove, "merged into trunk", ""),
             (branch, "on-origin"): (keep, "origin still has a branch of this name", ""),
             (branch, "open-branch"): (keep, "1 of its commits is not on trunk", ""),
-            (branch, "stepper"): (keep, clean.OPEN, ""),
+            (branch, "stepper"): (keep, clean_judge.OPEN, ""),
             (branch, "fresh"): (keep, "it has no commit of its own yet", ""),
         }
 
@@ -875,6 +875,8 @@ class EveryKind(Workspace):
                 self.assertEqual(bool(item.path), kind == clean.WORKTREE)
                 self.assertTrue(item.tip)
 
+
+class EveryKind(Kinds):
     def test_each_kind_of_item_has_an_action_a_size_a_reason_and_what_is_saved(self):
         items = self.listed()
         self.assertEqual(sorted(items), sorted(self.kinds))
@@ -948,7 +950,14 @@ class Command(Workspace):
         self.assertEqual((item["repository"], item["kind"], item["name"], item["branch"], item["action"]), ("app", "worktree", "lane", "lane", "remove"))
         self.assertGreater(item["size"], 0)
 
-    def test_without_the_dry_run_it_removes_nothing_and_says_so(self):
+    def test_a_repository_that_cannot_be_read_is_not_called_empty(self):
+        self.lane()
+        with mock.patch.object(clean_git, "trees", side_effect=clean_git.GitError("closed")):
+            code, out, err = self.ran("clean", "--dry-run")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("app: closed", err)
+
+    def test_an_agent_cannot_start_a_removal_and_is_told_what_it_can_do(self):
         self.lane()
         self.land()
         before = everything(self.top)
