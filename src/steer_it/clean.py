@@ -114,7 +114,7 @@ def _places(start: Path) -> tuple[list[tuple[str, Path]], list[str]]:
     for name, folder in folders:
         try:
             if (folder / ".git").exists():
-                found.setdefault(clean_git.common(folder), (name, folder))
+                found.setdefault(clean_git.here(folder), (name, folder))
         except (SourceError, OSError) as error:
             problems.append(f"{visible(name)}: Git cannot read this repository ({visible(str(error))})")
     return list(found.values()), problems

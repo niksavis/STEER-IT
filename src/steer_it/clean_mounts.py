@@ -23,7 +23,7 @@ class World:
 
 def world(pid: int | str) -> World:
     home = processes.PROCESSES / str(pid)
-    lines = (home / "mountinfo").read_text(encoding="utf-8", errors="surrogateescape").splitlines()
+    lines = [os.fsdecode(line) for line in (home / "mountinfo").read_bytes().split(b"\n") if line]
     fields = [line.split(" ") for line in lines]
     return World(os.readlink(home / "ns" / "mnt"), tuple(Mount(each[2], _plain(each[3]), _plain(each[4])) for each in fields))
 

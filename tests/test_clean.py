@@ -508,6 +508,58 @@ class Kept(Workspace):
         git(self.place, "checkout", "--quiet", "--orphan", "empty")
         self.stays("its branch has no commit")
 
+    def test_a_setting_of_git_does_not_hide_a_change(self):
+        cases = {
+            "core.ignoreCase=true": lambda file: file.with_name(file.name.upper()).write_text("only here"),
+            "core.fileMode=false": lambda file: file.chmod(0o755),
+            "core.trustctime=false": self.rewrite,
+        }
+        for setting, change in cases.items():
+            with self.subTest(setting):
+                lane = setting.partition("=")[0].partition(".")[2]
+                file = self.lane(lane, files=((lane, "work\n"),)) / lane
+                self.land(lane)
+                os.utime(file, (1_000_000_000, 1_000_000_000))
+                git(file.parent, "status")
+                self.goes("merged", lane)
+                git(self.main, "config", *setting.split("="))
+                change(file)
+                self.stays("unsaved or new file", lane)
+
+    def rewrite(self, file):
+        while time.time() < int(file.stat().st_ctime) + 1.1:
+            time.sleep(0.05)
+        with open(file, "r+") as open_file:
+            open_file.write("WORK\n")
+        os.utime(file, (1_000_000_000, 1_000_000_000))
+
+    def test_a_file_that_no_answer_of_git_names_keeps_it(self):
+        (self.place / "late").write_text("only here")
+        with mock.patch.object(clean_files, "_status", return_value=[]):
+            self.stays("it has a new file that Git does not list: late")
+
+    def test_an_old_file_of_grafts_proves_nothing(self):
+        (self.place / "own").write_text("x")
+        self.commit(self.place, "only here")
+        tip = git(self.place, "rev-parse", "HEAD")
+        info = self.main / ".git" / "info"
+        info.mkdir(exist_ok=True)
+        (info / "grafts").write_text(f"{git(self.main, 'rev-parse', 'origin/trunk')} {tip}\n")
+        self.stays("of its commits is not on trunk of origin")
+
+    def test_a_branch_name_with_a_line_separator_is_read_whole(self):
+        git(self.main, "branch", "lane\u2028x", "lane")
+        (self.place / "own").write_text("x")
+        self.commit(self.place, "only here")
+        self.stays("of its commits is not on trunk of origin")
+        git(self.main, "worktree", "remove", str(self.place))
+        self.assertEqual(clean_git.branches(self.main)["lane"], git(self.main, "rev-parse", "lane"))
+
+    def test_a_locked_worktree_without_its_link_is_of_an_unknown_form(self):
+        git(self.main, "worktree", "lock", str(self.place))
+        (self.place / ".git").unlink()
+        self.stays("the link between Git and its folder is broken")
+
     def test_a_commit_in_a_submodule_that_the_lane_removed_keeps_it(self):
         other = self.top / "other"
         git(self.top, "clone", "--quiet", str(self.origin), str(other))
@@ -604,12 +656,25 @@ class Used(Workspace):
 
     def test_a_program_that_names_it_below_the_home_folder_keeps_it(self):
         with mock.patch.dict(os.environ, {"HOME": str(self.top)}):
-            for start in ("~", "$HOME", "${HOME}"):
+            for start in ("~", "$HOME", "${HOME}", '"$HOME"', "'/other/name'", "$WORK"):
                 with self.subTest(start):
                     self.workers.return_value = ([clean_use.Worker(7, "bash", ("/",), (f"sleep 20; echo x > {start}/lanes/lane/late",))], [])
                     self.stays("bash (process 7) works in it")
             self.workers.return_value = ([clean_use.Worker(7, "bash", ("/",), ("cat ~/lanes/lane-2/late",))], [])
             self.goes("merged")
+
+    def test_a_real_program_that_names_it_with_quote_marks_keeps_it(self):
+        with mock.patch.dict(os.environ, {"HOME": str(self.top)}):
+            for start in ('"$HOME"/lanes', '"${HOME}"/"lanes"', "'/link/to/lanes'"):
+                with self.subTest(start):
+                    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", f"echo x > {start}/lane/late"], cwd="/")
+                    try:
+                        mine = [worker for worker in REAL_WORKERS()[0] if worker.pid == child.pid]
+                    finally:
+                        child.kill()
+                        child.wait()
+                    self.workers.return_value = (mine, [])
+                    self.stays(f"(process {child.pid}) works in it")
 
     def test_a_session_keeps_it_until_it_is_done(self):
         entry = {"name": "worker", "cwd": str(self.place), "pid": 5, "state": "working"}
@@ -806,6 +871,15 @@ class Command(Workspace):
         self.assertEqual([item.name for item in items], ["lane"])
         self.assertEqual([problem.partition(":")[0] for problem in problems], ["broken"])
         self.assertIn("broken: Git cannot read this repository", problems[0])
+
+    def test_a_broken_project_inside_a_repository_is_named(self):
+        self.lane()
+        git(self.top, "init", "--quiet", str(self.main / "bad"))
+        (self.main / "bad" / ".git" / "HEAD").unlink()
+        with mock.patch.object(clean.resolver, "workspace", return_value=self.main), mock.patch.object(clean.resolver, "projects", return_value=["bad"]):
+            items, problems = clean.listed(self.main)
+        self.assertEqual(([item.name for item in items], len(problems)), (["lane"], 1))
+        self.assertIn("bad: Git cannot read this repository", problems[0])
 
     def test_names_cannot_write_to_the_screen(self):
         item = clean.Item("app", "branch", "a\x1b[2Jb", "", "", "", None, clean.KEEP, "r\x1b]0;x\x07")

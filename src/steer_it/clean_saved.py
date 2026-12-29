@@ -130,7 +130,7 @@ def _bundle(target: Path, repository: Repository, commits: tuple[str, ...]) -> N
 
 
 def _ends(place: Path, commits: tuple[str, ...]) -> list[str]:
-    lines = clean_git.run(place, "rev-list", "--no-walk=unsorted", "--parents", "--stdin", given="\n".join([*commits, ""]).encode()).stdout.decode().splitlines()
+    lines = clean_git.run(place, "rev-list", "--no-walk=unsorted", "--parents", "--stdin", given="\n".join([*commits, ""]).encode()).stdout.decode().split("\n")
     parents = {parent for line in lines for parent in line.split()[1:]}
     return [commit for commit in commits if commit not in parents]
 
