@@ -40,6 +40,8 @@ def worktree(repository: Repository, tree: Tree, users: clean_use.Users, *before
     if sum(tree.branch == other.branch for other in repository.trees) > 1:
         raise Unproved(f"another worktree is on {visible(tree.branch)} too")
     admin = clean_git.own(tree.path)
+    if admin.parent != clean_git.common(repository.place) / "worktrees":
+        raise Unproved("its folder now belongs to another repository, so this entry says nothing about the work in it")
     if step := clean_git.open_step(admin):
         raise Unproved(f"a merge, rebase or bisect is open in it ({step})")
     clean_use.check_lock(tree)

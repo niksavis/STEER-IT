@@ -15,7 +15,9 @@ ORIGIN = "origin"
 COMMIT = re.compile(r"[0-9a-f]{40,64}\b")
 HEADS = "refs/heads/"
 SECONDS, LONG = 60, 600
-MOST_COMMITS = 400
+MOST_COMPARED = 5000
+NOT_THERE = "not there"
+JOINED = re.compile(rb"([01])\0([0-9a-f]{40,64})\0(?:[0-7]{6} [0-9a-f]{40,64} [123]\t[^\0]+\0)*\0")
 OFFLINE = dict(repository.QUIET)
 ONLINE = {name: value for name, value in OFFLINE.items() if name != "GIT_ALLOW_PROTOCOL"} | {"GIT_TERMINAL_PROMPT": "0", "SSH_ASKPASS_REQUIRE": "never", "GCM_INTERACTIVE": "never"}
 OPEN_STEPS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_LOG", "BISECT_START")
@@ -42,6 +44,14 @@ class Origin:
     default: str
     tip: str
     branches: frozenset[str]
+
+
+@dataclass(frozen=True)
+class Step:
+    commit: str
+    tree: str
+    moment: int
+    parent: str
 
 
 @dataclass(frozen=True)
@@ -133,11 +143,14 @@ def merged(place: Path, tip: str, default: str, name: str) -> Proof:
     unmerged = f"{ahead} of its commits {'is' if ahead == '1' else 'are'} not on {name} of {ORIGIN}"
     if not paths:
         return Proof(False, f"{unmerged}, and together they change nothing, so no comparison can prove them")
-    if _special(place, paths, tip, default):
+    own = [line.split() for line in text(place, "rev-list", "--parents", tip, f"^{default}").splitlines()]
+    touched = set().union(*_changes(place, [commit for commit, *_ in own]).values())
+    if _special(place, b"\0".join([*touched, b""]), tip, default):
         return Proof(False, f"{unmerged}, and a merge rule of Git for one of its files makes a comparison unsafe")
-    if _landed(place, paths, base, tip, default, int(ahead)):
+    lacks = _landed(place, own, touched, base, tip, default, name)
+    if not lacks:
         return Proof(True, f"its changes are on {name} by a squash or a rebase")
-    return Proof(False, unmerged)
+    return Proof(False, unmerged if lacks == NOT_THERE else f"{unmerged}, {lacks}")
 
 
 def _special(place: Path, paths: bytes, *commits: str) -> bool:
@@ -151,24 +164,62 @@ def attribute(place: Path, name: str, paths: bytes, *source: str) -> list[str]:
     return [os.fsdecode(path) for path, value in zip(found[::3], found[2::3], strict=False) if value not in (b"unspecified", b"unset")]
 
 
-def _landed(place: Path, paths: bytes, base: str, tip: str, default: str, ahead: int) -> bool:
-    if b"\n" in paths:
-        return False
-    asked = b"\n".join([default.encode(), b"^" + base.encode(), b"--", *(path for path in paths.split(b"\0") if path)]) + b"\n"
-    touched = set(run(place, "--literal-pathspecs", "rev-list", "--first-parent", f"--max-count={MOST_COMMITS}", "--stdin", given=asked).stdout.decode().split())
-    lines = text(place, "rev-list", "--first-parent", "--format=%H %T %P", "--no-commit-header", default, f"^{base}").splitlines()
-    history = [line.split() for line in lines]
-    after = [tree for _, tree, *_ in history]
+def _landed(place: Path, own: list[list[str]], touched: set[bytes], base: str, tip: str, default: str, name: str) -> str:
+    states = list(dict.fromkeys([base, *(parent for _, *parents in own for parent in parents)]))
+    history = _history(place, base, default)
+    changed = _changes(place, [f"{each.commit} {each.parent}" for each in history])
+    steps = [at for at, each in enumerate(history) if (paths := changed.get(each.commit)) and paths <= touched]
+    if len(steps) * len(own) + len(states) > MOST_COMPARED:
+        return f"and there are too many commits to compare them with {name}"
     with objects_aside(place) as aside:
-        for at, (commit, _, *parents) in enumerate(history):
-            if commit not in touched or not parents:
-                continue
-            before = text(place, "rev-parse", f"{parents[0]}^{{tree}}")
-            done = run(place, "-c", "merge.renormalize=false", "merge-tree", "--write-tree", "--no-messages", "-z", parents[0], tip, good=(0, 1), extra=aside)
-            whole = done.stdout.split(b"\0")[0].decode()
-            if done.returncode == 0 and whole != before and whole in after[max(0, at + 1 - ahead):at + 1]:
-                return True
-    return False
+        lands = _landings(place, aside, history, steps, [tip], len(own))
+        if not lands:
+            return NOT_THERE
+        if _when(place, tip) >= history[min(lands)].moment:
+            return f"and its last commit is not older than the squash or rebase that {name} has"
+        others = [commit for commit, *_ in own if commit != tip]
+        newer = _landings(place, aside, history, [at for at in steps if at < min(lands)], others, len(own))
+        last = history[min(lands | newer)]
+        if any(tree != last.tree for tree in _joins(place, aside, [f"{state} -- {last.commit} {tip}" for state in states])):
+            return f"and it took back or changed something that {name} still has"
+    return ""
+
+
+def _history(place: Path, base: str, default: str) -> list[Step]:
+    lines = text(place, "rev-list", "--first-parent", "--format=%H %T %ct %P", "--no-commit-header", default, f"^{base}").splitlines()
+    return [Step(commit, tree, int(moment), parents[0]) for commit, tree, moment, *parents in (line.split() for line in lines) if parents]
+
+
+def _changes(place: Path, commits: list[str]) -> dict[str, set[bytes]]:
+    names = {line.split()[0].encode() for line in commits}
+    found: dict[str, set[bytes]] = {}
+    paths: set[bytes] = set()
+    for word in run(place, "diff-tree", "--stdin", "--root", "-m", "-r", "-z", "--name-only", "--no-renames", "--no-ext-diff", given="\n".join([*commits, ""]).encode()).stdout.split(b"\0"):
+        if word in names:
+            paths = found.setdefault(word.decode(), set())
+        elif word:
+            paths.add(word)
+    return found
+
+
+def _landings(place: Path, aside: dict[str, str], history: list[Step], steps: list[int], tips: list[str], most: int) -> set[int]:
+    asked = [(at, tip) for at in steps for tip in tips]
+    trees = _joins(place, aside, [f"{history[at].parent} {tip}" for at, tip in asked])
+    return {then for (at, _), tree in zip(asked, trees, strict=True) for then in range(max(0, at + 1 - most), at + 1) if tree == history[then].tree}
+
+
+def _joins(place: Path, aside: dict[str, str], asked: list[str]) -> list[str]:
+    if not asked:
+        return []
+    out = run(place, "-c", "merge.renormalize=false", "merge-tree", "--stdin", "--no-messages", given="\n".join([*asked, ""]).encode(), extra=aside).stdout
+    found = [tree.decode() if clean == b"1" else "" for clean, tree in JOINED.findall(out)]
+    if len(found) != len(asked) or JOINED.sub(b"", out):
+        raise GitError("git merge-tree gave an answer that STEER-IT cannot read")
+    return found
+
+
+def _when(place: Path, commit: str) -> int:
+    return int(text(place, "show", "--no-patch", "--format=%ct", commit))
 
 
 @contextmanager

@@ -121,7 +121,8 @@ def _in(name: str, place: Path, users: clean_use.Users, prepare: Callable[[Path]
     except GitError as error:
         loose = [branch for branch in branches if branch not in taken]
         stuck = [_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path), str(error)) for tree in trees[1:]]
-        return [Candidate(item) for item in (*stuck, *(_item(name, BRANCH, branch, branch, branches[branch], "", str(error)) for branch in loose))]
+        items = [*stuck, *(_item(name, BRANCH, branch, branch, branches[branch], "", str(error)) for branch in loose)]
+        return [Candidate(replace(item, size=_size(item, place, trees[0].head))) for item in items]
     found = [_judged(Candidate(_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path)), repository, tree), lambda tree=tree: clean_judge.worktree(repository, tree, users)) for tree in trees[1:]]
     for branch, tip in branches.items():
         if branch not in taken and branch != repository.origin.default:
@@ -147,14 +148,14 @@ def _judged(each: Candidate, judge: Callable[[], Verdict]) -> Candidate:
     try:
         verdict = judge()
     except (Unproved, SourceError, OSError) as error:
-        return replace(each, item=replace(each.item, reason=str(error), size=_size(each.item, each.repository)))
+        return replace(each, item=replace(each.item, reason=str(error), size=_size(each.item, each.repository.place, each.repository.known)))
     return replace(each, item=replace(each.item, size=verdict.size, action=REMOVE, reason=verdict.reason, saves=clean_judge.saves(each.repository, verdict)))
 
 
-def _size(item: Item, repository: Repository) -> int | None:
+def _size(item: Item, place: Path, known: str) -> int | None:
     try:
         if item.kind == BRANCH:
-            return clean_git.weight(repository.place, item.tip, repository.known)
+            return clean_git.weight(place, item.tip, known)
         return clean_files.size(Path(item.path)) if Path(item.path).is_dir() else None
     except (SourceError, OSError):
         return None

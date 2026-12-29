@@ -5,12 +5,13 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from steer_it import clean_git
+from steer_it import clean_git, clean_mounts
 from steer_it.clean_git import Tree
 
 CACHES = frozenset({".venv", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"})
 TAG, SIGNATURE = "CACHEDIR.TAG", b"Signature: 8a477f597d28d172789f06886806bc55"
 SECRET = re.compile(r"\.env(\..*)?", re.IGNORECASE)
+PATTERN = re.compile(r".*\.(example|sample|template)", re.IGNORECASE)
 BARE = frozenset({"HEAD", "objects", "refs"})
 LINK, SKIPPED = b"160000", b"S"
 MOST_SAVED = 100_000_000
@@ -30,11 +31,15 @@ class Files:
 
 def check(tree: Tree, main: Path) -> Files:
     ignored = tracked(tree.path)
+    if mounted := clean_mounts.inside(tree.path):
+        raise Unproved(f"another folder is mounted in it at {clean_git.shown(mounted)}")
     found = Files()
     top = os.lstat(tree.path)
     for path, about, cache in _walk(tree.path, "", False, top.st_dev):
         found.size += about.st_blocks * BLOCK if about.st_nlink == 1 else 0
-        if not cache and _below(path, ignored):
+        if cache:
+            _check_secret(path, PATTERN.fullmatch(path) is None)
+        elif _below(path, ignored):
             _ignored(tree.path, main, path, about, found)
     return found
 
@@ -110,9 +115,13 @@ def _tagged(folder: Path, entries: list[os.DirEntry[str]]) -> bool:
         return False
 
 
-def _ignored(top: Path, main: Path, path: str, about: os.stat_result, found: Files) -> None:
-    if SECRET.fullmatch(Path(path).name):
+def _check_secret(path: str, is_real: bool = True) -> None:
+    if is_real and SECRET.fullmatch(Path(path).name):
         raise Unproved(f"it holds {clean_git.shown(path)}, which can hold secrets that exist only here")
+
+
+def _ignored(top: Path, main: Path, path: str, about: os.stat_result, found: Files) -> None:
+    _check_secret(path)
     if not (stat.S_ISREG(about.st_mode) or stat.S_ISLNK(about.st_mode)) or (_plain(main, path) and _same(top / path, main / path)):
         return
     found.saved.append(path)
