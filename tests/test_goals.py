@@ -204,7 +204,7 @@ class NoYesIsLost(Case):
             fcntl.flock(other, fcntl.LOCK_EX)
             self.assertEqual(len(self.finish(store)), 1)
             with self.assertRaisesRegex(SourceError, "stores this change now"):
-                goal_yes.discard(goal_yes.waiting(self.root)[0])
+                goal_yes.discard(self.root, goal_yes.waiting(self.root)[0], lambda root: store)
         self.assertEqual(store.written, [])
         self.assertEqual(self.finish(store), [])
         self.assertEqual(len(store.written), 1)
@@ -224,7 +224,19 @@ class NoYesIsLost(Case):
         for _ in range(3):
             self.assertEqual([one.why for one in self.finish(store)], [goal_yes.ALTERED])
         self.assertEqual(len(store.written), 1)
-        goal_yes.discard(goal_yes.waiting(self.root)[0])
+        goal_yes.discard(self.root, goal_yes.waiting(self.root)[0], lambda root: store)
+        self.assertEqual(goal_yes.waiting(self.root), [])
+
+    def test_a_change_that_the_store_took_or_may_have_taken_is_not_discarded(self):
+        first, second = event(), event("The hay is dry")
+        kept = goal_yes.keep(self.root, [first, second])
+        gone = Store()
+        gone.every = mock.Mock(side_effect=SourceError("no answer"))
+        for store, why in ((Store([*told(first), *told(second)]), goal_yes.IN_THE_STORE), (gone, goal_yes.NOT_KNOWN)):
+            with self.subTest(why=why), self.assertRaisesRegex(SourceError, why):
+                goal_yes.discard(self.root, kept, lambda root, store=store: store)
+            self.assertEqual(len(goal_yes.waiting(self.root)), 1)
+        goal_yes.discard(self.root, kept, lambda root: Store(told(first)))
         self.assertEqual(goal_yes.waiting(self.root), [])
 
     def test_a_kept_file_that_cannot_be_read_stays_and_is_named(self):

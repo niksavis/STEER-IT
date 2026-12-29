@@ -109,7 +109,7 @@ class Start(StartCase):
         with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}):
             code, out, err = self.run_it()
         self.assertEqual((code, out, self.asked), (1, "", []))
-        self.assertIn("only a person says yes", err)
+        self.assertRegex(err, "only a person says yes.*Open a new terminal for it.*with ! in the chat of an agent does not count")
         with mock.patch.object(goal_request, "terminal", lambda: False):
             code, out, err = self.run_it()
         self.assertEqual((code, out, self.asked), (1, "", []))

@@ -48,7 +48,7 @@ With the mouse, a click selects a session, two clicks within 0.4 seconds open it
 `steer cockpit state` prints JSON: what `steer needs --json` prints, and `screen`, the last picture that the open cockpit drew, at most 5 seconds old. `screen` holds:
 
 - `page`: `cards`, `board` or `list` for the page with the sessions, `goals`, `screen` for the live screen of a session, `docked` when your keys go to a session beside the list, or `beside` when they go to the list next to it.
-- `box`: what stands in front of the page, or `null`: `panel`, `stop`, `keys`, `note`, `question` or `number`. `page` is then the page that you see again when the box closes.
+- `box`: what stands in front of the page, or `null`: `panel`, `goal` for the form of a goal, `goal-question` for its question, `stop`, `keys`, `note`, `question` or `number`. `page` is then the page that you see again when the box closes.
 - `chosen`: the tool, the number and the session id of the selected session, or `null` when no session is selected. For Codex and Copilot the id is `null`.
 - `toggles`, `size` and `at`: what is switched on, the size of the window, and the time of the picture.
 - `actions`: the last 20 sessions that `steer cockpit choose` selected, each with its time. A Codex or Copilot session has its tool and its number in place of a name.

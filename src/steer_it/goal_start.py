@@ -22,7 +22,7 @@ class Runs(SourceError):
 def start(file: str) -> int:
     try:
         if goal_yes.in_agent():
-            raise SourceError(f"only a person says yes to a goal, so this does not run inside a coding agent. Run it yourself, in a terminal in the workspace: {COMMAND}")
+            raise SourceError(f"only a person says yes to a goal, so this does not run inside a coding agent. Run it yourself in the workspace: {COMMAND}. Open a new terminal for it, because a command with ! in the chat of an agent does not count")
         if not goal_request.terminal():
             raise SourceError(f"{COMMAND} asks you, so it needs a terminal. Run it yourself, in a terminal in the workspace")
         root = resolver.workspace(Path.cwd())
@@ -62,7 +62,7 @@ def _kept(root: Path, events: list[goals.Event]) -> int:
     except goal_set.UNREADABLE as error:
         left = goal_yes.Kept(kept.name, kept.at, kept.events, str(error) or type(error).__name__)
     if left:
-        print(f"Your yes is kept on this computer. It is not in the task store yet: {left.why or goal_yes.NOT_YET}. The cockpit of STEER-IT tries again each minute.")
+        print(f"Your yes is kept on this computer. It is not in the task store yet: {left.why or goal_yes.NOT_YET}. The cockpit of STEER-IT tries again about every 30 seconds.")
     else:
         print("Started. Press b in the cockpit of STEER-IT to see the goals.")
     return 0
