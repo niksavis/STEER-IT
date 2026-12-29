@@ -79,6 +79,55 @@ class Screens(unittest.TestCase):
                 self.assertTrue(self.goals.leave())
                 self.assertFalse(self.goals.leave())
 
+    def opened(self, page, size, row=0):
+        self.goals = openings.Goals()
+        self.lines(page, size)
+        for key in [*[cockpit.DOWN[0]] * row, "\r"]:
+            self.goals.press(key)
+        return self.lines(page, size)
+
+    def test_goals_of_one_yes_keep_the_order_of_the_file(self):
+        parts = [event(name, f"Part {name}", parent="farm") for name in ("wheat", "apples", "milk")]
+        history = goals.joined([], [event("farm", "The farm feeds the town"), *parts])
+        shown = self.shown(page_of(history))
+        self.assertEqual(sorted(("wheat", "apples", "milk"), key=lambda name: shown.index(f"Part {name}")), ["wheat", "apples", "milk"])
+
+    def test_projects_with_a_goal_stand_above_projects_without_one(self):
+        shown = self.shown(page_of(names=("farm", "barn", "shop")))
+        self.assertLess(shown.index("shop: People can buy fruit"), shown.index("barn: no goal set"))
+
+    def test_the_paragraphs_of_a_goal_stay_apart(self):
+        page = page_of(goals.History((goal(event("farm", "The farm", text="The town eats.\n\nThe well stays open.")),)))
+        lines = [line.strip() for line in self.opened(page, SMALL)]
+        at = lines.index("The town eats.")
+        self.assertEqual(lines[at : at + 3], ["The town eats.", "", "The well stays open."])
+
+    def test_the_line_count_hides_no_text_and_each_line_can_be_reached(self):
+        words = [f"word{number:03}" for number in range(300)]
+        page = page_of(goals.History((goal(event("farm", "The farm", text=" ".join(words))),)))
+        for size in ((160, 12), SMALL):
+            seen = self.opened(page, size)
+            for _ in range(40):
+                self.goals.press(cockpit.PAGE_DOWN)
+                seen += self.lines(page, size)
+            with self.subTest(size=size):
+                self.assertEqual([word for word in words if word not in " ".join(seen)], [])
+                self.assertRegex(seen[-1], r"^[ │]*lines \d+ to (\d+) of \1$")
+
+    def test_each_named_task_has_its_state_and_title_and_open_ones_come_first(self):
+        records = ("shop-2", "shop-3", "shop-9", "farm-1", "shop-1")
+        states = {**TASKS.states, "shop-2": True, "shop-3": None}
+        titles = {"shop-1": "Paint the sign", "shop-2": "Build the shop", "shop-3": "Sell ice", "farm-1": "Plant the field"}
+        history = goals.History((goal(event("farm", "The farm", records=records)),))
+        for is_whole, word in ((True, "not found"), (False, "not read")):
+            page = page_of(history, progress=Progress(is_read=True, tasks=Tasks(TASKS.children, states, is_whole, titles)))
+            shown = [line.strip() for line in self.opened(page, (160, 60))]
+            at = shown.index("Tasks named for this goal, open ones first")
+            with self.subTest(word):
+                self.assertEqual(shown[at + 1 : at + 6], [
+                    "open, 1 of 2 below it closed: Plant the field (farm-1)", "open: Paint the sign (shop-1)", "closed: Build the shop (shop-2)", "dropped: Sell ice (shop-3)", f"{word}: shop-9",
+                ])
+
     def test_a_goal_that_ended_long_ago_can_still_be_read(self):
         self.lines(page_of())
         self.goals.press(cockpit.END[0])

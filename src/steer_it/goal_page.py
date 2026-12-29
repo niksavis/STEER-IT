@@ -84,7 +84,7 @@ def rows(history: History | None, root: str, names: Iterable[str]) -> tuple[Row,
     listed = [name for name in dict.fromkeys(names) if name != root]
     others = sorted({one.now.project for one in history.goals if one.now.project} - set(listed))
     projects = []
-    for name in [*listed, *others]:
+    for name in sorted([*listed, *others], key=lambda one: not any(_runs(goal) for goal in history.of(one))):
         held = history.of(name)
         running = [Row(one, name, is_project=True) for one in held if _runs(one)]
         projects += running or ([Row(None, name, is_project=True)] if name in listed else [])
@@ -202,12 +202,25 @@ def detail(page: Page, row: Row, width: int, is_whole: bool, today: date) -> lis
         if version.next:
             lines += [Line(""), *_flowing(f"Next: {version.next}", width)]
     if goal.now.records:
-        lines += [Line(""), *_flowing(f"Named tasks: {', '.join(goal.now.records)}", width)]
+        lines += [Line(""), *_named(page, goal, width)]
     return [*lines, *_today(page, row, width), Line(""), *_changes(goal, width, is_whole)]
 
 
 def _flowing(text: str, width: int, indent: str = "") -> list[Line]:
-    return [Line(f"{indent}{line.text.strip()}") for line in team.wrapped(visible(text), width - len(indent), 60)]
+    return [Line(f"{indent}{line.text.strip()}") for part in text.splitlines() for line in team.wrapped(visible(part), width - len(indent), 60) or [Line("")]]
+
+
+def _named(page: Page, goal: Goal, width: int) -> list[Line]:
+    if not page.progress.is_read:
+        return _flowing(f"Tasks named for this goal: {', '.join(goal.now.records)}", width)
+    tasks = page.progress.tasks
+    told: dict[str, list[Line]] = {"open": [], "closed": [], "dropped": [], "not found": [], "not read": []}
+    for record in dict.fromkeys(goal.now.records):
+        count, state = tasks.count([record]), tasks.states.get(record)
+        word = ("not found" if count.is_read else "not read") if record in count.missing else "dropped" if state is None else "closed" if state else "open"
+        below = f", {count.closed} of {count.total} below it closed" if word == "open" and count.total > 1 else ""
+        told[word] += _flowing(f"{word}{below}: {tasks.titles[record]} ({record})" if tasks.titles.get(record) else f"{word}{below}: {record}", width, "  ")
+    return [Line("Tasks named for this goal, open ones first", GREY), *(line for lines in told.values() for line in lines)]
 
 
 def _stands(goal: Goal, today: date) -> str:

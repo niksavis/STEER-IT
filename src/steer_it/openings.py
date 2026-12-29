@@ -218,10 +218,11 @@ class Goals:
                 return [Line(""), *left]
             at = listed + 3 if listed else 2
             lines = detail(width - at - 2)
-            self.page = max(room - 2, 1)
-            self.last = max(len(lines) - room + 1, 0)
+            height = max(room - 1 - (len(lines) >= room), 1)
+            self.page = max(height - 1, 1)
+            self.last = max(len(lines) - height, 0)
             self.scroll = min(self.scroll, self.last)
-            shown = lines[self.scroll : self.scroll + room - 1]
+            shown = lines[self.scroll : self.scroll + height]
             out = [laid(width, [(at - 2, BORDER, GREY)] if listed else [])]
             for place in range(room - 1):
                 pieces: list[Piece] = [(0, left[place], "")] if place < len(left) else []

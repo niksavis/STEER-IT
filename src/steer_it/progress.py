@@ -41,6 +41,7 @@ class Tasks:
     children: dict[str, set[str]] = field(default_factory=dict)
     states: dict[str, bool | None] = field(default_factory=dict)
     is_whole: bool = True
+    titles: dict[str, str] = field(default_factory=dict)
 
     def count(self, named: Iterable[str]) -> Count:
         wanted = dict.fromkeys(named)
@@ -91,7 +92,7 @@ def read(root: Path, records: list[dict], words: dict[str, str], goals: dict[str
     beyond = [entry for entries in apart.values() for entry in entries or ()]
     both = [*known.values(), *beyond]
     children = _children(both)
-    tasks = Tasks(children, {str(entry.get("record")): None if _is_dropped(entry) else entry.get("status") == "closed" for entry in both}, None not in (*every.values(), *apart.values()))
+    tasks = Tasks(children, {str(entry.get("record")): None if _is_dropped(entry) else entry.get("status") == "closed" for entry in both}, None not in (*every.values(), *apart.values()), {str(entry.get("record")): _title(entry) for entry in both})
     unsure = tuple({str(entry.get("record")).rpartition("-")[0] + "-" for entry in beyond})
     is_whole = unread is not None and not unread and None not in (*every.values(), *apart.values())
     done, finished, following, start = {}, [], {}, midnight(time.time())

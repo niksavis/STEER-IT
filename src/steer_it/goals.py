@@ -162,7 +162,7 @@ def joined(notes: Iterable[dict], kept: Iterable[Event] = ()) -> History:
         by_goal.setdefault(event.goal, []).append(event)
     goals = tuple(_goal(name, found) for name, found in by_goal.items())
     ignored = tuple(event for event in events if not event.counts)
-    return History(tuple(sorted(goals, key=lambda one: (one.events[-1].at, one.id))), ignored, read.count(None), stored)
+    return History(tuple(sorted(goals, key=lambda one: one.events[-1].at)), ignored, read.count(None), stored)
 
 
 def _goal(name: str, found: list[Event]) -> Goal:
