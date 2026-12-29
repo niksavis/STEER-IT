@@ -118,7 +118,10 @@ def _in(name: str, place: Path, users: clean_use.Users) -> list[Item]:
         if branch in busy - taken:
             item = _item(name, BRANCH, branch, branch, tip, "", OPEN)
             found.append(replace(item, size=_size(item, place, repository.known)))
-        elif branch not in taken and branch != repository.origin.default:
+        elif branch == repository.origin.default and branch not in taken:
+            if not clean_git.is_ancestor(place, tip, repository.known):
+                found.append(_item(name, BRANCH, branch, branch, tip, "", f"it is the default branch, and {clean_git.ORIGIN} does not have all of its commits"))
+        elif branch not in taken:
             found.append(_judged(_item(name, BRANCH, branch, branch, tip, ""), repository, lambda branch=branch, tip=tip: _branch(repository, branch, tip)))
     return found
 
@@ -203,6 +206,8 @@ def _merged(repository: Repository, branch: str, tip: str) -> str:
     log = clean_git.log_of(repository.place, clean_git.HEADS + branch)
     if not log:
         raise Unproved("Git kept no history of its branch, so STEER-IT cannot see if work began on it")
+    if log[-1][0] != tip:
+        raise Unproved("the history of its branch does not end at its last commit, so a part of it is missing")
     since = time.time() - log[-1][1]
     if since < QUIET_SECONDS:
         raise Unproved(f"its branch changed {clean_git.ago(log[-1][1])} ago; it stays for {QUIET_SECONDS // 60} min after that")

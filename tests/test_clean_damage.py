@@ -141,6 +141,8 @@ class Damaged(Workspace):
                 self.assertEqual([item.saves for item in items if item.action == clean.REMOVE and item.name == "landed" and not item.saves.startswith(ONLY_HERE) and (path.name, harm) not in (("idea", taken_away), ("idea", a_folder))], [])
                 named = {item.name for item in items if item.kind == clean.WORKTREE}
                 self.assertTrue(problems or {"landed", "lane", "open"} <= named or any("nothing is removed here" in item.reason for item in items), (named, problems))
+                kept = {item.name for item in items if item.kind == clean.BRANCH and item.action == clean.KEEP}
+                self.assertTrue(problems or "alone" in kept or (path.name == "alone" and harm in (taken_away, a_folder)), (kept, problems))
 
     def test_no_damage_to_one_part_removes_unsaved_work_or_hides_a_worktree(self):
         cases = [(path, harm) for path in self.parts() for harm in HARM] + [(path, harm) for path in self.folders() for harm in FOLDER_HARM]
@@ -158,6 +160,76 @@ class Damaged(Workspace):
     def test_a_folder_of_git_that_cannot_be_read_hides_no_work(self):
         home = self.main / ".git" / "worktrees"
         self.check([(path, harm) for path in (home, home / "landed" / "refs", home / "landed" / "refs" / "worktree", home / "landed" / "logs") for harm in FOLDER_HARM])
+
+    def test_a_folder_of_branches_that_cannot_be_read_keeps_everything_and_is_named(self):
+        tip = git(self.main, "rev-parse", "refs/heads/alone")
+        git(self.main, "branch", "deep/work", "refs/heads/done")
+        heads = self.main / ".git" / "refs" / "heads"
+        for packed in (False, True):
+            if packed:
+                git(self.main, "pack-refs", "--all")
+            git(self.main, "update-ref", "-m", "commit: more", "refs/heads/deep/work", tip)
+            self.assertEqual(next(item.action for item in clean.listed(self.main)[0] if item.name == "deep/work"), clean.KEEP)
+            for path in (heads / "deep", heads):
+                for harm in FOLDER_HARM:
+                    with self.subTest(packed=packed, part=path.name, harm=harm.__name__):
+                        items, problems = self.folder_harmed(path, harm)
+                        self.assertEqual([item.name for item in items if item.action == clean.REMOVE], [])
+                        self.assertTrue(problems or all("nothing is removed here" in item.reason for item in items), problems)
+            git(self.main, "update-ref", "refs/heads/deep/work", "refs/heads/done")
+
+    def test_a_branch_file_that_was_lost_does_not_show_an_older_packed_value_as_merged(self):
+        tip = git(self.main, "rev-parse", "refs/heads/alone")
+        git(self.main, "branch", "work", "refs/heads/done")
+        git(self.main, "pack-refs", "--all")
+        git(self.main, "update-ref", "-m", "commit: more", "refs/heads/work", tip)
+        (self.main / ".git" / "refs" / "heads" / "work").unlink()
+        self.assertEqual(next(item.action for item in clean.listed(self.main)[0] if item.name == "work"), clean.KEEP)
+
+    def test_a_branch_that_is_a_name_of_nothing_keeps_everything(self):
+        git(self.main, "symbolic-ref", "refs/heads/alias", "refs/heads/nothing")
+        items, problems = clean.listed(self.main)
+        self.assertEqual([item.name for item in items if item.action == clean.REMOVE], [])
+        self.assertIn("alias", " ".join(problems))
+
+    def test_a_damaged_line_of_a_history_keeps_the_branch_or_the_worktree(self):
+        git_folder = self.main / ".git"
+        extra = git(self.main, "commit-tree", "-p", "refs/heads/done", "-m", "extra", "refs/heads/done^{tree}")
+        tip = git(self.main, "rev-parse", "refs/heads/done")
+        for commit in (extra, tip):
+            git(self.main, "update-ref", "-m", "commit: try", "refs/heads/done", commit)
+        logs = {"done": git_folder / "logs" / "refs" / "heads" / "done", "landed": git_folder / "logs" / "refs" / "heads" / "landed"}
+        whole = {item.name: item for item in clean.listed(self.main)[0]}
+        self.assertEqual([(whole[name].action, whole[name].saves[:2]) for name in logs], [(clean.REMOVE, "1 "), (clean.REMOVE, "2 ")])
+        for name, log in logs.items():
+            before = log.read_bytes()
+            lines = before.splitlines(keepends=True)
+            first, last = lines[-2], lines[-1]
+            for harm, row in {"zero": b"\0" * len(first), "zero with its end": b"\0" * (len(first) - 1) + b"\n", "cut": first[:60] + b"\n", "wrong": first[:50] + b"x" + first[51:], "one word": first[:40] + b"\n"}.items():
+                with self.subTest(name=name, harm=harm):
+                    log.write_bytes(b"".join([*lines[:-2], row, last]))
+                    self.assertEqual(next(item.action for item in clean.listed(self.main)[0] if item.name == name), clean.KEEP)
+            with self.subTest(name=name, harm="end missing"):
+                log.write_bytes(b"".join(lines[:-1]))
+                self.assertEqual(next(item.action for item in clean.listed(self.main)[0] if item.name == name), clean.KEEP)
+            log.write_bytes(before)
+
+    def test_a_worktree_with_a_damaged_or_missing_record_of_its_last_places_stays(self):
+        admin = self.main / ".git" / "worktrees" / "landed"
+        (admin / "ORIG_HEAD").write_text(self.dropped[0] + "\n")
+        self.assertEqual(next(item.action for item in clean.listed(self.main)[0] if item.name == "landed"), clean.REMOVE)
+        for name, harms in {"ORIG_HEAD": (emptied, cut, garbled, closed), "logs/HEAD": (emptied, garbled, closed, taken_away)}.items():
+            for harm in harms:
+                with self.subTest(part=name, harm=harm.__name__):
+                    self.assertEqual(next(item.action for item in self.harmed(admin / name, harm)[0] if item.name == "landed"), clean.KEEP)
+
+    def test_a_default_branch_with_a_commit_that_origin_lacks_is_listed_and_stays(self):
+        git(self.main, "checkout", "-q", "-b", "other")
+        self.assertNotIn("trunk", {item.name for item in clean.listed(self.main)[0]})
+        git(self.main, "update-ref", "-m", "commit: more", "refs/heads/trunk", git(self.main, "rev-parse", "refs/heads/alone"))
+        item = next(item for item in clean.listed(self.main)[0] if item.name == "trunk")
+        self.assertEqual(item.action, clean.KEEP)
+        self.assertIn("does not have all of its commits", item.reason)
 
     def test_a_branch_that_is_another_name_keeps_everything(self):
         git(self.main, "symbolic-ref", "refs/heads/alias", "refs/heads/done")

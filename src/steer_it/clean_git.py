@@ -167,7 +167,18 @@ def _named(home: Path, admin: Path) -> tuple[Path, str] | None:
 
 def branches(place: Path) -> dict[str, str]:
     lines = rows(run(place, "for-each-ref", "--format=%(objectname) %(refname)", HEADS, silent=True).stdout)
-    return {name.removeprefix(HEADS): tip for tip, _, name in (line.partition(" ") for line in lines)}
+    listed = {name.removeprefix(HEADS): tip for tip, _, name in (line.partition(" ") for line in lines)}
+    home = common(place) / HEADS
+    if not stat.S_ISDIR(home.lstat().st_mode):
+        raise GitError("the folder of its branches is a link or a file, so nothing is removed here")
+    for path in _files(home):
+        name = str(path.relative_to(home))
+        if name.endswith(".lock"):
+            continue
+        said = "" if path.is_symlink() else os.fsdecode(path.read_bytes()).strip()
+        if name not in listed or said != listed[name] and not said.startswith("ref: "):
+            raise GitError(f"the file of its branch {visible(name)} does not say what Git lists, so nothing is removed here")
+    return listed
 
 
 def origin(place: Path) -> Origin:
@@ -331,7 +342,12 @@ def commits_in(place: Path, ref: str) -> list[str]:
 def commits_of(admin: Path) -> list[str]:
     found = []
     for path in (admin / "ORIG_HEAD", admin / "FETCH_HEAD", admin / "REBASE_HEAD", *_files(admin / "refs")):
-        found += [line.split()[0] for line in rows(content(path)) if COMMIT.match(line)]
+        lines = rows(content(path))
+        if not all(COMMIT.match(line) for line in lines) or not lines and path.name != "FETCH_HEAD" and not absent(path):
+            raise GitError(f"{path.name} in its Git folder cannot be read")
+        found += [line.split()[0] for line in lines]
+    if not _both(admin / "logs" / "HEAD"):
+        raise GitError("Git kept no history of its folder, so STEER-IT cannot see if work was dropped there")
     return found + [commit for path in _files(admin / "logs") for commit in _both(path)]
 
 
@@ -355,14 +371,21 @@ def _log(path: Path) -> list[tuple[str, float, str]]:
 
 
 def _both(path: Path) -> list[str]:
-    return [word for line in rows(content(path)) for word in line.split()[:2] if COMMIT.fullmatch(word)]
+    return [word for line in rows(content(path)) for word in _pair(line)]
+
+
+def _pair(line: str) -> list[str]:
+    words = line.split()[:2]
+    if len(words) != 2 or not all(COMMIT.fullmatch(word) for word in words):
+        raise GitError("the history of a branch in the Git folder cannot be read")
+    return words
 
 
 def _entry(line: str) -> tuple[str, float, str]:
     head, _, message = line.partition("\t")
     words = head.split()
     try:
-        return words[1], float(words[-2]), message
+        return _pair(line)[1], float(words[-2]), message
     except (IndexError, ValueError):
         raise GitError("the history of a branch in the Git folder cannot be read") from None
 
