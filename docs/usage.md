@@ -116,7 +116,7 @@ The cockpit reads the same list as the page and answers nothing itself. It shows
 
 When a passkey was added, removed or replaced, a marked line above the keys says so, with the start of its id and its registration time. It names the newest two changes, or one in a narrow window, and counts the others. `p` confirms the changes that it names, and then the next ones show. `steer doctor` shows all of them. Press `p` only when the change was yours. The first run shows each stored passkey as added. A window with fewer than 8 rows shows no such line.
 
-A second line of that kind names each session that holds back messages because 20 of one sender came since you last wrote there. `g` lets them come. [Messages between sessions](#send-messages-between-sessions) says more.
+A second line of that kind names each session that holds back messages because 20 of one sender came since you last wrote there. `g` lets them come. A line about a passkey goes first, and this one shows after you confirmed it. A window with fewer than 8 rows shows neither. [Messages between sessions](#send-messages-between-sessions) says more.
 
 ### The list without the cockpit
 
