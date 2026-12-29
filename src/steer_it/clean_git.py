@@ -19,7 +19,8 @@ MOST_COMPARED = 5000
 REQUEST = re.compile(r"refs/(?P<kind>pull|merge-requests)/(?P<number>[0-9]+)/head")
 REQUESTS = ("refs/pull/*/head", "refs/merge-requests/*/head")
 JOINED = re.compile(rb"([01])\0([0-9a-f]{40,64})\0(?:[0-7]{6} [0-9a-f]{40,64} [123]\t[^\0]+\0)*\0")
-OFFLINE = dict(repository.QUIET)
+OFFLINE = repository.QUIET | {"GIT_GRAFT_FILE": os.devnull}
+STRICT = [word for name in ("core.fsmonitor=false", "core.ignoreCase=false", "core.fileMode=true", "core.symlinks=true", "core.trustctime=true", "core.checkStat=default") for word in ("-c", name)]
 ONLINE = {name: value for name, value in OFFLINE.items() if name != "GIT_ALLOW_PROTOCOL"} | {"GIT_TERMINAL_PROMPT": "0", "SSH_ASKPASS_REQUIRE": "never", "GCM_INTERACTIVE": "never"}
 OPEN_STEPS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_LOG", "BISECT_START")
 NAMED_BY_A_STEP = ("rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START")
@@ -67,7 +68,7 @@ def run(place: Path, *words: str, given: bytes | None = None, good: tuple[int, .
     kept = {name: value for name, value in os.environ.items() if not name.startswith("GIT_") and name != "SSH_ASKPASS"}
     source = {"input": given} if given is not None else {"stdin": subprocess.DEVNULL}
     try:
-        done = subprocess.run(["git", "-c", "core.fsmonitor=false", *words], cwd=place, env=kept | (ONLINE if online else OFFLINE) | (extra or {}), capture_output=True, timeout=seconds, start_new_session=True, **source)
+        done = subprocess.run(["git", *STRICT, *words], cwd=place, env=kept | (ONLINE if online else OFFLINE) | (extra or {}), capture_output=True, timeout=seconds, start_new_session=True, **source)
     except subprocess.TimeoutExpired:
         raise GitError(f"git {words[0]} gave no answer in {seconds} seconds") from None
     except OSError as error:
@@ -78,11 +79,20 @@ def run(place: Path, *words: str, given: bytes | None = None, good: tuple[int, .
 
 
 def text(place: Path, *words: str) -> str:
-    return os.fsdecode(run(place, *words).stdout).strip()
+    return os.fsdecode(run(place, *words).stdout.removesuffix(b"\n"))
+
+
+def rows(data: bytes) -> list[str]:
+    return [os.fsdecode(row) for row in data.split(b"\n") if row]
 
 
 def common(place: Path) -> Path:
     return Path(text(place, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
+
+
+def here(place: Path) -> Path:
+    top = place.resolve()
+    return Path(os.fsdecode(run(top, "rev-parse", "--path-format=absolute", "--git-common-dir", extra={"GIT_CEILING_DIRECTORIES": str(top.parent)}).stdout.removesuffix(b"\n"))).resolve()
 
 
 def own(place: Path) -> Path:
@@ -99,12 +109,12 @@ def trees(place: Path) -> list[Tree]:
         facts = dict(part.partition(" ")[::2] for part in block.strip("\0").split("\0") if part)
         if "worktree" in facts:
             path = Path(facts["worktree"])
-            found.append(Tree(path, facts.get("HEAD", ""), facts.get("branch", "").removeprefix(HEADS), facts.get("locked"), not path.is_dir(), "prunable" in facts))
+            found.append(Tree(path, facts.get("HEAD", ""), facts.get("branch", "").removeprefix(HEADS), facts.get("locked"), not path.is_dir(), "prunable" in facts or not (path / ".git").exists()))
     return found
 
 
 def branches(place: Path) -> dict[str, str]:
-    lines = text(place, "for-each-ref", "--format=%(objectname) %(refname)", HEADS).splitlines()
+    lines = rows(run(place, "for-each-ref", "--format=%(objectname) %(refname)", HEADS).stdout)
     return {name.removeprefix(HEADS): tip for tip, _, name in (line.partition(" ") for line in lines)}
 
 
@@ -121,7 +131,7 @@ def origin(place: Path) -> Origin:
     if ORIGIN not in text(place, "remote").split("\n"):
         raise GitError(f"it has no remote named {ORIGIN}, so nothing proves that work is saved")
     try:
-        lines = os.fsdecode(run(place, "ls-remote", "--symref", ORIGIN, "HEAD", HEADS + "*", *REQUESTS, online=True).stdout).splitlines()
+        lines = rows(run(place, "ls-remote", "--symref", ORIGIN, "HEAD", HEADS + "*", *REQUESTS, online=True).stdout)
     except GitError as error:
         raise GitError(f"{ORIGIN} gave no answer ({error}), so nothing proves that work is saved") from None
     named = [line.split("\t")[0].removeprefix("ref: ") for line in lines if line.startswith("ref: ") and line.endswith("\tHEAD")]
@@ -176,7 +186,7 @@ def attribute(place: Path, name: str, paths: bytes, *source: str) -> list[str]:
 
 
 def _steps(place: Path, base: str, default: str, paths: set[bytes]) -> list[Step]:
-    lines = text(place, "rev-list", "--first-parent", "--format=%H %T %P", "--no-commit-header", default, f"^{base}").splitlines()
+    lines = rows(run(place, "rev-list", "--first-parent", "--format=%H %T %P", "--no-commit-header", default, f"^{base}").stdout)
     steps = [Step(commit, tree, parents[0]) for commit, tree, *parents in (line.split() for line in lines) if parents]
     changed = _changes(place, [f"{each.commit} {each.parent}" for each in steps])
     return [each for each in steps if paths & changed.get(each.commit, set())]
@@ -228,7 +238,7 @@ def named_by_a_step(place: Path) -> set[str]:
     for admin in (home, *(home / "worktrees").glob("*")):
         for name in NAMED_BY_A_STEP:
             try:
-                found.add(os.fsdecode((admin / name).read_bytes()).strip().removeprefix(HEADS))
+                found.add(os.fsdecode((admin / name).read_bytes().strip()).removeprefix(HEADS))
             except (FileNotFoundError, NotADirectoryError):
                 continue
     return found
@@ -246,7 +256,7 @@ def commits_of(admin: Path) -> list[str]:
     found = []
     for path in (admin / "ORIG_HEAD", admin / "FETCH_HEAD", admin / "REBASE_HEAD", *_files(admin / "refs")):
         try:
-            found += [line.split()[0] for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if COMMIT.match(line)]
+            found += [line.split()[0] for line in rows(path.read_bytes()) if COMMIT.match(line)]
         except FileNotFoundError:
             continue
     return found + [commit for path in _files(admin / "logs") for commit in _both(path)]
@@ -258,15 +268,15 @@ def _files(top: Path) -> list[Path]:
 
 def _log(path: Path) -> list[tuple[str, float, str]]:
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = rows(path.read_bytes())
     except FileNotFoundError:
         return []
-    return [_entry(line) for line in lines if line]
+    return [_entry(line) for line in lines]
 
 
 def _both(path: Path) -> list[str]:
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = rows(path.read_bytes())
     except FileNotFoundError:
         return []
     return [word for line in lines for word in line.split()[:2] if COMMIT.fullmatch(word)]
