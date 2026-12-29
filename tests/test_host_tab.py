@@ -1008,6 +1008,14 @@ class InATab(Asking):
         code, _, err = self.run_it("y")
         self.assertEqual((code, err, len(self.calls()), len(self.running()), self.notes()), (0, "", 2, 1, []))
 
+    @contextlib.contextmanager
+    def window(self, words, settings):
+        with subprocess.Popen(words, env={**os.environ, "CLAUDE_CONFIG_DIR": str(settings)}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL) as running:
+            try:
+                yield running
+            finally:
+                running.kill()
+
     def test_a_window_with_another_list_of_sessions_does_not_stop_the_new_start(self):
         self.killed_before_the_start()
         view = self.root / "view" / "claude"
@@ -1021,7 +1029,7 @@ class InATab(Asking):
         link.symlink_to(os.environ["CLAUDE_CONFIG_DIR"])
         self.patched(restart, "DETACHES_WITHIN", new=0.3)
         for place, opens in ((link, False), (shares, False), (self.root / "missing", False), (Path("other"), False), (other, True)):
-            with self.subTest(place.name), subprocess.Popen([str(view), "attach", NAME], env={**os.environ, "CLAUDE_CONFIG_DIR": str(place)}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL) as window:
+            with self.subTest(place.name), self.window([str(view), "attach", NAME], place) as window:
                 wait_until(lambda window=window: NAME in Path(f"/proc/{window.pid}/cmdline").read_text(), "the other window")
                 code, _, err = self.run_it()
                 window.kill()
@@ -1040,11 +1048,9 @@ class InATab(Asking):
         other = self.root / "other"
         other.mkdir()
         for walls, proven in (([], True), (["bwrap", "--die-with-parent", "--bind", "/", "/", "--dev-bind", "/dev", "/dev"], False)):
-            with self.subTest(walls=walls), subprocess.Popen([*walls, "sleep", "60"], env={**os.environ, "CLAUDE_CONFIG_DIR": str(other)}) as window:
-                self.addCleanup(window.kill)
+            with self.subTest(walls=walls), self.window([*walls, "sleep", "60"], other) as window:
                 wait_until(lambda window=window: self.sleeping(window.pid), "the program")
                 self.assertEqual(host_tab.has_another_list(self.sleeping(window.pid)[0]), proven)
-                window.kill()
 
     def test_an_environment_or_a_folder_that_can_mean_the_same_list_proves_no_other_list(self):
         ours, shares = Path(os.environ["CLAUDE_CONFIG_DIR"]), self.root / "shares"
