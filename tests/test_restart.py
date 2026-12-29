@@ -1611,7 +1611,22 @@ class ByAgents(Restarting):
         self.assertIsNone(window.poll())
         self.assertEqual(self.stop(), (0, ""))
 
-    def test_the_input_line_is_read_last(self):
+    def test_work_that_begins_during_the_check_is_seen(self):
+        window, listed = self.background(), restart.claude._entries
+        for of_the_check in ("_unsaved", "_line_unseen"):
+            for change, words in (({"status": "busy"}, "it would end the step that it works on now"), ({"sessionId": "another"}, "another session has the name now")):
+                with self.subTest(of_the_check=of_the_check, change=change):
+                    begun, step = [], getattr(restart, of_the_check)
+                    changed = lambda *given, begun=begun, change=change, **more: [each | change if begun and each.get("name") == "plum" else each for each in listed(*given, **more)]
+                    begins = lambda *given, begun=begun, step=step: (step(*given), begun.append(True))[0]
+                    with mock.patch.object(restart.claude, "_entries", side_effect=changed), mock.patch.object(restart, of_the_check, side_effect=begins):
+                        code, err = self.stop()
+                    self.assertEqual((code, begun), (1, [True]))
+                    self.assertIn(words, err)
+        self.assertIsNone(window.poll())
+        self.assertEqual(self.stop(), (0, ""))
+
+    def test_the_input_line_is_read_after_git(self):
         self.in_a_worktree()
         self.background(cwd=self.root / "lane")
         order = []

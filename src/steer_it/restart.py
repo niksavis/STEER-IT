@@ -255,10 +255,16 @@ def may_stop(name: str, tool: str, who: caller.Caller) -> None:
     folder = str(entry.get("cwd") or "")
     _allowed(name, folder, (), (), "stop")
     unsaved = _unsaved(Path(folder))
+    unseen = _line_unseen(name, session_id, str(entry.get("id") or ""), pid)
+    entry = claude._background(name)
+    if (entry.get("sessionId"), entry.get("pid")) != (session_id, pid):
+        raise SourceError(f"{name} did not stop: another session has the name now. Run: claude agents")
+    known = processes.every()
+    below = processes.tree(pid, known)[1:]
     commands, stamp = _commands(pid, began, below, known), _stamp(session_id, pid, began)
     tasks, timers, _ = _background(stamp.get("background"))
     counted = job_count.read(str(entry.get("id") or ""), session_id, pid, began)
-    ends, unknown = _open_work(session_id, entry, commands, tasks if counted is None or (tasks and not counted) else 0, not (unseen := _line_unseen(name, session_id, str(entry.get("id") or ""), pid)))
+    ends, unknown = _open_work(session_id, entry, commands, tasks if counted is None or (tasks and not counted) else 0, not unseen)
     ends += counted or []
     if timers:
         ends.append(f"{timers} {'timer' if timers == 1 else 'timers'}")
