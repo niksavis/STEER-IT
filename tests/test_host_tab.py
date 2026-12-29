@@ -3,6 +3,7 @@ import json
 import os
 import pty
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from tests import test_move, test_restart
 from tests.test_engine import wait_until
 from tests.test_killed_restart import Killing, dies
 from tests.test_move import ATTACH, NAME
+from tests.test_other_list import ASKS, connects, program, service
 
 RULE = "\N{BOX DRAWINGS LIGHT HORIZONTAL}"
 PROMPT = "\N{HEAVY RIGHT-POINTING ANGLE QUOTATION MARK ORNAMENT}\N{NO-BREAK SPACE}"
@@ -23,8 +25,11 @@ OTHER_FRAMES = (f"{RULE * 40} pear {RULE}", RULE * 50, f"{RULE * 3} History 96/1
 SECOND_VIEWS = ((["attach", NAME], OTHER_FRAMES[2]), (["attach", "pear"], f"{RULE * 3} \N{UPWARDS ARROW} 16 more {RULE * 20}"), (["agents"], RULE * 50))
 PART = NAME[1:].upper()
 FIRST_LOOK = "Look for unsent text or a stashed draft in each tab before you close one. Then close all but one of the tabs that show it"
+FIRST_IDENTITY = test_move.IDENTITY
 SECOND_SHELL = '"shell" (number 2 of 2 with this title, from the left)'
+FIRST = f'"{NAME}" (number 1 of 2 with this title, from the left)'
 SECOND = f'"{NAME}" (number 2 of 2 with this title, from the left)'
+BOTH = f"{FIRST} and {SECOND}"
 SLEEPS = "    time.sleep(60)\n"
 OLD_ATTACH = """        (root / "attached").write_text(words[1])
         first = [entry["pid"] for entry in saved() if entry.get("id") == words[1]][-1]
@@ -461,7 +466,7 @@ class InATab(Asking):
         self.draws()
         with self.viewed("attach", "pear", first=f"{shlex.quote(str(self.root / 'view' / 'claude'))} --name apple & "):
             pane = next(each for each in self.hosting.panes() if each.id == self.pane)
-            beside = [pid for pid, words in host_tab._views(pane, processes.every()).items() if "apple" in words]
+            beside = [pid for pid, words in host_tab._views(pane, processes.every(), test_move.IDENTITY).items() if "apple" in words]
             self.assertEqual(len(beside), 1)
             other = self.lists(beside[0], "apple")
             self.sees("half a thought", text="half a thought", rule=f"{RULE * 3} History 96/100 {RULE * 20}")
@@ -503,7 +508,7 @@ class InATab(Asking):
 
     def test_a_view_that_can_show_it_and_has_no_input_line_ends_nothing(self):
         window = super().background()
-        for words, counts in ((["attach", PART], True), (["attach", ATTACH.upper()], True), (["attach", ATTACH[:4]], True), (["agents"], True), (["attach", "pear"], False), (["attach", "d0000000"], False), (["agents", "--json"], False)):
+        for words, counts in ((["attach", PART], True), (["attach", ATTACH.upper()], True), (["attach", ATTACH[:7]], True), (["agents"], True), (["attach", "pear"], False), (["attach", "d0000000"], False), (["agents", "--json"], False)):
             self.draws()
             with self.subTest(words), self.viewed(*words):
                 self.sees("Do you want", line="Do you want to go on?")
@@ -781,7 +786,7 @@ class InATab(Asking):
     def test_two_tabs_with_the_session_end_nothing(self):
         window = self.background()
         self.opens_a_tab()
-        self.ends_nothing(window, f"2 tabs of STEER-IT show it. {FIRST_LOOK}")
+        self.ends_nothing(window, f"2 tabs of STEER-IT show it. {FIRST_LOOK}: {BOTH}, and run the command again")
 
     def in_two_tabs(self, title, *said, **drawn):
         window = self.background()
@@ -816,7 +821,7 @@ class InATab(Asking):
             self.sees("Do you want to go on?", line="Do you want to go on?", rule="")
             self.ends_nothing(window, f"2 tabs of STEER-IT show it. STEER-IT cannot see if there is unsent text in {third}. {FIRST_LOOK}")
             self.sees("something stashed", above="Ready.\r\nsomething stashed", rule=RULE * 50)
-            self.ends_nothing(window, f"2 tabs of STEER-IT show it. STEER-IT cannot see if there is unsent text in {third}. {FIRST_LOOK}, and run the command again")
+            self.ends_nothing(window, f"2 tabs of STEER-IT show it. STEER-IT cannot see if there is unsent text in {third}. {FIRST_LOOK}: {BOTH}, and run the command again")
             with mock.patch.object(host_tab, "every_view", side_effect=restart.SourceError("a tab closed")):
                 self.ends_nothing(window, f"STEER-IT cannot see if there is unsent text in the other tabs. {FIRST_LOOK}")
 
@@ -828,6 +833,38 @@ class InATab(Asking):
         with self.viewed("attach", "pear"):
             self.sees("Do you want to go on?", line="Do you want to go on?", rule="")
             self.ends_nothing(window, 'cannot see if there is unsent text in the tab "shell", which runs claude attach and can show this session or another one.')
+
+    def test_a_third_tab_with_an_empty_line_and_a_doubt_is_named_as_not_seen(self):
+        window = super().background()
+        self.draws(screen="second")
+        self.opens_a_tab(screen="second")
+        self.opens_a_tab(screen="second")
+        third = 'cannot see if there is unsent text in the tab "shell"'
+        with self.viewed("agents"):
+            self.sees("edit queued", line=f"{PROMPT}\033[2mPress up to edit queued messages\033[0m", rule=RULE * 50)
+            self.ends_nothing(window, third)
+            self.sees("1: Bad", above="How is it?\r\n  1: Bad    2: Fine   3: Good   0: Dismiss", rule=RULE * 50)
+            self.ends_nothing(window, third)
+            self.sees("Nothing here", above="Nothing here", rule=RULE * 50)
+            self.assertNotIn('"shell"', self.refused(window))
+
+    def test_a_third_tab_with_the_id_of_another_session_at_a_menu_is_not_named(self):
+        window = super().background()
+        self.draws(screen="second")
+        self.opens_a_tab(screen="second")
+        self.opens_a_tab(screen="second")
+        other = self.lists(os.getpid(), "pear")
+        self.addCleanup(other.unlink)
+        other.write_text(json.dumps(json.loads(other.read_text()) | {"sessionId": "0a1b2c3d-other"}))
+        with self.viewed("attach", "0a1b2c3d"):
+            self.sees("Do you want to go on?", line="Do you want to go on?", rule="")
+            self.assertNotIn('"shell"', self.refused(window))
+
+    def refused(self, window):
+        code, _, err = self.run_it("y")
+        self.assertEqual((code, self.calls(), window.poll()), (1, [], None), err)
+        self.assertIn("2 tabs of STEER-IT show it.", err)
+        return err
 
     def test_text_in_a_list_that_shows_the_session_says_what_runs_there(self):
         window = super().background()
@@ -854,11 +891,16 @@ class InATab(Asking):
         self.killed_before_the_start()
         self.touch("clings")
         self.draws(text="half a thought", screen="second")
-        self.opens_a_tab(screen="second")
+        second = self.opens_a_tab(screen="second")
         code, _, err = self.run_it()
         self.assertEqual((code, self.calls(), len(self.notes())), (1, [], 1))
-        self.assertIn(f"STEER-IT did not open {NAME} again: 2 tabs of STEER-IT show it. The tab {SECOND} holds text in its input line: the session ended, so copy the text before you close that tab. The tab {SECOND.replace('number 2', 'number 1')} shows the note of a restart that did not come to its end. Keep that tab, because STEER-IT opens the session there. {FIRST_LOOK}.", err)
+        self.assertIn(f"STEER-IT did not open {NAME} again: 2 tabs of STEER-IT show it. The tab {SECOND} holds text in its input line: the session ended, so copy the text before you close that tab. The tab {SECOND.replace('number 2', 'number 1')} shows the note of a restart that did not come to its end. Keep that tab, because STEER-IT opens the session there. {FIRST_LOOK}: {BOTH}. Unsent text in a tab is not saved. The conversation is saved.", err)
         self.assertNotIn("send or clear", err)
+        self.draws(text="half a thought", above=f"Ready.\r\n{' ' * 30}draft stashed", screen="second")
+        wait_until(lambda: "stashed" in self.text(second), "the draft")
+        code, _, err = self.run_it()
+        self.assertEqual((code, self.calls(), len(self.notes())), (1, [], 1))
+        self.assertIn(f"The tab {SECOND} shows a stashed draft above its input line: the session ended, so copy the text and clear the line, then try Ctrl+S there to bring it back, and copy it before you close that tab.", err)
 
     def test_text_in_both_tabs_with_the_session_is_named_for_each(self):
         window = self.background()
@@ -949,12 +991,13 @@ class InATab(Asking):
     def test_a_window_of_another_run_of_these_tests_does_not_stop_the_new_start(self):
         look = "from tests import test_host_tab as run; print(run.ATTACH, run.PART, run.NAME, run.test_move.IDENTITY)"
         attach, part, name, identity = subprocess.run([sys.executable, "-c", look], env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}, capture_output=True, text=True, timeout=30, check=True).stdout.split()
+        self.assertNotEqual(identity, FIRST_IDENTITY)
         self.killed_before_the_start()
         view = self.root / "view" / "claude"
         view.parent.mkdir()
         view.write_text(VIEW.format(python=sys.executable, root=str(self.root)))
         view.chmod(0o755)
-        for words in (("attach", attach), ("attach", part), ("attach", name), ("stop", attach), ("--resume", identity)):
+        for words in (("attach", attach), ("attach", part), ("attach", name), ("stop", attach)):
             other = subprocess.Popen([str(view), *words], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
             self.addCleanup(other.wait)
             self.addCleanup(other.kill)
@@ -965,6 +1008,42 @@ class InATab(Asking):
         self.shows_it()
         code, _, err = self.run_it("y")
         self.assertEqual((code, err, len(self.calls()), len(self.running()), self.notes()), (0, "", 2, 1, []))
+
+    def other_view(self, screen, place):
+        view = self.root / "view" / "claude"
+        view.parent.mkdir()
+        view.write_text(VIEW.format(python=sys.executable, root=str(self.root)).replace('"screen"', f'"{screen}"').replace("while True", f"{ASKS.format(place=str(place))}while True"))
+        view.chmod(0o755)
+        return str(view)
+
+    def test_a_window_with_another_list_of_sessions_does_not_stop_the_new_start(self):
+        self.killed_before_the_start()
+        ours, other, place = Path(os.environ["CLAUDE_CONFIG_DIR"]), self.root / "other", self.root / "one" / "control.sock"
+        other.mkdir()
+        view = self.other_view("screen", place)
+        self.patched(restart, "DETACHES_WITHIN", new=0.3)
+        for folder, opens in ((ours, False), (other, True)):
+            with self.subTest(folder.name), service(folder, place), program(view, "attach", NAME) as window:
+                wait_until(lambda window=window: connects(window.pid), "the other window")
+                code, _, err = self.run_it()
+                if opens:
+                    self.assertEqual((code, err, len(self.calls()), self.notes()), (0, "", 1, []))
+                else:
+                    self.assertEqual((code, self.calls(), len(self.notes())), (1, [], 1))
+                    self.assertIn(f"the process {window.pid} can still show it", err)
+            shutil.rmtree(place.parent)
+
+    def test_a_tab_with_another_list_of_sessions_is_not_its_tab(self):
+        self.background()
+        self.draws(text="half a thought", screen="second")
+        (self.root / "other").mkdir()
+        place = self.root / "one" / "control.sock"
+        with service(self.root / "other", place):
+            other = self.hosting.open(NAME, [self.other_view("second", place), "attach", NAME], {}, "terminal:2")
+            wait_until(lambda: "half a thought" in self.text(other), "the other tab")
+            self.assertEqual(self.run_it("y")[::2], (0, ""))
+            self.shows_it()
+            self.assertIn("half a thought", self.text(other))
 
     def test_each_word_that_can_open_it_counts_and_no_word_of_another_session(self):
         others = [{"name": "pear"}, {"name": "plum"}, {"name": "lum-7"}, {"name": None}, {}, {"name": "kiwi", "sessionId": "2f00"}, {"name": "plum-2", "sessionId": self.identity}]
