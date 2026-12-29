@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from steer_it import appoint, asked, boxes, caller, claude, delivery, entries, half_way, host_tab, idle, lifecycle, move, other_list, own_tab, processes, readers, ready, resolver, role, role_holder, seat, seen, start_values, take_over, turn_end
+from steer_it import appoint, asked, boxes, caller, claude, delivery, entries, half_way, host_tab, idle, job_count, lifecycle, move, other_list, own_tab, processes, readers, ready, resolver, role, role_holder, seat, seen, start_values, take_over, turn_end
 from steer_it.session import Group, Session, SourceError, environment, state_folder, tokens
 
 FOLDER = half_way.FOLDER
@@ -39,6 +39,7 @@ DETACHES_WITHIN = 5.0
 NO_TAB = "STEER-IT does not find its tab any more"
 LOOK_FIRST = "Look at its tab first: Claude Code can wait there with a question. Use the command only when it does not, because two windows would write one conversation. "
 NOT_COUNTED = "background tasks, subagents and timers"
+NOT_SHOWN = "no tab shows its input line. Open one and run this command again: steer cockpit open; steer cockpit open {name}"
 NO_COUNT = f"{NOT_COUNTED}, because steer hook --state kept no count of them at the end of a turn"
 OTHER_LIST = "this command reads another STEER-IT state folder than that session, or cannot see which one that session uses, so its list proves no role"
 USED_UP = "\nsteer: the answer of {name} counted for this one attempt. The next steer restart asks it again."
@@ -253,14 +254,34 @@ def may_stop(name: str, tool: str, who: caller.Caller) -> None:
         raise SourceError(f"{name} did not stop: {OTHER_LIST}. A person can decide it in a terminal: steer stop {name}")
     commands, stamp = _commands(pid, began, below, known), _stamp(session_id, pid, began)
     tasks, timers, _ = _background(stamp.get("background"))
-    ends, unknown = _open_work(session_id, entry, commands, tasks, bool(_screen(name, session_id)[1]))
+    counted = job_count.read(str(entry.get("id") or ""), session_id, pid, began)
+    ends, unknown = _open_work(session_id, entry, commands, tasks if counted is None or (tasks and not counted) else 0, not (unseen := _line_unseen(name, session_id, str(entry.get("id") or ""), pid)))
+    ends += counted or []
     if timers:
         ends.append(f"{timers} {'timer' if timers == 1 else 'timers'}")
     ends += lifecycle.stop_would_end(tool, name, session_id)
     folder = str(entry.get("cwd") or "")
-    _allowed(name, folder, ends, unknown, "stop")
+    _allowed(name, folder, ends, unknown, "stop", doubt=unseen)
     if unsaved := _unsaved(Path(folder)):
         raise SourceError(f"{name} did not stop: {unsaved}. Let the session save them first. A person can decide it in a terminal: steer stop {name}")
+
+
+def _line_unseen(name: str, session_id: str, attach_id: str, pid: int) -> str:
+    if _screen(name, session_id)[1]:
+        return ""
+    listed = [entry for entry in claude._entries(move.QUICK_SECONDS) if entry.get("pid")]
+    try:
+        tab = host_tab.of(session_id, attach_id, name, pid, lambda: listed)
+        shown = host_tab.read(tab, name) if tab else None
+        typed = host_tab.holds(tab, shown.typed) if tab and shown and shown.typed else host_tab.unsent(session_id, attach_id, name, pid, listed)
+    except SourceError as error:
+        return str(error)
+    typed = typed or host_tab.unsent_in_herdr(session_id, attach_id, name, pid, listed, False, "")[0]
+    if typed:
+        raise SourceError(f"{name} did not stop: {typed}. A person can decide it in a terminal: steer stop {name}")
+    if tab is None or shown is None:
+        return NOT_SHOWN.format(name=shlex.quote(name))
+    return shown.doubt or tab.unclear
 
 
 def _unsaved(folder: Path) -> str:
