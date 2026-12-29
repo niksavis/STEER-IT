@@ -5,11 +5,8 @@ import stat
 import subprocess
 import time
 from collections import Counter
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from steer_it import repository
 from steer_it.session import SourceError, visible
@@ -18,10 +15,9 @@ ORIGIN = "origin"
 COMMIT = re.compile(r"[0-9a-f]{40,64}\b")
 HEADS = "refs/heads/"
 SECONDS = 60
-MOST_COMPARED = 5000
+PULL = "pull request"
 REQUEST = re.compile(r"refs/(?P<kind>pull|merge-requests)/(?P<number>[0-9]+)/head")
 REQUESTS = ("refs/pull/*/head", "refs/merge-requests/*/head")
-JOINED = re.compile(rb"([01])\0([0-9a-f]{40,64})\0(?:[0-7]{6} [0-9a-f]{40,64} [123]\t[^\0]+\0)*\0")
 OFFLINE = repository.QUIET | {"GIT_GRAFT_FILE": os.devnull}
 STRICT = [word for name in ("core.fsmonitor=false", "core.ignoreCase=false", "core.fileMode=true", "core.symlinks=true", "core.trustctime=true", "core.checkStat=default") for word in ("-c", name)]
 ONLINE = {name: value for name, value in OFFLINE.items() if name != "GIT_ALLOW_PROTOCOL"} | {"GIT_TERMINAL_PROMPT": "0", "SSH_ASKPASS_REQUIRE": "never", "GCM_INTERACTIVE": "never"}
@@ -56,19 +52,6 @@ class Origin:
     tip: str
     branches: frozenset[str]
     requests: dict[str, str]
-
-
-@dataclass(frozen=True)
-class Step:
-    commit: str
-    tree: str
-    parent: str
-
-
-@dataclass(frozen=True)
-class Proof:
-    merged: bool
-    how: str
 
 
 def run(place: Path, *words: str, given: bytes | None = None, good: tuple[int, ...] = (0,), online: bool = False, extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[bytes]:
@@ -200,7 +183,7 @@ def origin(place: Path) -> Origin:
     tips = {name: tip for tip, _, name in (line.partition("\t") for line in lines if not line.startswith("ref: "))}
     if len(named) != 1 or not named[0].startswith(HEADS) or named[0] not in tips:
         raise GitError(f"{ORIGIN} names no default branch, so nothing proves that work is saved")
-    requests = {tip: f"{'pull' if found['kind'] == 'pull' else 'merge'} request {found['number']}" for name, tip in tips.items() if (found := REQUEST.fullmatch(name))}
+    requests = {tip: f"{PULL if found['kind'] == 'pull' else 'merge request'} {found['number']}" for name, tip in tips.items() if (found := REQUEST.fullmatch(name))}
     return Origin(named[0].removeprefix(HEADS), tips[named[0]], frozenset(name.removeprefix(HEADS) for name in tips if name.startswith(HEADS)), requests)
 
 
@@ -212,82 +195,14 @@ def is_ancestor(place: Path, one: str, other: str) -> bool:
     return run(place, "merge-base", "--is-ancestor", one, other, good=(0, 1)).returncode == 0
 
 
-def merged(place: Path, tip: str, default: str, origin: Origin) -> Proof:
-    name = origin.default
-    if is_ancestor(place, tip, default):
-        return Proof(True, f"merged into {name}")
-    base = os.fsdecode(run(place, "merge-base", tip, default, good=(0, 1)).stdout).strip()
-    if not base:
-        return Proof(False, f"it shares no commit with {name} of {ORIGIN}")
-    paths = run(place, "diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", base, tip).stdout
-    ahead = text(place, "rev-list", "--count", f"{default}..{tip}")
-    unmerged = f"{ahead} of its commits {'is' if ahead == '1' else 'are'} not on {name} of {ORIGIN}"
-    if not paths:
-        return Proof(False, f"{unmerged}, and together they change nothing, so no comparison can prove them")
-    if _special(place, paths, tip, default):
-        return Proof(False, f"{unmerged}, and a merge rule of Git for one of its files makes a comparison unsafe")
-    steps = _steps(place, base, default, set(paths.split(b"\0")) - {b""})
-    if len(steps) > MOST_COMPARED:
-        return Proof(False, f"{unmerged}, and there are too many commits to compare them with {name}")
-    if not _adds_nothing(place, tip, steps):
-        return Proof(False, unmerged)
-    if tip not in origin.requests:
-        return Proof(False, f"{unmerged}. Its changes seem to be there by a squash or a rebase, but no pull request of {ORIGIN} has its last commit as its head")
-    return Proof(True, f"its changes are on {name} by a squash or a rebase, and {origin.requests[tip]} of {ORIGIN} holds its last commit")
+def ahead(place: Path, tip: str, default: str, name: str) -> str:
+    count = text(place, "rev-list", "--count", f"{default}..{tip}")
+    return f"{count} of its commits {'is' if count == '1' else 'are'} not on {name} of {ORIGIN}"
 
 
-def _special(place: Path, paths: bytes, *commits: str) -> bool:
-    if run(place, "config", "--get", "merge.default", good=(0, 1)).stdout:
-        return True
-    own = common(place) / "info" / "attributes"
-    if not absent(own) and b"merge" in own.read_bytes():
-        return True
-    return any(attribute(place, "merge", paths, *source) for source in ((), *((f"--source={commit}",) for commit in commits)))
-
-
-def attribute(place: Path, name: str, paths: bytes, *source: str) -> list[str]:
-    found = run(place, "check-attr", *source, "-z", "--stdin", name, given=paths).stdout.split(b"\0")
+def attribute(place: Path, name: str, paths: bytes) -> list[str]:
+    found = run(place, "check-attr", "-z", "--stdin", name, given=paths).stdout.split(b"\0")
     return [os.fsdecode(path) for path, value in zip(found[::3], found[2::3], strict=False) if value not in (b"unspecified", b"unset")]
-
-
-def _steps(place: Path, base: str, default: str, paths: set[bytes]) -> list[Step]:
-    lines = rows(run(place, "rev-list", "--first-parent", "--format=%H %T %P", "--no-commit-header", default, f"^{base}").stdout)
-    steps = [Step(commit, tree, parents[0]) for commit, tree, *parents in (line.split() for line in lines) if parents]
-    changed = _changes(place, [f"{each.commit} {each.parent}" for each in steps])
-    return [each for each in steps if paths & changed.get(each.commit, set())]
-
-
-def _changes(place: Path, commits: list[str]) -> dict[str, set[bytes]]:
-    names = {line.split()[0].encode() for line in commits}
-    found: dict[str, set[bytes]] = {}
-    paths: set[bytes] = set()
-    for word in run(place, "diff-tree", "--stdin", "-r", "-z", "--name-only", "--no-renames", "--no-ext-diff", given="\n".join([*commits, ""]).encode()).stdout.split(b"\0"):
-        if word in names:
-            paths = found.setdefault(word.decode(), set())
-        elif word:
-            paths.add(word)
-    return found
-
-
-def _adds_nothing(place: Path, tip: str, steps: list[Step]) -> bool:
-    if not steps:
-        return False
-    no_rules = f"--attr-source={os.fsdecode(run(place, 'hash-object', '-t', 'tree', '--stdin', given=b'').stdout).strip()}"
-    with _objects_aside(place) as aside:
-        out = run(place, no_rules, "-c", f"core.attributesFile={os.devnull}", "-c", "merge.renormalize=false", "merge-tree", "--stdin", "--no-messages", given="".join(f"{each.commit} {tip}\n" for each in steps).encode(), extra=aside | {"GIT_ATTR_NOSYSTEM": "1"}).stdout
-    found = [tree.decode() if clean == b"1" else "" for clean, tree in JOINED.findall(out)]
-    if len(found) != len(steps) or JOINED.sub(b"", out):
-        raise GitError("git merge-tree gave an answer that STEER-IT cannot read")
-    return any(tree == each.tree for tree, each in zip(found, steps, strict=True))
-
-
-@contextmanager
-def _objects_aside(place: Path) -> Iterator[dict[str, str]]:
-    objects = str(common(place) / "objects")
-    if os.pathsep in objects or objects.startswith('"'):
-        raise GitError("the folder name of the repository has a character that Git needs for itself")
-    with TemporaryDirectory(prefix="steer-it-clean-") as folder:
-        yield {"GIT_OBJECT_DIRECTORY": folder, "GIT_ALTERNATE_OBJECT_DIRECTORIES": objects}
 
 
 def compared(place: Path) -> list[str]:
