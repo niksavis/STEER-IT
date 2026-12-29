@@ -59,7 +59,7 @@ def alone() -> Iterator[None]:
 
 
 def note(move: Move) -> None:
-    _write(folder() / "moves" / f"{move.key}.json", asdict(move))
+    write(folder() / "moves" / f"{move.key}.json", asdict(move))
 
 
 def forget(key: str) -> None:
@@ -84,7 +84,7 @@ def save(key: str, repository: Repository, tree: Path | None, branch: str, tip: 
     if verdict.files.saved and tree is not None:
         _archive(target / ARCHIVE, tree, verdict.files.saved)
     until = time.time() + DAYS * DAY
-    _write(target / ABOUT, {"version": 1, "repository": str(repository.place), "name": name, "branch": branch, "tip": tip, "reason": verdict.reason, "commits": len(verdict.commits), "ignored_files": len(verdict.files.saved), "until": until})
+    write(target / ABOUT, {"version": 1, "repository": str(repository.place), "name": name, "branch": branch, "tip": tip, "reason": verdict.reason, "commits": len(verdict.commits), "ignored_files": len(verdict.files.saved), "until": until})
     _settle(target)
     _settle(target.parent)
     return until
@@ -93,6 +93,10 @@ def save(key: str, repository: Repository, tree: Path | None, branch: str, tip: 
 def drop(key: str) -> None:
     if KEY.fullmatch(key) and place(key).is_dir():
         shutil.rmtree(place(key))
+
+
+def size() -> int:
+    return sum(path.lstat().st_size for path in (folder() / "saved").rglob("*") if path.is_file())
 
 
 def expire(now: float) -> int:
@@ -167,7 +171,7 @@ def _equal(archive: tarfile.TarFile, member: tarfile.TarInfo, path: Path) -> boo
         return not file.read(1)
 
 
-def _write(path: Path, content: dict[str, object]) -> None:
+def write(path: Path, content: dict[str, object]) -> None:
     part = path.with_name(f".{path.name}.part")
     with open(part, "w", encoding="utf-8", opener=private) as file:
         json.dump(content, file, indent=2)

@@ -417,6 +417,7 @@ def main() -> int:
     command = commands.add_parser("clean", help="remove the worktrees and local branches that coding agents left behind in the workspace when their work is merged or saved on origin, and say why each other one stays; it saves first what only they hold")
     command.set_defaults(run=clean.run)
     command.add_argument("--dry-run", action="store_true", help="list each item with its size, its reason and what would happen, and change nothing")
+    command.add_argument("--log", action="store_true", help="list what was removed here in the last 30 days, by hand or by the cockpit, with the place of each saved copy, and change nothing")
     command.add_argument("--json", action="store_true", dest="as_json", help="print the list for another program")
     command = commands.add_parser("server", help="start, stop or check the STEER-IT server that checks signed answers to gated tool calls")
     changes = command.add_subparsers(required=True)

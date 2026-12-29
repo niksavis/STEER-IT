@@ -13,6 +13,7 @@ from steer_it.session import Group
 CALL, CALL_EDGE, FAINT, STRONG = "1;38;5;209", "38;5;209", "38;5;238", "1;39"
 LEAST, LOWEST, BOXES = 4, 8, 6
 LEAST_WORDS = 30
+CLEANED_AT_LEAST = 24
 
 Piece = tuple[int, str | Line, str]
 
@@ -30,7 +31,7 @@ class Opened:
 
 def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bottom: list[Line], past: live.Feed | None = None, note: str = "", opened: Opened | None = None) -> Screen:
     feed = past or live.Feed(now)
-    apart = away.lines(view, columns, rows)
+    apart = [*away.lines(view, columns, rows), *_cleaned(view, columns, rows)]
     if fits(columns, rows):
         mode = stage.LIST if opened is None else opened.mode
         return _cockpit(stage.Stage(view, feed, now, columns, rows, mode, view.typed, view.wrong, note), [*apart, *_noted(notes, columns, rows, view.failed, [])], bottom, opened)
@@ -241,6 +242,10 @@ def _opening(opened: Opened, columns: int, room: int) -> list[Line]:
 
 def _filled(lines: list[Line], room: int) -> list[Line]:
     return lines[:room] + [Line("")] * (room - len(lines))
+
+
+def _cleaned(view: View, columns: int, rows: int) -> list[Line]:
+    return [Line(clip(f" {view.cleaned}", columns), GREY)] if view.cleaned and rows >= CLEANED_AT_LEAST else []
 
 
 def _noted(notes: list[str], columns: int, rows: int, failed: bool, bottom: list[Line]) -> list[Line]:

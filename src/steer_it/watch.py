@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
+from steer_it import asked, cells, claude, clean_auto, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
 from steer_it.cockpit_rules import Place
 from steer_it.needs import collect, visible
 from steer_it.question import open_by, stamp
@@ -165,6 +165,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     acting = cockpit_act.Acting(listener.actions)
     signal.signal(signal.SIGWINCH, lambda *_: _wake(waker))
     goals = openings.Goals()
+    cleaner = clean_auto.Cleaner(time.monotonic())
     reading = False
     aim, digits = Aim(), Digits()
     marked: set[str] = set()
@@ -253,6 +254,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             lambda one: calls.get(one.id or "", []) + [history[prompt_id] for prompt_id in open_prompts.get(one.id or "", []) if prompt_id in history],
             found.aims,
                 )
+        cleaner.refresh(time.monotonic())
+        view.cleaned = cleaner.line(time.time())
         view.unread = known.claims.unread() or known.claims.failed()
         view.progress, view.tracked = known.progress.result, known.tracked
         if not view.unread and (titled := {row.key: title for row in view.rows if (title := team.task(view, row)[1]) and not team.MANY.fullmatch(title)}) != view.known:

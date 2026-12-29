@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from steer_it import caller, clean_files, clean_git, clean_judge, clean_remove, clean_saved, clean_use, resolver
+from steer_it import caller, clean_files, clean_git, clean_judge, clean_log, clean_remove, clean_saved, clean_use, resolver
 from steer_it.clean_files import Taken, Unproved
 from steer_it.clean_git import GitError, Tree
 from steer_it.clean_judge import Repository, Verdict, shown_size
@@ -46,7 +46,9 @@ class Candidate:
     tree: Tree | None = None
 
 
-def run(dry_run: bool = False, as_json: bool = False) -> int:
+def run(dry_run: bool = False, as_json: bool = False, log: bool = False) -> int:
+    if log:
+        return _tell_log(as_json)
     if not dry_run and not caller.find().person:
         print(f"steer: {ONLY_A_PERSON}", file=sys.stderr)
         return 2
@@ -71,10 +73,36 @@ def listed(start: Path) -> tuple[list[Item], list[str]]:
 
 def cleaned(start: Path) -> tuple[list[Item], list[str]]:
     with clean_saved.alone():
+        place = root(start)
         problems = clean_remove.recover()
         clean_saved.expire(time.time())
         found, more = _candidates(start, clean_git.fetch)
-        return [_removed(each) if each.item.action == REMOVE else each.item for each in found], problems + more
+        problems += more
+        items = []
+        for each in found:
+            item = _removed(each) if each.item.action == REMOVE else each.item
+            items.append(item)
+            if item.action == REMOVED:
+                _logged(problems, clean_log.removed, place, item)
+        _logged(problems, clean_log.ran, place, [item for item in items if item.action == KEEP], problems)
+        return items, problems
+
+
+def _logged(problems: list[str], write: Callable[..., None], *facts: object) -> None:
+    try:
+        write(*facts)
+    except OSError as error:
+        problems.append(f"the log of removals could not be written: {visible(str(error))}")
+
+
+def root(start: Path) -> Path:
+    try:
+        return resolver.workspace(start)
+    except resolver.NoWorkspace:
+        try:
+            return Path(clean_git.text(start, "rev-parse", "--show-toplevel"))
+        except GitError:
+            raise SourceError(NOWHERE) from None
 
 
 def _removed(each: Candidate) -> Item:
@@ -100,15 +128,12 @@ def _candidates(start: Path, prepare: Callable[[Path], None] = lambda place: Non
 
 
 def _places(start: Path) -> tuple[list[tuple[str, Path]], list[str]]:
+    top = root(start)
     try:
-        root = resolver.workspace(start)
-        folders = [(root.name, root), *((path, root / path) for path in resolver.projects(root))]
+        below = resolver.projects(resolver.workspace(start))
     except resolver.NoWorkspace:
-        try:
-            top = Path(clean_git.text(start, "rev-parse", "--show-toplevel"))
-        except GitError:
-            raise SourceError(NOWHERE) from None
-        folders = [(top.name, top)]
+        below = []
+    folders = [(top.name, top), *((path, top / path) for path in below)]
     found: dict[Path, tuple[str, Path]] = {}
     problems = []
     for name, folder in folders:
@@ -186,6 +211,25 @@ def _size(item: Item, place: Path, known: str) -> int | None:
         return clean_files.size(Path(item.path)) if Path(item.path).is_dir() else None
     except (SourceError, OSError):
         return None
+
+
+def _tell_log(as_json: bool) -> int:
+    try:
+        found = clean_log.read(root(Path.cwd()))
+    except (SourceError, OSError) as error:
+        print(f"steer: {visible(str(error))}", file=sys.stderr)
+        return 1
+    if as_json:
+        print(json.dumps({"version": JSON_VERSION, **asdict(found)}))
+        return 0
+    if not found.removed:
+        print(f"STEER-IT removed nothing here in the last {clean_saved.DAYS} days.")
+    for entry in found.removed:
+        saved = f"; saved until {visible(entry['until'])} in {visible(entry['saved'])}" if entry["saved"] else ""
+        again = f"; to open it again, run: {visible(entry['again'])}" if entry["again"] else ""
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(entry["at"]))
+        print(f"{when}  {visible(entry['repository'])}: {entry['kind']} {visible(entry['name'])}, {shown_size(entry['size'])}, last commit {visible(entry['tip'])}: {visible(entry['reason'])}{saved}{again}")
+    return 0
 
 
 def report(items: list[Item], dry_run: bool = True) -> str:

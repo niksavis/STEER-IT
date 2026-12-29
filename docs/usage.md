@@ -393,6 +393,13 @@ For a Claude Code session, `steer hook --state` and `steer start` also keep the 
 
 `steer clean --dry-run` lists the same items with what would happen and what would be saved first, and an agent may run it. It changes nothing: it asks origin for its branches and pull requests and fetches nothing. Git may renew the time of an object file that it compares, never its content. `--json` prints the list for another program.
 
+While you have the cockpit open, it runs the same `steer clean` one minute after its start and then every 10 minutes. It starts none when an agent opened the cockpit. In a window with 24 rows or more, a grey line shows what was freed today, how much space the worktrees that stay, the branches and the saved copies use now, and how many items wait for your decision. When a run fails, the line has the reason. `steer clean --log` lists what was removed here in the last 30 days, by hand or by the cockpit, with the last commit, the reason and the place of each saved copy. To turn off the automatic run, add this to `config.toml` in the STEER-IT settings folder:
+
+```toml
+[clean]
+auto = false
+```
+
 It removes a worktree with its branch, or a branch without a worktree, only when all of this is proved:
 
 - Each commit of the branch is on the default branch of origin by a merge. For a squash or a rebase two facts are needed: a pull request of origin (on GitLab a merge request) has exactly the last commit of the branch as its head, and merging that commit into the default branch changed nothing at some point since the branch began. So a commit that you did not push always keeps the branch. A host that does not list the heads of its pull requests gives no such proof, and the branch stays with a hint. A closed pull request or a branch that is gone on origin is no proof. When origin is newer than your copy, nothing is proved until you run `git fetch origin`.
