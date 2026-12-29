@@ -200,19 +200,27 @@ class Back(Kept):
                 opener = self._opener()
                 self._copilot(opener)
                 (self.root / ".copilot" / "session-state" / TALK / "events.jsonl").write_text(json.dumps({"type": "user.message", "data": {"content": "go"}}) + "\n")
-                opener.know(copilot.read())
+                opener.know(seen := copilot.read())
+                os.kill(copilot.processes()[TALK], signal.SIGKILL)
+                wait_until(lambda: TALK not in copilot.processes(), "the stand-in for Copilot to end")
+                opener.know(seen)
                 self._crash()
                 self.assertEqual("at work when STEER-IT last saw them: pear." in self._opener().came_back(), reads)
                 self._crash(starts=False)
                 kept_tabs.forget()
                 self._cockpit()
 
-    def test_without_the_permission_to_read_sessions_no_session_is_named(self):
-        process = self._works(Group.UNKNOWN, reads=False)
-        process.kill()
-        process.wait()
-        self._crash()
-        self.assertEqual(self._opener().came_back(), "1 tab of the last time is open again")
+    def test_without_the_permission_to_read_sessions_only_known_work_is_named(self):
+        for group, named in ((Group.WORKING, True), (Group.UNKNOWN, False)):
+            with self.subTest(group=group):
+                process = self._works(group, reads=False)
+                process.kill()
+                process.wait()
+                self._crash()
+                self.assertEqual("at work when STEER-IT last saw them: plum." in self._opener().came_back(), named)
+                self._crash(starts=False)
+                kept_tabs.forget()
+                self._cockpit()
 
     def test_a_session_that_ran_on_while_the_engine_stopped_lost_nothing(self):
         self._works(Group.WORKING)

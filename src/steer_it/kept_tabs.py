@@ -424,8 +424,9 @@ class Tabs:
             session = live.get(tab.id) if tab.handle else None
             if session is None:
                 continue
-            self.turns.pop(tab.id, None)
-            if told and session.group is not Group.IDLE and session.pid:
+            if session.group is Group.IDLE or (session.group is Group.UNKNOWN and not told):
+                self.turns.pop(tab.id, None)
+            elif session.pid:
                 self.turns[tab.id] = _process(session.pid)
         self._save()
 
