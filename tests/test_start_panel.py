@@ -263,7 +263,7 @@ class Fields(Workspace):
         self.press(starter, ENTER)
         name, argv, _, key, place = hosting.open.call_args.args
         self.assertEqual(argv[1:], ["start", "--tool", "codex", "--role", "worker"])
-        self.assertEqual((name, key), ("orchard", ""))
+        self.assertEqual((name, key), ("orchard", opening.codex_key(self.workspace / "orchard")))
         self.assertEqual(place, self.workspace / "orchard")
         hosting.show.assert_called_once_with("@7")
 
@@ -371,7 +371,7 @@ class RoleChoices(Workspace):
                     self.press(starter, ENTER)
                     size_given = ["--autocompact", size] if size else []
                     expected = ["start", name, "--tool", tool, "--role", kind, "--model", "made-up", "--effort", "high", *size_given, "--save"]
-                    self.assertEqual(self.opened(hosting), (name, expected, "" if tool == "codex" else f"{tool}:name:{name}", "water\nthe trees\n"))
+                    self.assertEqual(self.opened(hosting), (name, expected, opening.codex_key(self.workspace) if tool == "codex" else f"{tool}:name:{name}", "water\nthe trees\n"))
 
     def test_the_five_choices_can_be_made_in_the_panel(self):
         starter, hosting = self.hosted("claude", "codex")
