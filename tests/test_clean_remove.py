@@ -454,6 +454,61 @@ class HalfWay(Removal):
         self.assertIn("looks at its branch again", problems[0])
         self.assertIn(idea, git(self.main, "bundle", "list-heads", str(Path(item.saved) / clean_saved.BUNDLE)))
 
+    def test_an_error_in_the_next_run_does_not_hide_where_the_saved_files_are(self):
+        with self.half(Crash, "run.log"), self.assertRaises(Crash):
+            clean.cleaned(self.main)
+        found, problems = clean.cleaned(self.top)
+        self.assertEqual((found, problems[1:]), ([], [clean.NOWHERE]))
+        self.saved_log(problems[0])
+
+    def test_an_error_at_the_second_item_does_not_hide_the_first(self):
+        self.lane("later", files=(("later", "x\n"),))
+        self.land("later")
+        note, seen = clean_saved.note, []
+
+        def full(move):
+            seen.append(move.key)
+            if len(set(seen)) == 2:
+                raise OSError(28, "No space left on device", "note")
+            note(move)
+
+        with mock.patch.object(clean_saved, "note", full):
+            (item,), problems = clean.cleaned(self.main)
+        self.assertEqual((item.name, item.action), ("lane", clean.REMOVED))
+        self.saved_log(item.saved)
+        self.assertEqual(problems, ["worktree later: note cannot be read: No space left on device"])
+        self.assertTrue((self.place.with_name("later") / "later").is_file())
+
+    def test_a_new_folder_at_the_old_place_does_not_hide_the_removal(self):
+        real = clean_git.run
+
+        def run(place, *given, **more):
+            if given[:2] == ("worktree", "remove"):
+                self.place.mkdir()
+                (self.place / "mine").write_text("x")
+            return real(place, *given, **more)
+
+        with mock.patch.object(clean_git, "run", side_effect=run):
+            items, _ = self.clean()
+        self.assertEqual(items[clean.WORKTREE, "lane"].action, clean.REMOVED)
+        self.saved_log(items[clean.WORKTREE, "lane"].saved)
+        self.assertEqual((self.place / "mine").read_text(), "x")
+
+    def test_a_stop_after_the_branch_is_gone_says_so(self):
+        git(self.main, "worktree", "remove", "--force", str(self.place))
+        real = clean_git.run
+
+        def run(place, *given, **more):
+            done = real(place, *given, **more)
+            if given[:2] == ("update-ref", "-d"):
+                raise KeyboardInterrupt
+            return done
+
+        with mock.patch.object(clean_git, "run", side_effect=run):
+            items, _ = self.clean()
+        self.assertEqual(items[clean.BRANCH, "lane"].action, clean.REMOVED)
+        self.assertNotIn("lane", self.branches())
+
 
 class OtherForms(Removal):
     def test_a_hook_that_prints_a_line_costs_no_bundle(self):

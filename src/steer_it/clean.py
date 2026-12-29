@@ -69,8 +69,14 @@ def listed(start: Path) -> tuple[list[Item], list[str]]:
 def cleaned(start: Path) -> tuple[list[Item], list[str]]:
     with clean_saved.alone():
         problems = clean_remove.recover()
-        clean_saved.expire(time.time())
-        found, more = _candidates(start, clean_git.fetch)
+        try:
+            clean_saved.expire(time.time())
+            found, more = _candidates(start, clean_git.fetch)
+        except (SourceError, OSError) as error:
+            return [], [*problems, visible(_why(error))]
+        except KeyboardInterrupt:
+            return [], [*problems, clean_remove.STOPPED]
+        problems += more
         items, stopped = [], False
         for each in found:
             if each.item.action != REMOVE:
@@ -78,9 +84,13 @@ def cleaned(start: Path) -> tuple[list[Item], list[str]]:
             elif stopped:
                 items.append(replace(each.item, action=KEEP, reason=clean_remove.STOPPED, saves=""))
             else:
-                item, stopped = _removed(each)
-                items.append(item)
-        return items, problems + more
+                try:
+                    item, stopped = _removed(each)
+                    items.append(item)
+                except (SourceError, OSError) as error:
+                    stopped = True
+                    problems.append(f"{each.item.kind} {visible(each.item.name)}: {visible(_why(error))}")
+        return items, problems
 
 
 def _removed(each: Candidate) -> tuple[Item, bool]:

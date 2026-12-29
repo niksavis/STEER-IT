@@ -81,6 +81,8 @@ def branch(repository: Repository, name: str, tip: str) -> Done:
     except (Unproved, SourceError, OSError) as error:
         return Done(False, f"{error}{_undone(repository.place, key, name, tip)}")
     except KeyboardInterrupt:
+        if name not in clean_git.branches(repository.place):
+            return Done(True, STOPPED, _kept(key), clean_saved.until(key), stopped=True)
         return Done(False, f"{STOPPED}{_undone(repository.place, key, name, tip)}", stopped=True)
     return Done(True, verdict.reason, _kept(key), until)
 
@@ -137,7 +139,7 @@ def settle(move: Move) -> Done:
         else:
             return Done(False, f"Git removed the worktree, but could not delete all of its folder. The rest lies at {visible(move.new)}{_where(move.key)}")
         return _back(move, place)
-    if os.path.lexists(old):
+    if os.path.lexists(old) and (os.path.realpath(old) in trees or not move.saved):
         return _back(move, place)
     if not move.saved:
         return Done(False, f"its folder is neither at {visible(move.old)} nor at {visible(move.new)}")
