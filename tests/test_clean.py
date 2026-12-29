@@ -85,7 +85,11 @@ class Workspace(unittest.TestCase):
         git(self.main, "merge", "--quiet", "--no-ff", "-m", "merge", name)
         git(self.main, "push", "--quiet")
 
+    def ask(self, name="lane", ref="refs/pull/7/head"):
+        git(self.main, "push", "--quiet", "--force", "origin", f"{name}:{ref}")
+
     def squash(self, name="lane"):
+        self.ask(name)
         git(self.main, "merge", "--quiet", "--squash", name)
         self.commit(self.main, "squashed")
         git(self.main, "push", "--quiet")
@@ -127,6 +131,7 @@ class Merged(Workspace):
         self.lane(files=(("new", "work\n"), ("more", "work\n")))
         (self.main / "other").write_text("x\n")
         self.commit(self.main, "other")
+        self.ask()
         git(self.main, "cherry-pick", "trunk..lane")
         git(self.main, "push", "--quiet")
         self.goes("by a squash or a rebase")
@@ -180,6 +185,7 @@ class Merged(Workspace):
                     else:
                         (self.main / "other").write_text(name)
                         self.commit(self.main, "other")
+                        self.ask(name)
                         git(self.main, "cherry-pick", f"trunk..{name}")
                         git(self.main, "push", "--quiet")
                     self.goes("by a squash or a rebase", name)
@@ -189,8 +195,6 @@ class Merged(Workspace):
                         (place / "new").unlink()
                     self.commit(place, "undo")
                     self.stays("not on trunk", name)
-                    with mock.patch.object(clean_git, "_when", return_value=0):
-                        self.stays("took back or changed something that trunk still has", name)
                     git(self.main, "worktree", "remove", str(place))
                     self.stays("not on trunk", name, clean.BRANCH)
                     (self.main / "text").write_text(whole)
@@ -198,17 +202,57 @@ class Merged(Workspace):
                     self.commit(self.main, "start again")
                     git(self.main, "push", "--quiet")
 
-    def test_a_squash_that_is_older_than_the_last_commit_is_no_proof(self):
-        place = self.lane(files=(("text", "ONE\n\n\ntwo\n\n\nthree\n"),))
+    def test_a_squash_without_a_pull_request_stays_with_a_hint(self):
+        self.lane()
         self.squash()
-        (place / "new").write_text("x\n")
-        self.commit(place, "second part")
-        (self.main / "new").write_text("x\nand more\n")
-        self.commit(self.main, "the second part with a change")
+        self.goes("by a squash or a rebase, and pull request 7 of origin holds its last commit")
+        git(self.origin, "update-ref", "-d", "refs/pull/7/head")
+        self.stays("seem to be there by a squash or a rebase, but no pull request of origin has its last commit as its head")
+
+    def test_a_merge_request_is_a_proof_too_and_a_branch_with_such_a_name_is_none(self):
+        self.lane()
+        self.squash()
+        git(self.origin, "update-ref", "refs/merge-requests/12/head", "refs/pull/7/head")
+        git(self.origin, "update-ref", "-d", "refs/pull/7/head")
+        self.goes("merge request 12 of origin holds its last commit")
+        git(self.origin, "update-ref", "refs/heads/refs/pull/7/head", "refs/merge-requests/12/head")
+        git(self.origin, "update-ref", "-d", "refs/merge-requests/12/head")
+        self.stays("no pull request of origin")
+
+    def test_an_open_pull_request_stays(self):
+        self.lane()
+        self.ask()
+        self.stays("1 of its commits is not on trunk of origin")
+
+    def test_a_change_of_mind_that_was_not_pushed_is_no_proof(self):
+        cases = {
+            "same place": ((("same", "one\n"), ("same", "two\n")), ("same", "one\n")),
+            "only the second": ((("kept", "x\n"), ("debug", "x\n")), ("debug", None)),
+        }
+        for name, (files, (path, left)) in cases.items():
+            with self.subTest(name):
+                lane = name.replace(" ", "-")
+                place = self.lane(lane, files=files)
+                self.ask(lane)
+                git(self.main, "cherry-pick", f"trunk..{lane}")
+                git(self.main, "push", "--quiet")
+                self.goes("by a squash or a rebase", lane)
+                (place / path).write_text(left) if left else (place / path).unlink()
+                self.commit(place, "undo")
+                self.stays("no pull request of origin", lane)
+                git(place, "reset", "--quiet", "--hard", "HEAD~2")
+                self.stays("no pull request of origin", lane)
+
+    def test_an_amended_commit_that_was_not_pushed_is_no_proof(self):
+        place = self.lane(files=(("text", "ONE\n\n\ntwo\n\n\nTHREE\n"),))
+        self.squash()
+        (place / "text").write_text("ONE\n\n\ntwo\n\n\nthree\n")
+        git(place, "commit", "--quiet", "--all", "--amend", "-m", "less")
+        self.stays("not on trunk")
+        for _ in range(2):
+            git(self.main, "revert", "--no-edit", "HEAD")
         git(self.main, "push", "--quiet")
-        (place / "new").unlink()
-        self.commit(place, "undo")
-        self.stays("its last commit is not older than the squash or rebase that trunk has")
+        self.stays("no pull request of origin")
 
     def test_a_squash_of_a_branch_that_took_trunk_in_and_changed_its_mind_is_a_proof(self):
         place = self.lane(files=(("new", "first\n"), ("new", "second\n"), ("more", "x\n")))
@@ -224,7 +268,7 @@ class Merged(Workspace):
     def test_too_many_commits_are_no_proof(self):
         self.lane()
         self.squash()
-        with mock.patch.object(clean_git, "MOST_COMPARED", 1):
+        with mock.patch.object(clean_git, "MOST_COMPARED", 0):
             self.stays("too many commits to compare")
 
     def test_a_squash_that_origin_took_back_later_is_still_a_proof(self):
@@ -346,6 +390,17 @@ class Kept(Workspace):
         self.commit(self.place, "only here")
         self.stays("now belongs to another repository")
 
+    def test_a_folder_that_two_entries_name_stays(self):
+        other = self.lane("other", files=(("second", "x\n"),))
+        self.place.rename(self.top / "away")
+        other.rename(self.place)
+        self.stays("another worktree entry has its folder too")
+        git(self.place, "worktree", "repair")
+        items = [item for item in clean.listed(self.main)[0] if item.path == str(self.place)]
+        self.assertEqual({item.branch: item.action for item in items}, {"lane": clean.KEEP, "other": clean.KEEP})
+        for item in items:
+            self.assertIn("another worktree entry has its folder too", item.reason)
+
     def test_a_folder_that_is_mounted_in_it_stays(self):
         disk = clean_mounts.Mount("8:1", "/data", str(self.place / ".venv"))
         with mock.patch.object(clean_mounts, "world", return_value=clean_mounts.World("here", (disk,))):
@@ -447,6 +502,13 @@ class Kept(Workspace):
         (self.place / "dropped").unlink()
         self.assertEqual(self.goes("merged").saves, "1 commit that trunk does not have")
 
+    def test_a_commit_that_only_the_old_side_of_the_history_names_is_saved_first(self):
+        log = clean_git.common(self.main) / "logs" / "refs" / "heads" / "lane"
+        head, tree = (clean_git.text(self.place, "rev-parse", name) for name in ("HEAD", "HEAD^{tree}"))
+        lost = git(self.place, "commit-tree", tree, "-p", head, "-m", "lost")
+        log.write_text(f"{lost} {head} t <t@example.invalid> {next(CLOCK)} +0000\tcommit (amend): x\n")
+        self.assertEqual(self.goes("merged").saves, "1 commit that trunk does not have")
+
     def test_commits_that_only_the_folder_of_git_names_are_saved_first(self):
         tree, head = clean_git.text(self.place, "rev-parse", "HEAD^{tree}"), clean_git.text(self.place, "rev-parse", "HEAD")
         kept, fetched, before = (git(self.place, "commit-tree", tree, "-p", head, "-m", name) for name in ("kept", "fetched", "before"))
@@ -476,14 +538,16 @@ class Used(Workspace):
         self.stays("cannot see where odd (process 8) works")
 
     def test_a_program_in_a_folder_with_a_longer_name_does_not_keep_it(self):
-        self.workers.return_value = ([clean_use.Worker(7, "vim", (f"{self.place}-2/new",))], [])
+        self.workers.return_value = ([clean_use.Worker(7, "vim", (f"{self.place}-2/new",), (f"cat {self.place}-2/new {self.place}2",))], [])
         self.goes("merged")
+        self.workers.return_value = ([clean_use.Worker(7, "vim", (), (f"cat '{self.place}'",))], [])
+        self.stays("vim (process 7) works in it")
 
     def test_a_real_program_is_found_by_its_folder_its_words_and_its_open_file(self):
         held = self.place / "new"
         with open(held) as file:
             near = held.relative_to(self.top)
-            for where, words, given in ((self.place, (), ()), (self.top, (str(held),), ()), (self.top, (f"--file={held}",), ()), (self.top, (str(near),), ()), (self.top, (f"--file={near}",), ()), (self.top, (f"of={near}",), ()), (self.top, (f"--open=file://{held}",), ()), (self.top, (), (file.fileno(),))):
+            for where, words, given in ((self.place, (), ()), (self.top, (str(held),), ()), (self.top, (f"--file={held}",), ()), (self.top, (str(near),), ()), (self.top, (f"--file={near}",), ()), (self.top, (f"of={near}",), ()), (self.top, (f"--open=file://{held}",), ()), (self.top, (f"sleep 30; echo x > {self.place}/late",), ()), (self.top, (f"{self.place}:/work",), ()), (self.top, (), (file.fileno(),))):
                 with self.subTest(where=where, words=words, given=given):
                     child = subprocess.Popen([sys.executable, "-c", "import sys; print('up', flush=True); sys.stdin.read()", *words], cwd=where, stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=given)
                     self.addCleanup(child.stdout.close)

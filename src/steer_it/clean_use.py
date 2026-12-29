@@ -3,6 +3,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import unquote
 
 from steer_it import claude, clean_mounts, codex, copilot, goal, half_way, lifecycle, needs, processes
 from steer_it.clean_files import Unproved
@@ -22,6 +23,7 @@ class Worker:
     pid: int
     name: str
     places: tuple[str, ...]
+    words: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -41,8 +43,9 @@ class Users:
 
     def check(self, *places: Path) -> None:
         roots = [Path(os.path.realpath(place)) for place in places]
+        named = re.compile("|".join(rf"{re.escape(str(place))}(?![\w-])" for place in (*places, *roots)))
         for worker in self.workers:
-            if any(_inside(place, roots) for place in worker.places):
+            if any(_inside(place, roots) for place in worker.places) or any(named.search(word) for word in worker.words):
                 raise Unproved(f"{worker.name} (process {worker.pid}) works in it")
         for holder in self.holders:
             if _inside(holder.place, roots):
@@ -71,7 +74,8 @@ def _workers() -> tuple[list[Worker], list[Worker]]:
             continue
         name = visible(process.name)[:LONGEST]
         try:
-            seen.append(Worker(process.pid, name, clean_mounts.seen_from(here, process.pid, _places(process.pid))))
+            words = _words(process.pid)
+            seen.append(Worker(process.pid, name, clean_mounts.seen_from(here, process.pid, _places(process.pid, words)), tuple({form for word in words for form in (word, word.replace("\\", ""), unquote(word))})))
         except (FileNotFoundError, ProcessLookupError):
             continue
         except OSError:
@@ -88,7 +92,11 @@ def _is_mine(pid: int) -> bool:
     return any(line.startswith("Uid:") and str(os.getuid()) in line.split()[1:] for line in lines)
 
 
-def _places(pid: int) -> tuple[str, ...]:
+def _words(pid: int) -> list[str]:
+    return [os.fsdecode(word) for word in (processes.PROCESSES / str(pid) / "cmdline").read_bytes().split(b"\0") if word]
+
+
+def _places(pid: int, words: list[str]) -> tuple[str, ...]:
     home = processes.PROCESSES / str(pid)
     here = os.readlink(home / "cwd")
     found = {here}
@@ -97,9 +105,9 @@ def _places(pid: int) -> tuple[str, ...]:
             found.add(os.readlink(home / link))
         except FileNotFoundError:
             continue
-    for word in (home / "cmdline").read_bytes().split(b"\0"):
-        for part in {word, word.partition(b"=")[2], word.rpartition(b"=")[2], word.rpartition(b"file://")[2]} - {b""}:
-            path = os.path.join(here, os.fsdecode(part))
+    for word in words:
+        for part in {word, word.partition("=")[2], word.rpartition("=")[2], word.rpartition("file://")[2]} - {""}:
+            path = os.path.join(here, part)
             found |= {os.path.normpath(path), os.path.realpath(path)}
     for line in (home / "maps").read_text(encoding="utf-8", errors="surrogateescape").splitlines():
         if (at := line.find("/")) > 0:
