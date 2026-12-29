@@ -1,7 +1,5 @@
 import contextlib
 import itertools
-import json
-import os
 import re
 import shlex
 import subprocess
@@ -10,7 +8,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import delivery, engine, herdr, processes, seen
+from steer_it import delivery, engine, herdr, other_list, processes, seen
 from steer_it.session import SourceError
 
 LOCKED_FOR = 10
@@ -23,8 +21,6 @@ ANSWERS_WITHIN = 6
 STAYS = 600
 NAME_LIMIT = 60
 ATTACH_ID = 8
-MANAGED = Path("/etc/claude-code")
-MOVES_THE_LIST = frozenset({"CLAUDE_CONFIG_DIR", "HOME"})
 FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
 NOTICE = ("sh", "-c", f"trap '' INT QUIT TSTP; stty -echo 2>/dev/null; printf '%s\\n' \"$1\"; exec sleep {STAYS}", "sh")
 WORDS = "STEER-IT restarts {name}. This tab shows it again in a moment. When it does not, run in another tab: steer restart {command}"
@@ -125,7 +121,7 @@ def of(session_id: str, attach_id: str, name: str, pid: int = 0, listed: Callabl
             tab = _tab(pane, session_id, attach_id, pid, known) if attach_id else _around(pane, pid, known)
             (panes if tab else rest).append(tab or pane)
         rest = rest if attach_id else []
-        views = [(pane, _framed(hosting.screen(pane.id)), views) for pane in rest if (views := _views(pane, known))]
+        views = [(pane, _framed(hosting.screen(pane.id)), views) for pane in rest if (views := _views(pane, known, session_id))]
         panes += [_kept(pane, programs, pid) for pane, framed, programs in views if framed == name]
         unclear = [replace(_kept(pane, programs, pid), unclear=_view(can[0])) for pane, framed, programs in views if framed is None and (can := [words for words in programs.values() if _can_show(words, name, session_id)])]
     except FAILED as error:
@@ -153,7 +149,7 @@ def every_view(session_id: str, attach_id: str, name: str, pid: int, listed: Ite
 
 def _view_of(hosting: engine.TmuxEngine, pane: engine.Pane, session_id: str, attach_id: str, name: str, pid: int, known: dict[int, processes.Process], others: tuple[set[object], set[object], set[str]]) -> View | None:
     names, running, ids = others
-    programs = _views(pane, known) if attach_id else {}
+    programs = _views(pane, known, session_id) if attach_id else {}
     can = [words for words in programs.values() if _can_show(words, name, session_id)]
     tab = replace(_kept(pane, programs, pid), unclear=_view([*can, *programs.values()][0])) if programs else None if attach_id else _around(pane, pid, known)
     if not tab:
@@ -198,7 +194,7 @@ def unsent_in_herdr(session_id: str, attach_id: str, name: str, pid: int, listed
             with contextlib.suppress(SourceError, OSError, KeyError, TypeError, ValueError):
                 reported = herdr.session_id(agent) == session_id
                 front = _front(pane, reported)
-                programs = _in_herdr(front) if attach_id else {}
+                programs = _in_herdr(front, session_id) if attach_id else {}
                 own = reported or (any(_attached(words) and _can_show(words, name, session_id) for words in programs.values()) if attach_id else pid in front)
                 if not own and not programs:
                     continue
@@ -232,9 +228,9 @@ def _front(pane: str, is_optional: bool) -> list[int]:
         raise
 
 
-def _in_herdr(front: list[int]) -> dict[int, list[str]]:
+def _in_herdr(front: list[int], session_id: str) -> dict[int, list[str]]:
     found = {pid: _of_claude(_words(pid)) for pid in front}
-    return {pid: words for pid, words in found.items() if words and "--json" not in words and not has_another_list(pid)}
+    return {pid: words for pid, words in found.items() if words and "--json" not in words and not other_list.proven(pid, session_id)}
 
 
 def _many(panes: list[Tab], session_id: str, attach_id: str, name: str, pid: int, listed: Callable[[], Iterable[dict]]) -> str:
@@ -378,47 +374,6 @@ def can_open(words: list[str], session_id: str, name: str, listed: Callable[[], 
     return stopped or not any(word in other or known.startswith(word) for other, known in others)
 
 
-def has_another_list(pid: int) -> bool:
-    process = processes.PROCESSES / str(pid)
-    try:
-        if os.readlink(process / "ns/mnt") != os.readlink("/proc/self/ns/mnt") or not (process / "root").samefile("/"):
-            return False
-        given = [line.partition("=")[::2] for line in os.fsdecode((process / "environ").read_bytes()).split("\0") if line.startswith(("CLAUDE_CONFIG_DIR=", "HOME="))]
-        theirs = dict(given)
-        place = theirs.get("CLAUDE_CONFIG_DIR") or os.path.join(theirs.get("HOME") or "", ".claude")
-        ours = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-        if len(theirs) != len(given) or not os.path.isabs(place) or Path(place).samefile(ours):
-            return False
-        if MANAGED.exists() or any(word.startswith("--settings") for word in _words(pid)) or _is_moved({Path(place), ours}, (Path(os.readlink(process / "cwd")), Path.cwd())):
-            return False
-        return not any(_is_shared(Path(place, part), ours / part) for part in ("jobs", "sessions", "projects"))
-    except (OSError, ValueError, RuntimeError):
-        return False
-
-
-def _is_moved(homes: set[Path], work: Iterable[Path]) -> bool:
-    if any((home / "remote-settings.json").exists() for home in homes):
-        return True
-    projects = {folder / ".claude" for place in work for folder in (place, *place.parents)}
-    return any(_moves(folder / file) for folder in homes | projects for file in ("settings.json", "settings.local.json"))
-
-
-def _moves(settings: Path) -> bool:
-    try:
-        found = json.loads(settings.read_text(encoding="utf-8"))
-    except (FileNotFoundError, NotADirectoryError):
-        return False
-    given = found.get("env", {}) if isinstance(found, dict) else None
-    return not isinstance(given, dict) or not MOVES_THE_LIST.isdisjoint(given)
-
-
-def _is_shared(theirs: Path, ours: Path) -> bool:
-    try:
-        return theirs.samefile(ours)
-    except FileNotFoundError:
-        return False
-
-
 def unlock(tab: Tab) -> None:
     with contextlib.suppress(*FAILED):
         own_engine().unlock(tab.pane)
@@ -450,9 +405,9 @@ def _one(found: list[int]) -> int:
     return found[0] if len(found) == 1 else 0
 
 
-def _views(pane: engine.Pane, known: dict[int, processes.Process]) -> dict[int, list[str]]:
+def _views(pane: engine.Pane, known: dict[int, processes.Process], session_id: str) -> dict[int, list[str]]:
     found = {each.pid: _of_claude(_words(each.pid)) for each in processes.tree(pane.pid, known)} if pane.pid else {}
-    return {pid: words for pid, words in found.items() if words and "--json" not in words and not has_another_list(pid)}
+    return {pid: words for pid, words in found.items() if words and "--json" not in words and not other_list.proven(pid, session_id)}
 
 
 def _can_show(words: list[str], name: str, session_id: str) -> bool:

@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from steer_it import asked, boxes, caller, claude, delivery, entries, half_way, host_tab, idle, lifecycle, move, own_tab, processes, ready, resolver, role, role_holder, seat, seen, start_values, take_over, turn_end
+from steer_it import asked, boxes, caller, claude, delivery, entries, half_way, host_tab, idle, lifecycle, move, other_list, own_tab, processes, ready, resolver, role, role_holder, seat, seen, start_values, take_over, turn_end
 from steer_it.session import Group, Session, SourceError, environment, state_folder, tokens
 
 FOLDER = half_way.FOLDER
@@ -777,7 +777,7 @@ def _detached(session: move.Offer, then: str) -> None:
 
 def _window(session: move.Offer) -> int | None:
     found = processes.every().values()
-    return next((each.pid for each in found if host_tab.can_open(host_tab._words(each.pid), session.id, session.name, _others, each.state in processes.STOPPED) and not host_tab.has_another_list(each.pid)), None)
+    return next((each.pid for each in found if host_tab.can_open(host_tab._words(each.pid), session.id, session.name, _others, each.state in processes.STOPPED) and not other_list.proven(each.pid, session.id)), None)
 
 
 def _others() -> list[dict]:

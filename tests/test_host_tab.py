@@ -17,6 +17,7 @@ from tests import test_move, test_restart
 from tests.test_engine import wait_until
 from tests.test_killed_restart import Killing, dies
 from tests.test_move import ATTACH, NAME
+from tests.test_other_list import ASKS, connects, program, service
 
 RULE = "\N{BOX DRAWINGS LIGHT HORIZONTAL}"
 PROMPT = "\N{HEAVY RIGHT-POINTING ANGLE QUOTATION MARK ORNAMENT}\N{NO-BREAK SPACE}"
@@ -465,7 +466,7 @@ class InATab(Asking):
         self.draws()
         with self.viewed("attach", "pear", first=f"{shlex.quote(str(self.root / 'view' / 'claude'))} --name apple & "):
             pane = next(each for each in self.hosting.panes() if each.id == self.pane)
-            beside = [pid for pid, words in host_tab._views(pane, processes.every()).items() if "apple" in words]
+            beside = [pid for pid, words in host_tab._views(pane, processes.every(), test_move.IDENTITY).items() if "apple" in words]
             self.assertEqual(len(beside), 1)
             other = self.lists(beside[0], "apple")
             self.sees("half a thought", text="half a thought", rule=f"{RULE * 3} History 96/100 {RULE * 20}")
@@ -1008,122 +1009,41 @@ class InATab(Asking):
         code, _, err = self.run_it("y")
         self.assertEqual((code, err, len(self.calls()), len(self.running()), self.notes()), (0, "", 2, 1, []))
 
-    @contextlib.contextmanager
-    def window(self, words, settings):
-        with subprocess.Popen(words, env={**os.environ, "CLAUDE_CONFIG_DIR": str(settings)}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL) as running:
-            try:
-                yield running
-            finally:
-                running.kill()
+    def other_view(self, screen, place):
+        view = self.root / "view" / "claude"
+        view.parent.mkdir()
+        view.write_text(VIEW.format(python=sys.executable, root=str(self.root)).replace('"screen"', f'"{screen}"').replace("while True", f"{ASKS.format(place=str(place))}while True"))
+        view.chmod(0o755)
+        return str(view)
 
     def test_a_window_with_another_list_of_sessions_does_not_stop_the_new_start(self):
         self.killed_before_the_start()
-        view = self.root / "view" / "claude"
-        view.parent.mkdir()
-        view.write_text(VIEW.format(python=sys.executable, root=str(self.root)))
-        view.chmod(0o755)
-        other, link, shares = self.root / "other", self.root / "link", self.root / "shares"
+        ours, other, place = Path(os.environ["CLAUDE_CONFIG_DIR"]), self.root / "other", self.root / "one" / "control.sock"
         other.mkdir()
-        shares.mkdir()
-        (shares / "jobs").symlink_to(Path(os.environ["CLAUDE_CONFIG_DIR"], "jobs"))
-        link.symlink_to(os.environ["CLAUDE_CONFIG_DIR"])
+        view = self.other_view("screen", place)
         self.patched(restart, "DETACHES_WITHIN", new=0.3)
-        for place, opens in ((link, False), (shares, False), (self.root / "missing", False), (Path("other"), False), (other, True)):
-            with self.subTest(place.name), self.window([str(view), "attach", NAME], place) as window:
-                wait_until(lambda window=window: NAME in Path(f"/proc/{window.pid}/cmdline").read_text(), "the other window")
+        for folder, opens in ((ours, False), (other, True)):
+            with self.subTest(folder.name), service(folder, place), program(view, "attach", NAME) as window:
+                wait_until(lambda window=window: connects(window.pid), "the other window")
                 code, _, err = self.run_it()
-                window.kill()
                 if opens:
                     self.assertEqual((code, err, len(self.calls()), self.notes()), (0, "", 1, []))
                 else:
                     self.assertEqual((code, self.calls(), len(self.notes())), (1, [], 1))
                     self.assertIn(f"the process {window.pid} can still show it", err)
-        self.assertFalse(host_tab.has_another_list(window.pid))
-
-    def sleeping(self, pid):
-        return [each.pid for each in processes.tree(pid, processes.every()) if Path(f"/proc/{each.pid}/comm").read_text() == "sleep\n"]
-
-    @unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
-    def test_a_window_that_sees_other_folders_than_steer_it_proves_no_other_list(self):
-        other = self.root / "other"
-        other.mkdir()
-        for walls, proven in (([], True), (["bwrap", "--die-with-parent", "--bind", "/", "/", "--dev-bind", "/dev", "/dev"], False)):
-            with self.subTest(walls=walls), self.window([*walls, "sleep", "60"], other) as window:
-                wait_until(lambda window=window: self.sleeping(window.pid), "the program")
-                self.assertEqual(host_tab.has_another_list(self.sleeping(window.pid)[0]), proven)
-
-    def test_an_environment_or_a_folder_that_can_mean_the_same_list_proves_no_other_list(self):
-        ours, shares = Path(os.environ["CLAUDE_CONFIG_DIR"]), self.root / "shares"
-        process = self.root / "processes" / "7"
-        (process / "ns").mkdir(parents=True)
-        (process / "ns" / "mnt").symlink_to(os.readlink("/proc/self/ns/mnt"))
-        (process / "root").symlink_to("/")
-        (process / "cwd").symlink_to(self.root)
-        shares.mkdir()
-        (self.root / "other").mkdir()
-        (ours / "projects").mkdir(exist_ok=True)
-        (shares / "projects").symlink_to(ours / "projects")
-        self.patched(processes, "PROCESSES", new=process.parent)
-        for places, proven in (((self.root / "other",), True), ((ours, self.root / "other"), False), ((shares,), False)):
-            with self.subTest(places=places):
-                (process / "environ").write_text("".join(f"CLAUDE_CONFIG_DIR={place}\0" for place in places))
-                self.assertEqual(host_tab.has_another_list(7), proven)
-        (process / "root").unlink()
-        (process / "root").symlink_to(self.root)
-        (process / "environ").write_text(f"CLAUDE_CONFIG_DIR={self.root / 'other'}\0")
-        self.assertFalse(host_tab.has_another_list(7))
-
-    def test_settings_that_can_name_another_folder_prove_no_other_list(self):
-        ours, other, work, managed = Path(os.environ["CLAUDE_CONFIG_DIR"]), self.root / "other", self.root / "work", self.root / "managed"
-        (work / "below").mkdir(parents=True)
-        self.patched(host_tab, "MANAGED", new=managed)
-        moves, fine = json.dumps({"env": {"CLAUDE_CONFIG_DIR": str(ours)}}), json.dumps({"env": {"LANG": "C"}})
-        cases = (
-            (other / "settings.json", fine, True),
-            (other / "settings.json", moves, False),
-            (other / "settings.json", json.dumps({"env": {"HOME": str(self.root)}}), False),
-            (other / "settings.json", "{", False),
-            (other / "settings.json", "[]", False),
-            (other / "settings.json", json.dumps({"env": None}), False),
-            (other / "settings.local.json", moves, False),
-            (other / "remote-settings.json", "{}", False),
-            (ours / "settings.json", moves, False),
-            (work / ".claude" / "settings.json", moves, False),
-            (work / "below" / ".claude" / "settings.local.json", moves, False),
-            (managed / "managed-settings.json", "{}", False),
-        )
-        with subprocess.Popen(["sleep", "60"], env={**os.environ, "CLAUDE_CONFIG_DIR": str(other)}, cwd=work / "below") as window:
-            self.addCleanup(window.kill)
-            for path, text, proven in cases:
-                with self.subTest(file=str(path.relative_to(self.root)), text=text):
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    before = path.read_text() if path.exists() else None
-                    path.write_text(text)
-                    self.assertEqual(host_tab.has_another_list(window.pid), proven)
-                    path.unlink()
-                    if before is not None:
-                        path.write_text(before)
-                    if path.parent == managed:
-                        managed.rmdir()
-            self.assertTrue(host_tab.has_another_list(window.pid))
-            window.kill()
-        with self.window([sys.executable, "-c", "import time; time.sleep(60)", "--settings=x"], other) as window:
-            wait_until(lambda: b"--settings" in Path(f"/proc/{window.pid}/cmdline").read_bytes(), "the program")
-            self.assertFalse(host_tab.has_another_list(window.pid))
+            shutil.rmtree(place.parent)
 
     def test_a_tab_with_another_list_of_sessions_is_not_its_tab(self):
         self.background()
         self.draws(text="half a thought", screen="second")
-        view = self.root / "view" / "claude"
-        view.parent.mkdir()
-        view.write_text(VIEW.format(python=sys.executable, root=str(self.root)).replace('"screen"', '"second"'))
-        view.chmod(0o755)
         (self.root / "other").mkdir()
-        other = self.hosting.open(NAME, [str(view), "attach", NAME], {"CLAUDE_CONFIG_DIR": str(self.root / "other")}, "terminal:2")
-        wait_until(lambda: "half a thought" in self.text(other), "the other tab")
-        self.assertEqual(self.run_it("y")[::2], (0, ""))
-        self.shows_it()
-        self.assertIn("half a thought", self.text(other))
+        place = self.root / "one" / "control.sock"
+        with service(self.root / "other", place):
+            other = self.hosting.open(NAME, [self.other_view("second", place), "attach", NAME], {}, "terminal:2")
+            wait_until(lambda: "half a thought" in self.text(other), "the other tab")
+            self.assertEqual(self.run_it("y")[::2], (0, ""))
+            self.shows_it()
+            self.assertIn("half a thought", self.text(other))
 
     def test_each_word_that_can_open_it_counts_and_no_word_of_another_session(self):
         others = [{"name": "pear"}, {"name": "plum"}, {"name": "lum-7"}, {"name": None}, {}, {"name": "kiwi", "sessionId": "2f00"}, {"name": "plum-2", "sessionId": self.identity}]
