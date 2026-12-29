@@ -73,6 +73,8 @@ def listed(start: Path) -> tuple[list[Item], list[str]]:
             items += _in(name, place, users)
         except (SourceError, OSError) as error:
             problems.append(f"{visible(name)}: {visible(str(error))}")
+        except Exception as error:
+            problems.append(f"{visible(name)}: it has a form that STEER-IT does not know ({type(error).__name__}), so nothing is removed here")
     return items, problems
 
 
@@ -90,8 +92,11 @@ def _places(start: Path) -> tuple[list[tuple[str, Path]], list[str]]:
     problems = []
     for name, folder in folders:
         try:
-            if (folder / ".git").exists():
-                found.setdefault(clean_git.here(folder), (name, folder))
+            (folder / ".git").lstat()
+            found.setdefault(clean_git.here(folder), (name, folder))
+        except (FileNotFoundError, NotADirectoryError):
+            if folder.is_symlink() and not folder.exists():
+                problems.append(f"{visible(name)}: its folder is a link to a place that is not there")
         except (SourceError, OSError) as error:
             problems.append(f"{visible(name)}: Git cannot read this repository ({visible(str(error))})")
     return list(found.values()), problems
@@ -102,6 +107,7 @@ def _in(name: str, place: Path, users: clean_use.Users) -> list[Item]:
     branches = clean_git.branches(place)
     taken = {tree.branch for tree in trees} | clean_git.named_by_a_step(place)
     try:
+        clean_git.check_entries(place, trees)
         repository = _repository(name, place, trees)
     except GitError as error:
         items = [_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path), str(error)) for tree in trees[1:]] + [_item(name, BRANCH, branch, branch, tip, "", str(error)) for branch, tip in branches.items() if branch not in taken]
@@ -146,7 +152,7 @@ def _size(item: Item, place: Path, known: str) -> int | None:
 
 def _worktree(repository: Repository, tree: Tree, users: clean_use.Users) -> tuple[int, str, str]:
     if tree.gone:
-        raise Unproved("its folder is gone from this place")
+        raise Unproved("its folder is gone from this place, or closed for you")
     if tree.lost or not tree.head.strip("0"):
         raise Unproved(f"{UNKNOWN}: {'the link between Git and its folder is broken' if tree.lost else 'its branch has no commit'}")
     if not tree.branch:
@@ -162,7 +168,7 @@ def _worktree(repository: Repository, tree: Tree, users: clean_use.Users) -> tup
         raise Unproved("another worktree entry has its folder too, so Git does not know whose work is in it")
     if step := clean_git.open_step(admin):
         raise Unproved(f"a merge, rebase or bisect is open in it ({step})")
-    if other := clean_git.unknown(admin):
+    if other := clean_git.unknown(admin) or clean_git.strange(repository.place, admin):
         raise Unproved(f"{UNKNOWN}: {visible(other)} lies in its Git folder")
     clean_use.check_lock(tree)
     users.check(tree.path)

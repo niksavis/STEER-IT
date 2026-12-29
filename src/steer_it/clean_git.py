@@ -2,8 +2,9 @@ import os
 import re
 import subprocess
 import time
+from collections import Counter
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -25,6 +26,8 @@ ONLINE = {name: value for name, value in OFFLINE.items() if name != "GIT_ALLOW_P
 OPEN_STEPS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_LOG", "BISECT_START")
 NAMED_BY_A_STEP = ("rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START")
 KNOWN = frozenset({"HEAD", "ORIG_HEAD", "FETCH_HEAD", "REBASE_HEAD", "AUTO_MERGE", "COMMIT_EDITMSG", "MERGE_RR", "index", "logs", "refs", "commondir", "gitdir", "locked"})
+STEP_MOVES = "rebase-merge/update-refs"
+ENDS = re.compile(r"ref: refs/heads/(?P<branch>\S+)|(?P<commit>[0-9a-f]{40}|[0-9a-f]{64})")
 OWN_STEPS = ("commit", "cherry-pick", "revert", "am")
 OWN_MERGE = "Merge made by"
 
@@ -64,7 +67,7 @@ class Proof:
     how: str
 
 
-def run(place: Path, *words: str, given: bytes | None = None, good: tuple[int, ...] = (0,), online: bool = False, extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[bytes]:
+def run(place: Path, *words: str, given: bytes | None = None, good: tuple[int, ...] = (0,), online: bool = False, extra: dict[str, str] | None = None, silent: bool = False) -> subprocess.CompletedProcess[bytes]:
     kept = {name: value for name, value in os.environ.items() if not name.startswith("GIT_") and name != "SSH_ASKPASS"}
     source = {"input": given} if given is not None else {"stdin": subprocess.DEVNULL}
     try:
@@ -73,8 +76,11 @@ def run(place: Path, *words: str, given: bytes | None = None, good: tuple[int, .
         raise GitError(f"git {words[0]} gave no answer in {SECONDS} seconds") from None
     except OSError as error:
         raise GitError(f"git did not start: {error.strerror}") from None
+    verb = next(word for word in words if word[0] != "-" and "=" not in word)
     if done.returncode not in good:
-        raise GitError(f"git {words[0]} failed")
+        raise GitError(f"git {verb} failed")
+    if silent and done.stderr:
+        raise GitError(f"git {verb} could not read everything ({visible(os.fsdecode(done.stderr.splitlines()[0]))}), so nothing is removed here")
     return done
 
 
@@ -92,6 +98,8 @@ def common(place: Path) -> Path:
 
 def here(place: Path) -> Path:
     top = place.resolve()
+    if text(top, "rev-parse", "--show-cdup"):
+        raise GitError("the folder has a .git, but Git answers for a folder above it")
     return Path(os.fsdecode(run(top, "rev-parse", "--path-format=absolute", "--git-common-dir", extra={"GIT_CEILING_DIRECTORIES": str(top.parent)}).stdout.removesuffix(b"\n"))).resolve()
 
 
@@ -105,7 +113,7 @@ def stands_on(place: Path) -> tuple[str, str]:
 
 def trees(place: Path) -> list[Tree]:
     found = []
-    for block in os.fsdecode(run(place, "worktree", "list", "--porcelain", "-z").stdout).split("\0\0"):
+    for block in os.fsdecode(run(place, "worktree", "list", "--porcelain", "-z", silent=True).stdout).split("\0\0"):
         facts = dict(part.partition(" ")[::2] for part in block.strip("\0").split("\0") if part)
         if "worktree" in facts:
             path = Path(facts["worktree"])
@@ -113,8 +121,34 @@ def trees(place: Path) -> list[Tree]:
     return found
 
 
+def check_entries(place: Path, trees: list[Tree]) -> None:
+    home = common(place)
+    listed = Counter((tree.path.resolve(), tree.branch or tree.head) for tree in trees[1:])
+    try:
+        names = sorted(os.listdir(home / "worktrees"))
+    except FileNotFoundError:
+        names = []
+    for name in names:
+        entry = _named(home, home / "worktrees" / name)
+        if not listed[entry]:
+            raise GitError(f"the entry {visible(name)} in the worktrees folder of Git is broken or has a form that STEER-IT does not know, so nothing is removed here")
+        listed[entry] -= 1
+    if listed.total():
+        raise GitError("Git lists a worktree that has no entry in its worktrees folder, so nothing is removed here")
+
+
+def _named(home: Path, admin: Path) -> tuple[Path, str] | None:
+    try:
+        link, head, up = (os.fsdecode((admin / name).read_bytes()).removesuffix("\n") for name in ("gitdir", "HEAD", "commondir"))
+        if not up or (admin / up).resolve() != home or Path(link).name != ".git" or (end := ENDS.fullmatch(head)) is None:
+            return None
+        return (admin / link).parent.resolve(), end["branch"] or end["commit"]
+    except (OSError, ValueError):
+        return None
+
+
 def branches(place: Path) -> dict[str, str]:
-    lines = rows(run(place, "for-each-ref", "--format=%(objectname) %(refname)", HEADS).stdout)
+    lines = rows(run(place, "for-each-ref", "--format=%(objectname) %(refname)", HEADS, silent=True).stdout)
     return {name.removeprefix(HEADS): tip for tip, _, name in (line.partition(" ") for line in lines)}
 
 
@@ -215,6 +249,25 @@ def _objects_aside(place: Path) -> Iterator[dict[str, str]]:
         yield {"GIT_OBJECT_DIRECTORY": folder, "GIT_ALTERNATE_OBJECT_DIRECTORIES": objects}
 
 
+def compared(place: Path) -> list[str]:
+    with TemporaryDirectory(prefix="steer-it-clean-") as folder:
+        fresh = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
+        run(place, "read-tree", "HEAD", extra=fresh)
+        found = run(place, "-c", "status.renames=false", "status", "--porcelain", "-z", "--untracked-files=no", "--ignore-submodules=none", extra=fresh).stdout
+    return [os.fsdecode(entry[3:]) for entry in found.split(b"\0") if entry]
+
+
+def strange(place: Path, admin: Path) -> str:
+    for path in _files(admin / "refs"):
+        named = os.fsdecode(path.read_bytes()).strip()
+        if not COMMIT.fullmatch(named) or text(place, "cat-file", "-t", named) != "commit":
+            return str(path.relative_to(admin))
+    for path in _files(admin / "logs"):
+        if not all(len(words := line.split()) > 1 and COMMIT.fullmatch(words[0]) and COMMIT.fullmatch(words[1]) for line in rows(path.read_bytes())):
+            return str(path.relative_to(admin))
+    return ""
+
+
 def open_step(admin: Path) -> str:
     return next((name for name in OPEN_STEPS if (admin / name).exists()), "")
 
@@ -232,6 +285,8 @@ def named_by_a_step(place: Path) -> set[str]:
                 found.add(os.fsdecode((admin / name).read_bytes().strip()).removeprefix(HEADS))
             except (FileNotFoundError, NotADirectoryError):
                 continue
+        with suppress(FileNotFoundError, NotADirectoryError):
+            found |= {line.removeprefix(HEADS) for line in rows((admin / STEP_MOVES).read_bytes()) if line.startswith(HEADS)}
     return found
 
 
