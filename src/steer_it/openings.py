@@ -254,11 +254,14 @@ def _taken(page: goal_page.Page, chosen: goal_page.Row, places: list[Place], vie
     found = [entry for *_, held, _ in places for entry in held or () if str(entry["id"]) in records]
     kept = [entry for entry in found if view.failed or held_by(entry) in rows]
     others = [entry for entry in below[2] or () if view.failed or held_by(entry) in rows] if below else []
+    count, homes = page.count(chosen.goal), {"", chosen.goal.now.project} | {record.rpartition("-")[0] for record in records}
+    unread = [visible(name) for name, _, held, _ in places if held is None and (not chosen.goal.now.project or name in homes)]
+    whose = f"of {', '.join(unread)}" if unread else "below this goal" if count and not count.is_read else ""
+    gap = _heading(f"The tasks {whose} could not be read, so a session can be missing here.", width) if whose else []
     none = f"No task of this goal is taken by a running session. {len(others)} other {'task is' if len(others) == 1 else 'tasks are'} taken, see below" if others else "No running session has taken a task of this goal"
-    lines = _heading(f"Taken by a session, for this goal  {len(kept)}" if kept else none, width)
-    lines += _by_session(kept, rows, _longest(kept, width), now, width)
-    unread = [visible(name) for name, _, held, _ in places if held is None and chosen.goal.now.project in ("", name)]
-    return [*lines, *(_heading(f"The tasks of {', '.join(unread)} could not be read, so a session can be missing here.", width) if unread else [])]
+    if not kept:
+        return gap or _heading(none, width)
+    return [*_heading(f"Taken by a session, for this goal  {len(kept)}", width), *_by_session(kept, rows, _longest(kept, width), now, width), *gap]
 
 
 def _rows_of(view: View) -> dict[str, Row]:

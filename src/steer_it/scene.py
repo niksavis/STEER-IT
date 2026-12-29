@@ -96,7 +96,9 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
             stand = replace(stand, note=f"No room for {what}.")
     else:
         low = 0 if docked else min(opened.wants + 2, _most(stand, room))
-        plan, low = _listed(stand, room, low, min(low, max(room // 3, LOWEST, opened.least)), one_line=True)
+        least = min(low, max(room // 3, LOWEST))
+        wider = next((most for most in range(min(low, opened.least), least, -1) if not listing.hides(listing.plan(stand, room - most, one_line=True))), least)
+        plan, low = _listed(stand, room, low, wider, one_line=True)
         low = 0 if docked else room - plan.height
     drawn, view.details = view.details, details
     shown = attention.draw(canvas, 0, high, stand, listing.ended(stand) if columns >= 100 and not view.ended else 0)

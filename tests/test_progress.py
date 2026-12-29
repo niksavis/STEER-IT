@@ -44,6 +44,21 @@ class OneRule(unittest.TestCase):
         self.close("part")
         self.assertEqual(self.counts(), ((3, 3), 2))
 
+    def test_who_took_a_task_is_read_in_a_project_that_keeps_its_own_ledger(self):
+        shop = self.root / "Shop"
+        (shop / needs.LEDGER).mkdir(parents=True)
+        taken = {self.root: [{"id": "grove-a1", "project": "grove"}], shop: [{"id": "shp-1", "project": "shp", "status": "in_progress", "holder": {"session": "fig"}}]}
+        for broken in (False, True):
+            def held(ledger, broken=broken):
+                if broken and ledger.root == shop:
+                    raise OSError("gone")
+                return taken[ledger.root]
+
+            with self.subTest(broken=broken), mock.patch.object(goal.Ledger, "held", held), mock.patch.object(needs, "projects_of", return_value=["Shop"]):
+                records, _, unread = needs.records_of(self.root)
+                _, (_, _, found, _) = needs.blocks(self.root, {}, records, unread or ())
+                self.assertEqual(found and [entry["id"] for entry in found], None if broken else ["shp-1"])
+
     def test_a_dropped_record_moves_neither(self):
         self.close("beside", close_resolution="wont-do")
         self.assertEqual(self.counts(), ((1, 2), 0))
