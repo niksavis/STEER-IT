@@ -239,10 +239,10 @@ def _wrong(event: Event) -> str:
 
 
 def records_of(entries: Iterable[dict]) -> list[str]:
-    return sorted(str(entry.get("record")) for entry in entries if _is_marked(entry))
+    return sorted(str(entry.get("record")) for entry in entries if is_marked(entry))
 
 
-def _is_marked(entry: dict) -> bool:
+def is_marked(entry: dict) -> bool:
     fields = entry.get("fields")
     labels = fields.get("labels") if isinstance(fields, dict) else None
     return isinstance(labels, list) and LABEL in labels
