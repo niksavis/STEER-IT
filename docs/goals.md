@@ -38,7 +38,7 @@ STEER-IT has two kinds of goals:
 
 `title` and `goal` are needed. `since` is the day from which the goal counts; without it, that is today. `records` names the tasks that belong to the goal, and the page counts the tasks below each of them. It counts a named task itself only when no task is below it. `next`, `reason` and `proposed_by` are texts that the page shows.
 
-The goals are stored in the task store of the workspace, in a task with the title "Goals of this workspace". Who can read the task store can read the goals. When you share or publish the task store, you share the goals with it. STEER-IT writes your yes to its own folder on this computer first. When the task store cannot be reached, the yes stays there, and the cockpit tries again each minute. The page then says "not stored yet" and why.
+The goals are stored in the task store of the workspace, in a task with the title "Goals of this workspace". Who can read the task store can read the goals. When you share or publish the task store, you share the goals with it. STEER-IT writes your yes to its own folder on this computer first. When the task store cannot be reached, the yes stays there, and the cockpit tries again about every 30 seconds. The page then says "not stored yet" and why.
 
 `steer goal start` refuses a goal with the same title that runs already, a text with a path or a secret that the task store would hide, and every start inside a coding agent. The task store does not know each form of a path or a password, so read the text before you answer yes. An agent can write to the task store itself, but the page does not count a goal that an agent wrote there. A program of your user account that sets out to look like you can still get around this.
 
