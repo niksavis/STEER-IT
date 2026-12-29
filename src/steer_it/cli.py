@@ -414,7 +414,7 @@ def main() -> int:
     command = changes.add_parser("add", help="list the project at PATH in the workspace file and make Claude Code read its AGENTS.md; a second run adds nothing")
     command.set_defaults(run=workspace.run_add)
     command.add_argument("path", help="the top folder of a git repository inside the workspace")
-    command = commands.add_parser("clean", help="remove the merged worktrees and branches that coding agents left behind in the workspace, and say why each other one stays; it saves first what only they hold")
+    command = commands.add_parser("clean", help="remove the worktrees and local branches that coding agents left behind in the workspace when their work is merged or saved on origin, and say why each other one stays; it saves first what only they hold")
     command.set_defaults(run=clean.run)
     command.add_argument("--dry-run", action="store_true", help="list each item with its size, its reason and what would happen, and change nothing")
     command.add_argument("--json", action="store_true", dest="as_json", help="print the list for another program")

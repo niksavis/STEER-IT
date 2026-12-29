@@ -21,11 +21,16 @@ class Unproved(Exception):
     pass
 
 
+class Taken(Unproved):
+    pass
+
+
 @dataclass
 class Files:
     size: int = 0
     saved: list[str] = field(default_factory=list)
     saved_size: int = 0
+    newest: float = 0
 
 
 def check(tree: Tree, main: Path) -> Files:
@@ -34,6 +39,8 @@ def check(tree: Tree, main: Path) -> Files:
     top = os.lstat(tree.path)
     for path, about, cache in _walk(tree.path, "", False, top.st_dev):
         found.size += about.st_blocks * BLOCK if about.st_nlink == 1 else 0
+        if path != ".git":
+            found.newest = max(found.newest, about.st_mtime)
         if not cache and _below(path, ignored):
             _ignored(tree.path, main, path, about, found)
     return found

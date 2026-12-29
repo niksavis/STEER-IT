@@ -41,7 +41,7 @@ class Tree:
 class Origin:
     default: str
     tip: str
-    branches: frozenset[str]
+    branches: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -111,7 +111,7 @@ def origin(place: Path) -> Origin:
     tips = {name: tip for tip, _, name in (line.partition("\t") for line in lines if not line.startswith("ref: "))}
     if len(named) != 1 or not named[0].startswith(HEADS) or named[0] not in tips:
         raise GitError(f"{ORIGIN} names no default branch, so nothing proves that work is saved")
-    return Origin(named[0].removeprefix(HEADS), tips[named[0]], frozenset(name.removeprefix(HEADS) for name in tips if name.startswith(HEADS)))
+    return Origin(named[0].removeprefix(HEADS), tips[named[0]], {name.removeprefix(HEADS): tip for name, tip in tips.items() if name.startswith(HEADS)})
 
 
 def has(place: Path, commit: str) -> bool:
@@ -120,6 +120,15 @@ def has(place: Path, commit: str) -> bool:
 
 def is_ancestor(place: Path, one: str, other: str) -> bool:
     return run(place, "merge-base", "--is-ancestor", one, other, good=(0, 1)).returncode == 0
+
+
+def holders(place: Path, commit: str, origin: Origin) -> list[str]:
+    fetched = set(text(place, "for-each-ref", "--contains", commit, "--format=%(objectname)", f"refs/remotes/{ORIGIN}/").split())
+    return sorted(name for name, tip in origin.branches.items() if tip in fetched)
+
+
+def written(place: Path, commit: str) -> float:
+    return float(text(place, "show", "--no-patch", "--format=%ct", commit))
 
 
 def merged(place: Path, tip: str, default: str, name: str) -> Proof:
@@ -245,11 +254,11 @@ def last_touch(admin: Path) -> float:
     return max(times)
 
 
-def only_here(place: Path, tips: list[str], default: str) -> list[str]:
+def only_here(place: Path, tips: list[str], *held: str) -> list[str]:
     known = [tip for tip in dict.fromkeys(tips) if tip.strip("0") and has(place, tip)]
     if not known:
         return []
-    return os.fsdecode(run(place, "rev-list", "--stdin", given="\n".join([*known, f"^{default}", ""]).encode()).stdout).split()
+    return os.fsdecode(run(place, "rev-list", "--stdin", given="\n".join([*known, *(f"^{commit}" for commit in held), ""]).encode()).stdout).split()
 
 
 def weight(place: Path, tip: str, default: str) -> int:
@@ -258,7 +267,9 @@ def weight(place: Path, tip: str, default: str) -> int:
 
 def ago(moment: float, now: float | None = None) -> str:
     minutes = max(0, int(((now if now is not None else time.time()) - moment) // 60))
-    return f"{minutes} min" if minutes < 120 else f"{minutes // 60} h"
+    if minutes < 120:
+        return f"{minutes} min"
+    return f"{minutes // 60} h" if minutes < 2880 else f"{minutes // 1440} days"
 
 
 def shown(path: str) -> str:

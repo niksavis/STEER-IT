@@ -35,6 +35,7 @@ class Move:
     tip: str
     locked: str | None
     saved: bool = False
+    keep: bool = False
 
 
 def folder() -> Path:

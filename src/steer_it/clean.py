@@ -6,15 +6,17 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from steer_it import caller, clean_files, clean_git, clean_judge, clean_remove, clean_saved, clean_use, resolver
-from steer_it.clean_files import Unproved
+from steer_it.clean_files import Taken, Unproved
 from steer_it.clean_git import GitError, Tree
 from steer_it.clean_judge import Repository, Verdict, shown_size
 from steer_it.session import SourceError, visible
 
 JSON_VERSION = 1
 REMOVE, REMOVED, KEEP = "remove", "removed", "keep"
-WORKTREE, BRANCH = "worktree", "branch"
+WORKTREE, BRANCH, ON_ORIGIN = "worktree", "branch", "branch on origin"
+DAY = 86400
 ONLY_A_PERSON = "only a person at a terminal, or the cockpit that a person started, may remove worktrees and branches. An agent can list them. Run: steer clean --dry-run"
+ASKS = "Only a person can decide about these, because nobody worked on them for 3 days or more and STEER-IT may not remove them:"
 NOWHERE = "this folder is in no workspace and in no Git repository. Go to one of them, then run: steer clean --dry-run"
 
 
@@ -32,6 +34,9 @@ class Item:
     saves: str = ""
     saved: str = ""
     until: str = ""
+    again: str = ""
+    untouched_days: int | None = None
+    needs_a_person: bool = False
 
 
 @dataclass(frozen=True)
@@ -78,8 +83,8 @@ def _removed(each: Candidate) -> Item:
         return item
     done = clean_remove.worktree(repository, each.tree) if each.tree else clean_remove.branch(repository, item.branch, item.tip)
     if not done.removed:
-        return replace(item, action=KEEP, reason=done.text, saves="")
-    return replace(item, action=REMOVED, reason=done.text, saves=item.saves if done.saved else "", saved=done.saved, until=clean_saved.day(done.until) if done.saved else "")
+        return replace(item, action=KEEP, reason=done.text, saves="", again="")
+    return replace(item, action=REMOVED, reason=done.text, saves=item.saves if done.saved else "", saved=done.saved, until=clean_saved.day(done.until) if done.saved else "", again=done.again)
 
 
 def _candidates(start: Path, prepare: Callable[[Path], None] = lambda place: None) -> tuple[list[Candidate], list[str]]:
@@ -126,6 +131,10 @@ def _in(name: str, place: Path, users: clean_use.Users, prepare: Callable[[Path]
     for branch, tip in branches.items():
         if branch not in taken and branch != repository.origin.default:
             found.append(_judged(Candidate(_item(name, BRANCH, branch, branch, tip, ""), repository), lambda branch=branch, tip=tip: clean_judge.branch(repository, branch, tip)))
+    for branch in sorted(repository.origin.branches.keys() - branches.keys() - {repository.origin.default}):
+        if left := clean_judge.on_origin(repository, branch):
+            item = _item(name, ON_ORIGIN, branch, branch, repository.origin.branches[branch], "", left[0])
+            found.append(Candidate(replace(item, size=0, untouched_days=_days(left[1]), needs_a_person=True)))
     return found
 
 
@@ -147,8 +156,22 @@ def _judged(each: Candidate, judge: Callable[[], Verdict]) -> Candidate:
     try:
         verdict = judge()
     except (Unproved, SourceError, OSError) as error:
-        return replace(each, item=replace(each.item, reason=str(error), size=_size(each.item, each.repository)))
-    return replace(each, item=replace(each.item, size=verdict.size, action=REMOVE, reason=verdict.reason, saves=clean_judge.saves(each.repository, verdict)))
+        days = _untouched(each)
+        old = days is not None and days * DAY >= clean_judge.UNTOUCHED_SECONDS
+        alone = old and isinstance(error, Unproved) and not isinstance(error, Taken)
+        return replace(each, item=replace(each.item, reason=str(error), size=_size(each.item, each.repository), untouched_days=days, needs_a_person=alone))
+    return replace(each, item=replace(each.item, size=verdict.size, action=REMOVE, reason=verdict.reason, saves=clean_judge.saves(each.repository, verdict), again=verdict.again, untouched_days=_untouched(each)))
+
+
+def _untouched(each: Candidate) -> int | None:
+    try:
+        return _days(clean_judge.touched(each.repository, each.tree, each.item.branch, each.item.tip))
+    except (SourceError, OSError):
+        return None
+
+
+def _days(moment: float) -> int:
+    return max(0, int((time.time() - moment) // DAY))
 
 
 def _size(item: Item, repository: Repository) -> int | None:
@@ -165,7 +188,9 @@ def report(items: list[Item], dry_run: bool = True) -> str:
         return "No worktree and no branch is left over."
     lines = []
     for repository in dict.fromkeys(item.repository for item in items):
-        lines += [visible(repository), *(_line(item) for item in items if item.repository == repository), ""]
+        lines += [visible(repository), *(_line(item) for item in items if item.repository == repository and not item.needs_a_person), ""]
+    if asks := [item for item in items if item.needs_a_person]:
+        lines += [ASKS, *(f"  {visible(item.repository)}: {_facts(item)}" for item in asks), ""]
     kept = [item for item in items if item.action == KEEP]
     gone = [item for item in items if item.action != KEEP]
     freed, held = (shown_size(sum(item.size or 0 for item in some)) for some in (gone, kept))
@@ -175,8 +200,14 @@ def report(items: list[Item], dry_run: bool = True) -> str:
 
 
 def _line(item: Item) -> str:
-    size = f", {shown_size(item.size)}" if item.size is not None else ""
     saves = f"; saves first {item.saves}" if item.saves else ""
     if item.saved:
         saves = f"; saved {item.saves} until {item.until} in {visible(item.saved)}"
-    return f"  {item.action:<7} {item.kind} {visible(item.name)}{size}: {visible(item.reason)}{saves}"
+    again = f"; to open it again, run: {visible(item.again)}" if item.again else ""
+    return f"  {item.action:<7} {_facts(item)}{saves}{again}"
+
+
+def _facts(item: Item) -> str:
+    size = f", {shown_size(item.size)}" if item.size is not None else ""
+    age = f", untouched for {item.untouched_days} days" if item.needs_a_person else ""
+    return f"{item.kind} {visible(item.name)}{size}{age}: {visible(item.reason)}"

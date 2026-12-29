@@ -1,7 +1,9 @@
 import contextlib
 import json
 import os
+import shlex
 import tarfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -28,6 +30,20 @@ class Removal(Workspace):
         found, problems = clean.cleaned(self.main)
         self.assertEqual(self.notes(), [])
         return {(item.kind, item.name): item for item in found}, problems
+
+    def rest(self, name="lane", moment=LONG_AGO):
+        place = self.top / "lanes" / name
+        logs = [clean_git.common(self.main) / "logs" / "refs" / "heads" / name]
+        paths = [place]
+        if place.exists():
+            admin = clean_git.own(place)
+            logs.append(admin / "logs" / "HEAD")
+            paths += [*admin.rglob("*"), *place.rglob("*")]
+        for log in logs:
+            log.write_text("".join(f"{line.rpartition('> ')[0]}> {moment} +0000\t{line.partition(chr(9))[2]}" for line in log.read_text().splitlines(keepends=True)))
+        for path in paths:
+            if path.exists():
+                os.utime(path, (moment, moment))
 
     def notes(self):
         return sorted((self.top / "state" / "steer-it" / "clean" / "moves").iterdir()) if (self.top / "state" / "steer-it").is_dir() else []
@@ -76,11 +92,7 @@ class Removed(Removal):
         self.assertEqual((list(again), problems), ([(clean.WORKTREE, "open")], []))
 
     def test_the_wait_of_five_minutes_does_not_begin_again_with_the_removal(self):
-        admin = clean_git.own(self.place)
-        for log in ((clean_git.common(self.main) / "logs" / "refs" / "heads" / "lane"), admin / "logs" / "HEAD"):
-            log.write_text("".join(f"{line.rpartition('> ')[0]}> {LONG_AGO} +0000\t{line.partition(chr(9))[2]}" for line in log.read_text().splitlines(keepends=True)))
-        for path in sorted(admin.rglob("*")):
-            os.utime(path, (LONG_AGO, LONG_AGO))
+        self.rest()
         with mock.patch.object(clean_judge, "QUIET_SECONDS", 300):
             items, _ = self.clean()
         self.assertEqual(items[clean.WORKTREE, "lane"].action, clean.REMOVED, items[clean.WORKTREE, "lane"].reason)
@@ -228,6 +240,136 @@ class NotLost(Removal):
             self.at_look(3, lambda: (next(self.place.parent.iterdir()) / "new").write_text("changed"))
             self.stopped("unsaved or new file")
         self.assertEqual(clean_git.trees(self.main)[1].locked, "basicly lane: app-1")
+
+
+class OnOrigin(Removal):
+    def setUp(self):
+        super().setUp()
+        self.saved = self.lane("saved", files=(("part", "half\n"),))
+        self.tip = clean_git.text(self.saved, "rev-parse", "HEAD")
+        git(self.saved, "push", "--quiet", "origin", "saved:kept/saved")
+        (self.saved / ".venv").mkdir()
+        (self.saved / ".venv" / "tool").write_text("made again")
+        self.rest("saved")
+
+    def test_a_worktree_goes_its_branch_stays_and_the_line_opens_it_again(self):
+        items, problems = self.clean()
+        item = items[clean.WORKTREE, "saved"]
+        self.assertEqual((item.action, item.saved, problems), (clean.REMOVED, "", []), item.reason)
+        self.assertIn("kept/saved of origin holds its last commit", item.reason)
+        self.assertFalse(self.saved.exists())
+        self.assertEqual(clean_git.branches(self.main)["saved"], self.tip)
+        self.assertIn("kept/saved", clean_git.origin(self.main).branches)
+        git(self.main, *shlex.split(item.again)[1:])
+        self.assertEqual((self.saved / "part").read_text(), "half\n")
+        self.assertEqual(clean_git.trees(self.main)[1].branch, "saved")
+
+    def test_a_worktree_on_no_branch_goes_too_and_comes_back(self):
+        git(self.saved, "checkout", "--quiet", "--detach")
+        self.rest("saved")
+        items, _ = self.clean()
+        item = items[clean.WORKTREE, "saved"]
+        self.assertEqual(item.action, clean.REMOVED, item.reason)
+        git(self.main, *shlex.split(item.again)[1:])
+        self.assertEqual(clean_git.text(self.saved, "rev-parse", "HEAD"), self.tip)
+
+    def test_what_only_the_worktree_remembers_is_saved_first(self):
+        (self.saved / "lost").write_text("x")
+        self.commit(self.saved, "lost")
+        lost = clean_git.text(self.saved, "rev-parse", "HEAD")
+        git(self.saved, "reset", "--quiet", "--keep", "HEAD~1")
+        self.rest("saved")
+        items, _ = self.clean()
+        item = items[clean.WORKTREE, "saved"]
+        self.assertEqual(item.action, clean.REMOVED, item.reason)
+        git(self.main, "fetch", "--quiet", str(Path(item.saved) / clean_saved.BUNDLE), "refs/steer-it/*:refs/heads/back/*")
+        self.assertEqual(clean_git.text(self.main, "rev-parse", "back/1"), lost)
+
+    def test_each_failed_condition_keeps_it(self):
+        def ignored():
+            (self.saved / "own.log").write_text("result")
+            self.rest("saved")
+
+        def changed():
+            os.utime(self.saved / ".venv" / "tool")
+
+        def ahead():
+            (self.saved / "more").write_text("x")
+            self.commit(self.saved, "more")
+            self.rest("saved")
+
+        for act, reason, person in ((changed, "one of its files changed 0 min ago", False), (ignored, "no known cache, such as own.log", True), (ahead, "no branch of origin that this copy has fetched holds its last commit", True)):
+            act()
+            with self.subTest(reason):
+                item = self.clean()[0][clean.WORKTREE, "saved"]
+                self.assertEqual(item.action, clean.KEEP)
+                self.assertIn(reason, item.reason)
+                self.assertTrue(self.saved.is_dir())
+                self.assertEqual(item.needs_a_person, person)
+
+    def test_the_list_of_passed_checks_keeps_it(self):
+        usage = self.saved / ".basicly" / "usage"
+        usage.mkdir(parents=True)
+        (usage / ".gitignore").write_text("*\n")
+        (usage / "check-passes.json").write_text("{}")
+        self.rest("saved")
+        item = self.stays("it holds 2 ignored files that are no known cache, such as .basicly/usage/.gitignore", "saved")
+        self.assertTrue(item.needs_a_person)
+
+    def test_work_two_days_ago_keeps_it(self):
+        self.rest("saved", int(time.time()) - 2 * 86400)
+        item = self.stays("it stays for 3 days after that", "saved")
+        self.assertEqual((item.untouched_days, item.needs_a_person), (2, False))
+
+    def test_a_branch_that_is_gone_on_origin_since_the_last_fetch_is_no_proof(self):
+        git(self.origin, "update-ref", "-d", "refs/heads/kept/saved")
+        self.assertTrue(clean_git.has(self.main, "refs/remotes/origin/kept/saved"))
+        item = self.clean()[0][clean.WORKTREE, "saved"]
+        self.assertIn("no branch of origin that this copy has fetched holds its last commit", item.reason)
+        self.assertTrue(self.saved.is_dir())
+
+    def test_a_branch_without_a_worktree_goes_and_its_commits_are_saved(self):
+        git(self.main, "worktree", "remove", str(self.saved))
+        items, _ = self.clean()
+        item = items[clean.BRANCH, "saved"]
+        self.assertEqual((item.action, item.saves), (clean.REMOVED, "1 commit that trunk does not have"), item.reason)
+        self.assertIn("kept/saved of origin holds its last commit", item.reason)
+        self.assertNotIn("saved", self.branches())
+        self.assertIn("kept/saved", clean_git.origin(self.main).branches)
+        self.assertTrue((Path(item.saved) / clean_saved.BUNDLE).is_file())
+        git(self.main, *shlex.split(item.again)[1:])
+        self.assertEqual(clean_git.branches(self.main)["saved"], self.tip)
+
+    def test_a_branch_that_moved_two_days_ago_stays(self):
+        git(self.main, "worktree", "remove", str(self.saved))
+        self.rest("saved", int(time.time()) - 2 * 86400)
+        self.assertEqual(self.clean()[0][clean.BRANCH, "saved"].action, clean.KEEP)
+        self.assertIn("saved", self.branches())
+
+    def test_a_merged_branch_on_origin_is_named_and_stays(self):
+        git(self.origin, "branch", "old", "trunk~1")
+        with mock.patch.object(clean_judge, "UNTOUCHED_SECONDS", -60):
+            items, _ = self.clean()
+        item = items[clean.ON_ORIGIN, "old"]
+        self.assertEqual((item.action, item.needs_a_person, item.reason), (clean.KEEP, True, "merged into trunk"))
+        self.assertNotIn((clean.ON_ORIGIN, "kept/saved"), items)
+        self.assertIn("old", clean_git.origin(self.main).branches)
+        text = clean.report([item])
+        self.assertRegex(text, r"Only a person can decide[^\n]*\n  app: branch on origin old, 0 bytes, untouched for \d+ days: merged into trunk")
+
+    def test_a_removal_that_was_killed_keeps_the_branch_too(self):
+        with mock.patch.object(clean_remove, "_settled", side_effect=Crash), self.assertRaises(Crash):
+            clean_remove.worktree(*self.found())
+        self.assertFalse(self.saved.exists())
+        with clean_saved.alone():
+            self.assertEqual(len(clean_remove.recover()), 1)
+        self.assertEqual(clean_git.branches(self.main)["saved"], self.tip)
+
+    def found(self):
+        with clean_saved.alone():
+            found, _ = clean._candidates(self.main)
+        (each,) = [each for each in found if each.item.name == "saved" and each.tree]
+        return each.repository, each.tree
 
 
 class HalfWay(Removal):

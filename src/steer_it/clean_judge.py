@@ -1,14 +1,16 @@
+import shlex
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from steer_it import clean_files, clean_git, clean_use
-from steer_it.clean_files import Files, Unproved
+from steer_it.clean_files import Files, Taken, Unproved
 from steer_it.clean_git import Origin, Tree
 from steer_it.session import visible
 
 QUIET_SECONDS = 300
 UNUSED_SECONDS = 86400
+UNTOUCHED_SECONDS = 3 * 86400
 KILOBYTE, MEGABYTE, GIGABYTE = 1000, 1_000_000, 1_000_000_000
 
 
@@ -28,16 +30,15 @@ class Verdict:
     commits: tuple[str, ...]
     files: Files
     size: int
+    again: str = ""
 
 
 def worktree(repository: Repository, tree: Tree, users: clean_use.Users, *before: Path) -> Verdict:
     if tree.gone:
-        raise Unproved("its folder is gone; to clear the entry, run: git worktree prune")
-    if not tree.branch:
-        raise Unproved("it is on no branch, so nothing names its commits")
+        raise Taken("its folder is gone; to clear the entry, run: git worktree prune")
     if tree.branch == repository.origin.default:
-        raise Unproved(f"it is on {tree.branch}, the default branch")
-    if sum(tree.branch == other.branch for other in repository.trees) > 1:
+        raise Taken(f"it is on {tree.branch}, the default branch")
+    if tree.branch and sum(tree.branch == other.branch for other in repository.trees) > 1:
         raise Unproved(f"another worktree is on {visible(tree.branch)} too")
     admin = clean_git.own(tree.path)
     if step := clean_git.open_step(admin):
@@ -47,18 +48,73 @@ def worktree(repository: Repository, tree: Tree, users: clean_use.Users, *before
     moment = clean_git.last_touch(admin)
     if time.time() - moment < QUIET_SECONDS:
         raise Unproved(f"Git worked in it {clean_git.ago(moment)} ago; it stays for {QUIET_SECONDS // 60} min after that")
-    how = _merged(repository, tree.branch, tree.head)
+    log = clean_git.log_of(repository.place, clean_git.HEADS + tree.branch) if tree.branch else []
+    commits, again = clean_git.commits_of(admin), ""
+    try:
+        if not tree.branch:
+            raise Unproved("it is on no branch, so nothing names its commits")
+        how = _merged(repository, tree.branch, tree.head)
+        saved = _only_here(repository, [tree.head, *commits, *(commit for commit, _, _ in log)])
+    except Unproved as error:
+        how = _on_origin(repository, tree.branch, tree.head, max([moment, *(when for _, when, _ in log)]), str(error))
+        saved = _only_here(repository, commits, tree.head)
+        old = shlex.quote(str(before[0] if before else tree.path))
+        again = f"git worktree add {old} {shlex.quote(tree.branch)}" if tree.branch else f"git worktree add --detach {old} {tree.head}"
     clean_use.check_lane(tree, repository.place, users.resting)
     files = clean_files.check(tree, repository.trees[0].path)
-    logged = clean_git.commits_of(admin) + [commit for commit, _, _ in clean_git.log_of(repository.place, clean_git.HEADS + tree.branch)]
-    return Verdict(how, _only_here(repository, [tree.head, *logged]), files, files.size)
+    if again:
+        _check_untouched(files.newest, "one of its files changed")
+        if files.saved:
+            raise Unproved(f"it holds {len(files.saved)} ignored file{'s' if len(files.saved) > 1 else ''} that {'are' if len(files.saved) > 1 else 'is'} no known cache, such as {clean_git.shown(files.saved[0])}")
+    return Verdict(how, saved, files, files.size, again)
 
 
 def branch(repository: Repository, branch: str, tip: str) -> Verdict:
-    if branch in repository.origin.branches:
-        raise Unproved(f"{clean_git.ORIGIN} still has a branch of this name")
-    how = _merged(repository, branch, tip)
-    return Verdict(how, _only_here(repository, [tip, *(commit for commit, _, _ in clean_git.log_of(repository.place, clean_git.HEADS + branch))]), Files(), clean_git.weight(repository.place, tip, repository.known))
+    log = clean_git.log_of(repository.place, clean_git.HEADS + branch)
+    size, again = clean_git.weight(repository.place, tip, repository.known), ""
+    try:
+        if branch in repository.origin.branches:
+            raise Unproved(f"{clean_git.ORIGIN} still has a branch of this name")
+        how = _merged(repository, branch, tip)
+    except Unproved as error:
+        if not log:
+            raise
+        how = _on_origin(repository, branch, tip, log[-1][1], str(error))
+        size, again = 0, f"git branch {shlex.quote(branch)} {tip}"
+    return Verdict(how, _only_here(repository, [tip, *(commit for commit, _, _ in log)]), Files(), size, again)
+
+
+def on_origin(repository: Repository, name: str) -> tuple[str, float] | None:
+    tip = repository.origin.branches[name]
+    if repository.older or not clean_git.has(repository.place, tip):
+        return None
+    when = clean_git.written(repository.place, tip)
+    if time.time() - when < UNTOUCHED_SECONDS:
+        return None
+    proof = clean_git.merged(repository.place, tip, repository.known, repository.origin.default)
+    return (proof.how, when) if proof.merged else None
+
+
+def touched(repository: Repository, tree: Tree | None, branch: str, tip: str) -> float:
+    log = clean_git.log_of(repository.place, clean_git.HEADS + branch) if branch else []
+    times = [when for _, when, _ in log[-1:]]
+    if tree and not tree.gone:
+        times.append(clean_git.last_touch(clean_git.own(tree.path)))
+    return max(times) if times else clean_git.written(repository.place, tip)
+
+
+def _on_origin(repository: Repository, branch: str, tip: str, moment: float, why: str) -> str:
+    held = clean_git.holders(repository.place, tip, repository.origin)
+    if not held:
+        raise Unproved(f"{why}, and no branch of {clean_git.ORIGIN} that this copy has fetched holds its last commit")
+    name = visible(branch if branch in held else held[0])
+    _check_untouched(moment, f"{why}. {name} of {clean_git.ORIGIN} holds its last commit, but Git worked on it")
+    return f"{name} of {clean_git.ORIGIN} holds its last commit, and nobody worked on it for {clean_git.ago(moment)}"
+
+
+def _check_untouched(moment: float, what: str) -> None:
+    if time.time() - moment < UNTOUCHED_SECONDS:
+        raise Taken(f"{what} {clean_git.ago(moment)} ago; it stays for {UNTOUCHED_SECONDS // 86400} days after that")
 
 
 def _merged(repository: Repository, branch: str, tip: str) -> str:
@@ -78,8 +134,8 @@ def _merged(repository: Repository, branch: str, tip: str) -> str:
     return proof.how
 
 
-def _only_here(repository: Repository, commits: list[str]) -> tuple[str, ...]:
-    return tuple(clean_git.only_here(repository.place, commits, repository.known))
+def _only_here(repository: Repository, commits: list[str], *held: str) -> tuple[str, ...]:
+    return tuple(clean_git.only_here(repository.place, commits, repository.known, *held))
 
 
 def saves(repository: Repository, verdict: Verdict) -> str:

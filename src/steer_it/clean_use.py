@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from steer_it import claude, clean_mounts, codex, copilot, goal, half_way, lifecycle, needs, processes
-from steer_it.clean_files import Unproved
+from steer_it.clean_files import Taken
 from steer_it.clean_git import Tree
 from steer_it.session import SourceError, visible
 
@@ -43,14 +43,14 @@ class Users:
         roots = [Path(os.path.realpath(place)) for place in places]
         for worker in self.workers:
             if any(_inside(place, roots) for place in worker.places):
-                raise Unproved(f"{worker.name} (process {worker.pid}) works in it")
+                raise Taken(f"{worker.name} (process {worker.pid}) works in it")
         for holder in self.holders:
             if _inside(holder.place, roots):
-                raise Unproved(f"{holder.name} {holder.why}")
+                raise Taken(f"{holder.name} {holder.why}")
         if self.unread:
-            raise Unproved(f"STEER-IT cannot see where {self.unread[0].name} (process {self.unread[0].pid}) works")
+            raise Taken(f"STEER-IT cannot see where {self.unread[0].name} (process {self.unread[0].pid}) works")
         if self.unlisted:
-            raise Unproved(f"STEER-IT cannot see every session: {self.unlisted[0]}")
+            raise Taken(f"STEER-IT cannot see every session: {self.unlisted[0]}")
 
 
 def _inside(place: str, roots: Iterable[Path]) -> bool:
@@ -169,7 +169,7 @@ def check_lock(tree: Tree) -> None:
     if tree.locked is None or LANE.fullmatch(tree.locked):
         return
     said = visible(tree.locked)[:LONGEST]
-    raise Unproved(f"it is locked: {said}" if said else "it is locked, and the lock gives no reason")
+    raise Taken(f"it is locked: {said}" if said else "it is locked, and the lock gives no reason")
 
 
 def check_lane(tree: Tree, repository: Path, resting: frozenset[str]) -> None:
@@ -186,7 +186,7 @@ def _check_record(record: str, repository: Path, resting: frozenset[str]) -> Non
             return
         held = next((needs._holder(entry) for entry in ledger.held() if entry.get("id") == record), None)
     except (SourceError, OSError, ValueError):
-        raise Unproved(f"it is locked for the record {record}, and STEER-IT cannot read that record") from None
-    if held in resting:
+        raise Taken(f"it is locked for the record {record}, and STEER-IT cannot read that record") from None
+    if held is None or held in resting:
         return
-    raise Unproved(f"it is locked for the record {record}, which is not closed" + (f" and is held by {visible(held)[:LONGEST]}" if held else ""))
+    raise Taken(f"it is locked for the record {record}, which is not closed and is held by {visible(held)[:LONGEST]}")

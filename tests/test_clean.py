@@ -488,7 +488,7 @@ class Used(Workspace):
         git(self.main, "worktree", "lock", "--reason", "basicly lane: app-1", str(self.place))
         self.stays("cannot read that record")
         self.entries.return_value = [{"name": "worker", "cwd": str(self.place), "state": "done"}]
-        for status, holder, judge, reason in (("closed", None, self.goes, "merged"), ("open", None, self.stays, "record app-1, which is not closed"), ("open", "worker", self.goes, "merged"), ("open", "other", self.stays, "is held by other")):
+        for status, holder, judge, reason in (("closed", None, self.goes, "merged"), ("open", None, self.goes, "merged"), ("open", "worker", self.goes, "merged"), ("open", "other", self.stays, "is held by other")):
             ledger = mock.Mock()
             ledger.show.return_value = {"status": status}
             ledger.held.return_value = [{"id": "app-1", "holder": {"session": holder}}] if holder else []

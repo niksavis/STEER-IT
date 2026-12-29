@@ -20,6 +20,7 @@ class Done:
     text: str
     saved: str = ""
     until: float = 0
+    again: str = ""
 
 
 def worktree(repository: Repository, tree: Tree, look: Callable[[], clean_use.Users] = clean_use.users) -> Done:
@@ -34,11 +35,11 @@ def worktree(repository: Repository, tree: Tree, look: Callable[[], clean_use.Us
         verdict = _again(repository, tree, new, look())
         until = clean_saved.save(key, repository, new, tree.branch, tree.head, tree.path.name, verdict)
         last = _again(repository, tree, new, look())
-        if (last.commits, last.files.saved) != (verdict.commits, verdict.files.saved):
+        if (last.commits, last.files.saved, last.again) != (verdict.commits, verdict.files.saved, verdict.again):
             raise Unproved("something changed in it while it was saved")
         if verdict.files.saved:
             clean_saved.check_archive(clean_saved.place(key) / clean_saved.ARCHIVE, new, verdict.files.saved)
-        move = replace(move, saved=True)
+        move = replace(move, saved=True, keep=bool(verdict.again))
         clean_saved.note(move)
         clean_git.run(repository.place, "worktree", "remove", str(new), seconds=clean_git.LONG)
     except (Unproved, SourceError, OSError) as error:
@@ -48,7 +49,7 @@ def worktree(repository: Repository, tree: Tree, look: Callable[[], clean_use.Us
         settle(move)
         raise
     ended = _settled(move)
-    return replace(ended, text=ended.text or verdict.reason, saved=_kept(key, verdict), until=until)
+    return replace(ended, text=ended.text or verdict.reason, saved=_kept(key, verdict), until=until, again=verdict.again)
 
 
 def branch(repository: Repository, name: str, tip: str) -> Done:
@@ -61,7 +62,7 @@ def branch(repository: Repository, name: str, tip: str) -> Done:
     except (Unproved, SourceError, OSError) as error:
         clean_saved.drop(key)
         return Done(False, str(error))
-    return Done(True, verdict.reason, _kept(key, verdict), until)
+    return Done(True, verdict.reason, _kept(key, verdict), until, verdict.again)
 
 
 def recover() -> list[str]:
@@ -106,7 +107,7 @@ def settle(move: Move) -> Done:
         return _back(move, place)
     if not move.saved:
         return Done(False, f"its folder is neither at {visible(move.old)} nor at {visible(move.new)}")
-    left = _drop_branch(place, move.branch, move.tip)
+    left = "" if move.keep else _drop_branch(place, move.branch, move.tip)
     clean_saved.forget(move.key)
     return Done(True, f"its folder is gone, and its branch stays: {left}" if left else "")
 
