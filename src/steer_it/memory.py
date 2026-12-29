@@ -59,7 +59,7 @@ class _Hit:
         title = {"title": item.title} if item.title else {}
         missing = {"words_missing": list(self.missing)} if self.missing else {}
         more = {name: value for name, value in item.more.items() if name != passage.kind}
-        return {"source": item.source, "id": item.id, "kind": passage.kind, "date": passage.date, "writer": passage.writer, **title, **more, **passage.more, "text": passage.text, **missing}
+        return {"source": item.source, "id": item.id, "kind": passage.kind, "date": passage.date, "writer": passage.writer, **title, **more, **passage.more, "text": passage.text or item.title, **missing}
 
 
 def ask(words: list[str], file: str | None = None, all_projects: bool = False, private: bool = False, most: int = MOST) -> int:
@@ -101,13 +101,15 @@ def _read(file: str | None, every: bool, private: bool) -> _Read:
     def records() -> list[Item]:
         root = memory_sources.tracker()
         found = memory_sources.read_tracker(root, every and not refused)
-        held[root], read.age = found["records"], found["age"]
+        held[root], read.age = found, found["age"]
+        if damaged := found["damaged"]:
+            read.fail(RECORDS, f"damaged lines of the tracker, left out: {damaged}")
         return memory_sources.records(found["records"])
 
     def goals() -> list[Item]:
         found, unreadable = memory_sources.workspace_goals(held)
         if unreadable:
-            read.fail(GOALS, f"{unreadable} changes of the goals cannot be read")
+            read.fail(GOALS, f"damaged lines of the goals or of their tracker, left out: {unreadable}")
         return found
 
     read.take(RECORDS, records)
@@ -119,7 +121,9 @@ def _read(file: str | None, every: bool, private: bool) -> _Read:
 
 
 def _notes(read: _Read, store: str) -> list[Item]:
-    found = memory_sources.notes(store)
+    found, damaged = memory_sources.notes(store)
+    if damaged:
+        read.fail(NOTES, f"damaged lines of the notes, left out: {damaged}")
     read.removed += memory_sources.removed_notes(store)
     return found
 

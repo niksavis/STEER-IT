@@ -164,16 +164,18 @@ def texts(kit, every: bool = False) -> dict:
     config, clone = _clone(kit)
     if clone is None:
         events = kit("events")
-        found = events.canonical_order(events.read_events(kit("commands").resolve_ledger(LEDGER, starts=False))[0])
-        return {"age": None, "records": _texts(events, found, lambda name, state: bool(_assignee(state, events.HOLDER_FIELD)))}
+        found, damaged = events.read_events(kit("commands").resolve_ledger(LEDGER, starts=False))
+        found = events.canonical_order(found)
+        return {"age": None, "damaged": len(damaged), "records": _texts(events, found, lambda name, state: bool(_assignee(state, events.HOLDER_FIELD)))}
     view, queue = kit("vault_view"), kit("vault_queue")
     if not view.settled_head(clone):
         raise ValueError(NO_COPY)
-    pending = queue.pending(clone.folder / queue.QUEUE_NAME)
-    lines = [*_published(view, clone), *pending]
+    rows = queue.rows(clone.folder / queue.QUEUE_NAME)
+    damaged = sum(event is None and bool(line.strip()) for line, event in rows)
+    lines = [*_published(view, clone), *(event for _, event in rows if event is not None)]
     owners = view.vault_fold.fold(lines).records
     found = view.renumbered(view.carried(lines, view.Want(config.prefix, every)), {})
-    return {"age": view.fetched_age(clone, time.time), "records": _texts(view.events, found, lambda name, _: name in owners and owners[name].holder is not None)}
+    return {"age": view.fetched_age(clone, time.time), "damaged": damaged, "records": _texts(view.events, found, lambda name, _: name in owners and owners[name].holder is not None)}
 
 
 def _published(view, clone) -> list[dict]:

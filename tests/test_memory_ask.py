@@ -32,9 +32,9 @@ class Asked(unittest.TestCase):
         (self.base / lessons.LOG).write_text(json.dumps(LESSON) + "\n")
         kept = {name: value for name, value in os.environ.items() if name not in TOOLS}
         self.start(mock.patch.dict(os.environ, {**kept, "XDG_STATE_HOME": str(self.base / "state"), lessons.ROOT_ENV: str(self.base)}, clear=True))
-        self.entries = []
+        self.entries, self.damaged = [], 0
         self.start(mock.patch.object(memory_sources, "tracker", return_value=self.base))
-        self.read = self.start(mock.patch.object(memory_sources, "read_tracker", side_effect=lambda *_: {"age": 5, "records": self.entries}))
+        self.read = self.start(mock.patch.object(memory_sources, "read_tracker", side_effect=lambda *_: {"age": 5, "damaged": self.damaged, "records": self.entries}))
         self.start(mock.patch.object(memory_sources, "workspace_goals", return_value=([item("goal-1", "an orchard for all", source=GOALS)], 0)))
 
     def start(self, patch):
@@ -161,6 +161,30 @@ class WhatCannotBeRead(Asked):
                 (self.base / lessons.LOG).write_text(damaged)
                 self.assertEqual([each["source"] for each in self.ask("zeppelin", code=1)["unreadable"]], [LESSONS])
 
+    def test_damaged_lines_of_the_tracker_are_counted_and_the_rest_is_found(self):
+        self.damaged = 2
+        self.entries = [self.entry("plum-1", "water the frost")]
+        answer = self.ask("zeppelin", code=1)
+        self.assertEqual((answer["answer"], [each["source"] for each in answer["unreadable"]]), (memory.UNSURE, [RECORDS]))
+        self.assertIn("left out: 2", answer["unreadable"][0]["why"])
+        answer = self.ask("frost")
+        self.assertEqual((answer["hits"][0]["id"], len(answer["unreadable"])), ("plum-1", 1))
+
+    def test_a_damaged_line_of_the_notes_is_named_and_the_others_are_found(self):
+        self.note("ten zebras in the orchard")
+        with facts.path(facts.PRIVATE).open("a") as file:
+            file.write('\n{"id": "half')
+        self.assertEqual([each["source"] for each in self.ask("zeppelin", code=1)["unreadable"]], [NOTES])
+        self.assertEqual(self.ask("zebras")["hits"][0]["text"], "ten zebras in the orchard")
+
+    def test_a_notes_file_that_cannot_be_opened_is_named_without_its_folder(self):
+        place = facts.path(facts.PRIVATE)
+        place.parent.mkdir(parents=True)
+        place.symlink_to(place)
+        [failed] = self.ask("zeppelin", code=1)["unreadable"]
+        self.assertEqual(failed["source"], NOTES)
+        self.assertNotIn(str(self.base), failed["why"])
+
     def test_words_without_a_letter_are_refused(self):
         said = io.StringIO()
         with contextlib.redirect_stderr(said):
@@ -179,9 +203,9 @@ class StoredGoals(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def goals(self, *texts):
+    def goals(self, *texts, damaged=0):
         said = [{"seq": number, "at": f"2026-12-0{number}T10:00:00Z", "writer": "person:plum", "text": text} for number, text in enumerate(texts, 1)]
-        return memory_sources.workspace_goals({self.root: [{"id": "acme-1", "fields": {"labels": [goals.LABEL]}, "comments": said}]})
+        return memory_sources.workspace_goals({self.root: {"damaged": damaged, "records": [{"id": "acme-1", "fields": {"labels": [goals.LABEL]}, "comments": said}]}})
 
     def test_a_stored_goal_is_an_item_with_its_state_and_next_step(self):
         event = goals.checked(goals.Event(action=goals.STARTS, goal=goals.new_goal(), title="Orchard", text="ten trees give fruit", next="plant one", since="2026-12-01", id=goals.new_yes(), project="acme"))
@@ -193,6 +217,7 @@ class StoredGoals(unittest.TestCase):
         with self.assertRaisesRegex(NotThere, "no goal is stored"):
             self.goals()
         self.assertEqual(self.goals(f"{goals.MARK}broken"), ([], 1))
+        self.assertEqual(self.goals(damaged=2), ([], 2))
 
     def test_a_goal_record_is_no_hit_of_the_records(self):
         self.assertEqual(memory_sources.records([{"id": "acme-1", "fields": {"labels": [goals.LABEL]}}]), [])
@@ -272,6 +297,11 @@ class RealTracker(unittest.TestCase):
         self.assertEqual((first["id"], first["kind"], first["state"], first["title"]), (started, "comment", "in progress", "Fix the pay button"))
         self.assertEqual((commit["record"], commit["writer"]), (started, "made-up"))
         self.assertNotIn("unreadable", answer)
+        self.assertEqual(commit["text"], commit["title"])
+        for log in (self.place / ".basicly" / "ledger").rglob("*.jsonl"):
+            log.write_text("".join(line[: len(line) // 2] + "\n" if "slow page" in line else line for line in log.read_text().splitlines(keepends=True)))
+        answer = json.loads(self.steer("memory", "ask", "pay"))
+        self.assertEqual((answer["hits"][0]["id"], [each["source"] for each in answer["unreadable"]]), (started, [RECORDS, GOALS]))
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from steer_it import bundle, facts, goals, lessons, reach, resolver
+from steer_it import bundle, facts, goals, lessons, note_lines, reach, resolver
 from steer_it.session import SourceError
 
 NOTES, LESSONS, GOALS, RECORDS, COMMITS = "notes", "lessons", "goals", "records", "commits"
@@ -44,8 +44,13 @@ class Item:
     more: dict[str, object] = field(default_factory=dict)
 
 
-def notes(store: str) -> list[Item]:
-    return [_note(identity, note, store == facts.PRIVATE) for identity, note in facts._facts([store]).items()]
+def notes(store: str) -> tuple[list[Item], int]:
+    try:
+        lines = facts._text(facts.path(store)).splitlines()
+        found = [_note(identity, note, store == facts.PRIVATE) for identity, note in facts._facts([store]).items()]
+    except SourceError:
+        raise SourceError("a file with notes cannot be opened") from None
+    return found, sum(bool(line.strip()) and note_lines._fields(line) is None for line in lines)
 
 
 def removed_notes(store: str) -> int:
@@ -113,18 +118,20 @@ def _state(entry: dict) -> str:
     return WORKED_ON if status == OPEN and entry["claimed"] else status
 
 
-def workspace_goals(held: dict[Path, list[dict]]) -> tuple[list[Item], int]:
+def workspace_goals(held: dict[Path, dict]) -> tuple[list[Item], int]:
     try:
         root = resolver.workspace(Path.cwd())
     except resolver.NoWorkspace as error:
         raise NotThere(str(error)) from None
     if not reach.holds(root):
         raise NotThere("the workspace has no tracker, so it has no goals")
-    entries = held[root] if root in held else read_tracker(root)["records"]
+    read = held[root] if root in held else read_tracker(root)
+    entries = read["records"]
     history = goals.joined(comment for entry in entries if goals.is_marked(entry) for comment in entry["comments"])
-    if not history.goals and not history.unreadable:
+    unreadable = history.unreadable + read["damaged"]
+    if not history.goals and not unreadable:
         raise NotThere(NO_GOAL)
-    return [_goal(one) for one in history.goals], history.unreadable
+    return [_goal(one) for one in history.goals], unreadable
 
 
 def _goal(one: goals.Goal) -> Item:
