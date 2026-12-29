@@ -45,6 +45,9 @@ class Cockpit(unittest.TestCase):
         patch = mock.patch.dict(os.environ, {**person, "XDG_STATE_HOME": str(base / "state")}, clear=True)
         patch.start()
         self.addCleanup(patch.stop)
+        self.notes = mock.patch.object(goal_yes.goals, "notes", return_value=[])
+        self.notes.start()
+        self.addCleanup(self.notes.stop)
         self.clock = 100.0
         time = mock.patch.object(watch.time, "monotonic", side_effect=lambda: self.clock)
         time.start()
@@ -75,7 +78,7 @@ class Cockpit(unittest.TestCase):
             while self.form.fields[self.form.focus].name != wanted:
                 self.press("\t")
             self.press(start_panel.CLEAR)
-            self.press(start_panel.PASTED + text)
+            self.press(*watch.Pasting().grouped([start_panel.PASTED, *text, start_panel.PASTE_END]))
 
     @property
     def form(self):
@@ -136,7 +139,7 @@ class Writing(Cockpit):
 
     def test_a_goal_ends_as_reached_or_as_stopped_and_its_parts_stay(self):
         for presses, action in ((0, goals.REACHES), (1, goals.STOPS)):
-            with self.subTest(action=action):
+            with self.subTest(action=action), mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root.parent / action)}):
                 self.edit("x", START.title)
                 for _ in range(presses):
                     self.press(RIGHT)
@@ -144,7 +147,7 @@ class Writing(Cockpit):
                 self.press("\r")
                 self.assertRegex(self.said(), f"State before: running.*State after: {goals.STATES[action]}.*1 part of it still runs.*End this goal\\?")
                 self.yes()
-                self.assertEqual([(one.action, one.goal, one.reason) for one in self.stored()][presses:], [(action, FARM, "The town is full")])
+                self.assertEqual([(one.action, one.goal, one.reason) for one in self.stored()], [(action, FARM, "The town is full")])
 
     def test_a_goal_that_ended_runs_again_after_a_change(self):
         self.edit("c", WATER.title)
@@ -230,6 +233,29 @@ class Refusing(Cockpit):
         self.assertIn("this goal was changed in the meantime", self.said())
         self.assertEqual(self.stored(), [])
 
+    def test_a_second_yes_before_the_first_one_is_shown_makes_no_second_version(self):
+        self.edit("c", START.title)
+        self.write(title="The farm feeds two towns", reason="It grows")
+        self.press("\r")
+        self.yes()
+        self.edit("c", START.title)
+        self.write(title="The farm feeds ten towns", reason="It grows")
+        self.press("\r")
+        self.assertIn("this goal was changed in the meantime", self.said())
+        self.yes()
+        self.assertEqual([one.title for one in self.stored()], ["The farm feeds two towns"])
+
+    def test_the_choice_between_two_versions_names_the_state_of_each(self):
+        reached, stopped = (replace(START, action=action, id=goals.new_yes(), previous=START.id, reason="r", at="2026-12-10T10:00:00Z") for action in (goals.REACHES, goals.STOPS))
+        self.looks(goals.History((goals.Goal(FARM, (reached, stopped), (reached, stopped, START)),)))
+        self.edit("c", START.title)
+        self.assertIn(", reached, The farm", self.said())
+        self.press(RIGHT)
+        self.assertIn(", stopped, The farm", self.said())
+        self.write(reason="It never worked")
+        self.press("\r")
+        self.assertRegex(self.said(), "This version stays.*State: stopped.*Keep this version\\?")
+
     def test_a_yes_counts_only_after_the_question_was_on_the_screen_for_a_moment(self):
         self.edit("x", START.title)
         self.write(reason="The town is full")
@@ -297,11 +323,34 @@ class Leaving(Cockpit):
                 self.yes()
                 self.assertEqual((self.stored(), self.starter.told), ([], goal_form.TOLD[goal_form.DISCARD]))
 
+    def test_a_question_that_went_off_the_screen_takes_no_yes_until_it_is_read_again(self):
+        kept = goal_yes.keep(self.root, [event(goals.new_goal(), "The mill grinds")])
+        self.looks(goals.History(tuple(goals.Goal(one.goal, (one,), (one,)) for one in kept.shown())))
+        gone = {"hidden": self.starter.hide, "too small": lambda: (self.form.opened().fill(36, 2), self.starter.seen())}
+        for name, goes in gone.items():
+            with self.subTest(name):
+                self.edit("x", "The mill grinds")
+                self.picture()
+                self.starter.seen()
+                self.clock += 1
+                goes()
+                self.press("y")
+                self.assertEqual(len(self.stored()), 1)
+        self.yes()
+        self.assertEqual(self.stored(), [])
+
+    def test_only_the_field_of_the_goal_keeps_the_lines_of_a_pasted_text(self):
+        self.edit("a", START.title)
+        self.write(title="The mill\ngrinds", text="Flour\r\nand bread\r\rfor a year\x1b\u202e", next="Buy\na stone")
+        self.press("\r")
+        self.yes()
+        self.assertEqual([(one.title, one.text, one.next) for one in self.stored()], [("The mill grinds", "Flour\nand bread\n\nfor a year", "Buy a stone")])
+
     def test_a_change_that_got_into_the_store_meanwhile_is_not_discarded(self):
         kept = goal_yes.keep(self.root, [event(goals.new_goal(), "The mill grinds")])
         self.looks(goals.History(tuple(goals.Goal(one.goal, (one,), (one,)) for one in kept.shown())))
         self.edit("x", "The mill grinds")
-        goal_yes.discard(kept)
+        goal_yes.discard(self.root, kept)
         self.yes()
         self.assertIn("Nothing was discarded: it is in the task store by now", self.said())
 
@@ -349,8 +398,8 @@ class Typing(Cockpit):
 
     def test_a_small_window_shows_every_key_that_changes_the_chosen_goal(self):
         offers = ([("a", "add"), ("c", "change"), ("x", "end")], [("a", "add"), ("c", "choose a version")], [("a", "add"), ("x", "discard")], [("a", "add")])
-        for columns in (72, 80, 109, 110, 160):
-            for entered, back in ((False, "front page"), (True, "list of goals")):
+        for columns in (62, 72, 80, 109, 110, 160):
+            for entered, back in ((False, "front page"), (False, "2 times to front page"), (True, "list of goals")):
                 for offered in offers:
                     with self.subTest(columns=columns, entered=entered, offered=offered):
                         (line,) = cockpit.key_lines(watch._goal_bar(back, entered, offered, columns), columns, 1)

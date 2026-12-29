@@ -57,7 +57,7 @@ STEER-IT refuses a text with a path or a secret, a text that is too long for the
 
 When you end a goal, its parts go on until you end each of them. The earlier texts stay: choose the goal and press `Enter` to read each change with its time, its reason and the text before it.
 
-A change that is not stored yet waits on this computer. Press `x` on the goal to discard it. Changes that you confirmed with one yes are discarded together.
+A change that is not stored yet waits on this computer. Press `x` on the goal to discard it. STEER-IT first reads the task store, and does not discard a change that is stored already. Changes that you confirmed with one yes are discarded together.
 
 When two computers changed the same goal, the page shows both versions. Press `c` on the goal, choose the version that stays, and give a reason.
 

@@ -11,7 +11,7 @@ from steer_it.goals import Event, Goal, History
 from steer_it.needs import visible
 from steer_it.scene import Opened
 from steer_it.session import SourceError, ledger_write
-from steer_it.start_panel import BACK_TAB, CARET, CLEAR, ENTER, ERASE, ERROR, ESCAPE, FOCUS, FOCUSED, LEFT, PLACEHOLDER, RIGHT, TAB
+from steer_it.start_panel import BACK_TAB, CARET, CLEAR, ENTER, ERASE, ERROR, ESCAPE, FOCUS, FOCUSED, LEFT, PLACEHOLDER, RIGHT, TAB, pasted_text
 
 ADD, CHANGE, END, CHOOSE, DISCARD = "add", "change", "end", "choose", "discard"
 KEYS = {"a": ADD, "c": CHANGE, "x": END}
@@ -154,7 +154,7 @@ def opened(key: str, found: Found, rows: Sequence[Row], row: Row | None, workspa
     if any(version.waits for version in goal.versions):
         raise SourceError("this goal is not stored yet. Wait for it, or press x to discard it")
     if goal.is_split:
-        versions = tuple((f"{_when(version)}, {visible(version.title)}", version) for version in goal.versions)
+        versions = tuple((f"{_when(version)}, {goals.STATES[version.action]}, {visible(version.title)}", version) for version in goal.versions)
         return Form(CHOOSE, root, found.history, [Field(VERSION, choices=versions), _reason()], goal)
     if kind == CHANGE:
         now = goal.now
@@ -249,14 +249,15 @@ class Form:
         self.history = history if history is not None else self.history
 
     def back(self) -> None:
-        self.asks = self.is_shown = self.has_no_form and self.asks
-        self.scroll = 0
+        self.asks = self.has_no_form and self.asks
+        self.is_shown, self.scroll = False, 0
 
     def paste(self, text: str) -> None:
         if self.asks or self.fields[self.focus].choices:
             return
         self.warned = False
-        self.said = self.fields[self.focus].put(text)
+        now = self.fields[self.focus]
+        self.said = now.put(text if now.name == TEXT else pasted_text(text))
 
     def press(self, key: str) -> str:
         if self.asks:
@@ -359,7 +360,9 @@ class Form:
             goals.starts(self.history, event)
         elif self.goal:
             now = self.history.find(self.goal.id)
-            if now is None or {one.key for one in now.versions} != {one.key for one in self.goal.versions}:
+            known = {one.key for one in self.goal.events}
+            waits = {event.key for kept in goal_yes.waiting(self.root) for event in kept.events if event.goal == self.goal.id}
+            if now is None or {one.key for one in now.versions} != {one.key for one in self.goal.versions} or waits - known:
                 raise SourceError("this goal was changed in the meantime. Close this form with Esc, read the new text and start again")
 
     def refuse(self) -> bool:
@@ -374,7 +377,7 @@ class Form:
     def store(self) -> bool:
         try:
             if self.kept is not None:
-                goal_yes.discard(self.kept)
+                goal_yes.discard(self.root, self.kept)
             elif self.event is not None:
                 self._stands(self.event)
                 goal_yes.keep(self.root, [self.event])
@@ -392,6 +395,7 @@ class Form:
         return [("Enter", "check and ask"), ("Tab", "next field"), *chooses, ("Shift+Tab", "field before"), ("Ctrl+U", "empty the field"), ("Esc", "close")]
 
     def opened(self) -> Opened:
+        self.is_shown = False
         named = visible(self.goal.now.title) if self.goal else ""
         titles = {ADD: "New goal", CHANGE: "Change a goal", END: "End a goal", CHOOSE: "Choose a version", DISCARD: "Discard a change"}
         way_out = "[Esc] back to the form" if self.asks and self.kind != DISCARD else "[Esc] close, nothing is stored" if self.kind != DISCARD else "[Esc] close, nothing is lost"
@@ -483,7 +487,7 @@ class Form:
             many = "1 part of it still runs. The page goes on showing it, and you end it by itself." if parts == 1 else f"{parts} parts of it still run. The page goes on showing them, and you end each one by itself."
             stay = [Line(""), *_flowing(many, width)] if parts else []
             return [Line(clip(visible(event.title), width), BOLD), *_flowing(f"State before: {goals.RUNNING}", width, GREY), *_flowing(f"State after: {goals.STATES[event.action]}", width), *reason, *stay, Line(""), *_flowing(event.text, width, GREY)]
-        return [*_flowing("This version stays, and the other one can still be read in the list of changes:", width, GREY), Line(clip(visible(event.title), width), BOLD), *_flowing(event.text, width), *reason]
+        return [*_flowing("This version stays, and the other one can still be read in the list of changes:", width, GREY), Line(clip(visible(event.title), width), BOLD), Line(f"State: {goals.STATES[event.action]}", GREY), *_flowing(event.text, width), *reason]
 
 
 def _flowing(text: str, width: int, style: str = "") -> list[Line]:
