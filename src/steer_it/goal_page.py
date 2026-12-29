@@ -117,7 +117,7 @@ def aims(today: dict[str, str], history: History | None, root: str) -> dict[str,
     return today | {name: f"{held}. Today: {today[name]}" if today.get(name) else held for name, held in standing.items()}
 
 
-def listed(page: Page, chosen: int, width: int, room: int, today: date) -> list[Line]:
+def listed(page: Page, chosen: int, width: int, room: int, today: date) -> tuple[list[Line], str]:
     named = max(width - 2 - STATE - TASKS - SINCE, 8)
     at = (2, 2 + named, 2 + named + STATE, 2 + named + STATE + TASKS)
     failed = _failed(page, width - 4, "  ")
@@ -137,7 +137,9 @@ def listed(page: Page, chosen: int, width: int, room: int, today: date) -> list[
         lines += [Line(""), *(Line(f"  {line.text.strip()}", GREY) for text in notes for line in team.wrapped(visible(text), width - 4, 3))]
     left = max(room - len(failed), 0)
     first = min(max(places.get(chosen, 0) - left + 2, 0), max(len(lines) - left, 0))
-    return [*failed[:room], *lines[:min(left, 1)], *lines[first + 1 : first + left]]
+    seen = [number + 1 for number, place in places.items() if first < place < first + left]
+    told = f"goals {seen[0]} to {seen[-1]} of {len(places)}" if seen and len(seen) < len(places) else ""
+    return [*failed[:room], *lines[:min(left, 1)], *lines[first + 1 : first + left]], told
 
 
 def _failed(page: Page, width: int, indent: str = "") -> list[Line]:

@@ -1,12 +1,14 @@
+import re
 import time
 import unittest
 from datetime import date, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, goal_page, goal_yes, goals, needs, openings, watch
+from steer_it import cockpit, goal_page, goal_yes, goals, needs, openings, scene, watch
 from steer_it.progress import Progress, Tasks
 from steer_it.session import Group, Session
+from tests import test_team as crowds
 
 NOW = datetime(2026, 12, 29, 12).timestamp()
 TODAY = date(2026, 12, 29)
@@ -182,6 +184,17 @@ class Screens(unittest.TestCase):
                 self.assertRegex("\n".join(self.opened(page_of(), size, row=1)), "No running session has taken a task of this goal")
                 self.assertNotRegex("\n".join(self.opened(page_of(), size, row=4)), "taken a task|Taken by")
 
+    def test_a_goal_nobody_took_a_task_of_says_that_other_tasks_of_its_project_are_taken(self):
+        self.view.rows = [cockpit.Row(("claude", "fig-id"), 1, Session(Group.WORKING, "claude", "fig", "/shop", "", NOW - 180, id="fig-id"), "shop", {}, [])]
+        for others, told in ((1, "1 other task is taken, see below"), (2, "2 other tasks are taken, see below")):
+            held = [{"id": f"shop-{number + 7}", "title": "Wash the window", "holder": {"session": "fig"}} for number in range(others)]
+            self.places[1] = ("shop", None, held, [])
+            for size in ((160, 60), (80, 60)):
+                shown = " ".join(" ".join(self.opened(page_of(), size, row=2)).split())
+                with self.subTest(others=others, size=size):
+                    self.assertIn(f"No task of this goal is taken by a running session. {told}", shown)
+                    self.assertIn(f"Taken by a session {others} ", shown)
+
     def test_a_goal_does_not_say_that_nobody_works_on_it_while_the_claims_are_not_read(self):
         self.goals.press("\r")
         opened = self.goals.opened(page_of(), self.places, self.view, NOW, openings.READING)
@@ -258,6 +271,29 @@ class Screens(unittest.TestCase):
         self.assertTrue(any("► barn" in line for line in shown), shown)
         self.goals.press(cockpit.HOME[0])
         self.assertTrue(any("► The farm" in line for line in self.lines(page_of(many), SMALL)))
+
+    def test_a_list_of_goals_that_is_cut_says_which_ones_it_shows(self):
+        many = goals.History((goal(START), *(goal(event(f"part-{number}", f"Part {number}", parent="farm")) for number in range(60))))
+        for size in (BIG, SMALL):
+            for key in (cockpit.HOME[0], cockpit.END[0]):
+                self.lines(page_of(many), size)
+                self.goals.press(key)
+                shown = self.shown(page_of(many), size)
+                first, last, whole = map(int, re.search(r"goals (\d+) to (\d+) of (\d+)", shown).groups())
+                rows = re.findall(r"(?m)^[► ] +(?:The farm feeds|Part \d+|shop: |barn: )", shown)
+                with self.subTest(size=size, key=key):
+                    self.assertEqual((last - first + 1, whole), (len(rows), 63))
+                    self.assertEqual(first == 1 if key == cockpit.HOME[0] else last == whole, True)
+        self.assertNotIn("goals 1 to", self.shown(page_of()))
+
+    def test_the_page_of_goals_gets_more_lines_than_the_sessions_in_a_small_window(self):
+        view = crowds.view_of(crowds.crowd(6))
+        many = goals.History((goal(START), *(goal(event(f"part-{number}", f"Part {number}", parent="farm")) for number in range(30))))
+        opened = self.goals.opened(page_of(many), self.places, view, crowds.NOW, "")
+        lines = [line.text for line in scene.draw(view, [], crowds.NOW, 80, 24, [cockpit.Line("")], crowds.feed_of(view), opened=opened).lines]
+        top = next(number for number, line in enumerate(lines) if openings.TITLE.upper() in line)
+        self.assertGreaterEqual(len(lines) - top, openings.LEAST_ROWS)
+        self.assertRegex("\n".join(lines), r"goals 1 to (?:[89]|1\d) of 33")
 
     def test_the_choice_stays_on_its_goal_when_a_goal_is_added_above(self):
         self.lines(page_of())

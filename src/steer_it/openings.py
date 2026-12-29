@@ -17,6 +17,7 @@ SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 LEFT_RIGHT = ("\x1b[D", "\x1bOD", "\x1b[C", "\x1bOC")
 COLUMN, KEY = 40, 11
 BESIDE, LEAST_LIST, MOST_LIST = 100, 58, 72
+LEAST_ROWS = 14
 BORDER = "│"
 
 type Place = tuple[str, str | None, list[dict] | None, list[dict]]
@@ -208,16 +209,17 @@ class Goals:
         today = datetime.fromtimestamp(now).date()
 
         def detail(width: int) -> list[Line]:
-            taken = _taken(page, chosen, places, view, now, width, reading)
+            shown = work if work and not chosen.is_past and not chosen.depth else None
+            taken = _taken(page, chosen, places, view, now, width, reading, shown)
             told = goal_page.detail(page, chosen, width, self.entered, today, taken)
-            return [*told, *([Line(""), *_tasks(work, view, now, width, reading)] if work and not chosen.is_past and not chosen.depth else [])]
+            return [*told, *([Line(""), *_tasks(shown, view, now, width, reading)] if shown else [])]
 
         def fill(width: int, room: int) -> list[Line]:
             self.beside = width >= BESIDE
             listed = 0 if self.entered else min(max(width * 45 // 100, LEAST_LIST), MOST_LIST) if self.beside else width - 1
-            left = goal_page.listed(page, self.place, listed, room - 1, today) if listed else []
+            left, seen = goal_page.listed(page, self.place, listed, room - 1, today) if listed else ([], "")
             if listed and not self.beside:
-                return [Line(""), *left]
+                return [laid(width, [(width - len(seen) - 1, seen, GREY)]) if seen else Line(""), *left]
             at = listed + 3 if listed else 2
             lines = detail(width - at - 2)
             self.page = max(room - 2, 1)
@@ -225,7 +227,7 @@ class Goals:
             self.scroll = min(self.scroll, self.last)
             shown = lines[self.scroll : self.scroll + room - 1]
             told = f"lines {self.scroll + 1} to {self.scroll + len(shown)} of {len(lines)}" if self.last else ""
-            out = [laid(width, [*([(at - 2, BORDER, GREY)] if listed else []), *([(width - len(told) - 1, told, GREY)] if told else [])])]
+            out = [laid(width, [*([(listed - len(seen) - 1, seen, GREY)] if seen else []), *([(at - 2, BORDER, GREY)] if listed else []), *([(width - len(told) - 1, told, GREY)] if told else [])])]
             for place in range(room - 1):
                 pieces: list[Piece] = [(0, left[place], "")] if place < len(left) else []
                 pieces += [(at - 2, BORDER, GREY)] if listed else []
@@ -235,14 +237,14 @@ class Goals:
 
         named = f"{visible(chosen.place)}: {visible(chosen.goal.now.title)}" if chosen.goal else visible(chosen.place)
         back = "list of goals" if self.entered else team.back(view)
-        return Opened(TITLE, named, f"[Esc] {back}", fill, 999)
+        return Opened(TITLE, named, f"[Esc] {back}", fill, 999, least=LEAST_ROWS)
 
 
 def without_goals(told: str, back: str) -> Opened:
     return Opened(TITLE, "", f"[Esc] {back}", lambda width, room: [Line(""), Line(f"  {clip(told, width - 3)}")], 4)
 
 
-def _taken(page: goal_page.Page, chosen: goal_page.Row, places: list[Place], view: View, now: float, width: int, reading: str) -> list[Line]:
+def _taken(page: goal_page.Page, chosen: goal_page.Row, places: list[Place], view: View, now: float, width: int, reading: str, below: Place | None) -> list[Line]:
     if chosen.goal is None or chosen.is_past or not page.progress.is_read or not (records := page.tasks_of(chosen.goal)):
         return []
     if reading:
@@ -250,7 +252,9 @@ def _taken(page: goal_page.Page, chosen: goal_page.Row, places: list[Place], vie
     rows = _rows_of(view)
     found = [entry for *_, held, _ in places for entry in held or () if str(entry["id"]) in records]
     kept = [entry for entry in found if view.failed or held_by(entry) in rows]
-    lines = _heading(f"Taken by a session, for this goal  {len(kept)}" if kept else "No running session has taken a task of this goal", width)
+    others = [entry for entry in below[2] or () if view.failed or held_by(entry) in rows] if below else []
+    none = f"No task of this goal is taken by a running session. {len(others)} other {'task is' if len(others) == 1 else 'tasks are'} taken, see below" if others else "No running session has taken a task of this goal"
+    lines = _heading(f"Taken by a session, for this goal  {len(kept)}" if kept else none, width)
     lines += _by_session(kept, rows, _longest(kept, width), now, width)
     unread = [visible(name) for name, _, held, _ in places if held is None and chosen.goal.now.project in ("", name)]
     return [*lines, *(_heading(f"The tasks of {', '.join(unread)} could not be read, so a session can be missing here.", width) if unread else [])]
