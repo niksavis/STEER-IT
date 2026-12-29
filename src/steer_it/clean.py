@@ -17,6 +17,7 @@ WORKTREE, BRANCH, ON_ORIGIN = "worktree", "branch", "branch on origin"
 DAY = 86400
 ONLY_A_PERSON = "only a person at a terminal, or the cockpit that a person started, may remove worktrees and branches. An agent can list them. Run: steer clean --dry-run"
 ASKS = "Only a person can decide about these, because nobody worked on them for 3 days or more and STEER-IT may not remove them:"
+OPEN = "a rebase or a bisect that is open in this repository uses it"
 NOWHERE = "this folder is in no workspace and in no Git repository. Go to one of them, then run: steer clean --dry-run"
 
 
@@ -55,7 +56,7 @@ def run(dry_run: bool = False, as_json: bool = False, log: bool = False) -> int:
     try:
         items, problems = listed(Path.cwd()) if dry_run else cleaned(Path.cwd())
     except (SourceError, OSError) as error:
-        print(f"steer: {visible(str(error))}", file=sys.stderr)
+        print(f"steer: {visible(_why(error))}", file=sys.stderr)
         return 1
     if as_json:
         print(json.dumps({"version": JSON_VERSION, "dry_run": dry_run, "items": [asdict(item) for item in items], "problems": problems}))
@@ -123,7 +124,7 @@ def _candidates(start: Path, prepare: Callable[[Path], None] = lambda place: Non
         try:
             found += _in(name, place, users, prepare)
         except (SourceError, OSError) as error:
-            problems.append(f"{visible(name)}: {visible(str(error))}")
+            problems.append(f"{visible(name)}: {visible(_why(error))}")
         except Exception as error:
             problems.append(f"{visible(name)}: it has a form that STEER-IT does not know ({type(error).__name__}), so nothing is removed here")
     return found, problems
@@ -146,26 +147,29 @@ def _places(start: Path) -> tuple[list[tuple[str, Path]], list[str]]:
             if folder.is_symlink() and not folder.exists():
                 problems.append(f"{visible(name)}: its folder is a link to a place that is not there")
         except (SourceError, OSError) as error:
-            problems.append(f"{visible(name)}: Git cannot read this repository ({visible(str(error))})")
+            problems.append(f"{visible(name)}: Git cannot read this repository ({visible(_why(error))})")
     return list(found.values()), problems
 
 
 def _in(name: str, place: Path, users: clean_use.Users, prepare: Callable[[Path], None]) -> list[Candidate]:
     trees = clean_git.trees(place)
     branches = clean_git.branches(place)
-    taken = {tree.branch for tree in trees} | clean_git.named_by_a_step(place)
+    taken, busy = {tree.branch for tree in trees}, clean_git.named_by_a_step(place)
     try:
         clean_git.check_entries(place, trees)
         prepare(place)
         repository = _repository(name, place, trees)
     except GitError as error:
         loose = [branch for branch in branches if branch not in taken]
-        stuck = [_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path), str(error)) for tree in trees[1:]]
-        items = [*stuck, *(_item(name, BRANCH, branch, branch, branches[branch], "", str(error)) for branch in loose)]
+        stuck = [_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path), _why(error)) for tree in trees[1:]]
+        items = [*stuck, *(_item(name, BRANCH, branch, branch, branches[branch], "", _why(error)) for branch in loose)]
         return [Candidate(replace(item, size=_size(item, place, trees[0].head))) for item in items]
     found = [_judged(Candidate(_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path)), repository, tree), lambda tree=tree: clean_judge.worktree(repository, tree, users)) for tree in trees[1:]]
     for branch, tip in branches.items():
-        if branch not in taken and branch != repository.origin.default:
+        if branch in busy - taken:
+            item = _item(name, BRANCH, branch, branch, tip, "", OPEN)
+            found.append(Candidate(replace(item, size=_size(item, place, repository.known))))
+        elif branch not in taken and branch != repository.origin.default:
             found.append(_judged(Candidate(_item(name, BRANCH, branch, branch, tip, ""), repository), lambda branch=branch, tip=tip: clean_judge.branch(repository, branch, tip)))
     for branch in sorted(repository.origin.branches.keys() - branches.keys() - {repository.origin.default}):
         if left := clean_judge.on_origin(repository, branch):
@@ -188,6 +192,12 @@ def _item(repository: str, kind: str, name: str, branch: str, tip: str, path: st
     return Item(repository, kind, name, path, branch, tip, None, KEEP, reason)
 
 
+def _why(error: Exception) -> str:
+    if not isinstance(error, OSError):
+        return str(error)
+    return f"{error.filename or 'a file'} cannot be read: {error.strerror or type(error).__name__}"
+
+
 def _judged(each: Candidate, judge: Callable[[], Verdict]) -> Candidate:
     try:
         verdict = judge()
@@ -195,7 +205,7 @@ def _judged(each: Candidate, judge: Callable[[], Verdict]) -> Candidate:
         days = _untouched(each)
         old = days is not None and days * DAY >= clean_judge.UNTOUCHED_SECONDS
         alone = old and isinstance(error, Unproved) and not isinstance(error, Taken)
-        return replace(each, item=replace(each.item, reason=str(error), size=_size(each.item, each.repository.place, each.repository.known), untouched_days=days, needs_a_person=alone))
+        return replace(each, item=replace(each.item, reason=_why(error), size=_size(each.item, each.repository.place, each.repository.known), untouched_days=days, needs_a_person=alone))
     return replace(each, item=replace(each.item, size=verdict.size, action=REMOVE, reason=verdict.reason, saves=clean_judge.saves(each.repository, verdict), again=verdict.again, untouched_days=_untouched(each)))
 
 
@@ -240,7 +250,7 @@ def _tell_log(as_json: bool) -> int:
 
 def report(items: list[Item], dry_run: bool = True) -> str:
     if not items:
-        return "No worktree and no branch is left over."
+        return "Nothing is left over beside the main folder and its branch."
     lines = []
     for repository in dict.fromkeys(item.repository for item in items):
         lines += [visible(repository), *(_line(item) for item in items if item.repository == repository and not item.needs_a_person), ""]
