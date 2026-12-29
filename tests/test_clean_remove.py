@@ -1,4 +1,5 @@
 import contextlib
+import io
 import errno
 import json
 import os
@@ -178,6 +179,14 @@ class Removed(Removal):
         with contextlib.chdir(self.main), mock.patch.object(clean.caller, "find", return_value=Caller(person=True)), contextlib.redirect_stdout(None):
             self.assertEqual(clean.run(), 0)
         self.assertFalse(self.place.exists())
+
+    def test_an_agent_cannot_start_the_removal(self):
+        for who in (Caller(), Caller(process=(7, 7)), Caller(codex_or_copilot=True)):
+            with self.subTest(who=who), contextlib.chdir(self.main), mock.patch.object(clean.caller, "find", return_value=who), contextlib.redirect_stderr(io.StringIO()) as said:
+                self.assertEqual(clean.run(), 2)
+                self.assertIn("steer clean --dry-run", said.getvalue())
+                self.assertTrue((self.place / "run.log").is_file())
+                self.assertEqual((self.branches(), self.notes(), self.kept()), (["lane", "trunk"], [], []))
 
 
 class NotLost(Removal):
