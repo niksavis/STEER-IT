@@ -63,6 +63,18 @@ class Removal(Workspace):
 
 
 class Removed(Removal):
+    def test_an_ignored_file_between_committed_packages_is_saved(self):
+        packages = self.place / "node_modules" / "pkg"
+        packages.mkdir(parents=True)
+        (packages / "index.js").write_text("work")
+        self.commit(self.place, "packages")
+        self.land()
+        (packages / "result.log").write_text("found")
+        item = self.clean()[0][clean.WORKTREE, "lane"]
+        self.assertEqual((item.action, item.saves), (clean.REMOVED, "2 ignored files, 11 bytes"))
+        with tarfile.open(Path(item.saved) / clean_saved.ARCHIVE) as archive:
+            self.assertEqual(archive.extractfile("node_modules/pkg/result.log").read(), b"found")
+
     def test_a_merged_worktree_goes_with_its_branch_and_its_ignored_file_is_saved(self):
         other = self.lane("open", files=(("o", "x\n"),))
         before = everything(other)
