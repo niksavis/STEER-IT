@@ -10,7 +10,7 @@ from unittest import mock
 
 from steer_it import clean, clean_git, clean_judge, clean_remove, clean_saved, clean_use
 from steer_it.caller import Caller
-from tests.test_clean import Workspace, changed, everything, git
+from tests.test_clean import Kinds, Workspace, changed, everything, git
 
 LONG_AGO = 1_000_000_000
 
@@ -199,6 +199,38 @@ class Removed(Removal):
                 self.assertIn("steer clean --dry-run", said.getvalue())
                 self.assertTrue((self.place / "run.log").is_file())
                 self.assertEqual((self.branches(), self.notes(), self.kept()), (["lane", "trunk"], [], []))
+
+
+class EveryKindRemoved(Kinds):
+    def tips(self):
+        return dict(line.split() for line in git(self.main, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads").splitlines())
+
+    def test_only_the_kinds_that_are_proved_go_and_each_other_kind_is_not_touched(self):
+        keys = {(item.kind, item.name): item for item in self.listed().values()}
+        goes = {key for key, (action, _, _) in self.kinds.items() if action == clean.REMOVE}
+        folders = {key: Path(item.path) for key, item in keys.items() if item.path}
+        before = {key: everything(path) for key, path in folders.items() if key not in goes}
+        tips = self.tips()
+        found, problems = clean.cleaned(self.main)
+        self.assertEqual(problems, [])
+        items = {(item.kind, item.name): item for item in found}
+        self.assertEqual(sorted(items), sorted(self.kinds))
+        for key, (_, reason, saves) in self.kinds.items():
+            with self.subTest(key):
+                item = items[key]
+                self.assertEqual((item.action, item.saves), (clean.REMOVED if key in goes else clean.KEEP, saves), item.reason)
+                self.assertIn(reason, item.reason)
+                self.assertEqual(bool(item.saved), bool(saves))
+                if key in goes and key in folders:
+                    self.assertFalse(folders[key].exists())
+                elif key in folders:
+                    self.assertEqual(everything(folders[key]), before[key])
+        gone = {keys[key].branch for key in goes}
+        self.assertEqual(self.tips(), {name: tip for name, tip in tips.items() if name not in gone})
+        self.assertTrue((self.top / "lanes" / "scratch").is_dir())
+        self.assertIn("only-on-origin", git(self.origin, "branch", "--format=%(refname:short)").split())
+        again = {(item.kind, item.name): item.action for item in clean.cleaned(self.main)[0]}
+        self.assertEqual(again, {key: clean.KEEP for key in self.kinds if key not in goes})
 
 
 class NotLost(Removal):

@@ -122,6 +122,11 @@ def _places(start: Path) -> tuple[list[tuple[str, Path]], list[str]]:
 
 def _in(name: str, place: Path, users: clean_use.Users, prepare: Callable[[Path], None]) -> list[Candidate]:
     trees = clean_git.trees(place)
+    found, known = _items(name, place, trees, users, prepare)
+    return [each if each.item.size is not None else replace(each, item=replace(each.item, size=_size(each.item, place, known))) for each in found]
+
+
+def _items(name: str, place: Path, trees: list[Tree], users: clean_use.Users, prepare: Callable[[Path], None]) -> tuple[list[Candidate], str]:
     branches = clean_git.branches(place)
     taken, busy = {tree.branch for tree in trees}, clean_git.named_by_a_step(place)
     try:
@@ -133,18 +138,17 @@ def _in(name: str, place: Path, users: clean_use.Users, prepare: Callable[[Path]
         loose = [branch for branch in branches if branch not in taken]
         stuck = [_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path), _why(error)) for tree in trees[1:]]
         items = [*stuck, *(_item(name, BRANCH, branch, branch, branches[branch], "", _why(error)) for branch in loose)]
-        return [Candidate(replace(item, size=_size(item, place, trees[0].head))) for item in items]
+        return [Candidate(item) for item in items], trees[0].head
     found = [_judged(Candidate(_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path)), repository, tree), lambda tree=tree: clean_judge.worktree(repository, tree, users)) for tree in trees[1:]]
     for branch, tip in branches.items():
         if branch in busy - taken:
-            item = _item(name, BRANCH, branch, branch, tip, "", clean_judge.OPEN)
-            found.append(Candidate(replace(item, size=_size(item, place, repository.known))))
+            found.append(Candidate(_item(name, BRANCH, branch, branch, tip, "", clean_judge.OPEN)))
         elif branch == repository.origin.default and branch not in taken:
             if not clean_git.is_ancestor(place, tip, repository.known):
                 found.append(Candidate(_item(name, BRANCH, branch, branch, tip, "", f"it is the default branch, and {clean_git.ORIGIN} does not have all of its commits")))
         elif branch not in taken:
             found.append(_judged(Candidate(_item(name, BRANCH, branch, branch, tip, ""), repository), lambda branch=branch, tip=tip: clean_judge.branch(repository, branch, tip)))
-    return found
+    return found, repository.known
 
 
 def _repository(name: str, place: Path, trees: list[Tree]) -> Repository:
@@ -171,7 +175,7 @@ def _judged(each: Candidate, judge: Callable[[], Verdict]) -> Candidate:
     try:
         verdict = judge()
     except (Unproved, SourceError, OSError) as error:
-        return replace(each, item=replace(each.item, reason=_why(error), size=_size(each.item, each.repository.place, each.repository.known)))
+        return replace(each, item=replace(each.item, reason=_why(error)))
     return replace(each, item=replace(each.item, size=verdict.size, action=REMOVE, reason=verdict.reason, saves=clean_judge.saves(each.repository, verdict)))
 
 
@@ -199,8 +203,8 @@ def report(items: list[Item], dry_run: bool = True) -> str:
 
 
 def _line(item: Item) -> str:
-    size = f", {shown_size(item.size)}" if item.size is not None else ""
+    size = "size unknown" if item.size is None else shown_size(item.size)
     saves = f"; saves first {item.saves}" if item.saves else ""
     if item.saved:
         saves = f"; saved {item.saves} until {item.until} in {visible(item.saved)}"
-    return f"  {item.action:<7} {item.kind} {visible(item.name)}{size}: {visible(item.reason)}{saves}"
+    return f"  {item.action:<7} {item.kind} {visible(item.name)}, {size}: {visible(item.reason)}{saves}"
