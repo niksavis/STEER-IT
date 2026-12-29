@@ -21,7 +21,8 @@ def proven(window: int, session_id: str) -> bool:
         ours = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
         if theirs.samefile(ours) or any(_is_same(theirs / part, ours / part) for part in SHARED):
             return False
-        return not (theirs / "jobs" / session_id[:8]).exists() and not any(each.name == f"{session_id}.jsonl" for each in theirs.glob("projects/*/*.jsonl"))
+        conversations = (name for each in _names(theirs / "projects") for name in _names(theirs / "projects" / each))
+        return session_id[:8] not in _names(theirs / "jobs") and f"{session_id}.jsonl" not in conversations
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError):
         return False
 
@@ -47,6 +48,13 @@ def _folder(service: int) -> Path:
     if json.loads((folder / LOCK).read_text(encoding="utf-8"))["pid"] != service:
         raise ValueError
     return folder
+
+
+def _names(folder: Path) -> list[str]:
+    try:
+        return os.listdir(folder)
+    except FileNotFoundError, NotADirectoryError:
+        return []
 
 
 def _is_same(theirs: Path, ours: Path) -> bool:

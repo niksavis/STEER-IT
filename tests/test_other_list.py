@@ -137,6 +137,15 @@ class OtherList(unittest.TestCase):
                 with self.subTest(words), mock.patch.object(other_list, "CONNECTED", words), mock.patch.object(other_list, "WAITS", 0.2):
                     self.assertFalse(other_list.proven(window, IDENTITY))
 
+    def test_a_folder_that_steer_it_cannot_list_proves_nothing(self):
+        for part in ("jobs", "projects", "projects/work"):
+            with self.subTest(part=part):
+                place = self.other / part
+                place.chmod(0)
+                self.assertFalse(self.answer(self.other))
+                place.chmod(0o700)
+                self.assertTrue(self.answer(self.other))
+
     def test_it_reads_no_environment_and_no_settings_file(self):
         moves = json.dumps({"env": {"CLAUDE_CONFIG_DIR": str(self.ours)}})
         for name in ("settings.json", ".claude.json"):
