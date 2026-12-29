@@ -179,13 +179,17 @@ class UpTab(Started):
         self.assertEqual(self._keys(), Counter({KEYS["codex"]: 2}))
         self.assertEqual({line.split("|")[1] for line in self._opened(2)}, {str(self.workspace / place) for place in ("orchard", "meadow")})
 
-    def test_the_tab_of_a_failed_start_goes_when_the_next_one_opens(self):
+    def test_an_ended_tab_with_the_list_of_conversations_stays_when_the_entry_starts_again(self):
         self._open_steer_it()
-        self._write("copilot")
-        self._program("steer", "exit 3")
-        for _ in range(3):
-            self._up()
-            wait_until(lambda: [window.ended for window in self.hosting.windows()] == [True], "one failed tab")
+        self._write("codex", "copilot")
+        keys = [up_tab.key(NAMES[tool], tool, self.workspace / "orchard") for tool in ("codex", "copilot")]
+        lists = {self.hosting.open("list", ["sh", "-c", "echo two conversations; exit 1"], {}, key, None) for key in keys}
+        wait_until(lambda: sum(window.ended for window in self.hosting.windows()) == 2, "two ended lists")
+        self._up()
+        self._opened(2)
+        windows = self.hosting.windows()
+        self.assertEqual({window.handle for window in windows if window.ended}, lists)
+        self.assertEqual(Counter(window.key for window in windows if not window.ended), Counter(keys))
 
     def test_a_tab_that_does_not_answer_in_time_says_no_command(self):
         self._open_steer_it()

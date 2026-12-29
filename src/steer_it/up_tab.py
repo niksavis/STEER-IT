@@ -47,9 +47,6 @@ class Tabs:
         with _told(), self.hosting.turn():
             if self._has(wanted):
                 return False
-            for window in self.hosting.windows():
-                if window.key == wanted and window.ended:
-                    self.hosting.close(window.handle)
             handle = self.hosting.open(name, argv, env, wanted, Path.cwd())
             if note:
                 with contextlib.suppress(*FAILED):
