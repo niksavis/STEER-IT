@@ -5,7 +5,8 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, consent, live, openings, scene, spotlight, team, watch
+from steer_it import cockpit, consent, goal_page, live, openings, scene, spotlight, team, watch
+from steer_it.goals import History
 from steer_it.opening import Way
 from steer_it.session import Group, Kind, Session
 
@@ -1094,7 +1095,7 @@ class Targets(unittest.TestCase):
         held = [{"id": f"shop-{number}", "title": "Open the shop", "status": "in_progress", "holder": {"session": holder}} for number, holder in enumerate(("fig", "helper-id", "gone"))]
 
         def shown():
-            return [line.text for line in openings.Goals().opened([("shop", "Open", held, [])], view, NOW, "", "", 170).fill(170, 40)]
+            return [line.text for line in openings.Goals().opened(page_of("shop", "Open"), [("shop", "Open", held, [])], view, NOW, "").fill(170, 40)]
 
         lines = "\n".join(shown())
         self.assertRegex(lines, r"fig +works")
@@ -1112,6 +1113,11 @@ class Targets(unittest.TestCase):
 
 HIDDEN = "\x1b[31m\N{RIGHT-TO-LEFT OVERRIDE}\N{ZERO WIDTH SPACE}\x07\x9b\n"
 SHARED = "orchard-gate-orchard-gate-orchard-gate-orchard-gate-"
+
+
+def page_of(name: str, aim: str) -> goal_page.Page:
+    found = goal_page.Found(History())
+    return goal_page.Page(found, goal_page.rows(found.history, name, [name]), today={name: aim})
 
 
 def edge(screen: cockpit.Screen) -> int:
@@ -1337,7 +1343,7 @@ class HiddenCharacters(unittest.TestCase):
             openings.screen_of(view.rows[0], True, lambda width, room: [f"its screen{HIDDEN.strip()}"]),
             openings.docked(view.rows[0], False),
             openings.docked(view.rows[0], True),
-            openings.Goals().opened([(f"shop{HIDDEN}", f"Open{HIDDEN}", held, [{"id": f"shop-9{HIDDEN}", "title": f"Rake{HIDDEN}it"}])], view, NOW, "", "", columns),
+            openings.Goals().opened(page_of(f"shop{HIDDEN}", f"Open{HIDDEN}"), [(f"shop{HIDDEN}", f"Open{HIDDEN}", held, [{"id": f"shop-9{HIDDEN}", "title": f"Rake{HIDDEN}it"}])], view, NOW, ""),
         ]
 
     def test_no_hidden_character_of_a_session_a_call_or_a_record_reaches_the_window(self):

@@ -2,7 +2,7 @@ import io
 import time
 from unittest import mock
 
-from steer_it import caller, consent, exchange_notice, room, room_command, room_notice, watch
+from steer_it import caller, consent, exchange_notice, goal_propose, room, room_command, room_notice, watch
 from tests.test_room import Held
 
 
@@ -62,8 +62,24 @@ class Cockpit(Held):
         room.give("CHIEF", 8, 200)
         self.notice.refresh(0)
         with mock.patch.object(watch.passkey_notice.Notice, "shown", return_value=("! passkey added", [{"what": "added"}])):
-            _, confirmable, line, holding = watch._notices(watch.passkey_notice.Notice(), self.notice, 200)
+            _, confirmable, line, holding, _ = watch._notices(watch.passkey_notice.Notice(), self.notice, goal_propose.Notice(), 200)
         self.assertEqual((len(confirmable), holding, line.startswith("CHIEF has room")), (1, [], True))
+
+    def test_a_running_room_and_a_proposed_goal_show_together_and_the_line_of_an_ended_room_comes_first(self) -> None:
+        room.give("CHIEF", 8, 200)
+        self.notice.refresh(0)
+        proposal = object()
+        with mock.patch.object(goal_propose.Notice, "shown", return_value=("! An agent proposes a new goal: Ship it", proposal)):
+            _, _, line, holding, proposed = watch._notices(watch.passkey_notice.Notice(), self.notice, goal_propose.Notice(), 80)
+            shown = " ".join(one.text.strip() for one in watch._bottom([], 80, line, "", watch.HELD_LINES))
+            self.assertEqual((holding, proposed), ([], proposal))
+            self.assertIn("CHIEF has room until", shown)
+            self.assertIn("An agent proposes a new goal: Ship it", shown)
+            with self.later(9 * 3600):
+                self.notice.checked_at = None
+                self.notice.refresh(0)
+                _, _, line, holding, proposed = watch._notices(watch.passkey_notice.Notice(), self.notice, goal_propose.Notice(), 80)
+        self.assertEqual((len(holding), proposed, "The room of CHIEF ended" in line), (1, None, True))
 
 
 class Question(Cockpit):

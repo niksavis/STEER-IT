@@ -6,7 +6,7 @@ New here? The [README](../README.md) says how to install STEER-IT and start the 
 | --- | --- |
 | [Guide](guide.md) | The first session step by step, the keys, privacy in full, `steer needs`, `steer watch` and the Claude Code hook |
 | [Roles](roles.md) | The Orchestrator, the Overseer and the worker: start them and choose their settings |
-| [Goals](goals.md) | The goal of a project for today, and how you confirm it |
+| [Goals](goals.md) | Goals that run until you end them, and the goal of a project for today |
 | [Tracker](tracker.md) | The tracker that comes with STEER-IT |
 | [Commands](usage.md) | Every command, its options and its limits |
 | [Session view](session-view.md) | What a Codex or Copilot session sees, what stays open, and what to do when STEER-IT refuses a start |

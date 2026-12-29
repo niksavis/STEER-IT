@@ -63,7 +63,7 @@ class Board(unittest.TestCase):
         self.assertEqual(board._today(stage).total(), 4)
 
     def test_a_project_without_a_goal_or_a_count_says_so(self):
-        self.assertIn("no goal for today", "\n".join(drawn(staged(3, 0, 170, 56))))
+        self.assertIn("no goal set", "\n".join(drawn(staged(3, 0, 170, 56))))
 
     def test_one_project_has_one_goal_and_no_record_id(self):
         stage = staged(9, 0, 170, 56)

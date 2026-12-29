@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, cli, codex, control, copilot, entries, role, role_choice, role_holder, seat, up
+from steer_it import background_list, claude, cli, codex, control, copilot, entries, role, role_choice, role_holder, seat, up
 from steer_it.session import SourceError, state_folder, tokens
 
 SAVED = {"tool": "codex", "model": "made-up-model", "effort": "high", "message": "water the trees", "autocompact": "200k"}
@@ -102,12 +102,13 @@ class Choices(Workspace):
             mock.patch.object(control.herdr, "open_tab", side_effect=lambda *words: calls.append(words)), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()),
         ):
             yield calls
-        self.end_the_made_up_copilot()
+        self.end_the_made_up_session(calls)
 
-    def end_the_made_up_copilot(self):
+    def end_the_made_up_session(self, calls):
         entry = entries.read("Orchestrator")
         if entry:
-            self.assertEqual((entry["tool"], entry["process"]["pid"]), ("copilot", os.getpid()))
+            self.assertEqual(entry["process"]["pid"], os.getpid())
+            self.assertTrue(entry["tool"] == "copilot" or (background_list.is_kind(entry) and calls), entry)
             entries.place("Orchestrator").unlink()
 
     def test_a_refused_command_replaces_no_saved_choice(self):

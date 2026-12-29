@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, engine, opening, team, watch
+from steer_it import cockpit, engine, opening, state, team, watch
 from steer_it.session import Group, Session
 from tests.test_cockpit import NOW, one, shown
 from tests.test_engine import LIMIT, Hosting, wait_until
@@ -471,11 +471,9 @@ class Digits(Started):
         wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
         self._wait_long(lambda: not self._shows(cockpit_window, "No session runs now."), "the row of the started session")
         self.assertNotIn(WAITING, self._tab_style(" Orchestrator ") or set())
-        started = time.monotonic()
-        subprocess.run([sys.executable, "-m", "steer_it", "state", "set", "--session", SESSION_ID, "--state", "needs-you", "--waiting", "please answer"], check=True, capture_output=True, timeout=engine.WAIT)
-        wait_until(lambda: WAITING in (self._tab_style(" Orchestrator ") or set()), "the tab of the session that reported needs-you to be marked")
-        self.assertLessEqual(time.monotonic() - started, BAR_LIMIT + COCKPIT_TICK)
         waiting = self.hosting.windows()[0].handle
+        took, parts = self._times_of_a_mark(waiting)
+        self.assertLessEqual(took, BAR_LIMIT + COCKPIT_TICK, parts)
         self.hosting.show(self.hosting.open("alpha", ["sleep", "600"], {}))
         wait_until(lambda: "Orchestrator asks  F6: next waiting  F12: cockpit" in self._outer("capture-pane", "-p", "-t", "outer").stdout.split("\n")[29], "the bar of a tab to name F6 and the way back")
         self._press("F6")
@@ -485,6 +483,19 @@ class Digits(Started):
         wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit again")
         self._press("F6", "s")
         wait_until(lambda: self._shows(cockpit_window, "NEW SESSION"), "the key after an F6 that finds nobody else")
+
+    def _times_of_a_mark(self, handle: engine.Handle) -> tuple[float, str]:
+        clock = time.time() - time.monotonic()
+        started = time.monotonic()
+        subprocess.run([sys.executable, "-m", "steer_it", "state", "set", "--session", SESSION_ID, "--state", "needs-you", "--waiting", "please answer"], check=True, capture_output=True, timeout=engine.WAIT)
+        ended = time.monotonic()
+        saved = (state.folder("") / f"claude-{SESSION_ID}.json").stat().st_mtime - clock
+        wait_until(lambda: self._engine("show-options", "-wqv", "-t", handle, engine.WAITS_HERE) == "1", "the cockpit to see the state of the session")
+        seen = time.monotonic()
+        wait_until(lambda: WAITING in (self._tab_style(" Orchestrator ") or set()), "the tab of the session that reported needs-you to be marked")
+        marked = time.monotonic()
+        parts = {"start of the command until the state is saved": saved - started, "end of the command": ended - saved, "until the cockpit saw it": seen - ended, "drawing of the tab": marked - seen}
+        return marked - started, f"the mark took {marked - started:.3f} s: " + ", ".join(f"{part} {seconds:.3f} s" for part, seconds in parts.items())
 
     def _tab_style(self, text: str) -> frozenset[str] | None:
         plain, styles = styled(self._outer("capture-pane", "-e", "-p", "-t", "outer").stdout.split("\n")[29])

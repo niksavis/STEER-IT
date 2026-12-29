@@ -51,6 +51,10 @@ In the cockpit, press `s`, then `Ctrl+R`, and choose the role. The panel shows t
 
 `--autocompact` is the size at which the tool shortens the conversation, from 100k tokens. The 200k in the example is a choice, not advice. Without a given or saved size, STEER-IT passes none and the tool uses its own default. For Claude Code that is about 367,000 tokens, in some cases more, with a model of 1 million tokens, such as Opus 4.7 or Sonnet 5 and later (read in December 2026). Codex does not name its default. Claude Code and Codex take the option. Copilot has no such setting: it shortens at a share of the conversation size, which the variable `COPILOT_BACKGROUND_COMPACTION_THRESHOLD` sets.
 
+## One task, one session
+
+The built-in Orchestrator starts a new worker for each new task, and gives a running worker only more work on the same task. A long session costs more: it is shortened again and again. When the task is delivered and cleaned up, the Orchestrator closes the worker with `steer stop NAME`. It cannot close a Codex or Copilot worker, so it asks you to do that. A resting session stays open only when its task is open and the rest is shorter than about 4 hours.
+
 ## The Orchestrator changes no project
 
 This check is newer than version 0.0.3. There, only the text of the role tells the Orchestrator to change no project.
@@ -127,6 +131,6 @@ This folder is newer than version 0.0.3, and so is `steer lessons` in a new work
 
 The folder `.steer-it-private` in the workspace holds the lessons of `steer lessons` and the rules, the memory and the state of the Overseer. `steer workspace init` makes it, and each start of Codex or Copilot makes it when it is missing. The folder has an ignore file of its own, so Git does not show it and you change no `.gitignore`. Do not force it into a commit: STEER-IT does not start Codex and Copilot in a repository whose Git history holds a file of it.
 
-Codex and Copilot sessions that STEER-IT starts cannot read, move or change the folder.
+Codex and Copilot sessions that STEER-IT starts cannot read, move or change the folder. `steer memory ask --private` also searches the open lessons, but never for Codex and Copilot.
 
 In a workspace from an earlier version, end the Codex and Copilot sessions that run there, run `steer workspace init FOLDER` once, and start the sessions again. The command keeps everything that is there. The earlier folders `.orchestrator/lessons` and `.basicly-local/overseer` stay in use when they hold these files. To change to the new folder, run `mv .orchestrator/lessons .steer-it-private/` and `mv .basicly-local/overseer .steer-it-private/` in the workspace.
