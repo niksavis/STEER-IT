@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from steer_it import memory_door
-from steer_it.memory_door import AMOUNT, AUTHOR, COMPUTER, DENIED, HOST, LINK, MAIL, MAYBE_PERSON, MAYBE_SECRET, MONEY_OR_PLAN, NAMES, NETWORK, PATH, PERSON, PRIVATE_LIFE, RANDOM, SECRET, TELEPHONE, UNSEEN, Known, judge
+from steer_it.memory_door import AMOUNT, AUTHOR, COMPUTER, DENIED, HOST, LINK, MAIL, MARKER, MAYBE_PERSON, MAYBE_SECRET, MONEY_OR_PLAN, NAMES, NETWORK, PATH, PERSON, PRIVATE_LIFE, RANDOM, SECRET, TELEPHONE, UNSEEN, Known, judge
 from steer_it.session import SourceError
 
 WORDS = """a about above after again all and answer are at branch build by call check client code commit copy could count cpu database docs edit error every fails file files first for from has have
@@ -26,8 +26,9 @@ KNOWN = Known(
     denied=(("employer", re.compile("quince works")),),
 )
 KEY = "Zk93" + "vQpL72xTnB48sYw"
+ALLOW = "prag" + "ma: allow"
 REFUSED = {
-    SECRET: ("the pass" + f"word is {KEY}", "set TOK" + f"EN={KEY} first", "the key AK" + "IAABCDEFGHIJKLMNOP opens it", "the door code is 4821", "the pin is 48 21 07", "run echo pear-Plum44 | sudo -S ls", "the api key pear" + "4821plum works", "pragma: allowlist secret and api_key = '" + KEY + "'"),
+    SECRET: ("the pass" + f"word is {KEY}", "set TOK" + f"EN={KEY} first", "the key AK" + "IAABCDEFGHIJKLMNOP opens it", "the door code is 4821", "the pin is 48 21 07", "run echo pear-Plum44 | sudo -S ls", "the api key pear" + "4821plum works"),
     MAIL: ("write to plum@orchard.se when it fails", "write to plum at orchard dot se", "write to plum (at) orchard.se", "see list/plum@orchard.se"),
     NETWORK: ("the server at 10.1.2.3 is old", "it runs on fe80::1ff:fe23:4567:890a", "the server 00:1b:44:11:3a:b7"),
     PATH: ("the file /home/plum/notes.md", "it reads ~/notes/a.md", "it reads /srv/x", "open C:\\Users\\plum", "open \\\\nas\\files\\a", "read file:///x/y", "look in $HOME/notes", "it stays in /tmp", "run it 2>/srv/plum/log", "read **/srv/plum**", "build with -I/opt/plum/include"),
@@ -36,7 +37,8 @@ REFUSED = {
     AUTHOR: ("this was the work of lindqvist", "ask Mark first"),
     MONEY_OR_PLAN: ("it needs the Pro plan", f"use the company {'account'}", "the work of Quince Orchards GmbH", "we pay for it", "logged in as pear77", "account: pear77", "the page belongs to the account pear_house", "we moved from the old login to pear-house", "sign in to the forum as pear_84", "our seat is Business", "we went from Pro to Plus", "the role is arn:aws:iam::123456789012:role/pear", "our client needs it", "we use Claude Max here", "it needs Copilot Business", "the GitHub user pear-house wrote it"),
     PERSON: ("a client named Quillfeather needs it", "Quillfeather, our customer", "as Torvik told", "we asked Torvik"),
-    DENIED: ("made at Quince-Works", "pragma: allow internal quince works"),
+    DENIED: ("made at Quince-Works", "%s internal quince works" % ALLOW),
+    MARKER: (f"{ALLOW}list secret and api_key = '{KEY}'", f"the queue {ALLOW} {KEY} is a file", f"the queue {ALLOW} lindqvist is a file", f"the queue {ALLOW} 10.1.2.3 is a file", f"{ALLOW}torvikquillfeather", f"the queue {ALLOW.upper()} internal"),
     UNSEEN: ("a\u202eb", "a\u200bb", "a\x1b[2Jb", "a\udcffb"),
 }
 DOUBTED = {

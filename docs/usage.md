@@ -366,9 +366,9 @@ steer memory check
 steer memory release
 ```
 
-`--kind` is `decision`, `lesson`, `reason` or `trial`. `--record` and `--file` name where it comes from: a record in the tracker of this project and a file that Git tracks, and `--replaces ID` names the entry that is no longer right. A text has at most 1,500 characters.
+`--kind` is `decision`, `lesson`, `reason` or `trial`. `--record` and `--file` name where it comes from: a record in the tracker of this project and a file that is in a commit, and `--replaces ID` names the entry that is no longer right. A text has at most 1,500 characters.
 
-- **Refused.** The text holds something that is private for sure: a secret, a mail address, the name of a person, an absolute path, a host that the project does not name, an account, a plan, a company. Nothing is written. The answer names the rule and not the value.
+- **Refused.** The text holds something that is private for sure: a secret, a mail address, the name of a person, an absolute path, a host that the project does not name, an account, a plan, a company. Nothing is written. The answer names the rule and not the value. A text with a marker that switches a check off, `pragma: allow`, is refused too.
 - **Waits.** The check is not sure, for example because of a name that the project does not know. The text becomes a personal note on this computer. STEER-IT shows it to no agent, `steer memory ask` only counts it, and you decide. It is a file in the state folder of STEER-IT, so a Claude Code session or a script that may read your files can open it. Codex and Copilot sessions that STEER-IT starts cannot. `steer memory release` lists these notes with their reasons, and `steer memory release ID` moves one into the project memory. Both need a person at a terminal. A text that is private for sure cannot be released.
 - **Written.** `steer memory ask` finds it from now on.
 

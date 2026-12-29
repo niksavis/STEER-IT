@@ -24,11 +24,12 @@ NAMES, TELEPHONE, AMOUNT = "an unknown name", "a number that can be a telephone 
 LINK, RANDOM = "a web address that the project does not hold", "a long random word"
 MAYBE_SECRET, MAYBE_PERSON = "a word that can be a secret", "a word that can be the name of a person or an account"
 PRIVATE_LIFE = "a word about work, pay, leave or health"
+MARKER = "a marker that switches a check off"
 LOCAL = "basicly.local.toml"
 GIT_SECONDS = 20
 OFFLINE = {"GIT_NO_LAZY_FETCH": "1", "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C.UTF-8"}
 NOT_TESTS = ("--", ".", ":(exclude,icase)*test*")
-PRAGMAS = re.compile(r"pragma:\s*allow\w*(?:\s+\w+)?", re.IGNORECASE)
+SWITCH_OFF = re.compile(r"pragma:\s*allow", re.IGNORECASE)
 COMMON_USERS = frozenset("root user users admin administrator ubuntu debian runner vscode node dev home test guest docker localhost".split())
 MACHINES = frozenset("noreply no-reply bot actions github dependabot renovate".split())
 NO_HOSTS = frozenset(("localhost", "::1", "::", ":::", "0.0.0.0", "example.com", "example.org", "example.net"))
@@ -151,10 +152,11 @@ def judge(text: str, known: Known) -> Verdict:
     plain = unicodedata.normalize("NFKC", text)
     if any(sign not in "\n\t" and unicodedata.category(sign)[0] == "C" for sign in plain):
         return Verdict((UNSEEN,))
-    plain = COMMIT.sub(lambda found: "commit" if found[0] in known.commits else found[0], PRAGMAS.sub(" ", plain))
+    plain = COMMIT.sub(lambda found: "commit" if found[0] in known.commits else found[0], plain)
     secret, maybe = _secrets(plain, known)
     bare = URL.sub(" ", plain)
     refuses = {
+        MARKER: lambda: SWITCH_OFF.search(plain),
         SECRET: lambda: secret or PINS.search(plain),
         MAIL: lambda: _mail(plain),
         NETWORK: lambda: any(not known.host(found[0]) for found in ADDRESSES.finditer(plain)),
@@ -180,7 +182,7 @@ def judge(text: str, known: Known) -> Verdict:
 
 
 def denied_in(text: str, known: Known) -> bool:
-    return bool(_privacy().hit(PRAGMAS.sub(" ", text), list(known.denied)))
+    return bool(_privacy().hit(text.replace(_privacy().ALLOW_PRAGMA, "\n"), list(known.denied)))
 
 
 def _hits(rules: dict[str, Callable[[], object]]) -> tuple[str, ...]:

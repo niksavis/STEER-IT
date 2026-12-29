@@ -105,8 +105,10 @@ def _place(project: Project, file: str) -> dict[str, str]:
     try:
         [name] = memory_door.git(Path.cwd(), "--literal-pathspecs", "ls-files", "--full-name", "--error-unmatch", "--", file)
         commit = "".join(memory_door.git(project.top, "--literal-pathspecs", "log", "-1", "--format=%h", "--", name))
+        if not commit:
+            raise ValueError(name)
     except (SourceError, ValueError):
-        raise SourceError("nothing was written: --file takes one file that Git tracks in this project") from None
+        raise SourceError("nothing was written: --file takes one file that is in a commit of this project") from None
     return {"file": name, "commit": commit}
 
 

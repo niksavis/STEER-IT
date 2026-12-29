@@ -145,6 +145,11 @@ class ToTheProjectMemory(Store):
         identity = self.add("we prune", file="signed.md")
         self.assertRegex(self.found("prune")[identity]["commit"], r"\A[0-9a-f]{7,40}\Z")
 
+    def test_a_file_that_is_in_no_commit_is_refused(self):
+        (self.top / "staged.md").write_text("x")
+        self.git("add", ".")
+        self.assertIn("--file takes one file that is in a commit", self.add("we prune", code=1, file="staged.md"))
+
     def test_a_file_name_with_other_letters_keeps_its_name_and_its_commit(self):
         (self.top / "bäume.md").write_text("x")
         self.git("add", ".")
