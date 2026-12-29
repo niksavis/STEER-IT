@@ -11,7 +11,7 @@ from fnmatch import fnmatch
 from functools import cache, cached_property
 from pathlib import Path
 
-from steer_it import beside, beside_build, facts, home_view, mail, migration, reach, repository, resolver, tracker
+from steer_it import beside, beside_build, facts, home_view, mail, memory_place, migration, reach, repository, resolver, tracker
 from steer_it.session import SourceError, state_folder
 
 HOMES = {"claude": ("CLAUDE_CONFIG_DIR", ".claude"), "codex": ("CODEX_HOME", ".codex"), "copilot": ("COPILOT_HOME", ".copilot")}
@@ -678,6 +678,8 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     for store in facts.NOT_PRIVATE:
         place = str(state / store)
         command += ["--bind" if store == own else "--ro-bind", place, place]
+    if memory := memory_place.opened():
+        command += ["--ro-bind", str(memory.resolve()), str(memory.resolve())]
     if beside.name() and beside_build.place().is_dir():
         command += ["--ro-bind", str(state / beside.PROGRAM), str(state / beside.PROGRAM)]
     if vault:
