@@ -20,7 +20,7 @@ STAGE, LONG_LEAD, EASE = 10, 13, 6
 SIGN, LEAST_BESIDE_SIGN, ROOM_TO_NAME = 4, 22, 24
 NO_RECORD = "no task known: the session holds no record. [b] shows the tasks"
 NO_TRACKER = "{missing}: this folder has no work tracker. This makes a folder that has one: steer workspace init FOLDER"
-NO_GOAL = "no goal for today. To set one: steer goal set --repo {project} --goal TEXT --proof COMMAND"
+SEE_GOALS = "{words}. [b] opens the page of goals"
 START_KEYS = (("[s]", "start a session: choose the folder, the tool and the first message"), ("[o]", "start the Orchestrator: it plans the work and directs the sessions"), ("[?]", "all keys"))
 ELSEWHERE = "A session that you start in another terminal on this machine appears here by itself."
 ACTIVITY_OFF = "[a] shows its last answer and its last calls"
@@ -733,7 +733,7 @@ def _aims(laid: list[tuple[str, list[Row], list[int]]], high: int, stage: Stage)
 
 def _goal(stage: Stage, name: str, rows: list[Row]) -> str:
     goal = visible(str(stage.view.goals.get(rows[0].project) or "")) if name != "ended" else ""
-    return f"goal: {goal}" if goal else "no goal for today"
+    return f"goal: {goal}" if goal else stage.view.no_goal
 
 
 def _project(canvas: Canvas, left: int, top: int, right: int, bottom: int, name: str, rows: list[Row], sizes: list[int], aims: int, stage: Stage) -> None:
@@ -824,7 +824,7 @@ def _foot(stage: Stage, name: str, rows: list[Row], room: int, space: int) -> Fo
     own = _own(room)
     project = rows[0].project if name != "ended" else ""
     goal = visible(str(stage.view.goals.get(project) or ""))
-    aims = wrap(f"goal: {goal}" if goal else NO_GOAL.format(project=visible(project)), own, 4) if project else []
+    aims = wrap(f"goal: {goal}" if goal else SEE_GOALS.format(words=stage.view.no_goal), own, 4) if project else []
     bricks = min(-(-_counts(stage, name, rows)[1] * 3 // (own + 1)), 3)
     found = _finished(stage, project) if project else []
     high, listed = len(aims) + 1 + bricks, max(len(found), 1) + 1
@@ -1181,7 +1181,7 @@ def _strip(canvas: Canvas, top: int, high: int, boxes: list[Box], bare: int, sta
             _scale(canvas, top + high - 1, end + 1, holds, first)
         if high >= 6:
             goal = visible(str(stage.view.goals.get(rows[0].project) or ""))
-            lines = told(f"goal: {goal}", inner, 2) if goal else ["no goal for today"]
+            lines = told(f"goal: {goal}", inner, 2) if goal else [stage.view.no_goal]
             for line, text in enumerate(lines, top + 1):
                 canvas.put(line, left + 2, text, TEXT if goal else SOFT)
             following, line = stage.view.progress.following.get(rows[0].project) or "", top + 1 + len(lines)
