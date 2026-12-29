@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import facts, memory, memory_door, memory_entries, memory_sources
+from steer_it import facts, memory, memory_door, memory_entries, memory_sources, resolver
 from steer_it.caller import Caller
 from steer_it.memory_door import MAIL, NAMES, RANDOM
 from steer_it.memory_entries import ENTRIES
@@ -78,12 +78,18 @@ class Store(unittest.TestCase):
     def on_disk(self):
         return "".join(path.read_text() for path in state_folder().rglob("*") if path.is_file())
 
+    def tracker(self, *identities):
+        entries = [{"id": identity, "status": "open", "claimed": False, "dates": {"created": "2026-12-01", "closed": None}, "writer": "", "closer": "", "fields": {"title": "count"}, "comments": []} for identity in identities]
+        self.start(mock.patch.object(memory_sources, "tracker", return_value=self.top))
+        self.start(mock.patch.object(memory_sources, "read_tracker", return_value={"records": entries, "damaged": 0, "age": 1}))
+
     def as_a_person(self):
         self.person.return_value = Caller(person=True)
 
 
 class ToTheProjectMemory(Store):
     def test_a_harmless_entry_is_found_with_its_origin(self):
+        self.tracker("pear-1")
         identity = self.add("we prune after the frost", kind="reason", record="pear-1", file="guide.md")
         hit = self.found("prune")[identity]
         self.assertEqual((hit["kind"], hit["text"], hit["record"], hit["file"], hit["project"], hit["state"]), ("reason", "we prune after the frost", "pear-1", "guide.md", "orchard", memory_entries.IN_FORCE))
@@ -113,8 +119,61 @@ class ToTheProjectMemory(Store):
 
     def test_a_denied_word_in_a_detail_is_refused(self):
         (self.top / memory_door.LOCAL).write_text(denied("friend", "torvik"))
+        self.tracker("torvik-1")
         self.assertIn(memory_door.DENIED, self.add("we prune", code=1, record="torvik-1"))
         self.assertEqual(self.on_disk(), "")
+
+    def test_a_record_that_the_tracker_does_not_hold_is_refused(self):
+        self.assertIn("in the tracker", self.add("we prune", code=1, record="maren-lindqvist"))
+        self.tracker("pear-1")
+        said = self.add("we prune", code=1, record="maren-lindqvist")
+        self.assertIn("in the tracker", said)
+        self.assertNotIn("lindqvist", said)
+        self.assertEqual(self.on_disk(), "")
+
+    def test_a_signed_commit_brings_no_mail_address_into_the_memory(self):
+        key = self.base / "key"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True, capture_output=True)
+        (self.base / "signers").write_text(f"plum@orchard.se {key.with_suffix('.pub').read_text()}")
+        for name, value in (("gpg.format", "ssh"), ("user.signingkey", str(key)), ("gpg.ssh.allowedSignersFile", str(self.base / "signers")), ("log.showSignature", "true")):
+            self.git("config", name, value)
+        (self.top / "signed.md").write_text("x")
+        self.git("add", "signed.md")
+        self.git("commit", "-q", "-S", "-m", "count")
+        shown = subprocess.run(["git", "log", "-1", "--format=%h"], env=OWN_GIT, capture_output=True, text=True, check=True)
+        self.assertIn("plum@", shown.stdout + shown.stderr)
+        identity = self.add("we prune", file="signed.md")
+        self.assertRegex(self.found("prune")[identity]["commit"], r"\A[0-9a-f]{7,40}\Z")
+
+    def test_a_file_name_with_other_letters_keeps_its_name_and_its_commit(self):
+        (self.top / "bäume.md").write_text("x")
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "count")
+        identity = self.add("we prune", file="bäume.md")
+        hit = self.found("prune")[identity]
+        self.assertEqual(hit["file"], "bäume.md")
+        self.assertTrue(hit["commit"])
+
+    def test_two_workspaces_around_a_project_do_not_stop_the_answer(self):
+        identity = self.add("we prune after the frost")
+        for folder in (self.base, self.top):
+            (folder / resolver.FILE).parent.mkdir(exist_ok=True)
+            (folder / resolver.FILE).write_text("")
+            if folder == self.base:
+                self.assertIn("goals: not checked, run steer memory check in the folder of the workspace", self.run_it(memory_entries.check))
+        answer = self.ask("prune", all_projects=True)
+        self.assertIn(identity, [hit["id"] for hit in answer["hits"]])
+        self.assertIn(ENTRIES, [each["source"] for each in answer["unreadable"]])
+        self.assertIn("goals: not checked, two STEER-IT workspaces", self.run_it(memory_entries.check))
+
+    def test_a_merge_of_an_older_history_keeps_the_memory(self):
+        identity = self.add("we prune after the frost")
+        self.git("branch", "orchard")
+        self.git("checkout", "-q", "--orphan", "older")
+        self.git("commit", "-q", "-m", "plant long ago")
+        self.git("checkout", "-q", "orchard")
+        self.git("merge", "-q", "--allow-unrelated-histories", "-s", "ours", "-m", "join", "older")
+        self.assertIn(identity, self.found("prune"))
 
     def test_a_worktree_shares_the_memory_and_another_project_does_not(self):
         identity = self.add("we prune after the frost")
@@ -207,6 +266,53 @@ class TheWaitingNotes(Store):
 
 
 class OutOfTheMemory(Store):
+    def test_a_note_that_is_removed_during_its_release_does_not_come_back(self):
+        identity, judged = self.add(DOUBTFUL), memory_door.known
+        self.as_a_person()
+
+        def removed_first(top):
+            self.run_it(memory_entries.remove, identity)
+            return judged(top)
+
+        with mock.patch.object(memory_door, "known", side_effect=removed_first):
+            self.assertIn("no note with this id", self.run_it(memory_entries.release, identity, code=1))
+        self.assertNotIn("prune", self.on_disk())
+
+    def test_an_entry_that_is_removed_during_the_check_does_not_come_back(self):
+        identity, refused = self.add("we prune after the frost"), memory_entries._refused
+        (self.top / memory_door.LOCAL).write_text(denied("work", "after the frost"))
+
+        def removed_first(entry, known):
+            self.run_it(memory_entries.remove, identity)
+            return refused(entry, known)
+
+        with mock.patch.object(memory_entries, "_refused", side_effect=removed_first):
+            self.assertNotIn(identity, self.run_it(memory_entries.check))
+        self.assertNotIn("prune", self.on_disk())
+
+    def test_a_denied_word_closes_an_entry_for_codex_and_copilot_too(self):
+        self.add("we prune after the frost")
+        (self.top / memory_door.LOCAL).write_text(denied("work", "after the frost"))
+        for variable in facts.CODEX_OR_COPILOT:
+            with self.subTest(variable), mock.patch.dict(os.environ, {variable: "1"}):
+                self.assertEqual(self.ask("prune", code=1)["hits"], [])
+
+    def test_a_denied_entry_that_denies_nothing_stops_the_check(self):
+        for text in ("[[privacy.denied]]\nname = 'x'\n", "[[privacy.denied]]\nname = 'x'\nword = 'y'\n", "[[privacy.deny]]\nname = 'x'\n", "[privacy]\ndenied = 'y'\n"):
+            with self.subTest(text):
+                (self.top / memory_door.LOCAL).write_text(text)
+                self.assertIn("denies nothing", self.add("we prune", code=1))
+        (self.top / memory_door.LOCAL).write_text("[other]\nname = 'x'\n")
+        self.add("we prune")
+
+    def test_a_damaged_note_is_named_by_the_check_and_can_be_removed(self):
+        identity = self.add(DOUBTFUL)
+        [held] = state_folder().glob("memory-waiting/*/facts.jsonl")
+        held.write_text(held.read_text().rstrip()[:-1])
+        self.assertIn("waiting notes: 1 damaged lines", self.run_it(memory_entries.check))
+        self.run_it(memory_entries.remove, identity)
+        self.assertNotIn("Torvik", self.on_disk())
+
     def test_a_removed_text_is_gone_from_the_disk(self):
         kept, gone, waits = self.add("we count twice"), self.add("we prune after the frost"), self.add(DOUBTFUL)
         for identity in (gone, waits):

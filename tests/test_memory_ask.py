@@ -390,7 +390,7 @@ class RealTracker(unittest.TestCase):
         self.steer("ledger", "comment", started, "--text", "The clicks come from a slow page.")
         for words in (["init", "-q"], ["add", "-A"], ["-c", "user.name=made-up", "-c", "user.email=made-up@example.invalid", "commit", "-q", "-m", f"fix: count clicks once ({started})"]):
             subprocess.run(["git", *words], cwd=self.place, env=self.environment, check=True, capture_output=True, timeout=60)
-        file = next(path for path in (self.place / ".basicly" / "ledger").rglob("*") if path.is_file())
+        file = next(path for path in (self.place / ".basicly" / "ledger").rglob("*.jsonl"))
         before = self.files()
         answer = json.loads(self.steer("memory", "ask", "slow", "clicks", "--file", str(file.relative_to(self.place))))
         self.assertEqual(self.files(), before)

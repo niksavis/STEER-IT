@@ -36,6 +36,7 @@ EXAMPLES = ("127.", "192.0.2.", "198.51.100.", "203.0.113.", "2001:db8:")
 TOP = "home|root|Users|Volumes|mnt|media|srv|data|opt|var|etc|usr|tmp|private|proc|dev|run|boot|bin|sbin|lib|workspace|workspaces|app"
 PLACES = re.compile(
     rf"(?<![\w.~/)\]}}>*$-])/(?:[\w.@+-]+/[\w.@+*{{<$-]|(?:{TOP})(?![\w-]))"
+    r"|(?:(?<=>)|(?<=\*\*)|(?<=\s-[A-Z]))/(?:home|root|Users|Volumes|mnt|media|srv|opt|var|etc|usr|tmp)/[\w.]"
     r"|(?<![\w/])~[\w-]*/|\$\{?HOME\b|%(?:USERPROFILE|APPDATA|HOMEPATH)%|\bfile:/|(?<![\w])[A-Za-z]:(?:\\|/(?!/))|\\\\[\w.$-]+\\[\w$]"
 )
 COMMIT = re.compile(r"\b[0-9a-f]{40}\b")
@@ -52,18 +53,20 @@ COMPUTERS = r"(?:hosts?|hostname|servers?|machine|laptop|desktop|workstation|vm|
 NAMED_COMPUTER = (
     re.compile(rf"\b(?i:{COMPUTERS})\s+(?i:(?:is\s+)?(?:named|called|is)\s+)?[`\"'(]?([\w.-]+)"),
     re.compile(rf"(?<![\w.-])([\w.-]+)[`\"']?\s+(?i:{COMPUTERS})\b"),
+    re.compile(r"\b(?i:runs?|running|lives|hosted|deployed)\s+on\s+[`\"']?(?!(?i:ubuntu|debian|windows|macos|linux|python|node)-)([\w.]+-[\w.-]+)"),
 )
-MAIL_ADDRESS = re.compile(r"(?<![\w/@])([\w.+%-]+)@((?:[\w-]+\.)+[a-z]{2,})(?![\w-])", re.IGNORECASE)
+MAIL_ADDRESS = re.compile(rf"(?<![\w/@])([\w.+%-]+)@((?:[\w-]+\.)+[a-z]{{2,}})(?![\w-])|(?<=[\w.]/)[\w.+%-]+@(?:[\w-]+\.)+(?:{ENDINGS})(?![\w-])", re.IGNORECASE)
 SPOKEN_MAIL = re.compile(r"[\w.+-]+\s*(?:\(at\)|\[at\]|\{at\}|<at>|\bat\b)\s*[\w-]+\s*(?:\(dot\)|\[dot\]|\{dot\}|<dot>|\bdot\b)\s*[a-z]{2,}\b|[\w.+-]+\s*(?:\(at\)|\[at\]|\{at\})\s*[\w-]+\.[a-z]{2,}", re.IGNORECASE)
 AT_A_WORD = re.compile(r"(?<![\w/@])([a-z][\w.-]*)@([a-z][\w-]*)(?![\w./-])", re.IGNORECASE)
 ADDRESSES = re.compile(rf"(?<![\w.])(?!127\.|0\.0\.0\.0)(?:{facts.OCTET}\.){{3}}{facts.OCTET}(?![\w]|\.\d)|{facts.COLONS}|(?<![\w:-])(?:[0-9a-f]{{2}}[:-]){{5}}[0-9a-f]{{2}}(?![\w:-])", re.IGNORECASE)
-PINS = re.compile(r"\b(?:pin|passcode|pass\s?code|unlock code|door code)\b(?:\s+code)?\s*(?:is|was|:|=)?\s*[`\"']?\d(?:[ -]?\d){3,7}\b|\becho\s+[^\s|]+\s*\|\s*sudo\b|\b(?:pw|pwd|passwort|lozinka)\b\s*(?:is|was|:|=)\s*\S+", re.IGNORECASE)
+PINS = re.compile(r"\b(?:pin|passcode|pass\s?code|unlock code|door code)\b(?:\s+code)?\s*(?:is|was|:|=)?\s*[`\"']?\d(?:[ -]?\d){3,7}\b|\becho\s+[^\s|]+\s*\|\s*sudo\b|\b(?:pw|pwd|passwort|lozinka)\b\s*(?:is|was|:|=)\s*\S+|\b(?:api[ _-]?key|pass(?:word|phrase)|secret|token)\s+[`\"']?(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{8,}", re.IGNORECASE)
 TIERS = "max|pro|plus|team|enterprise|business"
 PLANS = "max|pro|plus|teams?|enterprise|business|free|paid|premium|starter|student|individual|personal|corporate|company|trial|annual|yearly|monthly"
 OWNERS = r"my|our|his|her|their|your|whose|employer'?s?|company'?s?|client'?s?|customer'?s?"
 WORDING = re.compile(
     rf"\b(?:{PLANS})[\s-]+(?:\d+x?\s+)?(?:plan|tier|subscriptions?|(?<!free )(?<!trial )seats?|licen[cs]es?|accounts?|memberships?|quota)\b"
     rf"|\b(?:plan|tier|subscription|seats?)\s+(?:is|are|was|were)\s+(?:the\s+)?(?:{TIERS})\b|\b(?:up|down)grad\w+\s+(?:\w+\s+)?(?:from|to)\s+(?:the\s+)?(?:{TIERS})\b|\bfrom\s+(?:{TIERS})\s+to\s+(?:{TIERS})\b"
+    rf"|\b(?:claude|chatgpt|copilot|codex|openai|anthropic|github|cursor)\s+(?:code\s+)?(?:max|pro|enterprise|business|plus(?!\s+(?:the\s+)?(?:claude|chatgpt|copilot|codex|openai|anthropic|github|cursor)))\b"
     r"|\barn:aws[\w-]*:\S*\d{12}"
     rf"|\b(?:{OWNERS})\s+(?:[\w-]+\s+){{0,2}}(?:subscriptions?|accounts?|tenant|billing|invoices?|credit card|payroll|salary|employer|contract)\b"
     r"|\b(?:my|our|his|her|their)\s+(?:[\w-]+\s+)?(?:company|client|customer|boss|manager|colleague|coworker|wife|husband)\b"
@@ -71,7 +74,7 @@ WORDING = re.compile(
     r"|\b(?:logged|signed)\s+in\s+(?:as|with)\s+(?!an?\b|the\b)\S+",
     re.IGNORECASE,
 )
-ACCOUNTS = re.compile(r"\b(?:account|tenant|username|user name|user id|login|organi[sz]ation id|org id|customer id|subscription id)\b(?:\s+(?:name|id|number|no\.?))?\s*(?:is|was|:|=|#|named|called|to|as)?\s*([`\"']?)([\w.@-]+)", re.IGNORECASE)
+ACCOUNTS = re.compile(r"\b(?:account|tenant|username|user name|user id|login|organi[sz]ation id|org id|customer id|subscription id|(?:github|gitlab)\s+(?:user|handle))\b(?:\s+(?:name|id|number|no\.?))?\s*(?:is|was|:|=|#|named|called|to|as)?\s*([`\"']?)([\w.@-]+)", re.IGNORECASE)
 SIGNED_IN = re.compile(r"\b(?:log|sign)(?:s|ged|ned|ging|ning)?\s+in(?:to)?\b[^.\n]{0,40}?\bas\s+[`\"']?([\w.-]+)", re.IGNORECASE)
 COMPANY = re.compile(r"\b[A-ZÀ-Þ][\w&'.-]*(?:\s+[A-ZÀ-Þ&][\w&'.-]*)*,?\s+(?:Inc|Ltd|LLC|LLP|GmbH|AG|AB|Corp|Corporation|BV|B\.V|NV|N\.V|PLC|plc|KG|Oy|ApS|A/S|S\.A|SRL|S\.r\.l|Pty|d\.o\.o|d\.d|j\.d\.o\.o|Limited|Holdings?|Consulting|Bank|Insurance)\b")
 PEOPLE = frozenset(
@@ -99,6 +102,8 @@ DOES = re.compile(r"(?<![\w./@-])([^\W\d_]{3,})\s+(?:wrote|says|said|wants|wante
 HE = re.compile(r"\b(?:he|she|his|hers?|him)\b", re.IGNORECASE)
 INITIAL = re.compile(r"(?<![\w.])[a-z]\.\s?([^\W\d_]{3,})", re.IGNORECASE)
 MIXED = re.compile(r"(?<![\w/])[\w-]*(?=[a-zA-Z]*\d)(?=[a-z\d]*[A-Z])(?=[A-Z\d]*[a-z])[a-zA-Z\d]{14,}|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|(?<![\w.])\d{12}(?![\w.])")
+NAME_SHAPE = re.compile(r"(?:Mc|Mac|O['’])?[^\W\d_][^\W\d_A-ZÀ-Þ]+(?:[-'’][^\W\d_]+)*")
+CAPITALS = re.compile(r"(?<![\w./-])([A-ZÀ-Þ]{3,})\s+([A-ZÀ-Þ]{3,})(?![\w./-])")
 DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?\b|\b\d{1,2}[./]\d{1,2}[./]\d{4}\b")
 TELEPHONES = re.compile(r"(?<![\w.+-])(?:\+|00)\(?\d[\d ()./-]{6,18}\d(?![\w-])|(?<![\w.+/-])\(?0\d{1,4}\)?[ /-]\d{2,4}(?:[ -]?\d{2,4}){1,3}(?![\w-])|(?<![\w.+-])\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?![\w-])|\b(?:phone|tel|mobile|whatsapp|cell)\b[^\n\d]{0,20}\d[\d ()-]{5,}\d|\b(?:call|ring|phone|text)\b[^\n\d]{0,30}\d{3}[ -]?\d{3,}|\bext\.?\s?\d{1,5}\b", re.IGNORECASE)
 CURRENCY = r"USD|EUR|GBP|SEK|NOK|DKK|CHF|HRK|PLN|JPY|INR|AUD|CAD|dollars?|euros?|pounds?|kronor|kroner|kr|bucks|quid|francs?"
@@ -279,6 +284,8 @@ def _maybe_person(text: str, known: Known) -> bool:
 
 
 def _unknown_name(text: str, known: Known) -> bool:
+    if any(not known.word(found[1]) and not known.word(found[2]) for found in CAPITALS.finditer(text)):
+        return True
     for sentence in SENTENCE.split(text):
         beside = False
         for number, word in enumerate(re.split(r"[\s/]+", sentence)):
@@ -286,7 +293,7 @@ def _unknown_name(text: str, known: Known) -> bool:
             if beside and (bare.lower() in LINKING or re.fullmatch(r"[A-Z]\.?|&|and", bare)):
                 continue
             name = bool(re.fullmatch(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*", bare)) and not bare.isupper() and _named(bare, known)
-            if name and (beside or number and bare[1:].islower()):
+            if name and (beside or NAME_SHAPE.fullmatch(bare)):
                 return True
             beside = name and not word.endswith((",", ";", ":", ")"))
     return False
@@ -328,7 +335,7 @@ def known(top: Path) -> Known:
 def git(top: Path, *words: str, empty: bool = False) -> list[str]:
     clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     try:
-        done = subprocess.run(["git", *words], cwd=top, capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=GIT_SECONDS, env=clean | OFFLINE)
+        done = subprocess.run(["git", "-c", "log.showSignature=false", "-c", "core.quotePath=false", *words], cwd=top, capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=GIT_SECONDS, env=clean | OFFLINE)
     except subprocess.TimeoutExpired:
         raise SourceError(f"Git gave no answer in {GIT_SECONDS} seconds, so the text cannot be checked") from None
     except OSError:
@@ -371,5 +378,8 @@ def denied(top: Path) -> tuple[tuple[str, re.Pattern[str]], ...]:
             continue
         except (OSError, ValueError):
             raise SourceError(f"STEER-IT cannot read {LOCAL}, which holds the denied words, so the text cannot be checked") from None
-        found += _privacy().local_rules(data)
+        rules, privacy = _privacy().local_rules(data), data.get("privacy", {})
+        if not isinstance(privacy, dict) or not isinstance(listed := privacy.get("denied", []), list) or len(rules) != len(listed) or (privacy and "denied" not in privacy):
+            raise SourceError(f"{LOCAL} holds an entry that denies nothing, so the text cannot be checked. Each [[privacy.denied]] needs a text for name and a text for token")
+        found += rules
     return tuple(found)

@@ -33,7 +33,7 @@ def of(folder: Path) -> Project:
         raise SourceError("STEER-IT cannot open this folder")
     try:
         top = Path("".join(memory_door.git(folder, "rev-parse", "--show-toplevel")))
-        first = memory_door.git(top, "rev-list", "--max-parents=0", "HEAD")[-1]
+        first = memory_door.git(top, "rev-list", "--first-parent", "--max-parents=0", "HEAD")[-1]
     except (SourceError, IndexError):
         raise NotThere("the project memory needs a Git repository with a commit, and this folder is in none") from None
     name = re.sub(r"[^\w.-]", "_", resolver.checkout(top).name)

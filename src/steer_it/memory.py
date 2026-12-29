@@ -2,7 +2,7 @@ import json
 import sqlite3
 import sys
 from collections.abc import Callable, Iterable
-from contextlib import closing, suppress
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -138,8 +138,12 @@ def _read(file: str | None, every: bool, private: bool) -> _Read:
 def _entries(read: _Read, refused: bool, every: bool) -> None:
     folders = [Path.cwd()]
     if every:
-        with suppress(resolver.NoWorkspace, resolver.OldWorkspace):
+        try:
             folders = [folder for folder in memory_sources._workspace_folders() if folder.is_dir()]
+        except resolver.NoWorkspace, resolver.OldWorkspace:
+            pass
+        except SourceError as error:
+            read.fail(ENTRIES, f"only this project, {error}")
     waiting, seen = 0, set()
 
     def entries(folder: Path) -> list[Item]:
