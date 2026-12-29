@@ -109,6 +109,15 @@ class Question(Cockpit):
         self.assertIn(room_notice.NORMAL, asking.press("y"))
         self.assertIsNone(room.read())
 
+    def test_the_whole_question_shows_in_the_smallest_window(self) -> None:
+        room.give("CHIEF", 12, 400)
+        self.notice.refresh(0)
+        running = self.notice.running()
+        for name in ("W3", "CHIEF"):
+            text = self.asked(name).text
+            with self.subTest(name):
+                self.assertTrue(watch.readable(text, watch._bottom([], 50, running, text, watch.HELD_LINES)))
+
     def test_an_agent_and_a_session_that_is_not_in_the_list_get_no_question(self) -> None:
         asking = room_notice.Asking(0.0)
         self.assertIn("not in the list", asking.open("NOBODY"))
