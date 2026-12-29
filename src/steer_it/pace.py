@@ -53,6 +53,12 @@ def windows(moment: int) -> dict[str, dict]:
     return _found(moment)[0]
 
 
+def five_hour(now: float) -> tuple[float | None, bool]:
+    kept = {writer: {"five_hour": windows["five_hour"]} for writer, windows in _documents(folder()).items() if windows.get("five_hour", {}).get("resets_at", now) > now}
+    window = _chosen(kept, frozenset()).get("five_hour")
+    return (float(window["used_percentage"]), now - window["read_at"] <= FRESH_S) if window else (None, False)
+
+
 def show() -> int:
     try:
         print(report(now()))

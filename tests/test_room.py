@@ -1,0 +1,142 @@
+import contextlib
+import json
+import os
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from unittest import mock
+
+from steer_it import boxes, bring, bring_wait, entries, mail, pace, room
+from steer_it.session import SourceError
+from tests.test_bring_wait import OWNER, Waits
+
+
+class Held(Waits):
+    def setUp(self) -> None:
+        super().setUp()
+        clean = mock.patch.dict(os.environ, {"BASICLY_USAGE_SNAPSHOT_DIR": ""})
+        clean.start()
+        self.addCleanup(clean.stop)
+        for name, conversation in (("CHIEF", "oak"), ("W3", "elm")):
+            self.listed(name, conversation)
+        self.chief = "CHIEF"
+
+    def listed(self, name: str, conversation: str, pid: int = 0) -> None:
+        with mock.patch.object(entries, "process", return_value={"pid": pid or 9000 + len(name), "began": 1, "boot": "b"}):
+            entries.enter(*entries.add(name, tool="claude", folder="/", conversation=conversation))
+
+    def usage(self, percent: float, resets_in: float = 3600, read_ago: float = 0) -> None:
+        now = time.time()
+        window = {"used_percentage": percent, "resets_at": now + resets_in, "read_at": now - read_ago, "readings": [[now - read_ago, percent]]}
+        pace.folder().mkdir(parents=True, exist_ok=True)
+        (pace.folder() / "statusline.json").write_text(json.dumps({"format": pace.FORMAT, "version": pace.VERSION, "writer": "statusline", "windows": {"five_hour": window}}))
+
+    def brought(self, sender: str = "CHIEF", receiver: str = "W3", most: int = 60) -> int:
+        self.who, count = {"name": receiver, "number": 1}, 0
+        while count < most:
+            self.send(sender, receiver, mail.NOTE, f"rain {count}")
+            code, said = self.event("Stop")
+            if code != bring.WAKES:
+                break
+            self.turn(said)
+            self.now += 1800
+            count += 1
+        return count
+
+    @contextlib.contextmanager
+    def later(self, seconds: float) -> Iterator[None]:
+        at = time.time() + seconds
+        with mock.patch.object(room.time, "time", return_value=at):
+            yield
+
+
+class Limit(Held):
+    def test_messages_of_the_holder_arrive_until_the_number_and_then_the_normal_limit_holds(self) -> None:
+        room.give("CHIEF", 8, 25)
+        self.assertEqual(self.brought(), 25 + bring.MOST_FROM_ONE)
+        self.assertEqual((room.read().used, room.read().ended(time.time())), (25, True))
+
+    def test_messages_to_the_holder_use_the_same_room(self) -> None:
+        room.give("CHIEF", 8, 25)
+        self.assertEqual(self.brought("W3", "CHIEF"), 25 + bring.MOST_FROM_ONE)
+        self.assertEqual(room.read().used, 25)
+
+    def test_after_its_time_only_the_normal_limit_holds(self) -> None:
+        room.give("CHIEF", 1, 200)
+        with self.later(3601):
+            self.assertEqual(self.brought(), bring.MOST_FROM_ONE)
+        self.assertEqual(room.read().used, 0)
+
+    def test_two_other_sessions_stop_at_the_normal_limit(self) -> None:
+        self.listed("W4", "ash", 77)
+        room.give("CHIEF", 8, 200)
+        self.assertEqual(self.brought("W4"), bring.MOST_FROM_ONE)
+        self.assertEqual(room.read().used, 0)
+
+    def test_the_room_rests_from_98_percent_until_the_window_of_the_usage_ends(self) -> None:
+        room.give("CHIEF", 8, 200)
+        for percent, resets_in, read_ago, count in ((97.9, 3600, 0, 30), (98.0, 3600, 0, 0), (98.0, 3600, 3000, 0), (100.0, -1, 3000, 30)):
+            with self.subTest(percent=percent, resets_in=resets_in, read_ago=read_ago):
+                bring_wait._change(OWNER, lambda kept: kept.goes_on())
+                self.take("W3")
+                self.usage(percent, resets_in, read_ago)
+                self.assertEqual(self.brought(most=30), count or bring.MOST_FROM_ONE)
+
+    def test_without_a_reading_the_room_works_up_to_its_number(self) -> None:
+        self.assertEqual(pace.five_hour(time.time()), (None, False))
+        room.give("CHIEF", 8, 3)
+        self.assertEqual(self.brought(), 3 + bring.MOST_FROM_ONE)
+
+    def test_a_wake_that_brings_nothing_uses_nothing(self) -> None:
+        room.give("CHIEF", 8, 200)
+        self.send("CHIEF", "W3", mail.NOTE, "rain")
+        self.who = {"name": "W3", "number": 1}
+        with mock.patch.object(bring_wait.mail, "bring", return_value=([], [], [])):
+            self.assertEqual(self.event("Stop")[0], 0)
+        self.assertEqual(room.read().used, 0)
+
+    def test_room_that_comes_later_wakes_the_waiting_program(self) -> None:
+        self.assertEqual(self.brought(), bring.MOST_FROM_ONE)
+        self.calls = [lambda: None] * 4 + [lambda: room.give("CHIEF", 8, 200)]
+        before = self.now
+        self.assertEqual(self.event("Stop")[0], bring.WAKES)
+        self.assertLess(self.now - before, 5.0)
+
+
+class File(Held):
+    def test_only_a_listed_session_gets_a_room_of_a_known_size(self) -> None:
+        for name, hours, messages in (("NOBODY", 8, 200), ("CHIEF", 0, 200), ("CHIEF", 25, 200), ("CHIEF", 8, 0), ("CHIEF", 8, 401)):
+            with self.subTest(name=name, hours=hours, messages=messages), self.assertRaises(SourceError):
+                room.give(name, hours, messages)
+        self.assertIsNone(room.read())
+
+    def test_a_new_room_takes_the_place_of_the_old_one(self) -> None:
+        room.give("W3", 8, 200)
+        room.give("CHIEF", 4, 100)
+        self.assertEqual((room.read().holder, room.read().most), ("CHIEF", 100))
+        self.assertFalse(room.end("W3"))
+        self.assertTrue(room.end("CHIEF"))
+        self.assertIsNone(room.read())
+
+    def test_a_damaged_file_gives_no_room(self) -> None:
+        room.give("CHIEF", 8, 200)
+        good = json.loads(room.place().read_text())
+        for text in ("", "[]", "{", json.dumps(good | {"most": 100000}), json.dumps(good | {"until": good["until"] + 10**6}), json.dumps(good | {"used": -5}), json.dumps(good | {"more": 1})):
+            with self.subTest(text[:20]):
+                room.place().write_text(text)
+                self.assertIsNone(room.read())
+                self.assertEqual(room.left("W3", "CHIEF"), 0)
+
+    def test_the_room_goes_on_after_a_restart_and_not_with_another_session_of_the_name(self) -> None:
+        room.give("CHIEF", 8, 200)
+        for number, conversation, held in ((2, "oak", 200), (2, "fir", 0), (1, "fir", 200)):
+            with self.subTest(number=number, conversation=conversation), mock.patch.object(entries, "read", return_value={"open": True, "number": number, "conversation": conversation}):
+                self.assertEqual(room.left("W3", "CHIEF"), held)
+        with mock.patch.object(entries, "state", return_value=entries.ENDED), mock.patch.object(boxes, "free"):
+            entries.close("CHIEF", 1)
+        self.assertEqual(room.left("W3", "CHIEF"), 0)
+
+    def test_the_file_lies_beside_the_list_and_only_the_person_reads_it(self) -> None:
+        room.give("CHIEF", 8, 200)
+        self.assertEqual(room.place().parent, entries.folder().parent)
+        self.assertEqual(Path(room.place()).stat().st_mode & 0o077, 0)
