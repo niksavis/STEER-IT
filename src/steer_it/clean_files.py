@@ -76,7 +76,7 @@ def tracked(place: Path) -> tuple[set[str], list[str]]:
     if hidden := [entry for entry in listed if entry[:1].islower() or entry[:1] == SKIPPED]:
         raise Unproved(f"Git is told not to look at {len(hidden)} of its files, so changes there would not show")
     paths = b"\0".join(entry.partition(b"\t")[2] for entry in listed) + b"\0"
-    if listed and (filtered := clean_git.attribute(place, "filter", paths)):
+    if listed and (filtered := [path for name in ("filter", "ident") for path in clean_git.attribute(place, name, paths)]):
         raise Unproved(f"a filter of Git changes {len(filtered)} of its files, such as {clean_git.shown(filtered[0])}, so a change there may not show")
     return {os.fsdecode(entry.partition(b"\t")[2]) for entry in listed}, [os.fsdecode(entry[3:]).rstrip("/") for entry in entries]
 

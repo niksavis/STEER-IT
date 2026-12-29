@@ -19,7 +19,7 @@ LONGEST = 60
 
 
 QUOTES = re.compile(r"""["'\\]""")
-SLASHES = re.compile("//+")
+SLASHES = re.compile(r"/(?:\.?/)+")
 
 
 @dataclass(frozen=True)
