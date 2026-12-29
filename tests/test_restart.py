@@ -1016,6 +1016,7 @@ class ByAgents(Restarting):
         self.told = self.patched(herdr, "notify")
         self.patched(herdr, "find", return_value=None)
         self.patched(herdr, "inside", return_value=True)
+        self.in_an_empty_herdr_tab()
 
     def background(self, mode="default", *flags, cwd=None, **held):
         window = self.session(f"--permission-mode={mode}", *flags, kind="background", id=ATTACH, **({"cwd": str(cwd)} if cwd else {}))
@@ -1095,10 +1096,13 @@ class ByAgents(Restarting):
     def test_a_refusal_names_the_one_step_that_gives_the_role(self):
         self.background()
         (state_folder() / role_holder.OVERSEERS).unlink()
-        self.own[0]["name"] = "red plum"
-        step = "A person makes this session the Orchestrator once, in a terminal, and it goes on: steer move 'red plum' --role orchestrator"
-        for refused in (self.run_it()[2], self.stop()[1]):
-            self.assertIn(step, refused)
+        for own, step in (
+            ("plum-2", "A person makes this session the Orchestrator once, in a terminal, and it goes on: steer move plum-2 --role orchestrator"),
+            ("red plum", "in a terminal, after a new name for it with /rename in its window, because no command of STEER-IT takes the name red plum, and it goes on: steer move NAME --role orchestrator"),
+        ):
+            self.own[0]["name"] = own
+            for refused in (self.run_it()[2], self.stop()[1]):
+                self.assertIn(step, refused)
 
     def test_an_agent_names_a_size_only_from_150k_to_500k(self):
         window = self.session()
@@ -1497,6 +1501,8 @@ class ByAgents(Restarting):
             (["local_agent"], {}, "it would end 1 open task (a subagent)"),
             (["monitor", "session_cron"], {}, "it would end 2 open tasks (a monitor, a timer)"),
             (["new\x1b[31m_kind"], {}, "it would end 1 open task (new [31m_kind)"),
+            ([], {"drainableMonitors": 1}, "it would end a monitor"),
+            ([], {"job": {"selfWake": True}}, "it would end a timer"),
             ([], {"queued": 1}, "it would end 1 message that it has not read"),
             ([], {"wake": {"at": 1}}, "it would end a timer"),
         ):
@@ -1528,6 +1534,9 @@ class ByAgents(Restarting):
             {"session": {"jobId": "another"}},
             {"session": {"status": "busy"}},
             {"session": {"statusUpdatedAt": None}},
+            {"session": {"statusUpdatedAt": 10**400}},
+            {"drainableMonitors": "0"},
+            {"drainableMonitors": -1},
             {"began": "1"},
             {"tasks": None},
             {"tasks": False},
@@ -1566,6 +1575,51 @@ class ByAgents(Restarting):
                 self.assertIn("STEER-IT cannot see if there is unsent text: the tabs do not answer", self.stop()[1])
             self.assertIsNone(window.poll())
             self.assertEqual(self.stop(), (0, ""))
+
+    def panes(self, **shown):
+        words = {pid: runs for pid, (_, _, runs) in enumerate(shown.values(), 4_000_000)}
+        self.patched(herdr, "agents", return_value=[{"agent": "claude", "pane_id": pane, "agent_session": {"value": session}} for pane, (session, _, _) in shown.items()])
+        self.patched(herdr, "screen", side_effect=lambda pane, *_: shown[pane][1])
+        self.patched(herdr, "processes", side_effect=lambda pane: {"shell_pid": 1, "foreground_processes": [{"pid": 4_000_000 + [*shown].index(pane)}]})
+        read = host_tab._words
+        self.patched(host_tab, "_words", side_effect=lambda pid: words.get(pid) or read(pid))
+
+    def test_an_empty_line_in_herdr_hides_no_draft_and_no_text_in_another_view(self):
+        window = self.background()
+        real = lambda name: (Path(__file__).parent / "fixtures" / "herdr" / f"{name}.ansi").read_bytes().decode()
+        empty, attached, list_of_all = real("claude-empty-named").replace(" pear ", " plum "), ["claude", "attach", ATTACH], ["claude", "agents"]
+        self.screen.return_value = ("", "one")
+        draft, text = "plum did not stop: its Herdr tab shows a stashed draft", "plum did not stop: its input line in its Herdr tab holds text"
+        for panes, words in (
+            ({"one": (IDENTITY, real("claude-stashed-named"), attached)}, draft),
+            ({"one": (IDENTITY, real("claude-stashed"), attached)}, draft),
+            ({"one": ("", empty, list_of_all), "two": (IDENTITY, real("claude-half-typed"), attached)}, text),
+            ({"one": ("", empty, attached), "two": ("", real("claude-stashed-named"), list_of_all)}, draft),
+            ({"one": ("", real("claude-empty"), list_of_all)}, "STEER-IT cannot see if there is unsent text: no tab shows its input line"),
+        ):
+            with self.subTest(words=words, panes=[*panes]):
+                self.panes(**panes)
+                code, err = self.stop()
+                self.assertEqual(code, 1)
+                self.assertIn(words, err)
+        self.panes(one=("", empty, attached))
+        tab = replace(host_tab.IN_HERDR, pane="%7", in_shell=True)
+        with mock.patch.object(host_tab, "of", return_value=tab):
+            for shown, words in ((host_tab.Screen("x", typed="its tab holds text"), "plum did not stop: its tab holds text"), (host_tab.Screen(None, doubt="a menu is open"), "unsent text: a menu is open")):
+                with self.subTest(words=words), mock.patch.object(host_tab, "read", return_value=shown):
+                    self.assertIn(words, self.stop()[1])
+        self.assertIsNone(window.poll())
+        self.assertEqual(self.stop(), (0, ""))
+
+    def test_the_input_line_is_read_last(self):
+        self.in_a_worktree()
+        self.background(cwd=self.root / "lane")
+        order = []
+        unsaved, line = restart._unsaved, restart._line_unseen
+        self.patched(restart, "_unsaved", side_effect=lambda *given: (order.append("git"), unsaved(*given))[1])
+        self.patched(restart, "_line_unseen", side_effect=lambda *given: (order.append("line"), line(*given))[1])
+        self.assertEqual(self.stop(), (0, ""))
+        self.assertEqual(order, ["git", "line"])
 
     def test_an_agent_stops_no_session_whose_worktree_still_has_a_background_run(self):
         window = self.background()

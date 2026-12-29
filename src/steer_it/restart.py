@@ -252,6 +252,9 @@ def may_stop(name: str, tool: str, who: caller.Caller) -> None:
         raise SourceError(f"{name} did not stop: STEER-IT cannot prove which process it is. A person can decide it in a terminal: steer stop {name}")
     if not entries.used_by(pid):
         raise SourceError(f"{name} did not stop: {OTHER_LIST}. A person can decide it in a terminal: steer stop {name}")
+    folder = str(entry.get("cwd") or "")
+    _allowed(name, folder, (), (), "stop")
+    unsaved = _unsaved(Path(folder))
     commands, stamp = _commands(pid, began, below, known), _stamp(session_id, pid, began)
     tasks, timers, _ = _background(stamp.get("background"))
     counted = job_count.read(str(entry.get("id") or ""), session_id, pid, began)
@@ -260,28 +263,29 @@ def may_stop(name: str, tool: str, who: caller.Caller) -> None:
     if timers:
         ends.append(f"{timers} {'timer' if timers == 1 else 'timers'}")
     ends += lifecycle.stop_would_end(tool, name, session_id)
-    folder = str(entry.get("cwd") or "")
     _allowed(name, folder, ends, unknown, "stop", doubt=unseen)
-    if unsaved := _unsaved(Path(folder)):
+    if unsaved:
         raise SourceError(f"{name} did not stop: {unsaved}. Let the session save them first. A person can decide it in a terminal: steer stop {name}")
 
 
 def _line_unseen(name: str, session_id: str, attach_id: str, pid: int) -> str:
-    if _screen(name, session_id)[1]:
-        return ""
     listed = [entry for entry in claude._entries(move.QUICK_SECONDS) if entry.get("pid")]
+    empty = _screen(name, session_id)[1]
     try:
         tab = host_tab.of(session_id, attach_id, name, pid, lambda: listed)
         shown = host_tab.read(tab, name) if tab else None
         typed = host_tab.holds(tab, shown.typed) if tab and shown and shown.typed else host_tab.unsent(session_id, attach_id, name, pid, listed)
     except SourceError as error:
         return str(error)
-    typed = typed or host_tab.unsent_in_herdr(session_id, attach_id, name, pid, listed, False, "")[0]
-    if typed:
-        raise SourceError(f"{name} did not stop: {typed}. A person can decide it in a terminal: steer stop {name}")
-    if tab is None or shown is None:
-        return NOT_SHOWN.format(name=shlex.quote(name))
-    return shown.doubt or tab.unclear
+    is_shown = bool(tab and shown and not shown.doubt and not tab.unclear)
+    left, is_proven = host_tab.unsent_in_herdr(session_id, attach_id, name, pid, listed, is_shown, empty)
+    if typed or left:
+        raise SourceError(f"{name} did not stop: {typed or left}. A person can decide it in a terminal: steer stop {name}")
+    if tab and shown and shown.doubt:
+        return shown.doubt
+    if is_proven or (not attach_id and not tab and empty):
+        return ""
+    return tab.unclear if tab else NOT_SHOWN.format(name=shlex.quote(name))
 
 
 def _unsaved(folder: Path) -> str:

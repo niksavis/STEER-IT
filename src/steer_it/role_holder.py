@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from steer_it import claude, entries, seat, seen
-from steer_it.session import SourceError, state_folder
+from steer_it.session import NAME, SourceError, state_folder
 
 FILE = "orchestrator.json"
 OVERSEERS = "overseers.json"
@@ -115,7 +115,11 @@ def step(name: str) -> str:
 
 
 def way(process: tuple[int, int] | None, listed: Iterable[dict]) -> str:
-    return "" if process is None else f". A person makes this session the Orchestrator once, in a terminal, and it goes on: {step(named(process, listed)[0])}"
+    if process is None:
+        return ""
+    own = named(process, listed)[0]
+    first = "" if not own or NAME.fullmatch(own) else f", after a new name for it with /rename in its window, because no command of STEER-IT takes the name {seen.clean(own, 64)}"
+    return f". A person makes this session the Orchestrator once, in a terminal{first}, and it goes on: {step('' if first else own)}"
 
 
 def _own(process: tuple[int, int], listed: Iterable[dict]) -> str:

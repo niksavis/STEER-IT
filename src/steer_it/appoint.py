@@ -63,7 +63,7 @@ def _free(name: str, session: str, process: tuple[int, int]) -> None:
             raise SourceError(f"nothing changed. {source} knows {name} as {known}, and a session keeps its role. For the role {role.ORCHESTRATOR}, start a new session: steer start NAME --role {role.ORCHESTRATOR}")
     other = role.other_orchestrator(session)
     if other:
-        raise SourceError(f"nothing changed. Another session is the Orchestrator: {seen.clean(other.name or other.id[:8], 64)}. One runs at a time. End that one first: steer stop {shlex.quote(other.name or other.id)}")
+        raise SourceError(f"nothing changed. Another session is the Orchestrator: {seen.clean(other.name or other.id[:8], 64)}. One runs at a time. End that one first: steer stop {shlex.quote(seen.clean(other.name or other.id, 64))}")
     if role_holder.held_by_another(process):
         raise SourceError("nothing changed. The process of the last Orchestrator still runs, or STEER-IT cannot tell. Look at the sessions first: steer needs")
     if role._starts_now():
