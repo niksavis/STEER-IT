@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, exchange_notice, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
+from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, exchange_notice, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, room_notice, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
 from steer_it.cockpit_rules import Place
 from steer_it.needs import collect, visible
 from steer_it.question import open_by, stamp
@@ -38,7 +38,7 @@ CONTEXT_EVERY = 30
 CLAIMS_EVERY = 60
 PROGRESS_EVERY = 120
 NEWS_EVERY = 60
-NOTICE_LINES, QUESTION_LINES = 2, 8
+NOTICE_LINES, HELD_LINES, QUESTION_LINES = 2, 3, 8
 NOTICE_AT_LEAST = 8
 TAB_ROOM = 32
 START_TIMEOUT = 200
@@ -60,7 +60,7 @@ SEEN_FOR = 0.4
 OPEN_FOR = 1.5
 NEXT_DIGIT = 1.0
 DIGITS = tuple("0123456789")
-NEEDS_NUMBER = frozenset("\r\n\t lxy")
+NEEDS_NUMBER = frozenset("\r\n\t lxyr")
 LISTS_OTHERS = frozenset("deh")
 SWALLOW_FOR = 2.0
 ASK = "? y/n"
@@ -153,7 +153,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     asking = consent.Asking(sys.stdin.isatty() and sys.stdout.isatty())
     gate = held.Held()
     gate.start()
-    notice, exchange = passkey_notice.Notice(), exchange_notice.Notice()
+    notice, exchange, sizing = passkey_notice.Notice(), exchange_notice.Notice(), room_notice.Asking(SEEN_FOR)
     news = visibility.News()
     mice = mouse.Mouse()
     pasting = Pasting()
@@ -286,6 +286,11 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         typing = docking and opener.typing()
         opened, bar = _opened(starter, view, chosen_row, goals, known, found, everything, columns, docking, typing, reading, opener, mice)
         asks = "" if docking or starter.popup else question(asking, view.call(), starter)
+        if sizing.text and (asks or docking or goals.open or starter.popup or starter.mode or view.call()):
+            sizing.close()
+            starter.closed(room_notice.NOTHING)
+        gives = sizing.text
+        asks = asks or gives
         waits = any(row.waits for row in view.rows)
         digits.left(time.monotonic())
         view.typed, view.wrong = digits.typed, "" if acting.text(note_room) else digits.wrong
@@ -294,13 +299,19 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             front = _picture(view, loud, columns, rows, [], feed, "", None).page
         fronted = size
         for said in (asks, later(asking, docking, view.call(), opened is None)):
-            view.asks = "" if waits else said or hidden
-            bottom = [*_bottom([], columns, noticed)[:-1], *_bottom([], columns, held_back, said if waits else "")[:-1], *(cockpit.key_lines(confirms, columns, 1) if confirms else []), *_bottom(bar, columns)]
+            view.asks = "" if waits or gives else said or hidden
+            bottom = [*_bottom([], columns, noticed)[:-1], *_bottom([], columns, held_back, said if waits or gives else "", HELD_LINES)[:-1], *(cockpit.key_lines(confirms, columns, 1) if confirms else []), *_bottom(bar, columns)]
             picture = partial(_picture, view, loud, columns, rows, bottom, feed, acting.text(note_room) or visible(starter.told), opened)
             screen = picture()
             if not asks or readable(asks, screen.lines):
                 break
             asks, hidden = "", later(asking, docking, view.call(), opened is None)
+        if gives and asks:
+            sizing.drawn()
+        elif gives:
+            sizing.close()
+            starter.told, gives = "Make the window larger to give a session room for more messages.", ""
+            continue
         opener.say(signs.words(view, TAB_ROOM))
         lines, seen, named = screen.lines, screen.shown, view.call()
         drawn = _paint(lines, columns, rows, colour, drawn)
@@ -379,6 +390,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     key = mouse.arrow(int(value)) if kind == "wheel" else "\r" if kind == "open" else str(value)
                 if starter.swallows(key):
                     continue
+                if sizing.text:
+                    starter.told, collected_at = sizing.press(key), None
+                    break
                 if asks and not starter.mode and not view.call() and (answered := asking.press(key)) is not None:
                     starter.told, collected_at = answered, None
                     break
@@ -393,6 +407,11 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 if not goals.open and key in STOP_KEYS:
                     if chosen := view.selected():
                         starter.ask_stop(chosen.session)
+                    continue
+                if not goals.open and key == room_notice.KEY:
+                    if chosen := view.selected():
+                        starter.told = sizing.open(chosen.session.name or "")
+                        break
                     continue
                 if key in (consent.KEY, consent.NO) and hidden and not asks and not goals.open:
                     starter.told = "" if readable(hidden, lines) else hidden
@@ -664,14 +683,14 @@ class Pasting:
         return keys
 
 
-def _notices(notice: passkey_notice.Notice, exchange: exchange_notice.Notice, columns: int) -> tuple[str, list[passkey_notice.Change], str, list[exchange_notice.Held]]:
+def _notices(notice: passkey_notice.Notice, exchange: exchange_notice.Notice, columns: int) -> tuple[str, list[passkey_notice.Change], str, list[exchange_notice.Held | room_notice.Ended]]:
     noticed, confirmable = notice.shown(partial(_fits, columns))
-    held_back, holding = ("", []) if confirmable else exchange.shown(partial(_fits, columns))
+    held_back, holding = (exchange.running(), []) if confirmable else exchange.shown(partial(_fits, columns, most=HELD_LINES))
     return noticed, confirmable, held_back, holding
 
 
-def _fits(columns: int, text: str) -> bool:
-    return len(cockpit.told_lines(text, columns, NOTICE_LINES + 1)) <= NOTICE_LINES
+def _fits(columns: int, text: str, most: int = NOTICE_LINES) -> bool:
+    return len(cockpit.told_lines(text, columns, most + 1)) <= most
 
 
 class Question(Protocol):
@@ -724,8 +743,8 @@ def _box(starter: Starter, asks: str, typed: str) -> str | None:
     return "question" if asks else "number" if typed else None
 
 
-def _bottom(keys: cockpit.Bar, columns: int, notice: str = "", question: str = "") -> list[cockpit.Line]:
-    warned = [replace(line, style=style) for text, style, most in ((notice, f"1;{cockpit.ASKED}", NOTICE_LINES), (question, cockpit.BOLD, QUESTION_LINES)) if text for line in cockpit.told_lines(text, columns, most)]
+def _bottom(keys: cockpit.Bar, columns: int, notice: str = "", question: str = "", least: int = NOTICE_LINES) -> list[cockpit.Line]:
+    warned = [replace(line, style=style) for text, style, most in ((notice, f"1;{cockpit.ASKED}", least), (question, cockpit.BOLD, QUESTION_LINES)) if text for line in cockpit.told_lines(text, columns, most)]
     return [*warned, *cockpit.key_lines(keys, columns, 1)]
 
 
@@ -983,6 +1002,9 @@ class Starter:
         self.stopping = None
         self.stopping_tab = None
         self.again = False
+        self.closed(told)
+
+    def closed(self, told: str) -> None:
         self.closed_at = time.monotonic()
         self.closed_told = told
 
