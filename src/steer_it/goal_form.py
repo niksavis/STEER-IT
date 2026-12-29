@@ -1,4 +1,3 @@
-import contextlib
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
@@ -402,8 +401,7 @@ class Form:
             self.said = f"Nothing was stored: {error}" if self.kept is None else f"Nothing was discarded: {error}"
             return False
         if self.proposal is not None:
-            with contextlib.suppress(OSError):
-                goal_propose.drop(self.proposal)
+            goal_propose.drop(self.proposal)
         return True
 
     def bar(self) -> Bar:

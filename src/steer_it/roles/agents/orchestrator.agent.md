@@ -49,7 +49,7 @@ If the workspace has no project yet, ask the person which project comes first. I
 5. Give a worker that runs already only more work on the same task. Check that order in the workspace folder: `steer send --order --to NAME --record ID --seen N --repo PROJECT --goal TEXT --limits TEXT --proof TEXT`. N is the number `max_seq` that `steer ledger show ID` prints in the project folder. The command prints the order and sends nothing. Add `--deliver` to type it into an idle Claude Code session. When it cannot deliver, give the person the text and the name of the session.
 6. Follow the work with `steer needs` and `steer status`. A report of the worker is on the task: run `steer ledger show ID` in the project folder. When a session is silent for an hour, read its task and its git log before you ask it.
 7. Check a result yourself before you report it. Read the change, and run the proof when it only reads. A report without proof is not done.
-8. When the task is delivered and cleaned up, close its worker with `steer stop NAME`. Leave a resting session open only when its task is open and the rest is shorter than about 4 hours.
+8. When the task is delivered and cleaned up, close its worker with `steer stop NAME`. Only a person can close a Codex or Copilot worker, so ask for that. Leave a resting session open only when its task is open and the rest is shorter than about 4 hours.
 
 Work on one thing for each project at a time. Finish what is started before you start more.
 

@@ -149,12 +149,13 @@ def _given(root: Path, event: Event) -> Proposal:
 
 def _keep(root: Path, given: Proposal, history: History) -> None:
     every = _every(root)
-    if given.digest in _refused(every):
+    if given.digest in _refused([one for one in every if one.store in (goal_request.OF_THE_OWNER, given.store)]):
         raise SourceError("a person refused this proposal. Propose something else, or ask why")
     if sum(one.target != given.target for one in waiting(root, history)) >= MOST_WAITING:
         raise SourceError(f"{MOST_WAITING} proposals wait for an answer already. Wait until a person answers them")
     _write(given.store, given)
-    _drop_older(given, [one for one in every if one.store == given.store])
+    for older in _older(given, [one for one in every if one.store == given.store]):
+        drop(older)
 
 
 def _every(root: Path) -> list[Proposal]:
@@ -165,10 +166,8 @@ def _refused(every: list[Proposal]) -> set[str]:
     return {one.digest for one in every if one.state == REFUSED}
 
 
-def _drop_older(than: Proposal, every: list[Proposal]) -> None:
-    for one in every:
-        if one.state == WAITS and one.target == than.target and one.digest != than.digest and one.moment <= than.moment:
-            drop(one)
+def _older(than: Proposal, every: list[Proposal]) -> list[Proposal]:
+    return [one for one in every if one.state == WAITS and one.target == than.target and one.digest != than.digest and one.moment <= than.moment]
 
 
 def waiting(root: Path, history: History) -> list[Proposal]:
@@ -180,8 +179,10 @@ def waiting(root: Path, history: History) -> list[Proposal]:
 
 def stands(proposal: Proposal, history: History) -> bool:
     event = proposal.event
+    if event.by or event.proposed_by or event.settles:
+        return False
     if event.action == goals.STARTS:
-        if event.previous or (event.project and event.parent):
+        if event.previous or (event.project and event.parent) or _is_answered(proposal, history):
             return False
         try:
             goals.starts(history, event)
@@ -196,18 +197,31 @@ def stands(proposal: Proposal, history: History) -> bool:
     return event.action == goals.CHANGES or (now.state == goals.RUNNING and not goals.differences(now.now, event))
 
 
+def _is_answered(proposal: Proposal, history: History) -> bool:
+    began = [one for each in history.goals for one in each.events if one.action == goals.STARTS]
+    return any((one.project, one.parent, one.title.casefold()) == proposal.target and _is_time(one.at) and datetime.fromisoformat(one.at) >= proposal.moment for one in began)
+
+
 def refuse(proposal: Proposal) -> None:
     refused = replace(proposal, state=REFUSED, at=_now())
     _write(goal_request.OF_THE_OWNER, refused)
     if proposal.store != goal_request.OF_THE_OWNER:
         with contextlib.suppress(OSError):
             _write(proposal.store, refused)
-    _drop_older(proposal, _every(Path(proposal.root)))
+    for older in _older(proposal, _every(Path(proposal.root))):
+        if not drop(older):
+            _write(goal_request.OF_THE_OWNER, replace(older, state=REFUSED, at=_now()))
 
 
-def drop(proposal: Proposal) -> None:
-    with contextlib.suppress(OSError), goal_request._folder(proposal.store, last=FOLDER) as folder:
-        os.unlink(f"{proposal.digest}.json", dir_fd=folder)
+def drop(proposal: Proposal) -> bool:
+    try:
+        with goal_request._folder(proposal.store, last=FOLDER) as folder:
+            os.unlink(f"{proposal.digest}.json", dir_fd=folder)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return True
 
 
 def tidy(root: Path, history: History) -> None:
@@ -218,8 +232,11 @@ def tidy(root: Path, history: History) -> None:
 
 
 def _write(store: str, proposal: Proposal) -> None:
-    said = {"v": FORMAT, "root": proposal.root, "note": goals.note(proposal.event), "session": proposal.session, "at": proposal.at, "state": proposal.state, "digest": proposal.digest}
-    goal_request._write(store, said, FOLDER)
+    goal_request._write(store, _said(proposal), FOLDER)
+
+
+def _said(proposal: Proposal) -> dict[str, object]:
+    return {"v": FORMAT, "root": proposal.root, "note": goals.note(proposal.event), "session": proposal.session, "at": proposal.at, "state": proposal.state, "digest": proposal.digest}
 
 
 def _of(store: str) -> list[Proposal]:
@@ -242,15 +259,17 @@ def _read(store: str, folder: int, name: str) -> Proposal | None:
         event = goals.parse({"text": said["note"]})
     except (ValueError, RecursionError):
         return None
-    if event is None or said["digest"] != name.removesuffix(".json") or _digest(said["root"], event) != said["digest"] or not _is_past(said["at"]):
+    if event is None or said["digest"] != name.removesuffix(".json") or _digest(said["root"], event) != said["digest"] or not _is_time(said["at"], can_come=said["state"] == REFUSED):
         return None
-    return Proposal(store, said["session"], said["at"], event, said["digest"], said["state"], said["root"])
+    found = Proposal(store, said["session"], said["at"], event, said["digest"], said["state"], said["root"])
+    refused = json.dumps(_said(replace(found, state=REFUSED, at=_now())))
+    return found if len(refused) <= goal_request.LARGEST else None
 
 
-def _is_past(at: str) -> bool:
+def _is_time(at: str, can_come: bool = True) -> bool:
     try:
         moment = datetime.fromisoformat(at)
-        return moment.tzinfo is not None and moment <= datetime.now(UTC)
+        return moment.tzinfo is not None and (moment <= datetime.now(UTC) or can_come)
     except (ValueError, OverflowError):
         return False
 

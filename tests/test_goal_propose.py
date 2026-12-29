@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 import sys
 from dataclasses import replace
@@ -178,6 +179,36 @@ class ByTwoTools(Proposing):
             with mock.patch.object(goal_propose, "_write", side_effect=lambda store, said: self.fail_for(store, one.store) or write(store, said)):
                 self.no()
         self.assertEqual((self.form, self.starter.told, self.waits()), (None, goal_form.REFUSED, []))
+
+    def test_a_yes_to_the_newer_proposal_of_a_new_goal_ends_the_older_one_for_good(self):
+        for title, newer in (("Open the shop", CODEX), ("open the Shop", CODEX), ("Open the shop", AGENT), ("open the Shop", AGENT)):
+            with self.subTest(title=title, newer=newer), mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root.parent / title / next(iter(newer)))}):
+                self.looks(HISTORY)
+                self.proposed("--title", title, "--text", "It sells bread", agent=AGENT if newer is CODEX else CODEX)
+                self.proposed("--title", "Open the shop", "--text", "It sells bread and milk", agent=newer)
+                self.asks()
+                self.agrees()
+                made = replace(self.stored()[-1], at=goal_propose._now())
+                for ending in ({"action": goals.CHANGES}, {"action": goals.REACHES}, {"action": goals.CHANGES, "title": "Open two shops"}):
+                    after = replace(made, id=goals.new_yes(), previous=made.id, reason="r", at=goal_propose._now(), **ending)
+                    self.looks(goals.History((*HISTORY.goals, goals.Goal(made.goal, (after,), (after, made)))))
+                    self.assertEqual((self.waits(), self.asks()), ([], ""))
+                self.proposed("--title", "Open the shop", "--text", "It sells bread")
+                self.assertEqual([one.event.text for one in self.waits()], ["It sells bread"])
+
+    def test_a_no_to_the_newer_proposal_holds_for_an_older_one_that_cannot_be_removed(self):
+        self.proposed("--title", "The mill grinds", "--text", "Flour for a year", agent=CODEX)
+        self.proposed("--title", "The mill grinds", "--text", "Flour for two years")
+        self.asks()
+        with mock.patch.object(goal_propose.os, "unlink", side_effect=PermissionError(13, "Permission denied")):
+            self.no()
+        self.assertEqual((self.waits(), self.asks()), ([], ""))
+
+    def test_a_refusal_that_no_person_gave_stops_no_other_tool(self):
+        self.proposed("--title", "The mill grinds", "--text", "x", agent=CODEX)
+        (one,) = self.waits()
+        goal_propose._write(one.store, replace(one, state=goal_propose.REFUSED))
+        self.proposed("--title", "The mill grinds", "--text", "x")
 
     def fail_for(self, store, closed):
         if store == closed:
@@ -383,7 +414,7 @@ class Kept(Proposing):
 
     def test_a_new_goal_with_words_that_the_question_does_not_show_is_not_offered(self):
         store, whole = goal_propose.goal_request.OF_THE_OWNER, str(self.root.resolve())
-        for hidden, waits in (({}, 1), ({"project": "shop"}, 1), ({"parent": FARM}, 1), ({"previous": "Sell the farm"}, 0), ({"project": "shop", "parent": FARM}, 0)):
+        for hidden, waits in (({}, 1), ({"project": "shop"}, 1), ({"parent": FARM}, 1), ({"previous": "Sell the farm"}, 0), ({"by": "2"}, 0), ({"proposed_by": "2"}, 0), ({"settles": ("2",)}, 0), ({"project": "shop", "parent": FARM}, 0)):
             with self.subTest(hidden=hidden):
                 event = replace(START, goal=goals.new_goal(), id=goals.new_yes(), title="The mill grinds", at="", **hidden)
                 one = goal_propose.Proposal(store, SESSION, "2026-12-10T10:00:00Z", event, goal_propose._digest(whole, event), goal_propose.WAITS, whole)
@@ -397,6 +428,31 @@ class Kept(Proposing):
         goal_propose.refuse(replace(one, at=(datetime.now(UTC) - goal_propose.OLD - timedelta(days=1)).isoformat()))
         goal_propose.tidy(self.root, HISTORY)
         self.assertIn("a person refused this proposal", self.refused("--title", "The mill grinds", "--text", "x"))
+
+    def test_a_refusal_holds_when_the_clock_goes_back(self):
+        self.proposed("--title", "The mill grinds", "--text", "x")
+        (one,) = self.waits()
+        goal_propose.refuse(one)
+        goal_propose._write(one.store, replace(one, state=goal_propose.REFUSED, at=(datetime.now(UTC) + timedelta(minutes=5)).isoformat()))
+        self.assertIn("a person refused this proposal", self.refused("--title", "The mill grinds", "--text", "x"))
+
+    def test_a_file_whose_refusal_could_not_be_read_again_is_not_offered(self):
+        self.proposed("--title", "The mill grinds", "--text", "x")
+        (place,) = self.folder().iterdir()
+        said = json.loads(place.read_text())
+        for size, waits in ((100, 1), (7000, 0)):
+            with self.subTest(size=size):
+                place.write_text(json.dumps(said | {"session": "é" * size}, ensure_ascii=False), encoding="utf-8")
+                self.assertLess(place.stat().st_size, goal_propose.goal_request.LARGEST)
+                self.assertEqual(len(self.waits()), waits)
+
+    def test_a_change_of_a_goal_with_two_versions_or_an_unsaved_one_is_not_offered(self):
+        self.proposed("--goal", START.title, "--text", "Feed two towns")
+        other = replace(START, id=goals.new_yes(), text="Another text")
+        for versions, waits in (((START,), 1), ((START, other), 0), ((replace(START, waits="not yet"),), 0)):
+            with self.subTest(versions=len(versions)):
+                self.looks(goals.History((goals.Goal(FARM, versions, versions),)))
+                self.assertEqual(len(self.waits()), waits)
 
     def test_a_proposal_of_another_workspace_is_not_offered(self):
         self.proposed("--title", "The mill grinds", "--text", "Flour for a year")

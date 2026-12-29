@@ -53,7 +53,7 @@ In the cockpit, press `s`, then `Ctrl+R`, and choose the role. The panel shows t
 
 ## One task, one session
 
-The built-in Orchestrator starts a new worker for each new task, and gives a running worker only more work on the same task. A long session costs more: it is shortened again and again. When the task is delivered and cleaned up, the Orchestrator closes the worker with `steer stop NAME`. A resting session stays open only when its task is open and the rest is shorter than about 4 hours.
+The built-in Orchestrator starts a new worker for each new task, and gives a running worker only more work on the same task. A long session costs more: it is shortened again and again. When the task is delivered and cleaned up, the Orchestrator closes the worker with `steer stop NAME`. It cannot close a Codex or Copilot worker, so it asks you to do that. A resting session stays open only when its task is open and the rest is shorter than about 4 hours.
 
 ## The Orchestrator changes no project
 
