@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, move, role, start_values
+from steer_it import claude, move, role, start_values, take_over
 
 SECRET = "sesame"
 
@@ -79,6 +79,17 @@ class Printed(unittest.TestCase):
                 own = self.started("overseer", program)
                 given = ["--agent", own["agent"], "--agents", own["agents"], "--append-system-prompt", claude.facts.NOTICE]
                 self.assertEqual(self.shown(*given), (given, ""))
+
+    def test_the_hooks_and_the_sentence_that_bring_messages_stay_as_steer_it_wrote_them(self):
+        for kind in ("worker", "orchestrator"):
+            with self.subTest(kind=kind), mock.patch.object(role, "_program", return_value="/opt/bin/steer"):
+                words = take_over.options([], kind, str(self.root))
+                texts = words[words.index("--append-system-prompt") + 1]
+                self.assertIn(take_over.bring.TOLD, texts)
+                given = ["--settings", words[words.index("--settings") + 1], "--append-system-prompt", texts]
+                self.assertEqual(self.shown(*given), (given, ""))
+                given[-1] += f" {SECRET}"
+                self.assertEqual(self.shown(*given)[0], given[:2])
 
     def test_a_changed_guard_or_text_of_a_role_is_only_named(self):
         own = self.started("orchestrator")

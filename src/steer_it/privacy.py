@@ -38,8 +38,7 @@ def own_view() -> bool:
 
 
 def hide(sessions: list[Session]) -> tuple[list[Session], list[str]]:
-    terminal = sys.stdout.isatty()
-    private = terminal and (_own_view or not in_multiplexer())
+    terminal, private = sys.stdout.isatty(), _shows_all()
     notes = []
     if not private and any(session.tool in CODEX_OR_COPILOT_TOOLS for session in sessions):
         notes.append(HIDDEN)
@@ -58,7 +57,19 @@ def seen(session: Session) -> Session:
 
 
 def unnamed(session: Session) -> str:
-    return f"a {session.tool} session (name {NOT_HERE})" if session.tool in CODEX_OR_COPILOT_TOOLS else "-"
+    return _nameless(session.tool) if session.tool in CODEX_OR_COPILOT_TOOLS else "-"
+
+
+def name_with(tool: str, name: str) -> str:
+    return _nameless(tool) if tool in CODEX_OR_COPILOT_TOOLS and not _shows_all() else name
+
+
+def _nameless(tool: str) -> str:
+    return f"a {tool} session (name {NOT_HERE})"
+
+
+def _shows_all() -> bool:
+    return sys.stdout.isatty() and (_own_view or not in_multiplexer())
 
 
 def _shown(session: Session, terminal: bool, private: bool) -> Session:

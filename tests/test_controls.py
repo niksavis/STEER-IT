@@ -70,6 +70,7 @@ BRANCHES = {
     ("watch._watch", "key == consent.KEY and (asks or not goals.open)"): "question-yes activity-on activity-off",
     ("watch._watch", "key == team.ALL_KEYS and (not goals.open)"): "all-keys",
     ("watch._watch", "key == passkey_notice.KEY and confirmable"): "passkeys goals-others",
+    ("watch._watch", "key == exchange_notice.KEY and holding"): "let-go-on goals-others",
     ("watch._watch", "key == 'b' or (key == ESCAPE and level == 'goals')"): "goals-open goals-close",
     ("watch._watch", "key == ESCAPE and level == 'screen'"): "screen-close",
     ("watch._watch", "key == ' ' and view.big and (not goals.open) and (not reading)"): "cards-or-board",

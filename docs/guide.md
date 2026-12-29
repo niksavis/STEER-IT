@@ -79,6 +79,7 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `s` | Start a session: Claude Code, Codex or Copilot. Or open a [terminal tab](#open-a-terminal-tab) |
 | `x` or `Del` | Ask to stop the selected session. Wait for the prompt, then press `y` to confirm or `n` to cancel. For a hosted Codex session, this closes its tab and keeps the conversation unarchived. |
 | `b` | Goals and tasks of the workspace |
+| `g` | Let the sessions go on that the marked line above the keys names. They hold back messages because one session sent 20. Press it again for the next ones |
 | `a` | Show or stop showing what each agent is doing. See [Privacy](#privacy) |
 | `m` | Give the mouse back to the terminal, to mark text |
 | `?` | Show all keys |
@@ -125,6 +126,8 @@ steer start Overseer --role overseer
 
 [Roles](roles.md) says how to start a worker and how to choose the tool, the model and your own text. See [what works across tools today](design/metaharness.md) for the limits of automatic delivery.
 
+When you leave sessions alone for long, look at the cockpit from time to time. After 20 messages from one sender without a word of yours in the receiving session, the next ones wait. No message is lost. A marked line above the keys names the sessions. Press `g` to let the named ones go on. Then the next ones show, if there are more. Or write in the receiving session. [Messages between sessions](usage.md#send-messages-between-sessions) says why.
+
 ## Privacy
 
 STEER-IT sends nothing over the internet. It has no telemetry and no server on the internet. What it reads and writes stays in files on your computer.
@@ -141,7 +144,7 @@ STEER-IT sends nothing over the internet. It has no telemetry and no server on t
 - If STEER-IT cannot save an off in `config.toml`, it writes the file `~/.local/state/steer-it/read-sessions-off`, and every STEER-IT process stops the reads. `steer activity on` removes that file. If STEER-IT cannot write that file either, it says that the reads could not be stopped.
 - The cockpit keeps the number of each session, the names of Claude Code sessions, the titles of their tasks and the color of each project in three files in `~/.local/state/steer-it`: `cockpit-numbers.json`, `cockpit-titles.json` and `cockpit-colours.json`. It never saves the name of a Codex or Copilot session, because that name can repeat your first message.
 - Without a terminal, STEER-IT does not ask. Until you have answered, it opens no session file.
-- Some text of an agent reaches STEER-IT without a session file. The table below names it: the reason that Claude Code gives for a wait, the tool input of a permission request, and the visible screen of a Herdr pane, for `steer send --deliver` and for the session that you select in a cockpit with tabs, and the title and screen of a hosted Codex or Copilot tab, to see if it asks you something.
+- Some text of an agent reaches STEER-IT without a session file. The table below names it: the reason that Claude Code gives for a wait, the tool input of a permission request, and the visible screen of a Herdr pane, for `steer send --deliver` and for the session that you select in a cockpit with tabs, the title and screen of a hosted Codex or Copilot tab, to see if it asks you something, and the screens of the tabs of STEER-IT, to find a Claude Code session and its input line.
 
 ### Without your yes
 
@@ -163,6 +166,11 @@ These reads happen with or without your yes:
 | `claude agents --json`, a command of Claude Code | the name, process id, session id, state, the reason it waits, and the folder of each session |
 | `~/.claude/sessions/PID.json` | the session id, the time of the last state change and the agent type |
 | `~/.codex/thread-writer-locks/` and `/proc` | which Codex sessions run, their process id and folder; from the environment of a Codex process, only the variable `HERDR_TAB_ID` |
+| `/proc` of a Claude Code process in a tab or a window | its program, start options, terminal, start time and state, the namespaces that it runs in, and for `steer health` its memory and processor time |
+| `/proc` of the Claude Code process of a listed session | from its environment, `HOME`, `XDG_STATE_HOME` and `STEER_IT_BESIDE`, to see if it uses the same state folder of STEER-IT, and `XDG_RUNTIME_DIR`, for the cockpit |
+| `/proc` of the parents of a command that depends on who asks, such as `steer restart`, and of a process that asks the cockpit for an action, with its parents | their program, command line, parent process, start time and input terminal, to see if a person or a coding agent asks. Only when the cockpit is asked, also the names of their environment variables, not the values |
+| `ss`, a command of Linux, and `/proc` of the background service of Claude Code | at `steer restart` and at `steer move NAME --role ROLE`: which service a tab or a window with Claude Code is connected to, the service's view of the file system, and the folder of the file `daemon.log` that it holds open. From `daemon.lock` in that folder, only the process number. In that folder and in yours, STEER-IT looks if `jobs`, `sessions` and `projects` are the same folder, and by the names in `jobs` and `projects` if that folder holds the session. It opens no file in them for this check |
+| `settings.json` in your Claude Code settings folder, and `settings.json` and `settings.local.json` in `.claude` of the session's folder | the permission mode (`permissions.defaultMode`) and the autocompact size (`autoCompactWindow`) that a session starts with, for `steer restart` and `steer move`. `steer health`, `steer status`, `steer brief` and the hook of STEER-IT in Claude Code read that size too |
 | `~/.codex/models_cache.json` | the available model names and reasoning effort levels for the Codex start dialog |
 | `~/.copilot/session-state/*/inuse.*.lock` and `/proc` | which Copilot sessions run, their process id and folder |
 | `~/.codex/sessions/` and `~/.copilot/session-state/*/` | the names of the files and folders, to find a session by its id, and the time of the last change of a file, for the list in a tab with more than one conversation. STEER-IT opens no file in them |
@@ -170,6 +178,8 @@ These reads happen with or without your yes:
 | your Git settings with the files that they include, and the settings of uv, Go and Cargo | at the start of a Codex or Copilot session, to make a [cleaned copy](session-view.md#your-home-folder) for it without passwords and tokens |
 | a certificate file that a variable such as `SSL_CERT_FILE` or your Git settings name | at the start of such a session, a copy for it, when the file holds no key |
 | the event that the Claude Code hook receives | the session id, folder and title; for a permission request, the tool and its input |
+| the event that the message hooks of a Claude Code session in the list receive | the session id; the text of each prompt, only to see if it is a message that STEER-IT brought, a text of another program or your own; the text of each prompt that the session schedules, to know it again; and if the command `echo STEER-IT receipt` ran or opened a permission dialog. STEER-IT saves no word of a prompt, only a hash of each of the last 50 scheduled ones |
+| the tabs of STEER-IT, while a message waits for a Claude Code session, and before STEER-IT restarts or moves one | the visible screen, to find the session and to see if its input line is empty |
 | the Claude Code settings files | the hook commands and `disableAllHooks`, only for `steer doctor` |
 | `~/.local/state/basicly/usage-snapshots/` | the Claude Code usage percent and reset time that the basicly status line writes |
 | the Herdr pane of a Claude Code session | the visible screen, for `steer send --deliver`, to check that the input box is empty |
@@ -193,7 +203,7 @@ These reads happen only after your yes:
 | Folder | What it holds |
 | --- | --- |
 | `~/.config/steer-it/` | `config.toml` with your answer and the page port, and your registered passkeys |
-| `~/.local/state/steer-it/` | the sessions that STEER-IT saw, with name, folder, process id, state times and the path of the Claude conversation file; the history of the live view; the notes that sessions share; usage stops; the gate log; the tracker folders; the messages between sessions with their text, in `mail`; the place of the cockpit; for each workspace the project that you used last in the New session panel; the build caches of Codex and Copilot sessions and the cleaned copies of your settings for them |
+| `~/.local/state/steer-it/` | the sessions that STEER-IT saw, with name, folder, process id, state times and the path of the Claude conversation file; the history of the live view; the notes that sessions share; usage stops; the gate log; the tracker folders; the messages between sessions with their text, in `mail`; for each Claude Code session with the message hooks, and for each of its conversations, its session id, the names of the senders, the ids of messages, times, counts and the hashes of scheduled prompts; the place of the cockpit; for each workspace the project that you used last in the New session panel; the build caches of Codex and Copilot sessions and the cleaned copies of your settings for them |
 | `~/.local/state/basicly-briefs/` | the briefs of sessions that STEER-IT started |
 | `$XDG_RUNTIME_DIR/steer-it/` and `$XDG_RUNTIME_DIR/steer-it-verifier/` | open permission requests with the tool input, the server socket and the socket of the cockpit. These folders are in memory, and they are gone after you log out |
 

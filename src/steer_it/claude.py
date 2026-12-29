@@ -10,7 +10,7 @@ from glob import escape
 from itertools import islice
 from pathlib import Path
 
-from steer_it import asked, beside, beside_build, consent, facts, state as saved_state
+from steer_it import asked, beside, beside_build, bring, consent, facts, state as saved_state
 from steer_it.masking import masked_lines
 from steer_it.open_question import OpenQuestions
 from steer_it.session import Call, Group, Kind, Latest, Session, SourceError, environment, not_started, prompt_text, run_as_itself, run_tool, tokens
@@ -99,7 +99,7 @@ def open_here(name: str, prompt: str | None = None, hooks: str | None = None, **
 
 
 def added_text(given: str) -> str:
-    return given.replace(facts.NOTICE, "").replace(TRUN, "").strip()
+    return given.replace(facts.NOTICE, "").replace(TRUN, "").replace(bring.TOLD, "").strip()
 
 
 def _options(name: str, prompt: str | None, system: str | None = None, **chosen: str | None) -> list[str]:
@@ -148,8 +148,17 @@ def pid(name: str) -> int | None:
     return int(found[0]["pid"]) if len(found) == 1 else None
 
 
+def in_background(name: str) -> tuple[str, str, int] | None:
+    found = _in_background(name)
+    return (str(found[0]["sessionId"]), str(found[0]["id"]), int(found[0]["pid"])) if len(found) == 1 else None
+
+
+def _in_background(name: str) -> list[dict]:
+    return [entry for entry in _named(name) if entry.get("kind") == "background" and entry.get("id")]
+
+
 def _background(name: str) -> dict:
-    found = [entry for entry in _named(name) if entry.get("kind") == "background" and entry.get("id")]
+    found = _in_background(name)
     if len(found) != 1:
         raise SourceError(f"{len(found)} running background sessions have the name {name}. Run: claude agents")
     return found[0]

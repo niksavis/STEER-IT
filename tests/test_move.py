@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
-from steer_it import consent, move
+from steer_it import bring, consent, idle, move, processes
 from steer_it.session import SourceError
 
 IDENTITY = str(uuid.uuid4())
@@ -105,8 +105,8 @@ else:
             time.sleep(0.6)
             sys.exit(f"No conversation found with session ID: {words[1]}")
     (root / "ready").write_text(str(os.getpid()))
-    if (root / "hook").exists():
-        subprocess.Popen(["sh", "-c", (root / "hook").read_text()], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for hook in root.glob("hook*"):
+        subprocess.Popen(["sh", "-c", hook.read_text()], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if (root / "busy").exists():
         subprocess.run(["sh", "-c", "sleep 60; true"])
     time.sleep(60)
@@ -433,6 +433,34 @@ class Moves(Window):
         self.assertLess(text.index("/background"), text.index("Move it here"))
         move.save(move.ALWAYS)
         self.assertTrue(move.asks_first(offer))
+
+    def test_the_shell_that_waits_for_messages_is_no_command_of_the_session(self):
+        program = self.root / "bin" / "steer"
+        program.parent.mkdir(exist_ok=True)
+        wait = "import fcntl, sys, time; held = open(sys.argv[1], 'w'); fcntl.flock(held, fcntl.LOCK_EX); time.sleep(60)"
+        for busy, lost in ((False, ()), (True, ("1 running command or tool server of the session",))):
+            with self.subTest(busy=busy), mock.patch.object(move.role, "programs", return_value=[str(program)]):
+                if busy:
+                    (self.root / "busy").touch()
+                (self.root / "hook").write_text(bring.hook(str(program)))
+                program.write_text(f"#!/bin/sh\nwhile [ ! -e '{self.root}/place' ]; do sleep 0.02; done\nexec {sys.executable} -c \"{wait}\" \"$(cat '{self.root}/place')\"\n")
+                program.chmod(0o755)
+                window = self.session()
+                place = idle._place(window.pid, move._began(window.pid), idle.BRING)
+                place.parent.mkdir(parents=True, exist_ok=True)
+                (self.root / "next").write_text(str(place))
+                self.assertEqual(move._shells(window.pid) - busy, 1)
+                (self.root / "next").rename(self.root / "place")
+                until = time.monotonic() + 10
+                while not any(idle._holds(each.pid, place) for each in processes.tree(window.pid, processes.every())[1:]) and time.monotonic() < until:
+                    time.sleep(0.02)
+                self.assertEqual(move.look(IDENTITY).lost, lost)
+                os.killpg(window.pid, signal.SIGKILL)
+                window.wait()
+                for name in ("place", "ready"):
+                    (self.root / name).unlink(missing_ok=True)
+                for entry in (self.root / "listed").glob("*.json"):
+                    entry.unlink()
 
     def test_an_idle_session_names_what_nobody_can_see_and_puts_the_move_first(self):
         self.session()
