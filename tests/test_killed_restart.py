@@ -12,8 +12,7 @@ from unittest import mock
 from steer_it import control, half_way, move, needs, restart, role, seen
 from steer_it.session import Group, Session, SourceError, state_folder
 from tests import test_move, test_restart
-
-ATTACH = f"c{uuid.uuid4().hex[:7]}"
+from tests.test_move import ATTACH
 
 
 def dies(*_, **__):
@@ -27,10 +26,11 @@ class Killing(test_restart.Restarting):
         self.identity = str(uuid.uuid4())
         for owner in (test_move, test_restart):
             self.patched(owner, "IDENTITY", new=self.identity)
+        self.saves(self.identity)
 
     def background(self, mode="default"):
         window = self.session(f"--permission-mode={mode}", kind="background", id=ATTACH)
-        self.job(ATTACH, f"--permission-mode={mode}", "--name=plum")
+        self.job(ATTACH, f"--permission-mode={mode}", f"--name={self.name}")
         self.status(window.pid, move._began(window.pid), jobId=ATTACH, **self.about)
         self.turn(window, mode)
         return window
@@ -127,6 +127,7 @@ class Killed(Killing):
                 self.identity = str(uuid.uuid4())
                 for owner in (test_move, test_restart):
                     self.patched(owner, "IDENTITY", new=self.identity)
+                self.saves(self.identity)
                 work = self.root / "work"
                 (work / ".git").mkdir(exist_ok=True)
                 with contextlib.chdir(work), control._event_log() as log:
@@ -280,6 +281,7 @@ class Killed(Killing):
                 self.identity = str(uuid.uuid4())
                 for owner in (test_move, test_restart):
                     self.patched(owner, "IDENTITY", new=self.identity)
+                self.saves(self.identity)
                 with self.forgotten({"agent": kind}, kind):
                     self.refuses("STEER-IT did not open plum again", said, f"claude --resume {self.identity}")
                 self.assertEqual((self.run_it()[0], self.notes(), len(self.running())), (0, [], 1))
@@ -350,6 +352,7 @@ class Killed(Killing):
         self.identity, old = str(uuid.uuid4()), self.identity
         for owner in (test_move, test_restart):
             self.patched(owner, "IDENTITY", new=self.identity)
+        self.saves(self.identity)
         self.turn(self.session("--permission-mode=default"))
         code, out, _ = self.run_it("n")
         self.assertEqual((code, len(self.asked), self.calls(), len(self.notes())), (0, 1, [], 1))

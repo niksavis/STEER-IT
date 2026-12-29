@@ -10,17 +10,20 @@ import tempfile
 import time
 import tomllib
 import unittest
+import uuid
 from pathlib import Path
 from unittest import mock
 
 from steer_it import bring, consent, idle, move, processes
 from steer_it.session import SourceError
 
-IDENTITY = "11111111-2222-4333-8444-555555555555"
+IDENTITY = str(uuid.uuid4())
+ATTACH, OPENED, COPIED = (f"{first}{uuid.uuid4().hex[:7]}" for first in "cab")
+NAME = f"plum-{uuid.uuid4().hex[:8]}"
 PROGRAM = '''#!%s
 import json, os, signal, subprocess, sys, time
 from pathlib import Path
-root = Path(%r)
+root, called, opened, copied = Path(%r), %r, %r, %r
 words = sys.argv[1:]
 def saved():
     return [json.loads(path.read_text()) for path in sorted((root / "listed").glob("*.json"))]
@@ -45,20 +48,22 @@ elif words[:1] == ["--bg"]:
     if (root / "refuses").exists():
         sys.exit("no room for a session")
     identity = words[words.index("--resume") + 1]
-    told, job, about = words[3:], "abcd1234", {}
+    told, job, about = words[3:], opened, {}
     for place in (root / "home" / "jobs").glob("*/state.json"):
         if json.loads(place.read_text()).get("sessionId") == identity:
             job, about = place.parent.name, json.loads(place.read_text())
     if any(entry["sessionId"] == identity and alive(entry["pid"]) for entry in saved()) or (about and told) or (root / "copies").exists():
         (root / "copy").touch()
         about = {"copiedFromSessionId": identity}
-        job, identity = "c0c0c0c0", "copy"
+        job, identity = copied, "copy"
     flags = told or about.get("respawnFlags", [])
     (root / "home" / "jobs" / job).mkdir(parents=True, exist_ok=True)
     (root / "home" / "jobs" / job / "state.json").write_text(json.dumps(about | {"sessionId": identity, "respawnFlags": flags}))
-    child = subprocess.Popen(["sleep", "60"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    name = next((word.partition("=")[2] for word in flags if word.startswith("--name=")), "plum")
+    child = subprocess.Popen(["sleep", "0.6" if (root / "no conversation").exists() else "60"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    name = next((word.partition("=")[2] for word in flags if word.startswith("--name=")), called)
     entry = {"pid": child.pid, "id": job, "sessionId": identity, "name": name, "kind": "background", "status": "idle", "cwd": os.getcwd()}
+    if (root / "no conversation").exists():
+        del entry["status"]
     began = Path(f"/proc/{child.pid}/stat").read_text().rpartition(")")[2].split()[19]
     (root / "home" / "sessions" / f"{child.pid}.json").write_text(json.dumps({"pid": child.pid, "sessionId": identity, "procStart": began, "jobId": job}))
     (root / "listed" / f"{child.pid}.json").write_text(json.dumps(entry))
@@ -92,8 +97,13 @@ else:
         shown = "copy" if (root / "copies").exists() else words[1]
         agent = {"agent": words[words.index("--agent") + 1]} if "--agent" in words else {}
         (root / "home" / "sessions" / f"{os.getpid()}.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": shown, "procStart": began, **agent}))
-        entry = {"pid": os.getpid(), "sessionId": shown, **agent, "name": "plum", "kind": "interactive", "status": "idle", "cwd": os.getcwd()}
+        entry = {"pid": os.getpid(), "sessionId": shown, **agent, "name": called, "kind": "interactive", "status": "idle", "cwd": os.getcwd()}
+        if (root / "no conversation").exists():
+            del entry["status"]
         (root / "listed" / f"{os.getpid()}.json").write_text(json.dumps(entry))
+        if (root / "no conversation").exists():
+            time.sleep(0.6)
+            sys.exit(f"No conversation found with session ID: {words[1]}")
     (root / "ready").write_text(str(os.getpid()))
     for hook in root.glob("hook*"):
         subprocess.Popen(["sh", "-c", hook.read_text()], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -104,6 +114,8 @@ else:
 
 
 class Window(unittest.TestCase):
+    name = "plum"
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -111,13 +123,20 @@ class Window(unittest.TestCase):
         for name in ("bin", "listed", "home/sessions", "work", "run"):
             (self.root / name).mkdir(parents=True)
         self.program = self.root / "bin" / "claude"
-        self.program.write_text(PROGRAM % (sys.executable, str(self.root)))
+        self.program.write_text(PROGRAM % (sys.executable, str(self.root), self.name, OPENED, COPIED))
         self.program.chmod(0o755)
         changes = {"PATH": f"{self.root / 'bin'}:/usr/bin:/bin", "CLAUDE_CONFIG_DIR": str(self.root / "home"), "XDG_STATE_HOME": str(self.root / "state"), "XDG_CONFIG_HOME": str(self.root / "config"), "XDG_RUNTIME_DIR": str(self.root / "run")}
         patch = mock.patch.dict(os.environ, changes)
         patch.start()
         self.addCleanup(patch.stop)
         self.addCleanup(self.end_all)
+        self.saves(IDENTITY)
+
+    def saves(self, identity):
+        place = self.root / "home" / "projects" / "work" / f"{identity}.jsonl"
+        place.parent.mkdir(parents=True, exist_ok=True)
+        place.touch()
+        return place
 
     def end_all(self):
         for path in (self.root / "listed").glob("*.json"):
@@ -132,7 +151,7 @@ class Window(unittest.TestCase):
         until = time.monotonic() + 10
         while not (pid := self.started()) and time.monotonic() < until:
             time.sleep(0.01)
-        entry = {"pid": pid, "sessionId": IDENTITY, "name": "plum", "kind": "interactive", "status": "idle", "cwd": str(self.root / "work")} | about
+        entry = {"pid": pid, "sessionId": IDENTITY, "name": self.name, "kind": "interactive", "status": "idle", "cwd": str(self.root / "work")} | about
         (self.root / "listed" / f"{pid}.json").write_text(json.dumps(entry))
         self.status(pid, move._began(pid))
         return window
@@ -171,7 +190,7 @@ class Moves(Window):
         moved = move.here(offer)
         self.assertEqual(window.wait(5), -signal.SIGTERM)
         self.assertFalse((self.root / "copy").exists())
-        self.assertEqual((moved.id, moved.name, moved.attach_id, moved.tab_stays), (IDENTITY, "plum", "abcd1234", False))
+        self.assertEqual((moved.id, moved.name, moved.attach_id, moved.tab_stays), (IDENTITY, "plum", OPENED, False))
         folder, *words = self.calls()[0]
         self.assertEqual(folder, str(self.root / "work"))
         settings = next(word for word in words if word.startswith("--settings="))
@@ -203,6 +222,15 @@ class Moves(Window):
         with self.assertRaisesRegex(SourceError, "did not move"):
             move.here(offer)
         self.assertIsNone(window.poll())
+
+    def test_a_session_without_a_message_does_not_move(self):
+        window = self.session()
+        self.saves(IDENTITY).unlink()
+        offer = move.look(IDENTITY)
+        self.assertIn("it has no message yet", offer.why_not)
+        with self.assertRaisesRegex(SourceError, "did not move"):
+            move.here(offer)
+        self.assertEqual((window.poll(), self.calls()), (None, []))
 
     def test_limits_of_the_session_come_along(self):
         words = ["--disallowedTools", "Bash", "Edit", "--tools=Read", "--restricted", "--mcp-config", "one.json", "--strict-mcp-config", "-c", "-n", "plum", "--", "water the trees"]
@@ -288,7 +316,7 @@ class Moves(Window):
                 self.end_all()
                 (self.root / fault).touch()
                 self.session()
-                self.assertEqual(move.here(move.look(IDENTITY)).attach_id, "abcd1234")
+                self.assertEqual(move.here(move.look(IDENTITY)).attach_id, OPENED)
                 self.assertEqual(len(self.calls()), 1)
                 (self.root / fault).unlink(missing_ok=True)
 
@@ -382,7 +410,7 @@ class Moves(Window):
                         there[name].kill()
                         there[name].wait()
                     shown.update({there[name].pid: "9" for name in after})
-                    return "abcd1234"
+                    return OPENED
 
                 with mock.patch.object(move, "_terminal", side_effect=lambda pid, shown=shown: shown.get(pid, "0")), mock.patch.object(move, "_go_on", side_effect=opened):
                     self.assertEqual(move.here(offer).tab_stays, stays)
@@ -482,7 +510,7 @@ class Advice(Window):
 
     def test_a_session_that_was_in_the_background_does_not_move(self):
         window = self.session()
-        self.job("beef1234", "--model", "small")
+        self.job(ATTACH, "--model", "small")
         with self.assertRaisesRegex(SourceError, "would open a copy of it under another id. Leave it in its window"):
             move.here(move.look(IDENTITY))
         self.assertIsNone(window.poll())
@@ -498,18 +526,18 @@ class Advice(Window):
         window = self.session()
         offer = move.look(IDENTITY)
         self.status(window.pid, move._began(window.pid), agent="overseer")
-        self.assertEqual(move.here(offer).attach_id, "abcd1234")
+        self.assertEqual(move.here(offer).attach_id, OPENED)
 
 
 class Link(Window):
     def test_the_session_that_it_was_before_background_is_read_from_its_job(self):
-        job = self.root / "home" / "jobs" / "abcd1234"
+        job = self.root / "home" / "jobs" / OPENED
         job.mkdir(parents=True)
         for text, before in ((json.dumps({"movedFromSessionId": IDENTITY}), IDENTITY), (json.dumps({"movedFromSessionId": None}), ""), ("[]", ""), ("{", "")):
             with self.subTest(text):
                 (job / "state.json").write_text(text)
-                self.assertEqual(move.came_from("abcd1234"), before)
-        self.assertEqual((move.came_from("../abcd1234"), move.came_from(""), move.came_from("none")), ("", "", ""))
+                self.assertEqual(move.came_from(OPENED), before)
+        self.assertEqual((move.came_from(f"../{OPENED}"), move.came_from(""), move.came_from("none")), ("", "", ""))
 
 
 class Setting(Window):

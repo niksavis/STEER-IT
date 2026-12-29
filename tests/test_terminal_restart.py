@@ -15,6 +15,7 @@ from steer_it.session import state_folder
 from tests.test_engine import wait_until
 from tests.test_host_tab import OTHER_FRAMES, PROMPT, RULE, SLEEPS, STARTS_AN_EDITOR, Asking
 from tests.test_killed_restart import dies
+from tests.test_move import NAME
 from tests.test_own_tab import STEER
 
 CANNOT_BE_READ = f"exec {sys.executable} -c 'import ctypes, time; ctypes.CDLL(None).prctl(4, 0); time.sleep(63)'"
@@ -33,7 +34,7 @@ pty.spawn(sys.argv[2:], lambda end: os.read(end, 1024) and b"\\0")
 GIVEN = ("PATH", "CLAUDE_CONFIG_DIR", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR")
 
 ABOVE, BELOW = f"{RULE * 3} ↑ 16 more {RULE * 20}", f"{RULE * 3} ↓ 8 more {RULE * 20}"
-LONGER = [(f"{ABOVE} plum {RULE}", RULE * 40), (f"{ABOVE} plum {RULE}", BELOW), (ABOVE, BELOW), (f"{RULE * 20} plum {RULE}", BELOW), (f"{RULE * 3} History 96/100 {RULE * 20}", RULE * 40), (f"{RULE * 3} History 101/101 · ↑ 1 more line {RULE * 20}", RULE * 40), (f"{RULE * 20} plum {RULE}", f"{RULE * 3} ↓ 1 more line {RULE * 20}")]
+LONGER = [(f"{ABOVE} {NAME} {RULE}", RULE * 40), (f"{ABOVE} {NAME} {RULE}", BELOW), (ABOVE, BELOW), (f"{RULE * 20} {NAME} {RULE}", BELOW), (f"{RULE * 3} History 96/100 {RULE * 20}", RULE * 40), (f"{RULE * 3} History 101/101 · ↑ 1 more line {RULE * 20}", RULE * 40), (f"{RULE * 20} {NAME} {RULE}", f"{RULE * 3} ↓ 1 more line {RULE * 20}")]
 
 
 class InATerminalTab(Asking):
@@ -65,7 +66,7 @@ class InATerminalTab(Asking):
         self.hosting.stop()
         wait_until(lambda: not self.hosting.running(), "the engine to end")
 
-    def draws(self, text="", rule=f"{RULE * 40} plum {RULE}", line=None, end=RULE * 40, above="Ready."):
+    def draws(self, text="", rule=f"{RULE * 40} {NAME} {RULE}", line=None, end=RULE * 40, above="Ready."):
         cursor = f"\033[{3 + above.count('\n')};{3 + len(text)}H"
         line = f"{PROMPT}{text}" if line is None else line
         drawn = self.root / "drawn"
@@ -78,7 +79,8 @@ class InATerminalTab(Asking):
         self.types(f"cd {self.root / 'work'}; {first}claude {' '.join(options)}{then}")
         wait_until(lambda: self.started() and "manual mode on" in self.text(), "the session in the terminal tab")
         pid = self.started()
-        (self.root / "listed" / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": self.identity, "name": "plum", "kind": "interactive", "status": "idle", "cwd": str(self.root / "work")}))
+        self.saves(self.identity)
+        (self.root / "listed" / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": self.identity, "name": NAME, "kind": "interactive", "status": "idle", "cwd": str(self.root / "work")}))
         self.settles(pid)
         return pid
 
@@ -115,7 +117,7 @@ class InATerminalTab(Asking):
         began = move._began(pid)
         code, out, err = self.run_it("y", **options)
         self.assertEqual((code, self.tab_calls(), self.calls(), self.notes()), (1, [], [], []), out + err)
-        self.assertEqual((move._began(pid), self.asks_tmux("#{pane_input_off}"), entries.read("plum")), (began, "0", None))
+        self.assertEqual((move._began(pid), self.asks_tmux("#{pane_input_off}"), entries.read(NAME)), (began, "0", None))
         for part in parts:
             self.assertIn(part, err)
 
@@ -127,7 +129,7 @@ class InATerminalTab(Asking):
         self.goes_on(pid)
         ((folder, *words),) = self.tab_calls()
         self.assertEqual((folder, words[:2]), (str(self.root / "work"), ["--resume", self.identity]))
-        for part in ("--name=plum", "--permission-mode=manual", "--autocompact=300k", "small", "say sesame"):
+        for part in (f"--name={NAME}", "--permission-mode=manual", "--autocompact=300k", "small", "say sesame"):
             self.assertIn(part, words)
 
     def test_a_restart_from_a_herdr_tab_finds_the_terminal_tab_too(self):
@@ -149,7 +151,7 @@ class InATerminalTab(Asking):
     def test_an_input_line_without_the_name_of_the_session_can_be_read_there(self):
         pid = self.opens()
         self.draws(rule=RULE * 50)
-        wait_until(lambda: "plum" not in self.text(), "the new screen")
+        wait_until(lambda: NAME not in self.text(), "the new screen")
         self.assertEqual(self.run_it("y")[0], 0)
         self.goes_on(pid)
 
@@ -189,11 +191,11 @@ class InATerminalTab(Asking):
         with mock.patch("sys.stdin.isatty", return_value=True), mock.patch.dict(os.environ), mock.patch.object(move, "setting", return_value=setting), mock.patch("builtins.input", return_value="y"), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             for variable in move.tracker.AGENTS:
                 os.environ.pop(variable, None)
-            return move.run("plum", None), out.getvalue(), err.getvalue()
+            return move.run(NAME, None), out.getvalue(), err.getvalue()
 
     def test_text_ends_nothing_for_a_move_to_the_background(self):
         pid = self.opens()
-        for rule in (f"{RULE * 40} plum {RULE}", *OTHER_FRAMES):
+        for rule in (f"{RULE * 40} {NAME} {RULE}", *OTHER_FRAMES):
             self.draws(text="half a thought", rule=rule)
             wait_until(lambda rule=rule: f"{rule}\n" in self.text() and "half a thought" in self.text(), "the text")
             for setting in ("ask", "always"):
@@ -206,9 +208,35 @@ class InATerminalTab(Asking):
         code, out, err = self.moves()
         self.assertEqual((code, len(self.calls())), (0, 1), out + err)
 
+    def test_text_that_comes_after_the_last_look_ends_nothing_for_a_move(self):
+        pid = self.opens()
+        real = move._others
+
+        def typed(*words):
+            self.draws(text="late words")
+            wait_until(lambda: "late words" in self.text(), "the late words")
+            return real(*words)
+
+        with mock.patch.object(move, "_others", typed):
+            code, _, err = self.moves("always")
+        self.assertEqual((code, self.lives(pid)(), self.asks_tmux("#{pane_input_off}")), (1, True, "0"), err)
+        self.assertIn("did not move: its input line in its tab of STEER-IT holds text", err)
+
+    def test_the_tab_takes_no_keys_while_a_move_ends_the_session(self):
+        self.opens()
+        locked, real = [], signal.pidfd_send_signal
+
+        def ends(*words):
+            locked.append(self.asks_tmux("#{pane_input_off}"))
+            return real(*words)
+
+        with mock.patch.object(move.signal, "pidfd_send_signal", ends):
+            code, _, err = self.moves("always")
+        self.assertEqual((code, locked, self.asks_tmux("#{pane_input_off}")), (0, ["1"], "0"), err)
+
     def test_a_stashed_draft_ends_nothing_for_a_restart_and_for_a_move(self):
         pid = self.opens()
-        for at, (words, rule) in enumerate(itertools.product(("draft stashed", "ctrl+y to paste deleted text · draft stashed"), (f"{RULE * 40} plum {RULE}", RULE * 50))):
+        for at, (words, rule) in enumerate(itertools.product(("draft stashed", "ctrl+y to paste deleted text · draft stashed"), (f"{RULE * 40} {NAME} {RULE}", RULE * 50))):
             self.draws(rule=rule, above=f"look {at}\r\n{' ' * 20}{words}")
             wait_until(lambda at=at: f"look {at}" in self.text() and "draft stashed" in self.text(), "the draft")
             for setting in ("ask", "always"):
@@ -241,7 +269,7 @@ class InATerminalTab(Asking):
         pid = self.opens(first="sleep 62 < /dev/null > ../build.log 2>&1 & ")
         for hard in (False, True):
             with self.subTest(hard=hard):
-                self.ends_nothing(pid, "plum was not taken over", "sleep (process ", "keeps the tab", "Nothing changed", role="worker", hard=hard)
+                self.ends_nothing(pid, f"{NAME} was not taken over", "sleep (process ", "keeps the tab", "Nothing changed", role="worker", hard=hard)
                 self.assertEqual(self.asked, [])
         code, out, err = self.run_it("y")
         self.assertEqual((code, err, self.tab_calls(), len(self.calls())), (0, "", [], 1))
@@ -256,7 +284,7 @@ class InATerminalTab(Asking):
         for hard in (False, True):
             code, out, err = self.run_it("y", hard=hard)
             self.assertEqual((code, self.asked, len(self.tab_calls()), move._began(now) != ""), (1, [], 1, True), out)
-            for part in ("plum did not restart", "sleep (process ", "keeps the tab", "Nothing changed"):
+            for part in (f"{NAME} did not restart", "sleep (process ", "keeps the tab", "Nothing changed"):
                 self.assertIn(part, err)
 
     def test_text_that_is_longer_than_its_frame_and_an_older_prompt_in_it_end_nothing(self):
@@ -297,7 +325,7 @@ class InATerminalTab(Asking):
 
     def edits(self, script):
         frame = self.root / "frame"
-        frame.write_text(f"{RULE * 40} plum {RULE}\n{PROMPT}\n{RULE * 50}\n  other mode on\033[2;3H")
+        frame.write_text(f"{RULE * 40} {NAME} {RULE}\n{PROMPT}\n{RULE * 50}\n  other mode on\033[2;3H")
         (self.root / "editor").write_text(f"sleep 0.3; printf '\\033[2J\\033[H'; cat {frame}; {script}")
         pid = self.opens()
         wait_until(lambda: "other mode on" in self.text(), "the editor")
@@ -346,7 +374,7 @@ class InATerminalTab(Asking):
         self.draws(text="half a thought")
         wait_until(lambda: "half a thought" in self.text(), "the text")
         self.goes_behind(pid)
-        self.is_not_proven(self.lives(pid), " (process ", "is in front in its terminal", "fg", "plum is stopped. With a yes it ends, and unsent text in it is lost.", hard=True)
+        self.is_not_proven(self.lives(pid), " (process ", "is in front in its terminal", "fg", f"{NAME} is stopped. With a yes it ends, and unsent text in it is lost.", hard=True)
         self.does_not_end_it(pid)
 
     def does_not_end_it(self, pid):
@@ -370,7 +398,7 @@ class InATerminalTab(Asking):
         self.goes_behind(old)
         code, out, err = self.run_it("y", hard=True)
         self.assertEqual((code, self.asked, len(self.tab_calls())), (1, [], 1), out)
-        for part in ("finds no tab in which it could open it again", host_tab.UNSEEN, " (process ", "is in front in its terminal", "fg", "close the tab of plum. That ends the session too, and unsent text in it is lost", f"claude --resume {self.identity} --name plum", "steer move plum --role worker"):
+        for part in ("finds no tab in which it could open it again", host_tab.UNSEEN, " (process ", "is in front in its terminal", "fg", f"close the tab of {NAME}. That ends the session too, and unsent text in it is lost", f"claude --resume {self.identity} --name {NAME}", f"steer move {NAME} --role worker"):
             self.assertIn(part, err)
         self.assertTrue(self.running())
         code, out, err = self.an_agent()
@@ -381,7 +409,7 @@ class InATerminalTab(Asking):
         pid = self.opens("--permission-mode", "auto")
         self.turn(mock.Mock(pid=pid), "auto")
         self.goes_behind(pid, "auto")
-        offer = restart.look("plum", person=True)
+        offer = restart.look(NAME, person=True)
         self.assertEqual((offer.session.mode, offer.session.mode_known), ("manual", False))
         self.assertIn("cannot read its screen", offer.why)
 
@@ -413,7 +441,7 @@ class InATerminalTab(Asking):
         self.draws(text="half a thought")
         hides, other = self.root / "hides.py", self.root / "other"
         hides.write_text(HIDES)
-        other.write_text(f"{RULE * 40} plum {RULE}\n{PROMPT}\n{RULE * 50}\n  manual mode on\n")
+        other.write_text(f"{RULE * 40} {NAME} {RULE}\n{PROMPT}\n{RULE * 50}\n  manual mode on\n")
         pid = self.opens(first=f"{sys.executable} {hides} {other} ")
         self.assertNotIn("half a thought", self.text())
         self.is_inside(pid)
@@ -462,7 +490,7 @@ class InATerminalTab(Asking):
         self.patched(own_tab, "FREE_WITHIN", new=0.3)
         code, out, err = self.run_it("y")
         self.assertEqual((code, err, self.tab_calls(), len(self.calls())), (0, "", [], 1))
-        self.assertIn("in the background, because another program runs in its tab. Open it: steer attach plum", out)
+        self.assertIn(f"in the background, because another program runs in its tab. Open it: steer attach {NAME}", out)
         self.assertEqual(self.asks_tmux("#{pane_input_off}"), "0")
 
     def test_a_tab_that_closed_leaves_the_session_in_the_background(self):
@@ -492,12 +520,12 @@ class InATerminalTab(Asking):
         self.assertEqual((code, err), (0, ""), out + self.text())
         now = self.goes_on(pid)
         self.settles(now)
-        return entries.read("plum")
+        return entries.read(NAME)
 
     def is_the_worker(self, count):
-        entry = entries.read("plum")
+        entry = entries.read(NAME)
         self.assertEqual((entry["role"], entry["conversation"], entries.state(entry), len(self.tab_calls())), ("worker", self.identity, entries.RUNS, count))
-        self.assertEqual(role_holder.who((entry["process"]["pid"], entry["process"]["began"]))["name"], "plum")
+        self.assertEqual(role_holder.who((entry["process"]["pid"], entry["process"]["began"]))["name"], NAME)
         return entry
 
     def test_a_takeover_gives_the_role_and_keeps_the_agent_the_names_and_the_tab(self):
@@ -506,8 +534,8 @@ class InATerminalTab(Asking):
         self.assertEqual((entry["tab"]["pane"], entry["tab"]["shell"], entry["tab"]["hosted"]), (self.pane, int(self.shell), True))
         ((_, *words),) = self.tab_calls()
         self.assertEqual(words[words.index("--agent") + 1], "quince")
-        self.assertIn("--name=plum", words)
-        self.assertEqual(json.loads(words[words.index("--settings") + 1])["env"]["BASICLY_TRACKER_SESSION"], "plum")
+        self.assertIn(f"--name={NAME}", words)
+        self.assertEqual(json.loads(words[words.index("--settings") + 1])["env"]["BASICLY_TRACKER_SESSION"], NAME)
 
     def test_a_session_with_a_role_restarts_in_its_terminal_tab_and_keeps_the_role(self):
         old = self.taken()["process"]["pid"]

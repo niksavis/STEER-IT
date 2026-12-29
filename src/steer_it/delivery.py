@@ -134,7 +134,7 @@ def _deliver(to: str, text: str, session: str | None, seen: dict[str, str]) -> s
     return pane
 
 
-def shown(to: str, session: str) -> tuple[str, bool]:
+def shown(to: str, session: str) -> tuple[str, str]:
     try:
         agent = _agent(to, session)
         pane = str(agent["pane_id"])
@@ -142,8 +142,8 @@ def shown(to: str, session: str) -> tuple[str, bool]:
         try:
             _checked(to, pane, not _reported(agent))
         except Refused:
-            return screen, False
-        return screen, True
+            return screen, ""
+        return screen, pane
     except (SourceError, OSError, ValueError, KeyError, TypeError) as error:
         raise Refused(f"STEER-IT could not read the pane of {to}: {error}") from None
 

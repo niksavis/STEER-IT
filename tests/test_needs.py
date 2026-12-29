@@ -26,6 +26,7 @@ from steer_it.hook import summary
 from steer_it.privacy import HIDDEN
 from steer_it.session import Group, Session
 from tests import person
+from tests.test_engine import wait_until
 
 SOURCE = Path(__file__).parents[1] / "src"
 BOARD_TASK = "orchard-7  Water the trees"
@@ -44,6 +45,12 @@ def drawn(sessions, notes, now, columns, rows, about=lambda one: {}, prompts_of=
     return [line.text for line in scene.draw(view, notes, now, columns, rows, cockpit.key_lines(team.keys(view), columns, 1)).lines]
 
 
+def opened(pid):
+    with contextlib.suppress(FileNotFoundError, PermissionError):
+        return {entry.resolve() for entry in Path(f"/proc/{pid}/fd").iterdir()}
+    return set()
+
+
 def setting(name):
     return "--settings=" + json.dumps({"env": {"BASICLY_TRACKER_SESSION": name}})
 
@@ -51,6 +58,8 @@ def setting(name):
 REQUEST = json.dumps(
     {"session_id": "plum", "tool_name": "Bash", "tool_input": {"command": "water trees --password hunter2"}}
 ).encode()
+
+WHAT_TO_DO = "open the session to see why, no reason given"
 
 
 class NeedsCommand(unittest.TestCase):
@@ -194,7 +203,7 @@ class NeedsCommand(unittest.TestCase):
                 "WAITS FOR YOU",
                 "2m claude pear orchard input needed",
                 "2h claude apple orchard permission prompt",
-                "? claude plum orchard blocked, no reason given",
+                "? claude plum orchard open the session to see why, no reason given",
                 "",
                 "IDLE: the last line of its last message",
                 "2m claude kiwi orchard",
@@ -1642,13 +1651,27 @@ class NeedsCommand(unittest.TestCase):
                 self.assertEqual(action in output, acts)
                 self.assertNotIn(token, output)
 
+    def test_a_wait_without_a_reason_says_what_to_do_and_keeps_the_question_out_of_the_list(self):
+        asks = "May I also water the ferns?"
+        said = {"type": "assistant", "message": {"content": [{"type": "text", "text": asks}]}}
+        (self.root / "projects" / "orchard" / "id-1.jsonl").write_text(json.dumps(said) + "\n")
+        self.fake_claude(json.dumps([session(1, "lime", status="waiting", state="blocked")]))
+        read = "from steer_it import claude; print(*(session.question for session in claude.read()))"
+        held = subprocess.run([sys.executable, "-B", "-c", read], capture_output=True, text=True, cwd=self.root, env=self.environment())
+        self.assertEqual((held.stdout.strip(), held.stderr), (asks, ""))
+        for flags in ([], ["--json"]):
+            with self.subTest(flags=flags):
+                shown = self.needs(flags=flags).stdout
+                self.assertIn(WHAT_TO_DO, shown)
+                self.assertNotIn("ferns", shown)
+
     def test_a_session_waits_only_when_claude_agents_says_so(self):
         for told, state, text in (
             ({"status": "idle", "state": "blocked"}, "idle", "The trees are done."),
             ({"status": "idle"}, "idle", "The trees are done."),
             ({"status": "idle", "state": "blocked", "waitingFor": "input needed"}, "waiting", "input needed"),
             ({"status": "idle", "waitingFor": "input needed"}, "waiting", "input needed"),
-            ({"status": "waiting"}, "waiting", "blocked, no reason given"),
+            ({"status": "waiting"}, "waiting", WHAT_TO_DO),
         ):
             with self.subTest(told=told):
                 self.last_message("id-1", "The trees are done.")
@@ -1731,19 +1754,35 @@ class NeedsCommand(unittest.TestCase):
         (self.root / "bin" / "claude").write_text(
             f'#!/bin/sh\ncd "{self.root}"\n'
             'case "$1" in\n'
-            '--bg) echo "$@" >> calls; /bin/sleep 0.3; /bin/cp new output ;;\n'
+            '--bg) echo "$@" >> calls; for turn in $(/usr/bin/seq 300); do [ -e go ] && break; /bin/sleep 0.1; done; /bin/cp new output ;;\n'
             'attach) echo "$@" >> calls ;;\n'
             'stop) echo "$@" >> calls; echo "[]" > output ;;\n'
             "*) /bin/cat output ;;\nesac\n"
         )
-        commands = [self.steer_it("start", "plum") for _ in range(2)]
-        results = [command.communicate(timeout=30) for command in commands]
-        self.assertEqual(sorted(command.returncode for command in commands), [0, 1])
-        self.assertIn("a running session has the name plum", "".join(error for _, error in results))
-        self.assertIn(f"id-{self.stand_in.pid}", "".join(output for output, _ in results))
+        log = self.root / ".local" / "state" / "steer-it" / "events.jsonl"
+
+        def begin(*arguments):
+            command = self.steer_it(*arguments)
+            self.addCleanup(command.communicate)
+            self.addCleanup(command.kill)
+            self.addCleanup(command.communicate, timeout=30)
+            self.addCleanup((self.root / "go").touch)
+            return command
+
+        first = begin("start", "plum")
+        wait_until((self.root / "calls").exists, "the first start in Claude Code")
+        second = begin("start", "plum")
+        wait_until(lambda: log.resolve() in opened(second.pid), "the second start behind the first")
+        (self.root / "go").touch()
+        results = [command.communicate(timeout=30) for command in (first, second)]
+        self.assertEqual([first.returncode, second.returncode], [0, 1])
+        self.assertIn("a running session has the name plum", results[1][1])
+        self.assertIn(f"id-{self.stand_in.pid}", results[0][0])
+        late = begin("start", "plum")
+        self.assertEqual((late.communicate(timeout=30)[1], late.returncode), ("steer: plum is active. Stop it first: steer stop plum\n", 1))
         for arguments, code in ((("attach", "plum"), 0), (("start", "fig", "--tool", "codex"), 1)):
             with self.subTest(arguments=arguments):
-                command = self.steer_it(*arguments)
+                command = begin(*arguments)
                 command.communicate(timeout=30)
                 self.assertEqual(command.returncode, code)
         refused = person.detached(sys.executable, "-B", "-m", "steer_it", "stop", "plum", cwd=self.desk, env=self.environment())
@@ -1754,7 +1793,6 @@ class NeedsCommand(unittest.TestCase):
             with self.subTest(code=code):
                 self.assertEqual(self.steer_it("stop", "plum").returncode, code)
         self.assertEqual((self.root / "calls").read_text().splitlines(), [f"--bg {setting('plum')} --name=plum --append-system-prompt={NOTICE}", "attach 0a1b", "stop 0a1b"])
-        log = self.root / ".local" / "state" / "steer-it" / "events.jsonl"
         events = [json.loads(line) for line in log.read_text().splitlines()]
         self.assertEqual([(event["event"], event["id"]) for event in events], [("start", entry["sessionId"]), ("stop", entry["sessionId"])])
         self.assertEqual(log.stat().st_mode & 0o777, 0o600)
@@ -2400,6 +2438,15 @@ esac""",
             cwd=self.desk,
             env=self.environment(**changes),
         )
+
+    def test_a_held_request_stands_alone_when_the_wait_has_no_reason(self):
+        self.open_request()
+        entry = {"pid": self.stand_in.pid, "sessionId": "plum", "name": "plum", "cwd": "/work/orchard", "status": "waiting"}
+        self.fake_claude(json.dumps([entry]))
+        shown = "\n".join(self.needs_in_terminal())
+        self.assertIn("orchard Bash: water trees --password ***", shown)
+        self.assertNotIn("no reason given", shown)
+        self.assertIn(WHAT_TO_DO, self.needs().stdout)
 
     def test_request_text_shows_in_a_terminal_until_the_prompt_closes(self):
         process = self.open_request()

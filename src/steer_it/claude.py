@@ -21,6 +21,7 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 TIMEOUT_SECONDS = 20
 LISTED_WITHIN = 10
 BUSY = "busy"
+UNSAID = "open the session to see why, no reason given"
 WAITS_FOR_A_SCRIPT = "Poll"
 PERMISSION, INPUT = "permission prompt", "input needed"
 CARRIERS = ("Agent", "Task", "Workflow", "REPL", WAITS_FOR_A_SCRIPT)
@@ -195,9 +196,9 @@ def _session(entry: dict, questions: dict[str, str], tasks: set[str]) -> Session
         return replace(_build(entry, Group.STOPPED, f"{resume}  or  claude rm {session_id}", _started(entry), {}), resume_with=resume)
     about = saved(entry["pid"], str(entry.get("sessionId")))
     if entry.get("waitingFor") or entry.get("status") == "waiting" or (blocked and entry.get("status") != "idle"):
-        reason = str(entry.get("waitingFor") or "blocked, no reason given")
+        reason = str(entry.get("waitingFor") or UNSAID)
         session = _build(entry, Group.WAITING, reason, _status_since(about), about)
-        return replace(session, asked=questions.get(str(entry.get("sessionId")), ""), open_call=_open_call(entry, reason) if consent.read_answers() else "")
+        return replace(session, asked=questions.get(str(entry.get("sessionId")), ""), open_call=_open_call(entry, reason) if consent.read_answers() else "", question=_question_that_stands(entry) if reason == UNSAID else "")
     if entry.get("status") == "idle":
         return _with_question(entry, _build(entry, Group.IDLE, shown_line(_last_message(entry)), _status_since(about), about))
     if entry.get("status") == "busy":
@@ -207,6 +208,11 @@ def _session(entry: dict, questions: dict[str, str], tasks: set[str]) -> Session
         works = replace(_build(entry, Group.WORKING, text or BUSY, _status_since(about), about), action=action, acted=acted, active=found.active)
         return _with_question(entry, works)
     return None
+
+
+def _question_that_stands(entry: dict) -> str:
+    path = conversation(_config(), str(entry["sessionId"])) if consent.read_answers() and entry.get("sessionId") else None
+    return OPEN.standing(path) if path else ""
 
 
 def _with_question(entry: dict, session: Session) -> Session:
@@ -245,6 +251,14 @@ def _status_since(about: dict) -> float | None:
         return about["statusUpdatedAt"] / 1000
     except (KeyError, TypeError):
         return None
+
+
+def has_conversation(session_id: str) -> bool:
+    return conversation(_config(), session_id) is not None
+
+
+def opened(entry: dict, session_id: str) -> bool:
+    return bool(session_id and entry.get("sessionId") == session_id and entry.get("pid") and entry.get("status"))
 
 
 def saved(pid: object, session_id: str) -> dict:

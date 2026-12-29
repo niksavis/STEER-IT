@@ -247,7 +247,7 @@ def may_stop(name: str, tool: str, who: caller.Caller) -> None:
         raise SourceError(f"{name} did not stop: {OTHER_LIST}. A person can decide it in a terminal: steer stop {name}")
     commands, stamp = _commands(pid, began, below, known), _stamp(session_id, pid, began)
     tasks, timers, _ = _background(stamp.get("background"))
-    ends, unknown = _open_work(session_id, entry, commands, tasks, _screen(name, session_id)[1])
+    ends, unknown = _open_work(session_id, entry, commands, tasks, bool(_screen(name, session_id)[1]))
     if timers:
         ends.append(f"{timers} {'timer' if timers == 1 else 'timers'}")
     ends += lifecycle.stop_would_end(tool, name, session_id)
@@ -305,18 +305,23 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
         raise _refused(name, f"it was started with {error}, which STEER-IT cannot take along") from None
     commands, stamp = _commands(pid, began, below, known), _stamp(session_id, pid, began)
     tab = own_tab.of(session_id, pid, attach_id)
-    host = _host(name, session_id, attach_id, pid) if tab is None and not (attach_id and kind) else None
-    is_shown = bool(tab or (host and not host.unclear))
+    host = _host(name, session_id, attach_id, pid, listed) if tab is None and not (attach_id and kind) else None
+    in_herdr = tab.pane if tab else ""
     if host and host.in_shell and not host.stays:
         tab = own_tab.within(host, 0 if attach_id else pid)
     screen, unseen = _screen_there(host, name) if host else (None, "")
-    still = not unseen
+    still, empty = not unseen, ""
     if not host:
-        screen, still = _screen(name, session_id)
-    if attach_id and not kind and not (is_shown and still) and (typed := _unsent(name, session_id, attach_id, pid, listed)):
+        screen, empty = _screen(name, session_id)
+        still = bool(empty)
+    is_proven = still and not host.unclear if host else bool(empty) and empty == in_herdr
+    if attach_id and not kind and not is_proven and (typed := _unsent(name, session_id, attach_id, pid, listed)):
         raise _refused(name, typed)
-    if (not host or attach_id or not still) and (left := host_tab.unsent_in_herdr(session_id, attach_id, name, pid, listed, is_shown, still)):
-        raise _refused(name, left)
+    if not host or attach_id or not still:
+        left, is_proven = host_tab.unsent_in_herdr(session_id, attach_id, name, pid, listed, is_proven, empty)
+        if left:
+            raise _refused(name, left)
+        still = is_proven if attach_id and not host else still
     shown = _on_screen(screen)
     last = _named(stamp.get("mode")) or (shown or move.MANUAL if kind and shown is not None else "")
     mode, why = _mode(_named(started), last, shown, _default(folder if attach_id else ""))
@@ -326,6 +331,8 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
     ends, unknown = _losses(kept, entry, commands, tasks, due, still)
     window, opens_in = kept, _opens_in(attach_id, folder) if attach_id else mode
     held = _entry(name, pid, began)
+    if not claude.has_conversation(session_id):
+        raise _refused(name, f"{move.NO_MESSAGE}. Send it a message first, or close it and start a new session")
     if kind:
         _keeps_its_role(name, session_id, (pid, int(began)), kind)
         _own_name(name, session_id)
@@ -408,6 +415,8 @@ def shown_as(kept: dict) -> dict | None:
 
 def _open_again(kept: dict, person: bool) -> str:
     name, given = kept["name"], kept["tab"]
+    if not claude.has_conversation(kept["conversation"]):
+        raise SourceError(_nothing_to_open(kept))
     if kept["role"]:
         _keeps_its_role(name, kept["conversation"], NO_PROCESS, kept["role"])
     mode, because, last = _reopens_in(kept)
@@ -433,6 +442,12 @@ def _open_again(kept: dict, person: bool) -> str:
     if not person:
         _by_an_agent(kept["conversation"])
     return f"{name} had ended and was not opened again. It opens in {mode} mode{', because ' + because if because else ''}. It goes on now in its tab with the conversation that the list of STEER-IT has: {kept['conversation']}. When it had begun a later one with /clear, that one is saved too. Find it with: claude --resume"
+
+
+def _nothing_to_open(kept: dict) -> str:
+    name, known = kept["name"], shlex.quote(kept["name"])
+    role = f" --role {shlex.quote(kept['role'])}" if kept["role"] else ""
+    return f"{name} ended, and STEER-IT finds no saved conversation {kept['conversation']} of it, so nothing opened and nothing changed{_and_its_mail(boxes.waiting(name))}. When it had begun a later one with /clear, that one can still be saved. Find it with: cd {shlex.quote(kept['folder'])} && claude --resume. Else start a new session in two steps. A person takes the ended one off the list in a terminal: steer set-aside {known}. Then: steer start {known}{role}"
 
 
 def _reopens_in(kept: dict) -> tuple[str, str, str]:
@@ -493,18 +508,18 @@ def _in_settings(given: list[str]) -> str:
     return next((_named(each["defaultMode"]) for each in reversed(held) if isinstance(each, dict) and each.get("defaultMode")), "")
 
 
-def _screen(name: str, session_id: str) -> tuple[str | None, bool]:
+def _screen(name: str, session_id: str) -> tuple[str | None, str]:
     try:
         return delivery.shown(name, session_id)
     except delivery.Refused:
-        return None, False
+        return None, ""
 
 
-def _host(name: str, session_id: str, attach_id: str, pid: int) -> host_tab.Tab | None:
+def _host(name: str, session_id: str, attach_id: str, pid: int, listed: list[dict]) -> host_tab.Tab | None:
     try:
         return host_tab.of(session_id, attach_id, name, pid)
     except SourceError as error:
-        raise _refused(name, str(error)) from None
+        raise _refused(name, _unsent(name, session_id, attach_id, pid, listed) or str(error)) from None
 
 
 def _unsent(name: str, session_id: str, attach_id: str, pid: int, listed: list[dict]) -> str:
@@ -665,13 +680,15 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
     gone = f"The conversation is saved. Open it in a tab, without the other options of its start: {_by_resume(name, session.id, session.folder)}" if offer.role else then
     with move._one_move(), _process(session, gone) as handle, role.kept(held, known=(single := role.single(held))):
         beside = role.beside(held, single) if offer.attach_id else []
+        others = _others()
+        before = _views(session, offer.attach_id, others)
         now = look(name, autocompact, person, offer.role)
         if changed := _changed(offer, now, hard):
             raise _refused(name, f"{changed} since you read this. Run the command again to read the new state")
         if not hard and _is_stopped(now):
             raise _stopped(name, offer.role)
         _frees_its_tab(now)
-        with _held(now, session) as sent, _listed_as(offer, session) as ticket, _note(way, person, _kept_open(offer, offer.below if hard else (), beside, single) if offer.attach_id else None) as marks:
+        with _closed(now, session, before, others), _held(now, session) as sent, _listed_as(offer, session) as ticket, _note(way, person, _kept_open(offer, offer.below if hard else (), beside, single) if offer.attach_id else None) as marks:
 
             def saves(below: Iterable[Program]) -> None:
                 if hard and offer.attach_id:
@@ -703,6 +720,30 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
         if offer.attach_id and (wakes := _opens_in(opened, session.folder)) != offer.opens_in:
             raise _other_mode(name, offer.opens_in, wakes, more)
     return [f"{name} goes on with the same conversation in {mode} mode, {_opened(offer, tab, now.host, opened, why)}", f"{session.size}.", *more]
+
+
+def _views(session: move.Offer, attach_id: str, others: list[dict]) -> list[host_tab.View]:
+    try:
+        return host_tab.every_view(session.id, attach_id, session.name, session.pid, others)
+    except SourceError as error:
+        raise _refused(session.name, str(error)) from None
+
+
+@contextlib.contextmanager
+def _closed(offer: Offer, session: move.Offer, before: list[host_tab.View], others: list[dict]) -> Iterator[None]:
+    own = {offer.host.pane} if offer.host else set()
+    found = [view for view in _views(session, offer.attach_id, others) if view.tab.pane not in own]
+    try:
+        why = host_tab.newly(before, found) or (found and host_tab.lock(found))
+        if not why and found:
+            now = _views(session, offer.attach_id, others)
+            why = host_tab.newly(before, now) or host_tab.began(own | {view.tab.pane for view in found}, now)
+        if why:
+            raise _refused(session.name, why)
+        yield
+    finally:
+        for view in found:
+            host_tab.unlock(view.tab)
 
 
 @contextlib.contextmanager
@@ -812,7 +853,7 @@ def _in_its_tab(tab: own_tab.Tab, session: move.Offer, then: str, goes_to_tab: C
     if ticket:
         _start_in_tab(tab, session.name, session.id, session.folder, move._told(session), ticket(), then)
         return ""
-    return own_tab.hand_over(tab, session.id, session.folder, move._told(session)) or _seen_there(session.name, lambda: own_tab.runs(session.id), then)
+    return own_tab.hand_over(tab, session.id, session.folder, move._told(session)) or _seen_there(session.name, lambda: own_tab.opened(session.id), then)
 
 
 def _start_in_tab(tab: own_tab.Tab, name: str, conversation: str, folder: str, words: list[str], ticket: entries.Ticket, then: str) -> None:
@@ -830,7 +871,7 @@ def _start_in_tab(tab: own_tab.Tab, name: str, conversation: str, folder: str, w
 
 def _opened_it(ticket: entries.Ticket, conversation: str) -> bool:
     entry = entries.read(ticket.name)
-    return bool(entry and entry["number"] == ticket.number and entry["process"] and role_holder.shows(conversation, entry["process"]["pid"]))
+    return bool(entry and entry["number"] == ticket.number and entry["process"] and role_holder.shows(conversation, entry["process"]["pid"], opened=True))
 
 
 def _copy_in(ticket: entries.Ticket, conversation: str) -> str:
@@ -856,7 +897,7 @@ def _seen_there(name: str, runs: Callable[[], bool], then: str) -> str:
         except (SourceError, OSError) as error:
             said = f" {error}"
         if time.monotonic() > until:
-            raise SourceError(f"{name} ended, and its tab took the command that opens it again, but STEER-IT does not see it run yet.{said} Look at its tab first: Claude Code can ask something there. {then}")
+            raise SourceError(f"{name} ended and did not come back: its tab took the command that opens it again, but STEER-IT does not see it run yet.{said} Look at its tab first: Claude Code can ask something there. {then}")
         time.sleep(LOOKS_EACH)
 
 

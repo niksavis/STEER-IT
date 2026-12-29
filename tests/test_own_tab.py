@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 import steer_it
-from steer_it import herdr, move, own_tab, processes, restart
+from steer_it import delivery, herdr, move, own_tab, processes, restart
 from steer_it.session import SourceError, state_folder
 from tests import test_move
 from tests.test_move import IDENTITY
@@ -31,6 +31,9 @@ sys.path.insert(0, %r)
 from steer_it import cli
 sys.exit(cli.main())
 """
+
+
+EMPTY_LINE = f"Ready.\n{'─' * 40} plum ─\n❯\xa0\n{'─' * 47}\n  manual mode on"
 
 
 class Terminal:
@@ -89,6 +92,7 @@ class OwnTab(Restarting):
         for owner in {test_move, *(sys.modules[kind.__module__] for kind in type(self).__mro__)}:
             if hasattr(owner, "IDENTITY"):
                 self.patched(owner, "IDENTITY", new=identity)
+        self.saves(identity)
         self.touch("in tab")
         steer = self.root / "bin" / "steer-it"
         steer.write_text(STEER % (sys.executable, str(Path(steer_it.__file__).parents[1])))
@@ -269,6 +273,25 @@ class OwnTab(Restarting):
         self.assertIn(f"a restart of plum stopped half way. The conversation is saved. To forget it, delete {self.notes()[0]}. Look at its tab first: Claude Code can wait there with a question. Use the command only when it does not", err)
         self.assertIn(f"claude --resume {IDENTITY}", err)
 
+    def test_a_program_that_does_not_open_the_conversation_did_not_come_back(self):
+        self.window_in_tab("--model", "small")
+        self.touch("no conversation")
+        with mock.patch.object(restart, "SEEN_WITHIN", 1.5):
+            code, out, err = self.run_it("y")
+        self.assertEqual((code, len(self.tab_calls()), self.calls()), (1, 1, []))
+        self.assertIn(f"No conversation found with session ID: {IDENTITY}", self.tab.text)
+        self.assertNotIn("goes on with the same conversation", out)
+        self.assertIn("plum ended and did not come back", err)
+        self.assertIn(f"claude --resume {IDENTITY}", err)
+
+    def test_a_session_without_a_message_stays_in_its_tab(self):
+        pid = self.window_in_tab()
+        self.saves(IDENTITY).unlink()
+        code, out, err = self.run_it("y")
+        self.assertEqual((code, self.asked, self.tab_calls(), self.calls()), (1, [], [], []))
+        self.assertTrue(move._began(pid))
+        self.assertIn("plum did not restart: it has no message yet", err)
+
     def test_a_tab_is_known_only_with_one_pane_a_plain_shell_and_the_session_in_front(self):
         pid = self.window_in_tab()
         self.assertEqual(own_tab.of(IDENTITY, pid, "").shell, self.tab.shell.pid)
@@ -324,10 +347,32 @@ class OwnTab(Restarting):
 
     def test_a_background_session_names_the_way_when_its_tab_is_not_found_any_more(self):
         self.background()
+        self.patched(herdr, "screen", return_value=EMPTY_LINE)
         with mock.patch.object(own_tab, "of", side_effect=[own_tab.of(IDENTITY, 0, IDENTITY[:8]), None]):
             code, out, err = self.run_it("y")
         self.assertEqual((code, err, self.tab.typed), (0, "", []))
         self.assertIn("in the background, but its tab does not show it: STEER-IT does not find its tab any more. Open it: steer attach plum", out)
+
+    def test_a_background_session_ends_nothing_when_no_tab_shows_its_empty_line_any_more(self):
+        self.background()
+        found, screen = own_tab.of(IDENTITY, 0, IDENTITY[:8]), self.patched(herdr, "screen", return_value=EMPTY_LINE)
+        agents = herdr.agents.side_effect
+        for gone in ("the screen gives an error", "the tab closed"):
+            screen.side_effect, herdr.agents.side_effect, self.screen.side_effect = None, agents, None
+
+            def looks(*_, seen=[found]):
+                if seen:
+                    return seen.pop()
+                screen.side_effect = SourceError("no screen")
+                if gone == "the tab closed":
+                    herdr.agents.side_effect, self.screen.side_effect = lambda *_: [], delivery.Refused("0 panes")
+                return None
+
+            with self.subTest(gone), mock.patch.object(own_tab, "of", side_effect=looks), mock.patch.object(restart, "_end") as ends:
+                code, _, err = self.run_it("y")
+                self.assertEqual((code, self.tab.typed), (1, []))
+                self.assertIn("what would get lost changed since you read this", err)
+                ends.assert_not_called()
 
     def test_a_background_session_names_the_way_when_its_tab_is_not_free(self):
         self.background("; sleep 61")

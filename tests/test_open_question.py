@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
@@ -8,6 +9,7 @@ from unittest import mock
 from steer_it import claude, cockpit, codex, copilot, keepalive, order, transcript, wake
 from steer_it.open_question import OpenQuestions
 from steer_it.session import Group, Session
+from tests.test_team import drawn, texts, view_of
 
 ASKS = "I pruned the hedge.\n\nShall I also water the ferns?"
 PEER, HUMAN = {"kind": "peer", "name": "orchard"}, {"kind": "human"}
@@ -73,6 +75,13 @@ def claude_text(path: Path) -> tuple[Group, str]:
     return read.group, read.text
 
 
+def waits(path: Path, answers: bool = True, **told: str) -> Session:
+    yes = {"read_answers": mock.Mock(return_value=answers), "read_sessions": mock.Mock(return_value=True)}
+    entry = {"sessionId": "tree", "pid": 1, "status": "waiting", "state": "blocked", "name": "plum", "cwd": "/work/orchard"}
+    with mock.patch.object(claude, "_config", return_value=path.parents[2]), mock.patch.object(claude, "OPEN", OpenQuestions()), mock.patch.multiple(claude.consent, **yes):
+        return replace(claude._session(entry | told, {}, set()), pid=None)
+
+
 class Open(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -102,6 +111,43 @@ class Open(unittest.TestCase):
                 self.add(CALL, RESULT, says("The gate is green."))
                 self.assertEqual(self.asked(), "Shall I also water the ferns?")
                 self.assertEqual(self.asked(idle=True), "Shall I also water the ferns?")
+
+    def test_the_banner_shows_the_question_that_stands_when_a_wait_has_no_reason(self):
+        self.path = Path(self.path.parent) / "projects" / "orchard" / "tree.jsonl"
+        self.path.parent.mkdir(parents=True)
+        ferns, unsaid = "Shall I also water the ferns?", "open the session to see why, no reason given"
+        for case, records, told, wanted in (
+            ("a question", [says(ASKS)], {}, ferns),
+            ("a question while the turn still ends", [says(ASKS)], {"status": "busy"}, ferns),
+            ("a choice below the question", [says(f"{ASKS}\n\n- yes\n- no")], {}, ferns),
+            ("a message of another session after the question", [says(ASKS), NOT_THE_PERSON["another session"]], {}, ferns),
+            ("a command of the person after the question", [says(ASKS), prompt("<command-name>/cost</command-name>")], {}, ferns),
+            ("a secret", [says("Shall I save password=hunter2 there?")], {}, "Shall I save password=*** there?"),
+            ("a reason", [says(ASKS)], {"waitingFor": "permission prompt"}, "permission prompt"),
+            ("no question", [says("I pruned the hedge.")], {}, unsaid),
+            ("no conversation", [], {}, unsaid),
+            ("a call after the question", [says(ASKS), CALL], {}, unsaid),
+            ("a later message without a question", [says(ASKS), NOT_THE_PERSON["another session"], says("The gate is green.")], {}, unsaid),
+            ("an answer after the question", [says(ASKS), prompt(origin=HUMAN)], {}, unsaid),
+            ("only the first level of the activity", [says(ASKS)], {"answers": False}, unsaid),
+        ):
+            with self.subTest(case=case):
+                self.path.write_text("")
+                self.add(*records)
+                session = waits(self.path, **told)
+                view = view_of([(session, {})])
+                self.assertEqual(cockpit.question(view.rows[0]), wanted)
+                self.assertIn(wanted, "\n".join(texts(drawn(view, 160, 30))))
+                self.assertNotIn("ferns", session.text + repr(session))
+
+    def test_a_saved_question_stands_before_a_long_one_of_the_conversation(self):
+        self.path = Path(self.path.parent) / "projects" / "orchard" / "tree.jsonl"
+        self.path.parent.mkdir(parents=True)
+        self.add(says(f"Shall I {'water the ferns and ' * 15}rake the path?"))
+        for columns, rows in ((100, 30), (160, 30), (160, 50)):
+            with self.subTest(columns=columns, rows=rows):
+                view = view_of([(waits(self.path), {"question": "Which colour has the shed?"})])
+                self.assertIn("Which colour has the shed?; Shall I water", " ".join(" ".join(texts(drawn(view, columns, rows))).split()))
 
     def test_the_next_prompt_of_the_person_closes_the_question(self):
         for source, record in THE_PERSON.items():

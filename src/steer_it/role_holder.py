@@ -158,8 +158,8 @@ def _is(session: object, kept: object, own: str, process: tuple[int, int]) -> bo
     return kept == [*process] or (session == own and _ended(kept))
 
 
-def shows(session: str, pid: int) -> bool:
-    return bool(session) and any(entry.get("sessionId") == session and entry.get("pid") == pid for entry in claude._entries(QUICK_SECONDS))
+def shows(session: str, pid: int, opened: bool = False) -> bool:
+    return bool(session) and any(entry.get("sessionId") == session and entry.get("pid") == pid and (not opened or claude.opened(entry, session)) for entry in claude._entries(QUICK_SECONDS))
 
 
 def _lists(session: str, pid: int) -> bool:

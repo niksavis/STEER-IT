@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import signal
 import socket
 import subprocess
@@ -44,7 +45,7 @@ from steer_it import (
 )
 from steer_it.session import Group, Session, SourceError, state_folder
 from tests import tool_settings
-from tests.test_move import IDENTITY
+from tests.test_move import ATTACH, IDENTITY
 from tests.test_own_tab import OwnTab
 from tests.test_unknown_process import hidden
 
@@ -202,7 +203,7 @@ class TakeOver(OwnTab):
 
     def test_the_orchestrator_takes_over_a_worker_after_its_answer(self):
         self.pid = self.window_in_tab()
-        self.screen.return_value = ("─────\n ❯ \n─────\n  ", True)
+        self.screen.return_value = ("─────\n ❯ \n─────\n  ", "w1:p1")
         self.as_agent("orchestrator")
         code, _, err = self.take(person=False)
         self.assertEqual((code, self.tab_calls()), (1, []))
@@ -212,9 +213,9 @@ class TakeOver(OwnTab):
         self.assertEqual((entries.read("plum")["role"], entries.state(entries.read("plum"))), ("worker", entries.RUNS))
 
     def test_a_session_that_was_in_the_background_goes_on_in_its_tab_under_its_id(self):
-        self.job("beef1234", "--model", "small")
+        self.job(ATTACH, "--model", "small")
         self.pid = self.window_in_tab()
-        self.screen.return_value = ("─────\n ❯ \n─────\n  ", True)
+        self.screen.return_value = ("─────\n ❯ \n─────\n  ", "w1:p1")
         self.assertIn("would open a copy of it under another id", self.run_it()[2])
         self.as_agent("orchestrator")
         _, _, err = self.take(person=False)
@@ -564,7 +565,7 @@ class TakeOver(OwnTab):
     def test_typed_text_or_an_unreadable_line_ends_nothing(self):
         entry = self.taken()
         self.as_agent("overseer")
-        for screen in (("", False), delivery.Refused("no screen")):
+        for screen in (("", ""), delivery.Refused("no screen")):
             self.screen.side_effect = None
             self.assertEqual(self.answers(self.run_it(person=False)[2]), 0)
             self.screen.side_effect = [screen] * 9 if isinstance(screen, tuple) else screen
@@ -615,6 +616,33 @@ class TakeOver(OwnTab):
                 self.assertEqual((code, err, self.opened_in()), (0, "", f"--permission-mode={opens}"), out + self.tab.text)
                 self.assertIn(why, out)
                 self.assertIn(f"--permission-mode={opens}", entries.read("plum")["start"])
+
+    def test_an_ended_session_without_a_saved_conversation_opens_nothing_and_names_the_new_start(self):
+        self.taken()
+        self.ends("default")
+        before = entries.read("plum")
+        place = next((self.root / "home" / "projects").glob(f"*/{IDENTITY}.jsonl"))
+        kept = place.rename(place.with_suffix(".away"))
+        for person in (True, False):
+            if not person:
+                self.as_agent("overseer")
+            for count in (0, 2, None):
+                with self.subTest(person=person, count=count), mock.patch.object(restart.boxes, "waiting", return_value=count):
+                    code, _, err = self.run_it(person=person)
+                    self.assertEqual((code, len(self.tab_calls()), entries.read("plum")), (1, 1, before))
+                    self.assertIn(f"plum ended, and STEER-IT finds no saved conversation {IDENTITY} of it, so nothing opened and nothing changed", err)
+                    self.assertIn(f"When it had begun a later one with /clear, that one can still be saved. Find it with: cd {shlex.quote(before['folder'])} && claude --resume. Else start a new session in two steps", err)
+                    self.assertTrue(err.endswith("A person takes the ended one off the list in a terminal: steer set-aside plum. Then: steer start plum --role worker\n"), err)
+                    self.assertEqual("its box holds 2 open messages that steer set-aside ends" in err, count == 2)
+                    self.assertNotIn("steer restart plum", err)
+        for role, start in (("overseer", "steer start plum --role overseer\n"), ("", "steer start plum\n")):
+            with self.subTest(role=role):
+                entries._write(before | {"role": role})
+                self.assertTrue(self.run_it()[2].endswith(f"Then: {start}"))
+        entries._write(before)
+        kept.rename(place)
+        code, out, err = self.run_it()
+        self.assertEqual((code, err, len(self.tab_calls())), (0, "", 2), out + self.tab.text)
 
     def test_an_agent_opens_an_ended_session_only_in_the_mode_of_its_last_turn(self):
         self.taken()
@@ -869,6 +897,23 @@ class TakeOver(OwnTab):
             self.assertIn("plum was not taken over", str(refused.exception))
             self.assertIn("steer move plum --role worker", str(refused.exception))
             self.assertNotIn("steer restart", str(refused.exception))
+
+    def test_a_takeover_of_a_session_without_a_message_ends_nothing(self):
+        self.pid = self.window_in_tab()
+        self.saves(IDENTITY).unlink()
+        code, out, err = self.take("y")
+        self.assertEqual((code, out, self.tab_calls(), entries.read("plum")), (1, "", [], None))
+        self.assertIn("it has no message yet, so Claude Code saved no conversation", err)
+        self.assertTrue(move._began(self.pid))
+
+    def test_a_takeover_whose_program_does_not_open_the_conversation_did_not_come_back(self):
+        self.pid = self.window_in_tab()
+        self.touch("no conversation")
+        with mock.patch.object(restart, "SEEN_WITHIN", 1.5):
+            code, out, err = self.take("y")
+        self.assertEqual((code, len(self.tab_calls())), (1, 1))
+        self.assertNotIn("goes on with the same conversation", out)
+        self.assertIn("plum ended and did not come back", err)
 
     def test_a_first_takeover_that_finds_the_session_ended_names_a_way_that_works(self):
         self.pid = self.window_in_tab()
