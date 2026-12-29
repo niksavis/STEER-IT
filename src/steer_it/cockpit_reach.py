@@ -2,6 +2,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import time
 from pathlib import Path
 
@@ -29,7 +30,7 @@ def ask(message: dict, within: float, lost: str = cockpit_words.NO_ANSWER) -> di
             connection.settimeout(within)
             connection.connect(str(place() / "socket"))
             with Peer(connection) as peer:
-                if not _of_a_person(peer):
+                if not _of_a_person(peer) and not _in_own_tabs(peer):
                     return {"code": cockpit_words.RECEIVER}
                 sent = True
                 connection.sendall(json.dumps(message).encode("ascii") + b"\n")
@@ -43,6 +44,14 @@ def ask(message: dict, within: float, lost: str = cockpit_words.NO_ANSWER) -> di
 
 def _of_a_person(peer: Peer) -> bool:
     return peer.user == os.getuid() and caller.is_cockpit(peer.pid) and caller.of(peer.pid).person and peer.same()
+
+
+def _in_own_tabs(peer: Peer) -> bool:
+    try:
+        found = engine.TmuxEngine(engine.folder()).cockpit()
+    except (engine.EngineError, subprocess.SubprocessError):
+        return False
+    return peer.user == os.getuid() and found is not None and found.pid == peer.pid and caller.is_cockpit(peer.pid) and peer.same()
 
 
 def _line(connection: socket.socket, until: float) -> bytes:

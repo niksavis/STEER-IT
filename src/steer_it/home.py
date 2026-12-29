@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from steer_it import beside, beside_build, consent, engine, kept_tabs, last_workspace, lifecycle, privacy, repository, resolver, tracker, verifier, version, watch
+from steer_it.opening import of_an_agent
 from steer_it.session import SourceError
 
 NONE_SAVED = "no workspace is known yet. Run steer once inside your workspace,\nor make one with: steer setup FOLDER"
@@ -38,6 +39,7 @@ IN_VIEW = "steer: the cockpit that runs is STEER-IT {runs}, and {here} is instal
 ANOTHER = "steer: the cockpit shows the workspace {shown}, and this folder is in {here}. To change to it, open the cockpit, press q in it and run steer again."
 UNREADABLE = "steer: {fault}\nThe cockpit that runs keeps what it shows: {shown}."
 NOTHING = "no workspace"
+OF_AN_AGENT = "steer: an agent opened the cockpit that runs, so STEER-IT does not take it for yours. Its open tabs: {names}.\nTo get your own: leave here, close each tab with steer cockpit close NAME, and run steer again. The sessions keep running."
 AS_IT_IS = "Press Enter to open that cockpit here, or Ctrl+C to leave. "
 STAYS = "steer: the cockpit of STEER-IT {runs} (process {pid}) got the signal to end and still runs, so {here} did not start. Your sessions keep running. Run steer again in a moment."
 RENEWED = "the cockpit now runs STEER-IT {here}, and before it ran {runs}. Your sessions kept running.\nText that was typed in the old cockpit and not sent is gone"
@@ -98,17 +100,38 @@ def _here() -> tuple[Path | None, str]:
 
 def _open(hosting: engine.TmuxEngine, here: str, root: Path | None, fault: str) -> int | None:
     with hosting.turn():
+        opened = _of_an_agent(hosting)
         before = hosting.cockpit()
         another = _shows_another(before, root, fault)
         asks, code = _bring(hosting, here)
         if another and hosting.cockpit() == before:
             asks = "\n".join(filter(None, (asks, another)))
+        asks = "\n".join(filter(None, (opened, asks)))
     if code or (asks and not _opens_as_it_is(asks)):
         return code
     if asks and hosting.cockpit() is None:
         with hosting.turn():
             hosting.start(cockpit(hosting, sys.executable, *PROGRAM), here)
     return None
+
+
+def _of_an_agent(hosting: engine.TmuxEngine) -> str:
+    if not hosting.running() or not of_an_agent(hosting):
+        return ""
+    if names := live(hosting):
+        return OF_AN_AGENT.format(names=", ".join(names))
+    return "" if not hosting.attached() and end(hosting) else OF_AN_AGENT.format(names="none")
+
+
+def live(hosting: engine.TmuxEngine) -> list[str]:
+    return [engine.printable(window.name) for window in hosting.windows() if not window.ended]
+
+
+def end(hosting: engine.TmuxEngine) -> bool:
+    if (found := hosting.cockpit()) and not hosting.end_cockpit(found):
+        return False
+    hosting.stop()
+    return True
 
 
 def _in_a_tab(hosting: engine.TmuxEngine, root: Path | None, fault: str) -> int | None:
