@@ -193,6 +193,25 @@ class Back(Kept):
                 kept_tabs.forget()
                 self._cockpit()
 
+    def test_a_codex_session_at_work_is_named_whoever_began_its_conversation(self):
+        self._consents(True)
+        for source in ("cli", "exec"):
+            with self.subTest(source=source):
+                opener = self._opener()
+                self._codex(opener)
+                self._records(THREAD, source=source)
+                [place] = (self.root / ".codex" / "sessions").glob(f"**/*-{THREAD}.jsonl")
+                with place.open("a") as file:
+                    file.write(json.dumps({"timestamp": "2026-12-25T14:30:00.000Z", "type": "event_msg", "payload": {"type": "task_started"}}) + "\n")
+                opener.at_work(codex.read())
+                os.kill(kept_tabs.writers()[THREAD], signal.SIGKILL)
+                wait_until(lambda: THREAD not in kept_tabs.writers(), "the stand-in for Codex to end")
+                self._crash()
+                self.assertIn("at work when STEER-IT last saw them: orchard.", self._opener().came_back())
+                self._crash(starts=False)
+                kept_tabs.forget()
+                self._cockpit()
+
     def test_a_copilot_session_at_work_is_named_too(self):
         for reads in (True, False):
             with self.subTest(reads=reads):

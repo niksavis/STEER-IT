@@ -426,8 +426,8 @@ class Tabs:
                 continue
             if session.group is Group.IDLE or (session.group is Group.UNKNOWN and not told):
                 self.turns.pop(tab.id, None)
-            elif session.pid:
-                self.turns[tab.id] = _process(session.pid)
+            elif pid := session.pid or (not lives(self.turns.get(tab.id, "")) and writers().get(tab.id)):
+                self.turns[tab.id] = _process(pid)
         self._save()
 
     def news(self) -> str:
