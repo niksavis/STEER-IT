@@ -395,10 +395,10 @@ For a Claude Code session, `steer hook --state` and `steer start` also keep the 
 
 It removes a worktree with its branch, or a branch without a worktree, only when all of this is proved:
 
-- Each commit of the branch is on the default branch of origin, by a merge, a squash or a rebase. A closed pull request or a branch that is gone on origin is no proof. When origin is newer than your copy, nothing is proved until you run `git fetch origin`.
-- The worktree has no unsaved or new file, no open merge or rebase, no submodule, no other repository and no file that a filter of Git changes in it, and Git did not work in it in the last 5 minutes.
+- Each commit of the branch is on the default branch of origin, by a merge, a squash or a rebase. A squash or a rebase counts only when it is newer than the last commit of the branch, and when the default branch got nothing from the branch that the branch then took back. A closed pull request or a branch that is gone on origin is no proof. When origin is newer than your copy, nothing is proved until you run `git fetch origin`.
+- The worktree has no unsaved or new file, no open merge or rebase, no submodule, no other repository, no mounted folder and no file that a filter of Git changes in it, and Git did not work in it in the last 5 minutes. Its folder still belongs to this repository.
 - No program of your user works in it, no session of Claude Code, Codex or Copilot is in it, and it is not locked. One lock does not keep it: a lock that names a tracker record, when no running session holds that record. A lock with other words always keeps the worktree.
-- It has no `.env` file of its own and at most 100 MB of ignored files that are no known cache.
+- It has no `.env` file, not even in a cache such as `.venv`, where only names such as `.env.example` are allowed, and at most 100 MB of ignored files that are no known cache.
 
 Work that is not merged but is on origin follows a second rule. All other conditions above still count:
 
@@ -409,7 +409,7 @@ A branch on origin is never removed. The list ends with what only a person can d
 
 Known caches are `.venv`, `node_modules`, `__pycache__`, `.pytest_cache`, `.ruff_cache`, `.mypy_cache` and each folder with a valid `CACHEDIR.TAG`. Records of checks, such as `.basicly/usage/check-passes.json`, are no cache and keep the worktree under this rule.
 
-Everything else is `keep`, with the first reason that was found. A branch without a commit of its own stays for 24 hours. A merged branch without a worktree stays while origin has a branch of the same name, until the second rule holds. STEER-IT does not see programs that another user of the computer runs, for example in a container, and it does not see a program on another computer that uses the folder over the network. The size is what a removal frees: a file that has a second name elsewhere counts as nothing. For a branch it is the size of the objects that the default branch does not have, and Git frees them only later. A branch that is still on origin frees nothing.
+Everything else is `keep`, with the first reason that was found. A branch without a commit of its own stays for 24 hours. A merged branch without a worktree stays while origin has a branch of the same name, until the second rule holds. STEER-IT does not see programs that another user of the computer runs, for example in a container, and it does not see a program on another computer that uses the folder over the network. A program counts when its folder, an open file or a path in its command line lies in the worktree. A file that an editor opened later and does not hold open does not show. When STEER-IT itself runs in a container or in a process namespace of its own, it does not see the programs outside it, so run the command outside. The size is what a removal frees: a file that has a second name elsewhere counts as nothing. For a branch it is the size of the objects that the default branch does not have, and Git frees them only later. A branch that is still on origin frees nothing.
 
 Before it removes a worktree, it gives the folder a new name next to the old one, so that a program that comes late does not find it, and looks at everything again. When something changed, it puts the folder back and says what changed. When a run is stopped half way, the next run puts the folder back or ends the removal, and says which.
 
