@@ -2,6 +2,7 @@ import fcntl
 import os
 import sys
 import time
+from collections import Counter
 from collections.abc import Callable, Collection
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -100,14 +101,14 @@ def _look(owner: Owner, told: dict[str, str] | None = None) -> tuple[str, float]
     name, number, rules = entry["name"], entry["number"], mail_command.RULES
     about = claude.of_process(owner[0], owner[1])
     kept, now = _rested(_kept(owner), about), time.monotonic()
-    due = mail.waiting(name, number, rules)
+    unread = mail.waiting(name, number, rules)
+    due = [one for one in unread if one.how != mail.MAYBE_SEEN]
     stopped = _stopped(name, due, kept.stopped(now))
     told = {} if told is None else told
     _says(name, [one for one in due if mail.writer(one) in stopped], stopped, told)
     due = [one for one in due if mail.writer(one) not in stopped]
-    again = not due and kept.may_offer_again()
-    if again:
-        due = mail.waiting(name, number, rules, again=True)
+    if not due:
+        due = [one for one in unread if one.how == mail.MAYBE_SEEN and kept.may_come_again(one.message["id"])]
         stopped |= _stopped(name, due, [])
         due = [one for one in due if mail.writer(one) not in stopped]
         if due and (rests := kept.rested_for(now)) < bring.PAUSE:
@@ -120,11 +121,26 @@ def _look(owner: Owner, told: dict[str, str] | None = None) -> tuple[str, float]
     _says(name, due, {mail.writer(one): why for one in due}, told)
     if why:
         return "", FIRST_AGAIN
-    handed, _, _ = mail.bring(name, number, rules, again=again, stopped=stopped)
+    handed, _, _ = mail.bring(name, number, rules, _keys(_within(due, kept, now)))
     if not handed:
         return "", FIRST_AGAIN
-    kept = _change(owner, lambda found: _rested(found, about).woken(now, {mail.writer(one) for one in handed}).offered())
+    kept = _change(owner, lambda found: _rested(found, about).woken(now, map(mail.writer, handed)).gave(_keys(handed), _keys(unread)))
     return f"{bring.ASKS if kept.asks() else bring.FOLLOW}\n\n{mail.together(handed)}", 0.0
+
+
+def _within(due: list[mail.Handed], kept: bring.Kept, now: float) -> list[mail.Handed]:
+    counts: Counter[str] = Counter()
+    found = []
+    for one in due:
+        sender = mail.writer(one)
+        counts[sender] += 1
+        if counts[sender] <= kept.room(sender, now):
+            found.append(one)
+    return found
+
+
+def _keys(found: list[mail.Handed]) -> set[str]:
+    return {one.message["id"] for one in found}
 
 
 def _stopped(name: str, due: list[mail.Handed], braked: Collection[str]) -> dict[str, str]:

@@ -197,7 +197,22 @@ def with_messages(hooks: dict[str, list[dict]]) -> dict[str, list[dict]]:
 
 
 def joined(before: dict[str, list[dict]], added: dict[str, list[dict]]) -> dict[str, list[dict]]:
-    return before | {event: [*(old := before.get(event) or []), *(each for each in more if each not in old)] for event, more in added.items()}
+    found = {}
+    for event, more in added.items():
+        old = before.get(event) or []
+        ours = [_own(each) for each in more]
+        kept = [each for each in old if each in more or _own(each) is None or _own(each) not in ours]
+        found[event] = [*kept, *(each for each in more if each not in old)]
+    return before | found
+
+
+def _own(entry: object) -> list[tuple[str, ...]] | None:
+    try:
+        commands = [shlex.split(each["command"]) for each in entry["hooks"]]
+        ours = [Path(program).name in NAMES and (first, second.rstrip(";")) for program, first, second, *_ in commands]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+    return ours if ours and all(ours) else None
 
 
 def shipped_parts(folder: Path) -> dict[str, list[str]]:

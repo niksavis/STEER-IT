@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import asdict
 
 from steer_it import bring
 
@@ -57,6 +58,12 @@ class Row(unittest.TestCase):
 
 
 class Brake(unittest.TestCase):
+    def test_each_message_of_one_wake_counts(self) -> None:
+        kept = bring.Kept().woken(100.0, ["O1"] * 12 + ["O2"])
+        self.assertEqual((kept.wakes, kept.room("O1", 100.0), kept.room("O2", 100.0)), (1, bring.MOST_FROM_ONE - 12, bring.MOST_FROM_ONE - 1))
+        kept = kept.woken(101.0, iter(["O1"] * (bring.MOST_FROM_ONE - 12)))
+        self.assertEqual(kept.stopped(101.0), {"O1"})
+
     def test_twenty_wakes_from_one_sender_and_then_none(self) -> None:
         kept = after(bring.Kept(), bring.MOST_FROM_ONE - 1, 100.0)
         self.assertEqual(kept.stopped(100.0), set())
@@ -84,12 +91,26 @@ class Brake(unittest.TestCase):
 class OfferedAgain(unittest.TestCase):
     def test_once_for_each_start_and_each_prompt_of_the_person(self) -> None:
         kept = bring.Kept().starts(100.0)
-        self.assertTrue(kept.may_offer_again())
-        self.assertFalse(kept.offered().may_offer_again())
-        self.assertFalse(kept.offered().prompt(OURS, True).rests(101.0).may_offer_again())
-        kept = kept.offered().prompt(THE_PERSON, False)
-        self.assertFalse(kept.may_offer_again())
-        self.assertTrue(kept.rests(101.0).may_offer_again())
+        self.assertTrue(kept.may_come_again("a"))
+        kept = kept.gave({"a"}, {"a", "b"})
+        self.assertFalse(kept.may_come_again("a"))
+        self.assertTrue(kept.may_come_again("b"))
+        self.assertFalse(kept.prompt(OURS, True).rests(101.0).may_come_again("a"))
+        kept = kept.prompt(THE_PERSON, False)
+        self.assertFalse(kept.may_come_again("a"))
+        self.assertTrue(kept.rests(101.0).may_come_again("a"))
+
+    def test_only_keys_that_are_still_unread_are_kept(self) -> None:
+        self.assertEqual(bring.Kept().gave({"a", "b"}, {"a", "b"}).gave({"c"}, {"b", "c"}).brought, ("b", "c"))
+
+
+class Damaged(unittest.TestCase):
+    def test_a_state_with_a_wrong_value_starts_at_the_pause_and_offers_nothing_again(self) -> None:
+        good = asdict(bring.Kept().starts(1.0))
+        self.assertEqual(bring.Kept.of(good), bring.Kept().starts(1.0))
+        for name, value in (("sent", {"O1": [10**400]}), ("rests_since", "x"), ("brought", None), ("wakes", True)):
+            with self.subTest(name):
+                self.assertEqual(bring.Kept.of(good | {name: value}), bring.Kept(wakes=bring.MOST_IN_A_ROW, asked=True))
 
 
 if __name__ == "__main__":

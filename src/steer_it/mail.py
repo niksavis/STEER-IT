@@ -338,21 +338,17 @@ def take(reader: str, number: int, rules: Rules = NOBODY) -> tuple[list[Handed],
     return _take(reader, number, rules, lambda one: True, True)
 
 
-def bring(reader: str, number: int, rules: Rules = NOBODY, again: bool = False, stopped: Collection[str] = ()) -> tuple[list[Handed], list[str], list[Handed]]:
-    return _take(reader, number, rules, lambda one: _is_due(one, again) and writer(one) not in stopped, False)
+def bring(reader: str, number: int, rules: Rules, only: Collection[str]) -> tuple[list[Handed], list[str], list[Handed]]:
+    return _take(reader, number, rules, lambda one: one.how != STILL_OPEN and one.message["id"] in only, False)
 
 
-def waiting(reader: str, number: int, rules: Rules = NOBODY, again: bool = False) -> list[Handed]:
-    handed, _, left = _take(reader, number, rules, lambda one: _is_due(one, again), False, gives=False)
+def waiting(reader: str, number: int, rules: Rules = NOBODY) -> list[Handed]:
+    handed, _, left = _take(reader, number, rules, lambda one: one.how != STILL_OPEN, False, gives=False)
     return [*handed, *left]
 
 
 def writer(one: Handed) -> str:
     return one.message["id"].partition("~")[0][9:]
-
-
-def _is_due(one: Handed, again: bool) -> bool:
-    return one.how != STILL_OPEN and (again or one.how != MAYBE_SEEN)
 
 
 def holds(reader: str, key: str, reason: str) -> None:

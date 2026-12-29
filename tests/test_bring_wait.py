@@ -263,8 +263,44 @@ class Rows(Waits):
         self.assertEqual(code, bring.WAKES)
         self.assertEqual(self.state(key), ("stored", ""))
 
+    def test_a_sender_with_many_messages_for_each_wake_stops_at_twenty_messages(self) -> None:
+        brought, code, number = 0, bring.WAKES, 0
+        while code == bring.WAKES:
+            for _ in range(8):
+                number += 1
+                key = self.send("O1", "W1", mail.NOTE, f"rain {number}")
+            code, said = self.event("Stop")
+            brought += said.count("> rain")
+            self.turn(said)
+            self.now += 3
+        self.assertEqual(brought, bring.MOST_FROM_ONE)
+        self.assertIn("brought 20 messages from O1", self.state(key)[1])
+        code, said = self.event("UserPromptSubmit", prompt="go on")
+        self.assertIn("> rain 21\n", said)
+
 
 class Again(Waits):
+    def test_a_new_message_does_not_take_the_place_of_one_that_comes_again(self) -> None:
+        self.send("O1", "W1", mail.QUESTION, "which tree?")
+        self.assertEqual(self.event("SessionStart", source="startup")[0], bring.WAKES)
+        self.assertEqual(self.event("UserPromptSubmit", prompt="hello"), (0, ""))
+        self.send("O2", "W1", mail.NOTE, "rain")
+        code, said = self.event("Stop")
+        self.assertEqual((code, "> rain" in said, "which tree?" in said), (bring.WAKES, True, False))
+        self.turn(said)
+        code, said = self.event("Stop")
+        self.assertEqual((code, "> which tree?" in said), (bring.WAKES, True))
+        self.assertEqual(self.event("Stop"), (0, ""))
+
+    def test_each_of_more_messages_than_fit_comes_again_once(self) -> None:
+        for each in "abc":
+            self.send("O1", "W1", mail.NOTE, each * 4000)
+        self.assertEqual([self.event("SessionStart", source="startup")[0], self.event("Stop")[0]], [bring.WAKES] * 2)
+        self.event("UserPromptSubmit", prompt="hello")
+        said = [self.event("Stop") for _ in range(3)]
+        self.assertEqual([code for code, _ in said], [bring.WAKES, bring.WAKES, 0])
+        self.assertEqual([sum(each * 4000 in text for _, text in said) for each in "abc"], [1, 1, 1])
+
     def test_a_wake_that_held_no_turn_is_offered_once_more_after_a_prompt_of_the_person(self) -> None:
         self.send("O1", "W1", mail.QUESTION, "which tree?")
         self.assertEqual(self.event("SessionStart", source="startup")[0], bring.WAKES)
@@ -337,6 +373,18 @@ class Hooks(Boxes):
                 program.chmod(0o755)
                 done = subprocess.run(["sh", "-c", line["command"]], capture_output=True, text=True)
                 self.assertEqual((done.returncode, done.stderr), (wakes, "mail wait\n"))
+
+    def test_a_hook_of_another_program_name_or_an_older_version_is_replaced(self) -> None:
+        own = {"hooks": [{"type": "command", "command": "steer-my-boat mail wait"}]}
+        with mock.patch.object(role, "_program", return_value="/a b/steerly"):
+            old = role.with_messages(role.state_hooks())
+        old["Stop"][-1]["hooks"][0]["rewakeMessage"] = "an older text"
+        old["Stop"].insert(1, own)
+        with mock.patch.object(role, "_program", return_value="/c/steer"):
+            new = role.with_messages(role.state_hooks())
+            both = role.joined(old, new)
+        self.assertEqual(both, new | {"Stop": [own, *new["Stop"]]})
+        self.assertEqual(role.joined(both, new), both)
 
     def test_no_hook_waits_in_front_of_a_tool_or_answers_a_dialog(self) -> None:
         added = role.with_messages({})

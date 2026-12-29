@@ -6,7 +6,8 @@ from tests.test_mail import Boxes
 
 class Brought(Boxes):
     def bring(self, name: str = "W1", number: int = 1, again: bool = False) -> list[tuple[str, str]]:
-        self.last, wrong, _ = mail.bring(name, number, self.rules, again=again)
+        only = {one.message["id"] for one in mail.waiting(name, number, self.rules) if again or one.how != mail.MAYBE_SEEN}
+        self.last, wrong, _ = mail.bring(name, number, self.rules, only)
         self.assertEqual(wrong, [])
         return [(one.message["text"], one.how) for one in self.last]
 
@@ -91,13 +92,14 @@ class Brought(Boxes):
         for _ in range(2):
             self.assertEqual([one.message["text"] for one in mail.waiting("W1", 1, self.rules)], ["which tree?"])
         self.assertEqual(self.bring(), [("which tree?", mail.NEW)])
+        self.assertEqual([one.how for one in mail.waiting("W1", 1, self.rules)], [mail.MAYBE_SEEN])
+        self.take("W1")
         self.assertEqual(mail.waiting("W1", 1, self.rules), [])
-        self.assertEqual(len(mail.waiting("W1", 1, self.rules, again=True)), 1)
 
     def test_a_stopped_sender_waits_and_reads_why(self) -> None:
         held = self.send("O1", "W1", mail.QUESTION, "which tree?")
-        self.send("O2", "W1", mail.NOTE, "rain")
-        handed, _, _ = mail.bring("W1", 1, self.rules, stopped={"O1"})
+        other = self.send("O2", "W1", mail.NOTE, "rain")
+        handed, _, _ = mail.bring("W1", 1, self.rules, {other})
         self.assertEqual([one.message["text"] for one in handed], ["rain"])
         mail.holds("W1", held, "too many")
         self.assertEqual(self.state(held), ("stored", "too many"))

@@ -1,4 +1,5 @@
 import shlex
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Self
@@ -39,6 +40,7 @@ class Kept:
     wakes: int = 0
     rests_since: float | None = None
     again: bool = False
+    brought: tuple[str, ...] = ()
     asked: bool = False
     sent: Mapping[str, tuple[float, ...]] = field(default_factory=dict)
     session: str = ""
@@ -50,17 +52,18 @@ class Kept:
             if type(wakes) is not int or not isinstance(sent, dict):
                 raise TypeError
             times = {str(sender): tuple(float(at) for at in each) for sender, each in sent.items()}
-            return cls(wakes, None if since is None else float(str(since)), found["again"] is True, found["asked"] is not False, times, str(found["session"]))
-        except (KeyError, TypeError, ValueError):
+            brought = tuple(map(str, found["brought"]))
+            return cls(wakes, None if since is None else float(str(since)), found["again"] is True, brought, found["asked"] is not False, times, str(found["session"]))
+        except (KeyError, OverflowError, TypeError, ValueError):
             return cls(wakes=MOST_IN_A_ROW, asked=True)
 
     def starts(self, now: float) -> Self:
-        return replace(self, rests_since=now, again=True)
+        return replace(self, rests_since=now, again=True, brought=())
 
     def prompt(self, text: str, is_ours: bool) -> Self:
         if text.lstrip().startswith(NOT_THE_PERSON):
             return replace(self, rests_since=None, wakes=self.wakes + (not is_ours))
-        return replace(self, rests_since=None, again=True, sent={})
+        return replace(self, rests_since=None, again=True, brought=(), sent={})
 
     def typed(self) -> Self:
         return replace(self, rests_since=None)
@@ -74,11 +77,11 @@ class Kept:
     def was_asked(self) -> Self:
         return replace(self, asked=True)
 
-    def offered(self) -> Self:
-        return replace(self, again=False)
+    def gave(self, keys: Iterable[str], unread: Iterable[str]) -> Self:
+        return replace(self, brought=tuple(sorted({*self.brought, *keys} & {*unread})))
 
-    def may_offer_again(self) -> bool:
-        return self.again and self.rests_since is not None
+    def may_come_again(self, key: str) -> bool:
+        return self.again and self.rests_since is not None and key not in self.brought
 
     def rested_for(self, now: float) -> float:
         return 0.0 if self.rests_since is None else now - self.rests_since
@@ -92,13 +95,16 @@ class Kept:
         return max(now, (now if self.rests_since is None else self.rests_since) + PAUSE)
 
     def woken(self, now: float, senders: Iterable[str]) -> Self:
-        recent = {sender: self._recent(sender, now) for sender in {*self.sent, *senders}}
-        sent = {sender: (*times, now) if sender in senders else times for sender, times in recent.items()}
+        counts = Counter(senders)
+        sent = {sender: (*self._recent(sender, now), *[now] * counts[sender]) for sender in {*self.sent, *counts}}
         rested = self.wakes >= MOST_IN_A_ROW and self.row_ends(now) <= now
         return replace(self, wakes=1 if rested else self.wakes + 1, sent={sender: times for sender, times in sent.items() if times})
 
     def stopped(self, now: float) -> set[str]:
-        return {sender for sender in self.sent if len(self._recent(sender, now)) >= MOST_FROM_ONE}
+        return {sender for sender in self.sent if self.room(sender, now) <= 0}
+
+    def room(self, sender: str, now: float) -> int:
+        return MOST_FROM_ONE - len(self._recent(sender, now))
 
     def _recent(self, sender: str, now: float) -> tuple[float, ...]:
         return tuple(at for at in self.sent.get(sender, ()) if now - at < WITHIN)
