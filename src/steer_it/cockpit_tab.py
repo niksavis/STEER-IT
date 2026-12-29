@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable
 from typing import NamedTuple
 
-from steer_it import caller, claude, cockpit_log, cockpit_words as words, delivery, engine, home, host_tab, kept_tabs, role_holder, tab_screen, up_tab, version
+from steer_it import caller, claude, cockpit_log, cockpit_reach, cockpit_words as words, delivery, engine, home, host_tab, kept_tabs, role_holder, tab_screen, up_tab, version
 from steer_it.session import SourceError
 
 JSON_VERSION = 1
@@ -15,6 +15,7 @@ COMMANDS = ("/", "!", "#", "@", "&")
 FROM = "Message of the Orchestrator through STEER-IT, not of the person: {text}"
 DRAWN_WITHIN, TAKEN_WITHIN, LOOK_EVERY = 2.0, 5.0, 0.1
 FORGOTTEN_WITHIN = kept_tabs.GONE_AFTER + 3
+LISTENS_WITHIN = 10.0
 
 
 class Refused(Exception):
@@ -86,6 +87,11 @@ def _open_cockpit() -> dict:
             return {"changed": False}
         _log("open")
         hosting.start(home.cockpit(hosting, sys.executable, *home.PROGRAM), engine.printable(version.number() or ""))
+    until = time.monotonic() + LISTENS_WITHIN
+    while not (reply := cockpit_reach.ask({"op": "state"}, 1.0)).get("screen"):
+        if time.monotonic() > until:
+            raise Refused(cockpit_reach.code(reply))
+        time.sleep(LOOK_EVERY)
     return {"changed": True}
 
 

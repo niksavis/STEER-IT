@@ -198,9 +198,10 @@ class WithoutAPerson(test_cockpit_state.InAWorkspace):
     def test_the_leader_opens_reads_and_closes_a_cockpit_that_no_terminal_shows(self):
         lead = Agent(self, "lead")
         lead.begins("orchestrator", "lead")
-        self.assertEqual([self.answer(lead, "open")["changed"] for _ in range(2)], [True, False])
-        listed = self.until(lambda: (found := self.answer(lead, "state"))["screen"] and found, "the leader cannot read the cockpit")
+        self.assertTrue(self.answer(lead, "open")["changed"])
+        listed = self.answer(lead, "state")
         self.assertEqual((listed["screen"]["tabs"], [each["action"] for each in listed["screen"]["actions"]]), ([], ["open"]))
+        self.assertFalse(self.answer(lead, "open")["changed"])
         self.assertIsNone(self.answer(lead, "close")["code"])
         self.assertNotEqual(self.tmux("list-sessions").returncode, 0)
         self.assertEqual(self.answer(lead, "close")["code"], cockpit_words.NOT_OPEN)

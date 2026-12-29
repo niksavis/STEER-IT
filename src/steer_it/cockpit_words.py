@@ -19,7 +19,7 @@ WORDS = {
     STILL: "the cockpit drew nothing in the last 5 seconds: a session has the whole window, or the cockpit is busy",
     NOT_LISTED: "the cockpit does not list your session yet, so it cannot check it. Ask again in some seconds",
     NOT_CHECKED: "the cockpit could not check who asks. A state file of STEER-IT can be damaged",
-    NO_COCKPIT: "no open cockpit listens. Open one with steer. A cockpit that opened while another one ran does not listen",
+    NO_COCKPIT: "no open cockpit listens. Open one with steer, or without a terminal with: steer cockpit open. A cockpit that opened while another one ran does not listen",
     NO_ANSWER: "the cockpit gave no answer that this version of STEER-IT knows",
     RECEIVER: "the program that listens is not a cockpit of STEER-IT that a person started. A person opens one with steer in a terminal of its own",
     rules.KEY: "busy: the person pressed a key or clicked in the last 10 seconds",
