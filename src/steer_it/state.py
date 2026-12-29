@@ -121,6 +121,16 @@ def stamps() -> tuple[tuple[str, int], ...]:
     return tuple(found)
 
 
+def folder_stamps() -> tuple[int, ...]:
+    found = []
+    for store in STORES:
+        try:
+            found.append(folder(store).stat().st_mtime_ns)
+        except OSError:
+            found.append(0)
+    return tuple(found)
+
+
 def asked_at(record: dict) -> float | None:
     return _moment(record.get("waiting_at", record.get("state_at", record.get("at"))))
 
