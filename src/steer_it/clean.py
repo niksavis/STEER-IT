@@ -18,6 +18,7 @@ REMOVE, KEEP = "remove", "keep"
 WORKTREE, BRANCH = "worktree", "branch"
 ONLY_LISTS = "this version of steer clean only lists what it would remove. Run: steer clean --dry-run"
 NOWHERE = "this folder is in no workspace and in no Git repository. Go to one of them, then run: steer clean --dry-run"
+OPEN = "a rebase or a bisect that is open in this repository uses it"
 KILOBYTE = 1000
 MEGABYTE, GIGABYTE = 1_000_000, 1_000_000_000
 
@@ -53,7 +54,7 @@ def run(dry_run: bool = False, as_json: bool = False) -> int:
     try:
         items, problems = listed(Path.cwd())
     except (SourceError, OSError) as error:
-        print(f"steer: {visible(str(error))}", file=sys.stderr)
+        print(f"steer: {visible(_why(error))}", file=sys.stderr)
         return 1
     if as_json:
         print(json.dumps({"version": JSON_VERSION, "dry_run": True, "items": [asdict(item) for item in items], "problems": problems}))
@@ -72,7 +73,7 @@ def listed(start: Path) -> tuple[list[Item], list[str]]:
         try:
             items += _in(name, place, users)
         except (SourceError, OSError) as error:
-            problems.append(f"{visible(name)}: {visible(str(error))}")
+            problems.append(f"{visible(name)}: {visible(_why(error))}")
         except Exception as error:
             problems.append(f"{visible(name)}: it has a form that STEER-IT does not know ({type(error).__name__}), so nothing is removed here")
     return items, problems
@@ -98,23 +99,26 @@ def _places(start: Path) -> tuple[list[tuple[str, Path]], list[str]]:
             if folder.is_symlink() and not folder.exists():
                 problems.append(f"{visible(name)}: its folder is a link to a place that is not there")
         except (SourceError, OSError) as error:
-            problems.append(f"{visible(name)}: Git cannot read this repository ({visible(str(error))})")
+            problems.append(f"{visible(name)}: Git cannot read this repository ({visible(_why(error))})")
     return list(found.values()), problems
 
 
 def _in(name: str, place: Path, users: clean_use.Users) -> list[Item]:
     trees = clean_git.trees(place)
     branches = clean_git.branches(place)
-    taken = {tree.branch for tree in trees} | clean_git.named_by_a_step(place)
+    taken, busy = {tree.branch for tree in trees}, clean_git.named_by_a_step(place)
     try:
         clean_git.check_entries(place, trees)
         repository = _repository(name, place, trees)
     except GitError as error:
-        items = [_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path), str(error)) for tree in trees[1:]] + [_item(name, BRANCH, branch, branch, tip, "", str(error)) for branch, tip in branches.items() if branch not in taken]
+        items = [_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path), _why(error)) for tree in trees[1:]] + [_item(name, BRANCH, branch, branch, tip, "", _why(error)) for branch, tip in branches.items() if branch not in taken]
         return [replace(item, size=_size(item, place, trees[0].head)) for item in items]
     found = [_judged(_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path)), repository, lambda tree=tree: _worktree(repository, tree, users)) for tree in trees[1:]]
     for branch, tip in branches.items():
-        if branch not in taken and branch != repository.origin.default:
+        if branch in busy - taken:
+            item = _item(name, BRANCH, branch, branch, tip, "", OPEN)
+            found.append(replace(item, size=_size(item, place, repository.known)))
+        elif branch not in taken and branch != repository.origin.default:
             found.append(_judged(_item(name, BRANCH, branch, branch, tip, ""), repository, lambda branch=branch, tip=tip: _branch(repository, branch, tip)))
     return found
 
@@ -133,11 +137,17 @@ def _item(repository: str, kind: str, name: str, branch: str, tip: str, path: st
     return Item(repository, kind, name, path, branch, tip, None, KEEP, reason)
 
 
+def _why(error: Exception) -> str:
+    if not isinstance(error, OSError):
+        return str(error)
+    return f"{error.filename or 'a file'} cannot be read: {error.strerror or type(error).__name__}"
+
+
 def _judged(item: Item, repository: Repository, judge: Callable[[], tuple[int | None, str, str]]) -> Item:
     try:
         size, reason, saves = judge()
     except (Unproved, SourceError, OSError) as error:
-        return replace(item, reason=str(error), size=_size(item, repository.place, repository.known))
+        return replace(item, reason=_why(error), size=_size(item, repository.place, repository.known))
     return replace(item, size=size, action=REMOVE, reason=reason, saves=saves)
 
 
@@ -216,7 +226,7 @@ def _saves(repository: Repository, commits: list[str], files: Files) -> str:
 
 def report(items: list[Item]) -> str:
     if not items:
-        return "No worktree and no branch is left over."
+        return "Nothing is left over beside the main folder and its branch."
     lines = []
     for repository in dict.fromkeys(item.repository for item in items):
         lines += [visible(repository), *(_line(item) for item in items if item.repository == repository), ""]

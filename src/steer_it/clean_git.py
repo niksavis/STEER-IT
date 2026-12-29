@@ -1,10 +1,12 @@
+import hashlib
 import os
 import re
+import stat
 import subprocess
 import time
 from collections import Counter
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -26,6 +28,8 @@ ONLINE = {name: value for name, value in OFFLINE.items() if name != "GIT_ALLOW_P
 OPEN_STEPS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_LOG", "BISECT_START")
 NAMED_BY_A_STEP = ("rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START")
 KNOWN = frozenset({"HEAD", "ORIG_HEAD", "FETCH_HEAD", "REBASE_HEAD", "AUTO_MERGE", "COMMIT_EDITMSG", "MERGE_RR", "index", "logs", "refs", "commondir", "gitdir", "locked"})
+FILES = {b"100644": False, b"100755": True}
+SYMBOLIC, SHORT = b"120000", 40
 STEP_MOVES = "rebase-merge/update-refs"
 ENDS = re.compile(r"ref: refs/heads/(?P<branch>\S+)|(?P<commit>[0-9a-f]{40}|[0-9a-f]{64})")
 OWN_STEPS = ("commit", "cherry-pick", "revert", "am")
@@ -121,14 +125,28 @@ def trees(place: Path) -> list[Tree]:
     return found
 
 
+def absent(path: Path) -> bool:
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    return False
+
+
+def content(path: Path) -> bytes:
+    return b"" if absent(path) else path.read_bytes()
+
+
+def _entries(home: Path) -> list[str]:
+    return [] if absent(home / "worktrees") else sorted(os.listdir(home / "worktrees"))
+
+
 def check_entries(place: Path, trees: list[Tree]) -> None:
     home = common(place)
+    if any(rows(run(place, "for-each-ref", "--format=%(symref)", HEADS, silent=True).stdout)):
+        raise GitError("one of its branches is only another name for a branch, so nothing is removed here")
     listed = Counter((tree.path.resolve(), tree.branch or tree.head) for tree in trees[1:])
-    try:
-        names = sorted(os.listdir(home / "worktrees"))
-    except FileNotFoundError:
-        names = []
-    for name in names:
+    for name in _entries(home):
         entry = _named(home, home / "worktrees" / name)
         if not listed[entry]:
             raise GitError(f"the entry {visible(name)} in the worktrees folder of Git is broken or has a form that STEER-IT does not know, so nothing is removed here")
@@ -250,17 +268,33 @@ def _objects_aside(place: Path) -> Iterator[dict[str, str]]:
 
 
 def compared(place: Path) -> list[str]:
-    with TemporaryDirectory(prefix="steer-it-clean-") as folder:
-        fresh = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
-        run(place, "read-tree", "HEAD", extra=fresh)
-        found = run(place, "-c", "status.renames=false", "status", "--porcelain", "-z", "--untracked-files=no", "--ignore-submodules=none", extra=fresh).stdout
-    return [os.fsdecode(entry[3:]) for entry in found.split(b"\0") if entry]
+    files, changed = [], []
+    for entry in run(place, "ls-tree", "-r", "-z", "--full-tree", "HEAD").stdout.split(b"\0"):
+        if entry:
+            facts, _, path = entry.partition(b"\t")
+            mode, _, name = facts.split()
+            whole = place / os.fsdecode(path)
+            if mode in FILES and not absent(whole) and stat.S_ISREG(about := whole.lstat().st_mode) and bool(about & stat.S_IXUSR) == FILES[mode]:
+                files.append((path, name))
+            elif mode != SYMBOLIC or absent(whole) or not whole.is_symlink() or _blob(os.fsencode(whole.readlink()), len(name)) != name:
+                changed.append(path)
+    if hard := [path for path, _ in files if b"\n" in path or path.startswith(b'"') or path.endswith(b"\r")]:
+        raise GitError(f"the name of {visible(os.fsdecode(hard[0]))} has a character that Git needs for itself")
+    now = run(place, "hash-object", "--stdin-paths", given=b"".join(path + b"\n" for path, _ in files)).stdout.split() if files else []
+    if len(now) != len(files):
+        raise GitError("git hash-object gave an answer that STEER-IT cannot read")
+    return [os.fsdecode(path) for path in [*changed, *(path for (path, name), found in zip(files, now, strict=True) if name != found)]]
+
+
+def _blob(data: bytes, length: int) -> bytes:
+    kind = hashlib.sha1 if length == SHORT else hashlib.sha256
+    return kind(b"blob %d\0" % len(data) + data).hexdigest().encode()
 
 
 def strange(place: Path, admin: Path) -> str:
     for path in _files(admin / "refs"):
         named = os.fsdecode(path.read_bytes()).strip()
-        if not COMMIT.fullmatch(named) or text(place, "cat-file", "-t", named) != "commit":
+        if not COMMIT.fullmatch(named) or run(place, "cat-file", "-t", named, good=(0, 128)).stdout != b"commit\n":
             return str(path.relative_to(admin))
     for path in _files(admin / "logs"):
         if not all(len(words := line.split()) > 1 and COMMIT.fullmatch(words[0]) and COMMIT.fullmatch(words[1]) for line in rows(path.read_bytes())):
@@ -269,7 +303,8 @@ def strange(place: Path, admin: Path) -> str:
 
 
 def open_step(admin: Path) -> str:
-    return next((name for name in OPEN_STEPS if (admin / name).exists()), "")
+    names = os.listdir(admin)
+    return next((name for name in OPEN_STEPS if name in names), "")
 
 
 def unknown(admin: Path) -> str:
@@ -279,15 +314,10 @@ def unknown(admin: Path) -> str:
 def named_by_a_step(place: Path) -> set[str]:
     home = common(place)
     found = set()
-    for admin in (home, *(home / "worktrees").glob("*")):
-        for name in NAMED_BY_A_STEP:
-            try:
-                found.add(os.fsdecode((admin / name).read_bytes().strip()).removeprefix(HEADS))
-            except (FileNotFoundError, NotADirectoryError):
-                continue
-        with suppress(FileNotFoundError, NotADirectoryError):
-            found |= {line.removeprefix(HEADS) for line in rows((admin / STEP_MOVES).read_bytes()) if line.startswith(HEADS)}
-    return found
+    for admin in (home, *(entry for name in _entries(home) if (entry := home / "worktrees" / name).is_dir())):
+        found |= {os.fsdecode(content(admin / name).strip()).removeprefix(HEADS) for name in NAMED_BY_A_STEP if (admin / name).parent.is_dir()}
+        found |= {line.removeprefix(HEADS) for line in (rows(content(admin / STEP_MOVES)) if (admin / STEP_MOVES).parent.is_dir() else []) if line.startswith(HEADS)}
+    return found - {""}
 
 
 def log_of(place: Path, ref: str) -> list[tuple[str, float, str]]:
@@ -301,31 +331,31 @@ def commits_in(place: Path, ref: str) -> list[str]:
 def commits_of(admin: Path) -> list[str]:
     found = []
     for path in (admin / "ORIG_HEAD", admin / "FETCH_HEAD", admin / "REBASE_HEAD", *_files(admin / "refs")):
-        try:
-            found += [line.split()[0] for line in rows(path.read_bytes()) if COMMIT.match(line)]
-        except FileNotFoundError:
-            continue
+        found += [line.split()[0] for line in rows(content(path)) if COMMIT.match(line)]
     return found + [commit for path in _files(admin / "logs") for commit in _both(path)]
 
 
 def _files(top: Path) -> list[Path]:
-    return [Path(folder, name) for folder, _, names in os.walk(top) for name in names]
+    if absent(top):
+        return []
+    found = []
+    for folder, below, names in os.walk(top, onerror=_not_read):
+        if linked := next((name for name in below if Path(folder, name).is_symlink()), ""):
+            raise GitError(f"{visible(linked)} in the Git folder is a link, and STEER-IT does not follow it")
+        found += [Path(folder, name) for name in names]
+    return found
+
+
+def _not_read(error: OSError) -> None:
+    raise error
 
 
 def _log(path: Path) -> list[tuple[str, float, str]]:
-    try:
-        lines = rows(path.read_bytes())
-    except FileNotFoundError:
-        return []
-    return [_entry(line) for line in lines]
+    return [_entry(line) for line in rows(content(path))]
 
 
 def _both(path: Path) -> list[str]:
-    try:
-        lines = rows(path.read_bytes())
-    except FileNotFoundError:
-        return []
-    return [word for line in lines for word in line.split()[:2] if COMMIT.fullmatch(word)]
+    return [word for line in rows(content(path)) for word in line.split()[:2] if COMMIT.fullmatch(word)]
 
 
 def _entry(line: str) -> tuple[str, float, str]:
@@ -342,17 +372,13 @@ def is_own(message: str) -> bool:
 
 
 def last_touch(admin: Path) -> float:
-    times = [0.0]
-    for name in ("HEAD", "logs/HEAD", "index"):
-        try:
-            times.append((admin / name).stat().st_mtime)
-        except FileNotFoundError:
-            continue
-    return max(times)
+    return max((path.stat().st_mtime for name in ("HEAD", "logs/HEAD", "index") if not absent(path := admin / name)), default=0.0)
 
 
 def only_here(place: Path, tips: list[str], default: str) -> list[str]:
-    known = [tip for tip in dict.fromkeys(tips) if tip.strip("0") and has(place, tip)]
+    known = [tip for tip in dict.fromkeys(tips) if tip.strip("0")]
+    if lost := next((tip for tip in known if not has(place, tip)), ""):
+        raise GitError(f"Git cannot read the commit {lost[:12]} in its history, so STEER-IT cannot save it")
     if not known:
         return []
     return os.fsdecode(run(place, "rev-list", "--stdin", given="\n".join([*known, f"^{default}", ""]).encode()).stdout).split()

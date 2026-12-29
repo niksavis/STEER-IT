@@ -469,7 +469,8 @@ class Kept(Workspace):
     def test_a_disk_of_its_own_stays(self):
         about = list(os.lstat(self.place))
         about[stat.ST_DEV] += 1
-        with mock.patch.object(clean_files.os, "lstat", return_value=os.stat_result(about)):
+        real, other = os.lstat, os.stat_result(about)
+        with mock.patch.object(clean_files.os, "lstat", side_effect=lambda path, **words: other if Path(path) == self.place else real(path, **words)):
             self.stays("another disk is mounted in it")
 
     def test_a_rebase_without_a_commit_of_its_own_is_no_work(self):
@@ -797,12 +798,12 @@ class Branches(Workspace):
         git(self.main, "checkout", "--quiet", "lane")
         self.assertEqual(self.listed(), {})
 
-    def test_a_branch_that_a_rebase_holds_is_not_listed(self):
+    def test_a_branch_that_a_rebase_holds_stays(self):
         self.land()
         folder = clean_git.common(self.main) / "rebase-merge"
         folder.mkdir()
         (folder / "head-name").write_text("refs/heads/lane\n")
-        self.assertEqual(self.listed(), {})
+        self.stays(clean.OPEN, kind=clean.BRANCH)
 
 
 class Command(Workspace):
