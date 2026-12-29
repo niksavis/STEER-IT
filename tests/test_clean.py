@@ -466,6 +466,18 @@ class Kept(Workspace):
         (clean_git.common(self.main) / "info" / "attributes").write_text("new filter=short\n")
         self.stays("a filter of Git changes 1 of its files, such as new")
 
+    def test_a_filter_of_the_repository_is_not_started(self):
+        started = self.top / "started"
+        (clean_git.common(self.main) / "info").mkdir(exist_ok=True)
+        (clean_git.common(self.main) / "info" / "attributes").write_text("new filter=short\n")
+        git(self.main, "config", "filter.short.clean", f"tee -a '{started}'")
+        (self.place / "new").write_text("WORK\n")
+        before = everything(self.top)
+        self.stays("a filter of Git changes 1 of its files, such as new")
+        self.assertEqual(changed(before, everything(self.top)), [])
+        git(self.place, "status")
+        self.assertTrue(started.exists())
+
     def test_a_disk_of_its_own_stays(self):
         about = list(os.lstat(self.place))
         about[stat.ST_DEV] += 1
@@ -804,6 +816,64 @@ class Branches(Workspace):
         folder.mkdir()
         (folder / "head-name").write_text("refs/heads/lane\n")
         self.stays(clean.OPEN, kind=clean.BRANCH)
+
+    def test_a_worktree_on_a_branch_that_a_step_elsewhere_uses_stays(self):
+        place = self.lane("low")
+        git(place, "checkout", "--quiet", "-b", "top")
+        (place / "more").write_text("x\n")
+        self.commit(place, "more")
+        self.land("top")
+        git(self.main, "worktree", "remove", str(place))
+        other = self.top / "lanes" / "other"
+        git(self.main, "worktree", "add", "--quiet", "--detach", str(other), "trunk")
+        steps = {
+            "bisect": ("top", ("bisect", "start", "top", "top~2"), ("bisect", "reset")),
+            "rebase": ("top", ("rebase", "--quiet", "--force-rebase", "--exec", "false", "top~2"), ("rebase", "--abort")),
+            "rebase with a branch below": ("low", ("rebase", "--quiet", "--update-refs", "--force-rebase", "--exec", "false", "top~2"), ("rebase", "--abort")),
+        }
+        for place in (self.main, other):
+            for name, (used, start, end) in steps.items():
+                with self.subTest(name, place=place.name):
+                    git(place, "checkout", "--quiet", "top")
+                    with contextlib.suppress(AssertionError):
+                        git(place, *start)
+                    git(self.main, "worktree", "add", "--quiet", "--force", str(self.top / "lanes" / "again"), used)
+                    self.stays(clean.OPEN, "again")
+                    git(place, *end)
+                    git(place, "checkout", "--quiet", "--detach", "trunk")
+                    self.goes("merged", "again")
+                    git(self.main, "worktree", "remove", str(self.top / "lanes" / "again"))
+
+    def test_a_bisect_in_a_folder_that_is_gone_keeps_its_branch(self):
+        self.land()
+        place = self.lane("more", files=(("a", "x\n"), ("b", "x\n")))
+        self.land("more")
+        git(place, "bisect", "start", "more", "more~2")
+        place.rename(self.top / "away")
+        self.stays(clean.OPEN, "more", clean.BRANCH)
+        self.stays("its folder is gone", "more")
+
+    def test_work_that_began_at_a_merged_branch_stays_and_the_branch_goes(self):
+        side = self.lane("side", files=(("new", "other\n"),))
+        self.land()
+        for words in (("merge", "lane"), ("cherry-pick", "lane"), ("rebase", "lane")):
+            with self.subTest(words[0]):
+                with contextlib.suppress(AssertionError):
+                    git(side, *words)
+                self.stays("", "side")
+                self.goes("merged", kind=clean.BRANCH)
+                git(side, words[0], "--abort")
+        git(side, "checkout", "--quiet", "--detach", "lane")
+        (side / "own").write_text("x\n")
+        self.commit(side, "own")
+        self.stays("it is on no branch", "side")
+        self.goes("merged", kind=clean.BRANCH)
+
+    def test_a_second_name_for_a_branch_stops_the_repository(self):
+        self.land()
+        git(self.main, "symbolic-ref", "refs/heads/again", "refs/heads/lane")
+        for name in ("lane", "again"):
+            self.stays("only another name for a branch", name, clean.BRANCH)
 
 
 class Command(Workspace):

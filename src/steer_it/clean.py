@@ -18,7 +18,7 @@ REMOVE, KEEP = "remove", "keep"
 WORKTREE, BRANCH = "worktree", "branch"
 ONLY_LISTS = "this version of steer clean only lists what it would remove. Run: steer clean --dry-run"
 NOWHERE = "this folder is in no workspace and in no Git repository. Go to one of them, then run: steer clean --dry-run"
-OPEN = "a rebase or a bisect that is open in this repository uses it"
+OPEN = "a rebase or a bisect that is open in this repository uses this branch"
 KILOBYTE = 1000
 MEGABYTE, GIGABYTE = 1_000_000, 1_000_000_000
 
@@ -114,7 +114,7 @@ def _in(name: str, place: Path, users: clean_use.Users) -> list[Item]:
     except GitError as error:
         items = [_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path), _why(error)) for tree in trees[1:]] + [_item(name, BRANCH, branch, branch, tip, "", _why(error)) for branch, tip in branches.items() if branch not in taken]
         return [replace(item, size=_size(item, place, trees[0].head)) for item in items]
-    found = [_judged(_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path)), repository, lambda tree=tree: _worktree(repository, tree, users)) for tree in trees[1:]]
+    found = [_judged(_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path)), repository, lambda tree=tree: _worktree(repository, tree, users, busy)) for tree in trees[1:]]
     for branch, tip in branches.items():
         if branch in busy - taken:
             item = _item(name, BRANCH, branch, branch, tip, "", OPEN)
@@ -164,7 +164,7 @@ def _size(item: Item, place: Path, known: str) -> int | None:
         return None
 
 
-def _worktree(repository: Repository, tree: Tree, users: clean_use.Users) -> tuple[int, str, str]:
+def _worktree(repository: Repository, tree: Tree, users: clean_use.Users, busy: set[str]) -> tuple[int, str, str]:
     if tree.gone:
         raise Unproved("its folder is gone from this place, or closed for you")
     if tree.lost or not tree.head.strip("0"):
@@ -182,6 +182,8 @@ def _worktree(repository: Repository, tree: Tree, users: clean_use.Users) -> tup
         raise Unproved("another worktree entry has its folder too, so Git does not know whose work is in it")
     if step := clean_git.open_step(admin):
         raise Unproved(f"a merge, rebase or bisect is open in it ({step})")
+    if tree.branch in busy:
+        raise Unproved(OPEN)
     if other := clean_git.unknown(admin) or clean_git.strange(repository.place, admin):
         raise Unproved(f"{UNKNOWN}: {visible(other)} lies in its Git folder")
     clean_use.check_lock(tree)

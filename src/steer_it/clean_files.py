@@ -60,10 +60,6 @@ def size(top: Path) -> int:
 
 
 def tracked(place: Path) -> tuple[set[str], list[str]]:
-    entries = _status(place)
-    changed = [entry for entry in entries if entry[:2] != b"!!"]
-    if changed:
-        raise Unproved(f"it has {len(changed)} unsaved or new file{'s' if len(changed) > 1 else ''}, such as {clean_git.shown(os.fsdecode(changed[0][3:]))}")
     listed = [entry for entry in clean_git.run(place, "ls-files", "-v", "-s", "-z").stdout.split(b"\0") if entry]
     if any(entry[2:].startswith(LINK) for entry in listed):
         raise Unproved("it holds a submodule, and STEER-IT does not look into it")
@@ -72,6 +68,10 @@ def tracked(place: Path) -> tuple[set[str], list[str]]:
     paths = b"\0".join(entry.partition(b"\t")[2] for entry in listed) + b"\0"
     if listed and (filtered := [path for name in ("filter", "ident") for path in clean_git.attribute(place, name, paths)]):
         raise Unproved(f"a filter of Git changes {len(filtered)} of its files, such as {clean_git.shown(filtered[0])}, so a change there may not show")
+    entries = _status(place)
+    changed = [entry for entry in entries if entry[:2] != b"!!"]
+    if changed:
+        raise Unproved(f"it has {len(changed)} unsaved or new file{'s' if len(changed) > 1 else ''}, such as {clean_git.shown(os.fsdecode(changed[0][3:]))}")
     return {os.fsdecode(entry.partition(b"\t")[2]) for entry in listed}, [os.fsdecode(entry[3:]).rstrip("/") for entry in entries]
 
 
