@@ -78,7 +78,7 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `e` | Show or hide sessions that ended. `Esc` also hides them |
 | `s` | Start a session: Claude Code, Codex or Copilot. Or open a [terminal tab](#open-a-terminal-tab) |
 | `x` or `Del` | Ask to stop the selected session. Wait for the prompt, then press `y` to confirm or `n` to cancel. For a hosted Codex session, this closes its tab and keeps the conversation unarchived. |
-| `b` | Goals and tasks of the workspace |
+| `b` | Goals and tasks of the workspace; there, `a`, `c` and `x` [add, change and end a goal](goals.md#add-change-or-end-a-goal-in-the-cockpit) |
 | `g` | Let the sessions go on that the marked line above the keys names. They hold back messages because one session sent 20. Press it again for the next ones |
 | `a` | Show or stop showing what each agent is doing. See [Privacy](#privacy) |
 | `m` | Give the mouse back to the terminal, to mark text |
@@ -220,7 +220,7 @@ STEER-IT itself makes no network call. Some programs that it starts can:
 - `steer up` runs `codex login status` to check that Codex is ready.
 - `steer decide` runs `gh pr view` and `git ls-remote` to check a merge or a push.
 - `steer goal set` runs the confirmation program of your workspace when you name one.
-- `steer clean` runs `git fetch` and `git ls-remote` for each repository to read the branches and pull requests of origin. With `--dry-run` it runs only `git ls-remote`.
+- `steer clean` runs `git fetch` and `git ls-remote` for each repository to read the branches and pull requests of origin, and `gh pr view` for a pull request whose last commit is the last commit of a local branch that is not merged. With `--dry-run` it does not run `git fetch`.
 
 ### Remove all STEER-IT data
 

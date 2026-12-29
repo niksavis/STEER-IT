@@ -15,7 +15,6 @@ JSON_VERSION = 1
 REMOVE, REMOVED, KEEP = "remove", "removed", "keep"
 WORKTREE, BRANCH = "worktree", "branch"
 ONLY_A_PERSON = "only a person at a terminal, or the cockpit that a person started, may remove worktrees and branches. An agent can list them. Run: steer clean --dry-run"
-OPEN = "a rebase or a bisect that is open in this repository uses it"
 NOWHERE = "this folder is in no workspace and in no Git repository. Go to one of them, then run: steer clean --dry-run"
 
 
@@ -138,7 +137,7 @@ def _in(name: str, place: Path, users: clean_use.Users, prepare: Callable[[Path]
     found = [_judged(Candidate(_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path)), repository, tree), lambda tree=tree: clean_judge.worktree(repository, tree, users)) for tree in trees[1:]]
     for branch, tip in branches.items():
         if branch in busy - taken:
-            item = _item(name, BRANCH, branch, branch, tip, "", OPEN)
+            item = _item(name, BRANCH, branch, branch, tip, "", clean_judge.OPEN)
             found.append(Candidate(replace(item, size=_size(item, place, repository.known))))
         elif branch == repository.origin.default and branch not in taken:
             if not clean_git.is_ancestor(place, tip, repository.known):

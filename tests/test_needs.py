@@ -1560,7 +1560,7 @@ class NeedsCommand(unittest.TestCase):
         process, reader, terminal, _ = self.watch(columns=200, rows=24, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"))
-        first = self.press(reader, began, (b"b", "GOALS AND TASKS  orchard"), (b"", "Task 0 done"), (b"", "lines 1 to "))
+        first = self.press(reader, began, (b"b", "GOALS AND TASKS  orchard"), (b"", "Task 0 done"), (b"", "goal of today: keep the orchard green"), (b"", "lines 1 to "))
         self.assertNotIn("Task 19 done", first)
         self.press(reader, began, (b"j", "Task 19 done"))
         termios.tcsetwinsize(terminal, (25, 200))
@@ -1592,7 +1592,7 @@ class NeedsCommand(unittest.TestCase):
         process, reader, _, _ = self.watch(columns=200, rows=24, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"))
-        top = self.press(reader, began, (b"b", "GOALS AND TASKS  orchard"), (b"", "Task 0 done"), (b"", "lines 1 to "))
+        top = self.press(reader, began, (b"b", "GOALS AND TASKS  orchard"), (b"", "Task 0 done"), (b"", "goal of today: keep the orchard green"), (b"", "lines 1 to "))
         total = re.findall(r"lines 1 to \d+ of (\d+)", top)[-1]
         self.assertNotIn(f"lines 1 to {total} of", top)
         os.write(reader, b"k")

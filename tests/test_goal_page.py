@@ -258,7 +258,7 @@ class Screens(unittest.TestCase):
         self.assertRegex(self.shown(page_of()), r"(?s)✓ reached since 22 Dec 2026.*confirmed as reached by you, in the cockpit.*Reason: The pump runs")
 
     def test_no_goal_a_failed_reading_and_a_first_reading_have_different_words(self):
-        self.assertIn("no goal set. Press Enter to see how to add one", self.shown(page_of(goals.History())))
+        self.assertIn("no goal set. Press a to add one", self.shown(page_of(goals.History())))
         self.goals.press("\r")
         self.assertFalse(self.goals.asks_again())
         self.assertIn("steer goal start --file FILE", self.shown(page_of(goals.History())))

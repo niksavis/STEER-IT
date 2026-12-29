@@ -405,7 +405,7 @@ class InTheCockpit(Started):
         self._press("l")
         wait_until(lambda: NOTE_TITLE in look(), "the note at the first use")
         for _ in range(8):
-            time.sleep(watch.PREVIEW_EVERY / 2)
+            time.sleep(watch.STATES_EVERY / 2)
             self.assertIn(NOTE_TITLE, look())
         self.assertNotIn("pane read", self.calls.read_text())
         self._press("l")
@@ -428,7 +428,7 @@ class InTheCockpit(Started):
         self.assertFalse(any(line.startswith(f"pane read {other}") for line in self.calls.read_text().splitlines()))
         self._press("s")
         wait_until(lambda: "─ NEW SESSION " in look() and CONVERSATION not in look(), "the start panel")
-        time.sleep(watch.PREVIEW_EVERY)
+        time.sleep(watch.STATES_EVERY)
         reads = self.calls.read_text().count("pane read")
         time.sleep(tab_screen.READ_EVERY * 1.5)
         self.assertEqual(self.calls.read_text().count("pane read"), reads)

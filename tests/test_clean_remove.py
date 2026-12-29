@@ -213,6 +213,22 @@ class NotLost(Removal):
         self.at_look(3, lambda: git(moved(), "commit", "--quiet", "--allow-empty", "-m", "late"))
         self.stopped("changed during the removal")
 
+    def test_a_bisect_that_begins_elsewhere_during_the_removal_keeps_it(self):
+        self.at_look(3, lambda: (self.main / ".git" / "BISECT_START").write_text("lane\n"))
+        self.stopped(clean_judge.OPEN)
+
+    def test_a_pull_request_that_github_no_longer_calls_merged_during_the_removal_keeps_it(self):
+        self.clean()
+        place = self.lane("second", files=(("one", "1\n"),))
+        self.squash("second")
+        self.at_look(3, lambda: self.says("OPEN", "second"))
+        items, _ = self.clean()
+        item = items[clean.WORKTREE, "second"]
+        self.assertEqual(item.action, clean.KEEP, item.reason)
+        self.assertIn("GitHub does not say", item.reason)
+        self.assertTrue((place / "one").is_file())
+        self.assertIn("second", self.branches())
+
     def test_something_new_at_the_old_place_is_never_touched(self):
         def act():
             self.place.mkdir()

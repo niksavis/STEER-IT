@@ -12,7 +12,7 @@ LONGEST = 65536
 MOST = 10_000
 TOOLS = ("claude", "codex", "copilot")
 PAGES = ("cards", "board", "list", "goals", "screen", "docked", "beside")
-BOXES = ("panel", "stop", "keys", "note", "question", "number")
+BOXES = ("panel", "goal", "goal-question", "stop", "keys", "note", "question", "number")
 TOGGLES = ("usage", "details", "changes", "ended", "helpers", "idle", "mouse")
 ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{0,63}")
 

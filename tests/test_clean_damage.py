@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import clean, clean_git
+from steer_it import clean, clean_git, clean_judge
 from tests.test_clean import Workspace, git
 
 SEED, SAMPLE = 20261229, 80
@@ -285,7 +285,7 @@ class Damaged(Workspace):
         tip = git(self.main, "rev-parse", "done").strip()
         (steps / "update-refs").write_text(f"refs/heads/done\n{tip}\n{tip}\n")
         done = {(item.kind, item.name): item for item in clean.listed(self.main)[0]}[clean.BRANCH, "done"]
-        self.assertEqual((done.action, done.reason), (clean.KEEP, clean.OPEN))
+        self.assertEqual((done.action, done.reason), (clean.KEEP, clean_judge.OPEN))
 
 
 class Hidden(Workspace):

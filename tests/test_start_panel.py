@@ -1296,11 +1296,11 @@ class Pasted(Workspace):
 
     def test_a_second_paste_after_a_paste_end_stays_text(self):
         keys = self.keys("\x1b[200~a\x1b[201~\rq\x1b[200~b\nc\x1b[201~\r")
-        self.assertEqual(keys, [start_panel.PASTED + "a", start_panel.PASTED + "b c"])
+        self.assertEqual(keys, [start_panel.PASTED + "a", start_panel.PASTED + "b\nc"])
 
     def test_a_paste_split_over_two_reads_stays_text(self):
         keys = self.keys("\x1b[200~hello\n", "x\ny\x1b[201~", "q")
-        self.assertEqual(keys, [start_panel.PASTED + "hello ", start_panel.PASTED + "x y", "q"])
+        self.assertEqual(keys, [start_panel.PASTED + "hello\n", start_panel.PASTED + "x\ny", "q"])
 
     def read(self, *reads: bytes, pasting: watch.Pasting | None = None) -> list[str] | None:
         stdin = mock.Mock()

@@ -2,12 +2,13 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from steer_it import clean_files, clean_git, clean_use
+from steer_it import clean_files, clean_git, clean_github, clean_use
 from steer_it.clean_files import Files, Unproved
 from steer_it.clean_git import Origin, Tree
 from steer_it.session import visible
 
 QUIET_SECONDS = 300
+OPEN = "a rebase or a bisect that is open in this repository uses this branch"
 UNKNOWN = "it has a form that STEER-IT does not know"
 UNUSED_SECONDS = 86400
 KILOBYTE, MEGABYTE, GIGABYTE = 1000, 1_000_000, 1_000_000_000
@@ -49,6 +50,8 @@ def worktree(repository: Repository, tree: Tree, users: clean_use.Users, *before
         raise Unproved("another worktree entry has its folder too, so Git does not know whose work is in it")
     if step := clean_git.open_step(admin):
         raise Unproved(f"a merge, rebase or bisect is open in it ({step})")
+    if tree.branch in clean_git.named_by_a_step(repository.place):
+        raise Unproved(OPEN)
     if other := clean_git.unknown(admin) or clean_git.strange(repository.place, admin):
         raise Unproved(f"{UNKNOWN}: {visible(other)} lies in its Git folder")
     clean_use.check_lock(tree)
@@ -81,12 +84,27 @@ def _merged(repository: Repository, branch: str, tip: str) -> str:
         raise Unproved(f"its branch changed {clean_git.ago(log[-1][1])} ago; it stays for {QUIET_SECONDS // 60} min after that")
     if repository.older:
         raise Unproved(f"{clean_git.ORIGIN} is newer than this copy, so nothing is proved here. Run: git fetch {clean_git.ORIGIN}")
-    proof = clean_git.merged(repository.place, tip, repository.known, repository.origin)
-    if not proof.merged:
-        raise Unproved(proof.how)
+    how = _proof(repository, tip)
     if since < UNUSED_SECONDS and not any(clean_git.is_own(message) for _, _, message in log):
         raise Unproved(f"it has no commit of its own yet and is new; it stays for {UNUSED_SECONDS // 3600} h")
-    return proof.how
+    return how
+
+
+def _proof(repository: Repository, tip: str) -> str:
+    place, name = repository.place, repository.origin.default
+    if clean_git.is_ancestor(place, tip, repository.known):
+        return f"merged into {name}"
+    unmerged = clean_git.ahead(place, tip, repository.known, name)
+    if (request := repository.origin.requests.get(tip)) is None:
+        raise Unproved(f"{unmerged}, and no pull request of {clean_git.ORIGIN} has its last commit as its head")
+    kind, _, number = request.rpartition(" ")
+    if kind != clean_git.PULL:
+        raise Unproved(f"{unmerged}, and STEER-IT can ask only GitHub if {request} is merged")
+    if (said := clean_github.request(place, number)) is None:
+        raise Unproved(f"{unmerged}, and GitHub gave no answer about {request} (STEER-IT asks with gh)")
+    if said != ("MERGED", tip, name):
+        raise Unproved(f"{unmerged}, and GitHub does not say that {request} was merged into {name} with its last commit")
+    return f"GitHub says that {request} was merged into {name} with its last commit"
 
 
 def _only_here(repository: Repository, commits: list[str]) -> tuple[str, ...]:

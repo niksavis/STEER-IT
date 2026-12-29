@@ -12,8 +12,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import clean, clean_files, clean_git, clean_judge, clean_mounts, clean_use, cli, guard, lifecycle
+from steer_it import clean, clean_files, clean_git, clean_github, clean_judge, clean_mounts, clean_use, cli, guard, lifecycle
 from steer_it.clean_files import Unproved
+from steer_it.decide_premise import Done
 from steer_it.session import SourceError
 
 NAME = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
@@ -38,8 +39,7 @@ def everything(top):
     for folder, names, files in os.walk(top):
         for name in [*names, *files]:
             about = os.lstat(Path(folder, name))
-            is_object = name in files and "/.git/objects/" in f"{folder}/"
-            found[str(Path(folder, name))] = (about.st_mode, about.st_size, 0 if is_object else about.st_mtime_ns, about.st_ino)
+            found[str(Path(folder, name))] = (about.st_mode, about.st_size, about.st_mtime_ns, about.st_ino)
     return found
 
 
@@ -54,6 +54,9 @@ class Workspace(unittest.TestCase):
         for tool in (clean_use.codex, clean_use.copilot):
             self.set(mock.patch.object(tool, "_home", return_value=self.top / "none"))
         self.set(mock.patch.object(clean_judge, "QUIET_SECONDS", 0))
+        self.address = self.set(mock.patch.object(clean_github, "address", return_value="https://github.com/made-up/app.git"))
+        self.requests = {}
+        self.gh = self.set(mock.patch.object(clean_github.decide_premise, "read", side_effect=self.answer))
         self.origin = self.top / "origin.git"
         self.main = self.top / "app"
         git(self.top, "init", "--quiet", "--bare", "--initial-branch=trunk", str(self.origin))
@@ -88,8 +91,16 @@ class Workspace(unittest.TestCase):
     def ask(self, name="lane", ref="refs/pull/7/head"):
         git(self.main, "push", "--quiet", "--force", "origin", f"{name}:{ref}")
 
+    def answer(self, argv, folder, environ=None):
+        said = self.requests.get(argv[3])
+        return Done(1, "", "no answer") if said is None else Done(0, said, "")
+
+    def says(self, state="MERGED", head="lane", base="trunk", number="7"):
+        self.requests[number] = json.dumps({"state": state, "headRefOid": git(self.main, "rev-parse", head), "baseRefName": base})
+
     def squash(self, name="lane"):
         self.ask(name)
+        self.says(head=name)
         git(self.main, "merge", "--quiet", "--squash", name)
         self.commit(self.main, "squashed")
         git(self.main, "push", "--quiet")
@@ -119,29 +130,47 @@ class Merged(Workspace):
         self.land()
         self.goes("merged into trunk")
 
-    def test_a_squash_is_a_proof_also_when_the_same_file_changed_later(self):
-        self.lane(files=(("text", "ONE\n\n\ntwo\n\n\nthree\n"), ("new", "work\n")))
+    def test_a_pull_request_that_github_calls_merged_is_a_proof(self):
+        self.lane()
         self.squash()
-        (self.main / "text").write_text("other\n\n\ntwo\n\n\nthree\n")
-        self.commit(self.main, "later")
-        git(self.main, "push", "--quiet")
-        self.goes("by a squash or a rebase")
+        self.goes("GitHub says that pull request 7 was merged into trunk with its last commit")
+        argv, place, environ = self.gh.call_args.args
+        self.assertEqual((argv, place), (["gh", "pr", "view", "7", "--json", "state,headRefOid,baseRefName", "--repo", "github.com/made-up/app"], self.main))
+        self.assertEqual(environ["GH_PROMPT_DISABLED"], "1")
 
-    def test_a_rebase_is_a_proof(self):
-        self.lane(files=(("new", "work\n"), ("more", "work\n")))
-        (self.main / "other").write_text("x\n")
-        self.commit(self.main, "other")
-        self.ask()
-        git(self.main, "cherry-pick", "trunk..lane")
-        git(self.main, "push", "--quiet")
-        self.goes("by a squash or a rebase")
+    def test_a_pull_request_that_github_does_not_call_merged_stays(self):
+        self.lane()
+        self.squash()
+        for said in ({"state": "OPEN"}, {"state": "CLOSED"}, {"head": "trunk"}, {"base": "other"}):
+            with self.subTest(said):
+                self.says(**said)
+                self.stays("1 of its commits is not on trunk of origin, and GitHub does not say that pull request 7 was merged into trunk with its last commit")
 
-    def test_a_commit_after_the_squash_is_no_proof(self):
+    def test_no_clear_answer_of_github_is_no_proof(self):
+        self.lane()
+        self.squash()
+        for said in (None, "", "merged", "[]", "{}", json.dumps({"state": "MERGED", "headRefOid": None, "baseRefName": "trunk"})):
+            with self.subTest(said):
+                self.requests["7"] = said
+                self.stays("GitHub gave no answer about pull request 7")
+
+    def test_a_commit_that_the_merged_pull_request_does_not_have_is_no_proof(self):
         place = self.lane()
         self.squash()
+        self.gh.reset_mock()
         (place / "late").write_text("more\n")
-        self.commit(place, "after the squash")
-        self.stays("not on trunk")
+        self.commit(place, "after the merge")
+        self.stays("2 of its commits are not on trunk of origin, and no pull request of origin has its last commit as its head")
+        git(place, "reset", "--quiet", "--soft", "HEAD~2")
+        self.commit(place, "all in one")
+        self.stays("no pull request of origin has its last commit")
+        self.gh.assert_not_called()
+
+    def test_work_whose_content_is_on_origin_stays_without_a_merged_pull_request(self):
+        self.lane()
+        self.squash()
+        git(self.origin, "update-ref", "-d", "refs/pull/7/head")
+        self.stays("no pull request of origin has its last commit")
 
     def test_a_merge_that_origin_does_not_have_is_no_proof(self):
         self.lane()
@@ -154,157 +183,27 @@ class Merged(Workspace):
         git(self.origin, "update-ref", "-d", "refs/heads/lane")
         self.stays("not on trunk")
 
-    def test_a_part_that_was_undone_after_the_squash_is_no_proof(self):
-        place = self.lane(files=(("text", "ONE\n\n\ntwo\n\n\nTHREE\n"), ("new", "work\n"), ("more", "work\n")))
-        self.squash()
-        self.goes("by a squash or a rebase")
-        for name, left in (("more", None), ("text", "ONE\n\n\ntwo\n\n\nthree\n")):
-            with self.subTest(name):
-                if left is None:
-                    (place / name).unlink()
-                else:
-                    (place / name).write_text(left)
-                self.commit(place, "undo")
-                self.stays("not on trunk")
-                git(place, "reset", "--quiet", "--hard", "HEAD~1")
-                self.goes("by a squash or a rebase")
-
-    def test_a_part_that_was_undone_after_a_second_squash_or_a_rebase_is_no_proof(self):
-        whole = (self.main / "text").read_text()
-        for how in ("two squashes", "rebase"):
-            for undone in ("text", "new"):
-                name = f"{how}-{undone}".replace(" ", "-")
-                with self.subTest(name):
-                    place = self.lane(name, files=(("text", "ONE\n\n\ntwo\n\n\nthree\n"),))
-                    if how == "two squashes":
-                        self.squash(name)
-                    (place / "new").write_text(name)
-                    self.commit(place, "second part")
-                    if how == "two squashes":
-                        self.squash(name)
-                    else:
-                        (self.main / "other").write_text(name)
-                        self.commit(self.main, "other")
-                        self.ask(name)
-                        git(self.main, "cherry-pick", f"trunk..{name}")
-                        git(self.main, "push", "--quiet")
-                    self.goes("by a squash or a rebase", name)
-                    if undone == "text":
-                        (place / "text").write_text(whole)
-                    else:
-                        (place / "new").unlink()
-                    self.commit(place, "undo")
-                    self.stays("not on trunk", name)
-                    git(self.main, "worktree", "remove", str(place))
-                    self.stays("not on trunk", name, clean.BRANCH)
-                    (self.main / "text").write_text(whole)
-                    (self.main / "new").unlink()
-                    self.commit(self.main, "start again")
-                    git(self.main, "push", "--quiet")
-
-    def test_a_squash_without_a_pull_request_stays_with_a_hint(self):
+    def test_only_github_is_asked(self):
         self.lane()
         self.squash()
-        self.goes("by a squash or a rebase, and pull request 7 of origin holds its last commit")
-        git(self.origin, "update-ref", "-d", "refs/pull/7/head")
-        self.stays("seem to be there by a squash or a rebase, but no pull request of origin has its last commit as its head")
-
-    def test_a_merge_request_is_a_proof_too_and_a_branch_with_such_a_name_is_none(self):
-        self.lane()
-        self.squash()
+        self.gh.reset_mock()
+        self.address.return_value = str(self.origin)
+        self.stays("GitHub gave no answer about pull request 7")
         git(self.origin, "update-ref", "refs/merge-requests/12/head", "refs/pull/7/head")
         git(self.origin, "update-ref", "-d", "refs/pull/7/head")
-        self.goes("merge request 12 of origin holds its last commit")
+        self.stays("STEER-IT can ask only GitHub if merge request 12 is merged")
         git(self.origin, "update-ref", "refs/heads/refs/pull/7/head", "refs/merge-requests/12/head")
         git(self.origin, "update-ref", "-d", "refs/merge-requests/12/head")
         self.stays("no pull request of origin")
+        self.gh.assert_not_called()
 
-    def test_an_open_pull_request_stays(self):
-        self.lane()
-        self.ask()
-        self.stays("1 of its commits is not on trunk of origin")
-
-    def test_a_change_of_mind_that_was_not_pushed_is_no_proof(self):
-        cases = {
-            "same place": ((("same", "one\n"), ("same", "two\n")), ("same", "one\n")),
-            "only the second": ((("kept", "x\n"), ("debug", "x\n")), ("debug", None)),
-        }
-        for name, (files, (path, left)) in cases.items():
-            with self.subTest(name):
-                lane = name.replace(" ", "-")
-                place = self.lane(lane, files=files)
-                self.ask(lane)
-                git(self.main, "cherry-pick", f"trunk..{lane}")
-                git(self.main, "push", "--quiet")
-                self.goes("by a squash or a rebase", lane)
-                (place / path).write_text(left) if left else (place / path).unlink()
-                self.commit(place, "undo")
-                self.stays("no pull request of origin", lane)
-                git(place, "reset", "--quiet", "--hard", "HEAD~2")
-                self.stays("no pull request of origin", lane)
-
-    def test_an_amended_commit_that_was_not_pushed_is_no_proof(self):
-        place = self.lane(files=(("text", "ONE\n\n\ntwo\n\n\nTHREE\n"),))
-        self.squash()
-        (place / "text").write_text("ONE\n\n\ntwo\n\n\nthree\n")
-        git(place, "commit", "--quiet", "--all", "--amend", "-m", "less")
-        self.stays("not on trunk")
-        for _ in range(2):
-            git(self.main, "revert", "--no-edit", "HEAD")
-        git(self.main, "push", "--quiet")
-        self.stays("no pull request of origin")
-
-    def test_a_squash_of_a_branch_that_took_trunk_in_and_changed_its_mind_is_a_proof(self):
-        place = self.lane(files=(("new", "first\n"), ("new", "second\n"), ("more", "x\n")))
-        (self.main / "text").write_text("one\n\n\nTWO\n\n\nthree\n")
-        self.commit(self.main, "other")
-        git(self.main, "push", "--quiet")
-        git(place, "merge", "--quiet", "-m", "take trunk in", "trunk")
-        (place / "more").unlink()
-        self.commit(place, "not needed")
-        self.squash()
-        self.goes("by a squash or a rebase")
-
-    def test_too_many_commits_are_no_proof(self):
-        self.lane()
-        self.squash()
-        with mock.patch.object(clean_git, "MOST_COMPARED", 0):
-            self.stays("too many commits to compare")
-
-    def test_a_squash_that_origin_took_back_later_is_still_a_proof(self):
-        self.lane()
-        self.squash()
-        git(self.main, "revert", "--no-edit", "HEAD")
-        git(self.main, "push", "--quiet")
-        self.goes("by a squash or a rebase")
-
-    def test_commits_that_together_change_nothing_are_no_proof(self):
-        place = self.lane()
-        (place / "new").unlink()
-        self.commit(place, "back")
-        self.stays("together they change nothing")
-
-    def test_a_union_file_is_no_proof(self):
-        (self.main / ".gitattributes").write_text("list merge=union\n")
-        (self.main / "list").write_text("a\nb\n")
-        self.commit(self.main, "union")
-        git(self.main, "push", "--quiet")
-        self.lane(files=(("list", "a\nb\nc\n"),))
-        self.squash()
-        self.stays("a merge rule of Git")
-
-    def test_a_union_rule_that_only_a_file_on_disk_gives_is_no_proof(self):
-        self.lane()
-        self.squash()
-        self.goes("by a squash or a rebase")
-        (self.main / ".gitattributes").write_text("new merge=union\n")
-        self.stays("a merge rule of Git")
-
-    def test_a_merge_driver_for_every_file_is_no_proof(self):
-        self.lane()
-        self.squash()
-        git(self.main, "config", "merge.default", "union")
-        self.stays("a merge rule of Git")
+    def test_each_form_of_an_address_names_the_repository(self):
+        for address in ("https://github.com/made-up/app.git", "https://github.com/made-up/app", "git@github.com:made-up/app.git", "ssh://git@github.com/made-up/app.git"):
+            with self.subTest(address):
+                self.assertEqual(clean_github.repository(address), "github.com/made-up/app")
+        for address in ("https://word@github.com/made-up/app.git", "/made-up/app.git", "file:///made-up/app.git", ""):
+            with self.subTest(address):
+                self.assertEqual(clean_github.repository(address), "")
 
     def test_a_repository_without_origin_keeps_everything(self):
         self.lane()
@@ -465,6 +364,18 @@ class Kept(Workspace):
         (clean_git.common(self.main) / "info").mkdir(exist_ok=True)
         (clean_git.common(self.main) / "info" / "attributes").write_text("new filter=short\n")
         self.stays("a filter of Git changes 1 of its files, such as new")
+
+    def test_a_filter_of_the_repository_is_not_started(self):
+        started = self.top / "started"
+        (clean_git.common(self.main) / "info").mkdir(exist_ok=True)
+        (clean_git.common(self.main) / "info" / "attributes").write_text("new filter=short\n")
+        git(self.main, "config", "filter.short.clean", f"tee -a '{started}'")
+        (self.place / "new").write_text("WORK\n")
+        before = everything(self.top)
+        self.stays("a filter of Git changes 1 of its files, such as new")
+        self.assertEqual(changed(before, everything(self.top)), [])
+        git(self.place, "status")
+        self.assertTrue(started.exists())
 
     def test_a_disk_of_its_own_stays(self):
         about = list(os.lstat(self.place))
@@ -803,7 +714,65 @@ class Branches(Workspace):
         folder = clean_git.common(self.main) / "rebase-merge"
         folder.mkdir()
         (folder / "head-name").write_text("refs/heads/lane\n")
-        self.stays(clean.OPEN, kind=clean.BRANCH)
+        self.stays(clean_judge.OPEN, kind=clean.BRANCH)
+
+    def test_a_worktree_on_a_branch_that_a_step_elsewhere_uses_stays(self):
+        place = self.lane("low")
+        git(place, "checkout", "--quiet", "-b", "top")
+        (place / "more").write_text("x\n")
+        self.commit(place, "more")
+        self.land("top")
+        git(self.main, "worktree", "remove", str(place))
+        other = self.top / "lanes" / "other"
+        git(self.main, "worktree", "add", "--quiet", "--detach", str(other), "trunk")
+        steps = {
+            "bisect": ("top", ("bisect", "start", "top", "top~2"), ("bisect", "reset")),
+            "rebase": ("top", ("rebase", "--quiet", "--force-rebase", "--exec", "false", "top~2"), ("rebase", "--abort")),
+            "rebase with a branch below": ("low", ("rebase", "--quiet", "--update-refs", "--force-rebase", "--exec", "false", "top~2"), ("rebase", "--abort")),
+        }
+        for place in (self.main, other):
+            for name, (used, start, end) in steps.items():
+                with self.subTest(name, place=place.name):
+                    git(place, "checkout", "--quiet", "top")
+                    with contextlib.suppress(AssertionError):
+                        git(place, *start)
+                    git(self.main, "worktree", "add", "--quiet", "--force", str(self.top / "lanes" / "again"), used)
+                    self.stays(clean_judge.OPEN, "again")
+                    git(place, *end)
+                    git(place, "checkout", "--quiet", "--detach", "trunk")
+                    self.goes("merged", "again")
+                    git(self.main, "worktree", "remove", str(self.top / "lanes" / "again"))
+
+    def test_a_bisect_in_a_folder_that_is_gone_keeps_its_branch(self):
+        self.land()
+        place = self.lane("more", files=(("a", "x\n"), ("b", "x\n")))
+        self.land("more")
+        git(place, "bisect", "start", "more", "more~2")
+        place.rename(self.top / "away")
+        self.stays(clean_judge.OPEN, "more", clean.BRANCH)
+        self.stays("its folder is gone", "more")
+
+    def test_work_that_began_at_a_merged_branch_stays_and_the_branch_goes(self):
+        side = self.lane("side", files=(("new", "other\n"),))
+        self.land()
+        for words in (("merge", "lane"), ("cherry-pick", "lane"), ("rebase", "lane")):
+            with self.subTest(words[0]):
+                with contextlib.suppress(AssertionError):
+                    git(side, *words)
+                self.stays("", "side")
+                self.goes("merged", kind=clean.BRANCH)
+                git(side, words[0], "--abort")
+        git(side, "checkout", "--quiet", "--detach", "lane")
+        (side / "own").write_text("x\n")
+        self.commit(side, "own")
+        self.stays("it is on no branch", "side")
+        self.goes("merged", kind=clean.BRANCH)
+
+    def test_a_second_name_for_a_branch_stops_the_repository(self):
+        self.land()
+        git(self.main, "symbolic-ref", "refs/heads/again", "refs/heads/lane")
+        for name in ("lane", "again"):
+            self.stays("only another name for a branch", name, clean.BRANCH)
 
 
 class Command(Workspace):
@@ -827,7 +796,7 @@ class Command(Workspace):
         code, out, err = self.ran("clean", "--dry-run")
         self.assertEqual((code, err), (0, ""))
         self.assertRegex(out, r"remove  worktree lane, \d+ kB: merged into trunk")
-        self.assertRegex(out, r"remove  worktree squashed, \d+ kB: its changes are on trunk")
+        self.assertRegex(out, r"remove  worktree squashed, \d+ kB: GitHub says that pull request 7")
         self.assertRegex(out, r"keep    worktree open, \d+ kB: 1 of its commits is not on trunk of origin")
         self.assertRegex(out, r"Would remove 2 and free \d+ kB\. Keeps 1 with \d+ kB\. This run changed nothing\.")
         self.assertEqual(changed(before, everything(self.top)), [])
