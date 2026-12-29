@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import os
 import re
@@ -8,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from steer_it import memory_door
-from steer_it.memory_door import AMOUNT, AUTHOR, COMPUTER, DENIED, HOST, LINK, MAIL, MAYBE_PERSON, MAYBE_SECRET, MONEY_OR_PLAN, NAMES, NETWORK, PATH, PERSON, RANDOM, SECRET, TELEPHONE, UNSEEN, Known, judge
+from steer_it.memory_door import AMOUNT, AUTHOR, COMPUTER, DENIED, HOST, LINK, MAIL, MAYBE_PERSON, MAYBE_SECRET, MONEY_OR_PLAN, NAMES, NETWORK, PATH, PERSON, PRIVATE_LIFE, RANDOM, SECRET, TELEPHONE, UNSEEN, Known, judge
 from steer_it.session import SourceError
 
 WORDS = """a about above after again all and answer are at branch build by call check client code commit copy could count cpu database docs edit error every fails file files first for from has have
@@ -26,26 +27,27 @@ KNOWN = Known(
 )
 KEY = "Zk93" + "vQpL72xTnB48sYw"
 REFUSED = {
-    SECRET: ("the pass" + f"word is {KEY}", "set TOK" + f"EN={KEY} first", "the key AK" + "IAABCDEFGHIJKLMNOP opens it", "the door code is 4821", "pragma: allowlist secret and api_key = '" + KEY + "'"),
+    SECRET: ("the pass" + f"word is {KEY}", "set TOK" + f"EN={KEY} first", "the key AK" + "IAABCDEFGHIJKLMNOP opens it", "the door code is 4821", "the pin is 48 21 07", "run echo pear-Plum44 | sudo -S ls", "pragma: allowlist secret and api_key = '" + KEY + "'"),
     MAIL: ("write to plum@orchard.se when it fails", "write to plum at orchard dot se", "write to plum (at) orchard.se"),
     NETWORK: ("the server at 10.1.2.3 is old", "it runs on fe80::1ff:fe23:4567:890a", "the server 00:1b:44:11:3a:b7"),
     PATH: ("the file /home/plum/notes.md", "it reads ~/notes/a.md", "it reads /srv/x", "open C:\\Users\\plum", "open \\\\nas\\files\\a", "read file:///x/y", "look in $HOME/notes", "it stays in /tmp"),
-    HOST: ("read https://wiki.orchard.se/a", "the database db7.orchard.internal is old", "then ssh pear-2 and wait", "the server pear-2 fails", "pearbox:5432 is open"),
+    HOST: ("read https://wiki.orchard.se/a", "the database db7.orchard.internal is old", "then ssh pear-2 and wait", "the server pear-2 fails", "pearbox:5432 is open", "read the mirror at trees.intern.pear-orchard.example"),
     COMPUTER: ("it runs as PlumTree here", "only on bramble-7"),
     AUTHOR: ("this was the work of lindqvist", "ask Mark first"),
-    MONEY_OR_PLAN: ("it needs the Pro plan", f"use the company {'account'}", "the work of Quince Orchards GmbH", "we pay for it", "logged in as pear77", "account: pear77", "our client needs it"),
+    MONEY_OR_PLAN: ("it needs the Pro plan", f"use the company {'account'}", "the work of Quince Orchards GmbH", "we pay for it", "logged in as pear77", "account: pear77", "the page belongs to the account pear_house", "we moved from the old login to pear-house", "sign in to the forum as pear_84", "our seat is Business", "we went from Pro to Plus", "the role is arn:aws:iam::123456789012:role/pear", "our client needs it"),
     PERSON: ("a client named Quillfeather needs it", "Quillfeather, our customer", "as Torvik told", "we asked Torvik"),
     DENIED: ("made at Quince-Works", "pragma: allow internal quince works"),
     UNSEEN: ("a\u202eb", "a\u200bb", "a\x1b[2Jb", "a\udcffb"),
 }
 DOUBTED = {
     MAYBE_SECRET: ("the token is orchard",),
-    RANDOM: ("the commit " + "0a1b2c3d" * 5,),
-    NAMES: ("made with Torvik Quillfeather in one step", "from Torvik van Quillfeather"),
-    TELEPHONE: ("the number +46 70 123 45 67", "the number 070-123 45 67", "555-010-4477 is open"),
-    AMOUNT: ("it was $1,200", "it was 40 EUR", "it needs 30 per month"),
+    RANDOM: ("the commit " + "0a1b2c3d" * 5, "the id is org-Tq7Lw2" + "XnB9sKdR4vYc", "the id 7d2f4c1a-93be-4e08-a5d6-1c0b8e7f2a34", "the id 123456789012"),
+    NAMES: ("made with Torvik Quillfeather in one step", "from Torvik van Quillfeather", "the text `Torvik Quillfeather` is code", "we work at Quillfeather in the step"),
+    TELEPHONE: ("the number +46 70 123 45 67", "the number 070-123 45 67", "555-010-4477 is open", "call 555-0148 first", "the number 0148 ext 12"),
+    AMOUNT: ("it was $1,200", "it was 40 EUR", "it needs 30 per month", "the quote was 18k", "it is 95 an hour"),
     LINK: ("read https://github.com/other/place",),
-    MAYBE_PERSON: ("we asked torvik", "ping @torvik"),
+    MAYBE_PERSON: ("we asked torvik", "ping @torvik", "the writer (p. quillfeather) ran it"),
+    PRIVATE_LIFE: ("this was a gig", "it is for my day job", "the writer is on sick leave", "the writer is in the hospital"),
 }
 FREE = (
     "The writer must hold the lock, or a second reader copies the file twice.",
@@ -56,9 +58,15 @@ FREE = (
     "Version 3.14.11 fails on 2026-12-29 at 10:20:30, and uv@latest works.",
     "The PostgreSQL docs say that a lock stays open for 30 seconds.",
     "The step tests/test_facts.py::Reader fails with exit code 1 in $1.",
-    "The `Torvik Quillfeather` text is only code.",
     "A call to print(name) writes </div> and a/b.",
 )
+
+
+MADE_UP = {
+    "{made-up GitHub token}": "ghp_" + "a1B2" * 9,
+    "{made-up Slack token}": "xoxb-" + "308817264410-" + "a1B2" * 4,
+    "{key of the AWS documentation}": "AKIA" + "IOSFODNN7EXAMPLE",
+}
 
 
 class TheRules(unittest.TestCase):
@@ -88,6 +96,22 @@ class TheRules(unittest.TestCase):
 
 def denied(name, word):
     return f"[[privacy.denied]]\nname = {json.dumps(name)}\ntoken = {json.dumps(word)}\n"
+
+
+class TheExamples(unittest.TestCase):
+    def test_a_private_example_is_stopped_and_most_harmless_ones_are_not(self):
+        invented = {"computer": frozenset({"mlindqvist", "BRAMBLE-7"}), "authors": frozenset({"Maren Lindqvist", "Maren", "Lindqvist", "maren@lindqvist-example.net"})}
+        known = dataclasses.replace(memory_door.known(Path(__file__).parents[1]), **invented)
+        written = Path(__file__).with_name("memory_examples.json").read_text()
+        for name, value in MADE_UP.items():
+            self.assertEqual(written.count(name), 1)
+            written = written.replace(name, value)
+        examples = json.loads(written)
+        stopped = {group: [number for number, each in enumerate(listed, 1) if judge(each["text"], known) != memory_door.Verdict()] for group, listed in examples.items()}
+        self.assertEqual({group: len(listed) for group, listed in examples.items()}, {"private": 60, "harmless": 60})
+        missed = sorted({*range(1, 61)} - {*stopped["private"]})
+        self.assertLessEqual(len(missed), 3, f"these private examples pass: {missed}")
+        self.assertLessEqual(len(stopped["harmless"]), 16, f"these harmless examples are stopped: {stopped['harmless']}")
 
 
 class WhatTheProjectKnows(unittest.TestCase):

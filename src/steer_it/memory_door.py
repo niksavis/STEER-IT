@@ -20,9 +20,10 @@ PATH, HOST = "an absolute path or a path in a home folder", "a host that the pro
 COMPUTER, AUTHOR = "the user name or the name of this computer", "the name of an author of the project"
 MONEY_OR_PLAN, DENIED = "a word about an account, a plan or a company", "a word of the denied list"
 PERSON, UNSEEN = "an unknown name beside a word for a person or a client", "a sign that cannot be printed"
-NAMES, TELEPHONE, AMOUNT = "two unknown names side by side", "a number that can be a telephone number", "an amount of money"
+NAMES, TELEPHONE, AMOUNT = "an unknown name", "a number that can be a telephone number", "an amount of money"
 LINK, RANDOM = "a web address that the project does not hold", "a long random word"
 MAYBE_SECRET, MAYBE_PERSON = "a word that can be a secret", "a word that can be the name of a person or an account"
+PRIVATE_LIFE = "a word about work, pay, leave or health"
 LOCAL = "basicly.local.toml"
 GIT_SECONDS = 20
 OFFLINE = {"GIT_NO_LAZY_FETCH": "1", "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C.UTF-8"}
@@ -42,7 +43,7 @@ URL = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s\"'<>`)\]}]+", re.IGNORECASE)
 URL_HOST = re.compile(r"://(?:[^/@\s]*@)?(\[[^\]\s]*\]|[^/:?#\s]+)")
 ENDINGS = (
     "ai|app|at|au|be|biz|br|ca|ch|cloud|cn|co|com|cz|de|dev|dk|edu|es|eu|fi|fr|gov|hr|ie|in|info|int|io|it|jp|kr|ly|me|mil|net|nl|no|nz|online|org|pl|pt|ro|ru|se|si|site"
-    "|sk|store|tech|to|top|tr|tv|ua|uk|us|xyz|za|corp|home|intern|internal|intra|intranet|lan|local|localdomain|prod|staging|vpn"
+    "|sk|store|tech|to|top|tr|tv|ua|uk|us|xyz|za|corp|example|home|intern|internal|intra|invalid|intranet|lan|local|localdomain|prod|staging|vpn"
 )
 DOTTED = re.compile(rf"(?<![\w@./-])(?:[\w-]+\.)+(?:{ENDINGS})(?![\w(=-]|\.\w)", re.IGNORECASE)
 WITH_A_PORT = re.compile(rf"(?<![\w./:-])(?![\w.-]+\.(?:{facts.FILES}):)([a-z][\w-]*(?:\.[\w-]+)*):\d{{2,5}}(?![\w:.])", re.IGNORECASE)
@@ -56,19 +57,22 @@ MAIL_ADDRESS = re.compile(r"(?<![\w/@])([\w.+%-]+)@((?:[\w-]+\.)+[a-z]{2,})(?![\
 SPOKEN_MAIL = re.compile(r"[\w.+-]+\s*(?:\(at\)|\[at\]|\{at\}|<at>|\bat\b)\s*[\w-]+\s*(?:\(dot\)|\[dot\]|\{dot\}|<dot>|\bdot\b)\s*[a-z]{2,}\b|[\w.+-]+\s*(?:\(at\)|\[at\]|\{at\})\s*[\w-]+\.[a-z]{2,}", re.IGNORECASE)
 AT_A_WORD = re.compile(r"(?<![\w/@])([a-z][\w.-]*)@([a-z][\w-]*)(?![\w./-])", re.IGNORECASE)
 ADDRESSES = re.compile(rf"(?<![\w.])(?!127\.|0\.0\.0\.0)(?:{facts.OCTET}\.){{3}}{facts.OCTET}(?![\w]|\.\d)|{facts.COLONS}|(?<![\w:-])(?:[0-9a-f]{{2}}[:-]){{5}}[0-9a-f]{{2}}(?![\w:-])", re.IGNORECASE)
-PINS = re.compile(r"\b(?:pin|passcode|pass\s?code|unlock code|door code)\b(?:\s+code)?\s*(?:is|was|:|=)?\s*[`\"']?\d{4,8}\b|\b(?:pw|pwd|passwort|lozinka)\b\s*(?:is|was|:|=)\s*\S+", re.IGNORECASE)
+PINS = re.compile(r"\b(?:pin|passcode|pass\s?code|unlock code|door code)\b(?:\s+code)?\s*(?:is|was|:|=)?\s*[`\"']?\d(?:[ -]?\d){3,7}\b|\becho\s+[^\s|]+\s*\|\s*sudo\b|\b(?:pw|pwd|passwort|lozinka)\b\s*(?:is|was|:|=)\s*\S+", re.IGNORECASE)
+TIERS = "max|pro|plus|team|enterprise|business"
 PLANS = "max|pro|plus|teams?|enterprise|business|free|paid|premium|starter|student|individual|personal|corporate|company|trial|annual|yearly|monthly"
 OWNERS = r"my|our|his|her|their|your|whose|employer'?s?|company'?s?|client'?s?|customer'?s?"
 WORDING = re.compile(
     rf"\b(?:{PLANS})[\s-]+(?:\d+x?\s+)?(?:plan|tier|subscriptions?|(?<!free )(?<!trial )seats?|licen[cs]es?|accounts?|memberships?|quota)\b"
-    r"|\b(?:plan|tier|subscription)\s+(?:is|was)\s+(?:the\s+)?(?:max|pro|plus|team|enterprise|business)\b"
+    rf"|\b(?:plan|tier|subscription|seats?)\s+(?:is|are|was|were)\s+(?:the\s+)?(?:{TIERS})\b|\b(?:up|down)grad\w+\s+(?:\w+\s+)?(?:from|to)\s+(?:the\s+)?(?:{TIERS})\b|\bfrom\s+(?:{TIERS})\s+to\s+(?:{TIERS})\b"
+    r"|\barn:aws[\w-]*:\S*\d{12}"
     rf"|\b(?:{OWNERS})\s+(?:[\w-]+\s+){{0,2}}(?:subscriptions?|accounts?|tenant|billing|invoices?|credit card|payroll|salary|employer|contract)\b"
     r"|\b(?:my|our|his|her|their)\s+(?:[\w-]+\s+)?(?:company|client|customer|boss|manager|colleague|coworker|wife|husband)\b"
     r"|\b(?:we|i|they|he|she|company|client|employer)\s+(?:only\s+)?(?:pays?|paid|are billed|is billed|subscribed?)\s+(?:for|to)\b|\bbilled\s+to\b|\bpaid\s+by\b|\bsubscribed\s+to\s+(?:the\s+)?\w+\s+(?:max|pro|plus|team|enterprise|business)\b"
     r"|\b(?:logged|signed)\s+in\s+(?:as|with)\s+(?!an?\b|the\b)\S+",
     re.IGNORECASE,
 )
-ACCOUNTS = re.compile(r"\b(?:account|tenant|username|user name|user id|login|organi[sz]ation id|org id|customer id|subscription id)\b(?:\s+(?:name|id|number|no\.?))?\s*(?:is|was|:|=|#|named|called)?\s*([`\"']?)([\w.@-]+)", re.IGNORECASE)
+ACCOUNTS = re.compile(r"\b(?:account|tenant|username|user name|user id|login|organi[sz]ation id|org id|customer id|subscription id)\b(?:\s+(?:name|id|number|no\.?))?\s*(?:is|was|:|=|#|named|called|to|as)?\s*([`\"']?)([\w.@-]+)", re.IGNORECASE)
+SIGNED_IN = re.compile(r"\b(?:log|sign)(?:s|ged|ned|ging|ning)?\s+in(?:to)?\b[^.\n]{0,40}?\bas\s+[`\"']?([\w.-]+)", re.IGNORECASE)
 COMPANY = re.compile(r"\b[A-ZÀ-Þ][\w&'.-]*(?:\s+[A-ZÀ-Þ&][\w&'.-]*)*,?\s+(?:Inc|Ltd|LLC|LLP|GmbH|AG|AB|Corp|Corporation|BV|B\.V|NV|N\.V|PLC|plc|KG|Oy|ApS|A/S|S\.A|SRL|S\.r\.l|Pty|d\.o\.o|d\.d|j\.d\.o\.o|Limited|Holdings?|Consulting|Bank|Insurance)\b")
 PEOPLE = frozenset(
     "colleague colleagues coworker coworkers co-worker teammate teammates manager boss chief ceo cto cfo coo cio director supervisor intern contractor consultant freelancer employee employees"
@@ -80,16 +84,23 @@ PEOPLE = frozenset(
 WHO = frozenset("called named is was from for by with the our a an and at to".split())
 BEFORE_A_NAME = frozenset("colleague coworker teammate manager boss client customer employer contractor friend wife husband brother sister mr mrs ms dr asked told emailed phoned texted met thanked thanks ping cc".split())
 WORD = re.compile(r"[^\W\d_](?:[\w'’&-]*\w)?")
-CODE = re.compile(r"`[^`\n]*`")
 SENTENCE = re.compile(r"(?<=[.!?:;])\s+|\n+")
 HANDLE = re.compile(r"(?<![\w/@`.])@([a-z][\w-]+)(?![\w/(])", re.IGNORECASE)
 LINKING = frozenset("van von de der den di da del la le bin al ben af av".split())
 SUFFIXES = ("'s", "’s", "s", "es", "ed", "d", "ing", "ly", "er", "r", "n't", "'ll", "'re", "'ve", "'d")
 STEMS = {"ing": "e", "ies": "y", "ied": "y"}
+LIFE = re.compile(
+    r"\bday[ -]?job\b|\b(?:my|our|his|her|their)\s+(?:\w+\s+)?(?:job|office|family|kids|doctor)\b|\bgigs?\b|\bfreelanc\w+|\binvoic(?:e|es|ed)\b|\bsalar(?:y|ies)\b|\bwages?\b|\bi\s+(?:bill|earn|charge)\b"
+    r"|\b(?:the|a|our)\s+(?:client|customer)s?\s+(?:wants?|wanted|needs?|needed|asked|pays?|paid|said)\b"
+    r"|\b(?:parental|maternity|paternity|sick|medical)\s+leave\b|\bon\s+(?:leave|holiday|vacation)\b|\b(?:hospital|surgery|pregnan\w+|diagnos(?:ed|is)\s+with|divorc\w+|burnout)\b",
+    re.IGNORECASE,
+)
+INITIAL = re.compile(r"(?<![\w.])[a-z]\.\s?([^\W\d_]{3,})", re.IGNORECASE)
+MIXED = re.compile(r"(?<![\w/])[\w-]*(?=[a-zA-Z]*\d)(?=[a-z\d]*[A-Z])(?=[A-Z\d]*[a-z])[a-zA-Z\d]{14,}|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|(?<![\w.])\d{12}(?![\w.])")
 DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?\b|\b\d{1,2}[./]\d{1,2}[./]\d{4}\b")
-TELEPHONES = re.compile(r"(?<![\w.+-])(?:\+|00)\(?\d[\d ()./-]{6,18}\d(?![\w-])|(?<![\w.+/-])\(?0\d{1,4}\)?[ /-]\d{2,4}(?:[ -]?\d{2,4}){1,3}(?![\w-])|(?<![\w.+-])\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?![\w-])|\b(?:phone|tel|mobile|whatsapp|cell)\b[^\n\d]{0,20}\d[\d ()-]{5,}\d", re.IGNORECASE)
+TELEPHONES = re.compile(r"(?<![\w.+-])(?:\+|00)\(?\d[\d ()./-]{6,18}\d(?![\w-])|(?<![\w.+/-])\(?0\d{1,4}\)?[ /-]\d{2,4}(?:[ -]?\d{2,4}){1,3}(?![\w-])|(?<![\w.+-])\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?![\w-])|\b(?:phone|tel|mobile|whatsapp|cell)\b[^\n\d]{0,20}\d[\d ()-]{5,}\d|\b(?:call|ring|phone|text)\b[^\n\d]{0,30}\d{3}[ -]?\d{3,}|\bext\.?\s?\d{1,5}\b", re.IGNORECASE)
 CURRENCY = r"USD|EUR|GBP|SEK|NOK|DKK|CHF|HRK|PLN|JPY|INR|AUD|CAD|dollars?|euros?|pounds?|kronor|kroner|kr|bucks|quid|francs?"
-SUMS = re.compile(rf"[€£¥]\s?\d|\d\s?[€£¥]|\$\s?\d+(?:[.,]\d|\s?[km]\b|\d)|\$\d+\s*(?:per|an?|/|each)\b|\b\d[\d.,]*\s?k?\s?(?:{CURRENCY})\b|\b(?:{CURRENCY})\s?\d|\b\d[\d.,]*\s?k\s+(?:per|an?|/)\s*(?:month|year|quarter)\b|\b\d[\d.,]*\s*(?:per|an?|/)\s*(?:month|mo|year|seat)\b", re.IGNORECASE)
+SUMS = re.compile(rf"[€£¥]\s?\d|\d\s?[€£¥]|\$\s?\d+(?:[.,]\d|\s?[km]\b|\d)|\$\d+\s*(?:per|an?|/|each)\b|\b\d[\d.,]*\s?k?\s?(?:{CURRENCY})\b|\b(?:{CURRENCY})\s?\d|\b\d[\d.,]*\s?k\s+(?:per|an?|/)\s*(?:month|year|quarter)\b|\b\d[\d.,]*\s*(?:per|an?|/)\s*(?:month|mo|year|seat)\b|\b\d[\d.,]*\s+an\s+hour\b|\b(?:quot\w+|budget|costs?|price|offer|revenue|fee)\b[^.\n]{{0,30}}\b\d[\d.,]*\s?k\b", re.IGNORECASE)
 SECRET_WORD = re.compile(rf"(?:{masking.NAMES}|pass|pwd|pat|auth|bearer|basic)[\w-]*[\"'`]*$", re.IGNORECASE)
 MARKS = "\"'`*_.,;:!?()[]{}<>"
 
@@ -150,9 +161,10 @@ def judge(text: str, known: Known) -> Verdict:
     }
     doubts = {
         MAYBE_SECRET: lambda: maybe == MAYBE_SECRET,
-        RANDOM: lambda: maybe == RANDOM,
-        NAMES: lambda: _pair(CODE.sub(" . ", bare), known),
+        RANDOM: lambda: maybe == RANDOM or MIXED.search(bare),
+        NAMES: lambda: _unknown_name(bare, known),
         TELEPHONE: lambda: TELEPHONES.search(DATE.sub(" ", bare)),
+        PRIVATE_LIFE: lambda: LIFE.search(plain),
         AMOUNT: lambda: SUMS.search(plain),
         LINK: lambda: any(not known.link(found[0].rstrip(MARKS + "/")) for found in URL.finditer(plain)),
         MAYBE_PERSON: lambda: _maybe_person(bare, known),
@@ -178,6 +190,8 @@ def _secrets(text: str, known: Known) -> tuple[bool, str]:
             continue
         before = words[number - 1] if number else ""
         value = re.split(r"[=:]", word.rstrip(MARKS))[-1].strip(MARKS)
+        if re.fullmatch(r"\d\.?\d?", value):
+            continue
         named = SECRET_WORD.search(before.rstrip(":=")) or SECRET_WORD.search(word.partition("=")[0].partition(":")[0])
         assigned = bool(re.search(r"[=:]\S", word)) or before.endswith(("=", ":")) or before.lower() in ("is", "are", "was", "were")
         letters = bool(re.fullmatch(r"[^\W\d_]+(?:[-/'’][^\W\d_]+)*", value))
@@ -221,7 +235,9 @@ def _own(text: str, names: Iterable[str], known: Known) -> bool:
 
 
 def _account(text: str, known: Known) -> bool:
-    return any((re.search(r"\d", found[2]) or found[1] or not found[2].islower()) and not known.word(found[2]) or re.search(r"\d{6,}|@", found[2]) for found in ACCOUNTS.finditer(text))
+    if any(re.search(r"[\d_]|\w-\w", found[1]) and not _is_known_name(found[1], known) for found in SIGNED_IN.finditer(text)):
+        return True
+    return any((re.search(r"[\d_]|\w-\w", found[2]) or found[1] or not found[2].islower()) and not known.word(found[2]) or re.search(r"\d{6,}|@", found[2]) for found in ACCOUNTS.finditer(text))
 
 
 def _named(word: str, known: Known) -> bool:
@@ -254,19 +270,21 @@ def _maybe_person(text: str, known: Known) -> bool:
         return True
     if any(not (known.word(found[1]) or found[2].lower() in ("latest", "main", "master", "lts", "next", "stable")) for found in AT_A_WORD.finditer(text)):
         return True
+    if any(not known.word(found[1]) for found in INITIAL.finditer(text)):
+        return True
     words = [found[0] for found in WORD.finditer(text)]
     return any(word.lower() in BEFORE_A_NAME and other.islower() and not known.word(other) for word, other in zip(words, words[1:]))
 
 
-def _pair(text: str, known: Known) -> bool:
+def _unknown_name(text: str, known: Known) -> bool:
     for sentence in SENTENCE.split(text):
         beside = False
-        for word in re.split(r"[\s/]+", sentence):
+        for number, word in enumerate(re.split(r"[\s/]+", sentence)):
             bare = word.strip(MARKS)
             if beside and (bare.lower() in LINKING or re.fullmatch(r"[A-Z]\.?|&|and", bare)):
                 continue
             name = bool(re.fullmatch(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*", bare)) and not bare.isupper() and _named(bare, known)
-            if name and beside:
+            if name and (beside or number and bare[1:].islower()):
                 return True
             beside = name and not word.endswith((",", ";", ":", ")"))
     return False
