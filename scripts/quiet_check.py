@@ -6,19 +6,29 @@ import tempfile
 import time
 from pathlib import Path
 
-SESSIONS, SECONDS, WARM = 10, 30, 5
+SESSIONS, SECONDS, WARM, ENDS_WITHIN = 10, 30, 5, 30
 MOST_CPU, MOST_MIB = 0.3, 60.0
 BOXES = "import sys\nfrom steer_it import mail\nfor name in sys.argv[1:]:\n    mail.make(name)"
 ONE = """
+import os
 import sys
+import traceback
 from unittest import mock
 from steer_it import bring_wait, seen
 pid, name = int(sys.argv[1]), sys.argv[2]
+look = bring_wait._look
+def looks(*given):
+    try:
+        return look(*given)
+    except Exception:
+        traceback.print_exc()
+        os._exit(3)
 with (
     mock.patch.object(bring_wait.seen, "vendor_process", return_value=(pid, seen.started(pid), "claude")),
     mock.patch.object(bring_wait.role_holder, "who", return_value={"name": name, "number": 1}),
     mock.patch.object(bring_wait.claude, "of_process", return_value={}),
     mock.patch.object(bring_wait.hook, "_input", return_value={"hook_event_name": "Stop", "session_id": name}),
+    mock.patch.object(bring_wait, "_look", side_effect=looks),
 ):
     sys.exit(bring_wait.run())
 """
@@ -27,8 +37,15 @@ with (
 def used(pid: int) -> tuple[float, float]:
     fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
     status = Path(f"/proc/{pid}/status").read_text(encoding="utf-8").splitlines()
-    memory = next(int(line.split()[1]) for line in status if line.startswith("VmRSS"))
+    memory = next((int(line.split()[1]) for line in status if line.startswith("VmRSS")), 0)
     return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK"), memory / 1024
+
+
+def _end(waits: subprocess.Popen) -> int | None:
+    try:
+        return waits.wait(timeout=ENDS_WITHIN)
+    except subprocess.TimeoutExpired:
+        return None
 
 
 def measure(sessions: int, seconds: float) -> dict:
@@ -36,39 +53,45 @@ def measure(sessions: int, seconds: float) -> dict:
     with tempfile.TemporaryDirectory() as place:
         env = {**os.environ, "HOME": place, "XDG_STATE_HOME": place, "XDG_RUNTIME_DIR": place, "XDG_CONFIG_HOME": place}
         subprocess.run([sys.executable, "-c", BOXES, *names], env=env, check=True, timeout=60)
-        owners = [subprocess.Popen(["sleep", "600"]) for _ in names]
+        owners: list[subprocess.Popen] = []
         waits: list[subprocess.Popen] = []
         try:
-            waits += [subprocess.Popen([sys.executable, "-c", ONE, str(owner.pid), name], env=env) for owner, name in zip(owners, names, strict=True)]
+            for name in names:
+                owners.append(subprocess.Popen(["sleep", "600"]))
+                waits.append(subprocess.Popen([sys.executable, "-c", ONE, str(owners[-1].pid), name], env=env))
             time.sleep(WARM)
-            before = [used(each.pid)[0] for each in waits]
+            before = {each.pid: used(each.pid)[0] for each in waits if each.poll() is None}
             time.sleep(seconds)
-            after = [used(each.pid) for each in waits if each.poll() is None]
+            after = {each.pid: used(each.pid) for each in waits if each.poll() is None}
             for each in owners:
                 each.kill()
                 each.wait()
-            ends = [each.wait(timeout=30) for each in waits]
+            ends = [_end(each) for each in waits]
         finally:
             for each in (*owners, *waits):
                 each.kill()
                 each.wait()
+    cpu = [now - before[pid] for pid, (now, _) in after.items()]
+    mib = [memory for _, memory in after.values()]
     return {
         "sessions": sessions,
         "seconds": seconds,
         "waiting": len(after),
-        "cpu": round(sum(cpu for cpu, _ in after) - sum(before), 2),
-        "mib": round(sum(memory for _, memory in after), 1),
+        "cpu": round(sum(cpu), 2),
+        "mib": round(sum(mib), 1),
+        "most_cpu": round(max(cpu, default=0.0), 2),
+        "most_mib": round(max(mib, default=0.0), 1),
         "ends": ends,
     }
 
 
 def failures(found: dict) -> list[str]:
-    sessions = found["sessions"]
     return [text for text, wrong in (
-        ("a waiting program ended while its session lived", found["waiting"] != sessions),
+        ("a waiting program ended while its session lived", found["waiting"] != found["sessions"]),
         ("a waiting program woke its session or failed", any(found["ends"])),
-        (f"more than {MOST_CPU} s of CPU for each waiting program", found["cpu"] > MOST_CPU * sessions),
-        (f"more than {MOST_MIB:.0f} MiB for each waiting program", found["mib"] > MOST_MIB * sessions),
+        ("a waiting program did not end with its session", None in found["ends"]),
+        (f"more than {MOST_CPU} s of CPU for one waiting program", found["most_cpu"] > MOST_CPU),
+        (f"more than {MOST_MIB:.0f} MiB for one waiting program", found["most_mib"] > MOST_MIB),
     ) if wrong]
 
 
