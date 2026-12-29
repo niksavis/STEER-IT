@@ -950,6 +950,13 @@ class Command(Workspace):
         self.assertEqual((item["repository"], item["kind"], item["name"], item["branch"], item["action"]), ("app", "worktree", "lane", "lane", "remove"))
         self.assertGreater(item["size"], 0)
 
+    def test_a_repository_that_cannot_be_read_is_not_called_empty(self):
+        self.lane()
+        with mock.patch.object(clean_git, "trees", side_effect=clean_git.GitError("closed")):
+            code, out, err = self.ran("clean", "--dry-run")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("app: closed", err)
+
     def test_an_agent_cannot_start_a_removal_and_is_told_what_it_can_do(self):
         self.lane()
         self.land()

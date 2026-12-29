@@ -53,7 +53,8 @@ def run(dry_run: bool = False, as_json: bool = False) -> int:
     if as_json:
         print(json.dumps({"version": JSON_VERSION, "dry_run": dry_run, "items": [asdict(item) for item in items], "problems": problems}))
     else:
-        print(report(items, dry_run))
+        if items or not problems:
+            print(report(items, dry_run))
         for problem in problems:
             print(f"steer: {problem}", file=sys.stderr)
     return 1 if problems and not items else 0
