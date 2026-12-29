@@ -59,6 +59,30 @@ class OneRule(unittest.TestCase):
         self.assertEqual(progress.Progress().empty("nothing yet"), "not read yet")
         self.assertEqual(progress.Progress(is_read=True).empty("nothing yet"), "nothing yet")
 
+    def tasks(self, **more: dict) -> progress.Tasks:
+        with mock.patch.object(progress, "_entries", return_value=[*self.entries.values(), *more.values()]), mock.patch.object(needs, "projects_of", return_value=[]):
+            return progress.read(self.root, [], {}, {}).tasks
+
+    def test_a_named_task_below_a_named_task_counts_as_if_it_stood_alone_and_once(self):
+        tasks = self.tasks(deep=entry("grove-a1.2.1", "closed"), deeper=entry("grove-a1.2.2"))
+        self.assertEqual((tasks.count(["grove-a1"]).closed, tasks.count(["grove-a1"]).total), (2, 4))
+        self.assertEqual((tasks.count(["grove-a1", "grove-a1.2"]).total, tasks.count(["grove-a1.2", "grove-a1.2.1"]).total), (4, 2))
+
+    def test_a_named_task_with_nothing_below_counts_itself_and_a_dropped_one_does_not(self):
+        self.close("part", close_resolution="wont-do")
+        tasks = self.tasks()
+        self.assertEqual(tasks.count(["grove-b2", "grove-c3"]), progress.Count(1, 2))
+        self.assertEqual(tasks.count(["grove-a1.2"]), progress.Count(0, 0))
+
+    def test_a_named_task_of_no_store_is_named_and_of_an_unread_store_has_no_number(self):
+        self.assertEqual(self.tasks().count(["grove-b2", "plum-1"]), progress.Count(0, 1, ("plum-1",)))
+        (self.root / "plum").mkdir()
+        (self.root / "plum" / needs.VAULT).write_text('prefix = "plum"\n', encoding="utf-8")
+        held = {self.root: list(self.entries.values()), self.root / "plum": None}
+        with mock.patch.object(progress, "_entries", side_effect=held.get), mock.patch.object(needs, "projects_of", return_value=["plum"]):
+            tasks = progress.read(self.root, [], {}, {}).tasks
+        self.assertEqual([tasks.count([one]).is_read for one in ("grove-b2", "plum-1")], [True, False])
+
 
 if __name__ == "__main__":
     unittest.main()
