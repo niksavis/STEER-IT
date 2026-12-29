@@ -440,7 +440,8 @@ class TmuxEngine:
         said = self.tmux("show-environment", "-g", name)
         if said.returncode != 0 and "unknown variable" not in said.stderr:
             raise EngineError(f"tmux show-environment failed: {said.stderr.strip()}")
-        return said.stdout.removesuffix("\n").removeprefix(f"{name}=") if said.returncode == 0 else ""
+        known, _, value = said.stdout.removesuffix("\n").partition("=")
+        return value if said.returncode == 0 and known == name else ""
 
     def _seen_outside_only(self) -> bool:
         said = self._must("display-message", "-p", "-t", f"={SESSION}:", f"inside #{{{INSIDE}}}", ";", "list-clients", "-F", "#{client_pid}")

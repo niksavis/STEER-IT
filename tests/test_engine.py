@@ -430,6 +430,12 @@ class Hosting(Folder):
 
 
 class Live(Hosting):
+    def test_a_variable_that_the_engine_does_not_pass_on_is_not_given(self):
+        self.hosting.start(["sleep", "60"])
+        self._engine("set-environment", "-g", "GIVEN", "a=b")
+        self._engine("set-environment", "-g", "-r", "REMOVED")
+        self.assertEqual([self.hosting.given(name) for name in ("GIVEN", "REMOVED", "UNKNOWN")], ["a=b", "", ""])
+
     def test_the_engine_socket_sits_in_a_private_folder_under_the_runtime_folder(self):
         self._cockpit()
         self.assertTrue(stat.S_ISSOCK(self.hosting.socket.stat().st_mode))
