@@ -191,6 +191,10 @@ class Order(unittest.TestCase):
         everything = item("all", "one tree", "far away stands a pump")
         self.assertEqual(self.ranked([some, everything, item("none", "a lake")], "trees", "pump"), ["all", "some"])
 
+    def test_all_words_in_one_text_come_before_words_in_many_texts(self):
+        spread = item("spread", "pump pump pump", "tree tree tree")
+        self.assertEqual(self.ranked([spread, item("close", "a tree far behind the old pump house of the village")], "tree", "pump"), ["close", "spread"])
+
     def test_the_record_of_a_commit_comes_first(self):
         commit = item("abc1234", "a pump", source=COMMITS, record="plum-2")
         self.assertEqual(self.ranked([item("plum-1", "pump pump"), item("plum-2", "the pump and many other words"), commit], "pump")[0], "plum-2")

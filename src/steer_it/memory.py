@@ -54,6 +54,7 @@ class _Hit:
     item: Item
     passage: Passage
     missing: tuple[str, ...]
+    spread: bool
 
     def shown(self) -> dict[str, object]:
         item, passage = self.item, self.passage
@@ -134,17 +135,18 @@ def _ranked(items: list[Item], wanted: list[str]) -> list[_Hit]:
             base.execute("CREATE VIRTUAL TABLE passages USING fts5(item UNINDEXED, place UNINDEXED, title, text, tokenize = 'porter unicode61')")
             base.executemany("INSERT INTO passages VALUES (?, ?, ?, ?)", rows)
             holding = {word: {number for (number,) in base.execute("SELECT DISTINCT item FROM passages WHERE passages MATCH ?", (_phrase([word]),))} for word in wanted}
-            best: dict[int, int] = {}
-            for number, place in base.execute("SELECT item, place FROM passages WHERE passages MATCH ? ORDER BY bm25(passages, 0, 0, ?, 1.0), item, place", (_phrase(wanted), TITLE_WEIGHT)):
-                best.setdefault(number, place)
+            best: dict[int, tuple[int, bool]] = {}
+            for joint in (" AND ", " OR "):
+                for number, place in base.execute("SELECT item, place FROM passages WHERE passages MATCH ? ORDER BY bm25(passages, 0, 0, ?, 1.0), item, place", (_phrase(wanted, joint), TITLE_WEIGHT)):
+                    best.setdefault(number, (place, joint == " OR "))
     except sqlite3.Error:
         raise SourceError("the text search of SQLite does not run in this Python") from None
-    hits = [_Hit(items[number], items[number].passages[place], tuple(word for word in wanted if number not in holding[word])) for number, place in best.items()]
-    return sorted(hits, key=lambda hit: (bool(hit.missing), hit.item.source != RECORDS or hit.item.id not in linked if linked - {None} else False))
+    hits = [_Hit(items[number], items[number].passages[place], tuple(word for word in wanted if number not in holding[word]), spread) for number, (place, spread) in best.items()]
+    return sorted(hits, key=lambda hit: (bool(hit.missing), hit.item.source != RECORDS or hit.item.id not in linked, hit.spread))
 
 
-def _phrase(words: Iterable[str]) -> str:
-    return " OR ".join('"' + word.replace('"', '""') + '"' for word in words)
+def _phrase(words: Iterable[str], joint: str = " OR ") -> str:
+    return joint.join('"' + word.replace('"', '""') + '"' for word in words)
 
 
 def _head(wanted: list[str], hits: list[_Hit], read: _Read) -> dict[str, object]:
