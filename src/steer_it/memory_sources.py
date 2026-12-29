@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from steer_it import bundle, facts, goals, lessons, note_lines, reach, resolver
+from steer_it.memory_place import NotThere
 from steer_it.session import SourceError
 
 NOTES, LESSONS, GOALS, RECORDS, COMMITS = "notes", "lessons", "goals", "records", "commits"
@@ -21,10 +22,6 @@ NAMED = re.compile(r"\(([a-z][a-z0-9]*-[a-z0-9]+(?:\.[a-z0-9]+)*)\)\s*$")
 BYTECODE = {"PYTHONDONTWRITEBYTECODE": "1"}
 OFFLINE = {"GIT_NO_LAZY_FETCH": "1", "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C.UTF-8"}
 LOG = ("git", "--literal-pathspecs", "log", "--follow", "--no-show-signature", f"--max-count={MOST_COMMITS}", "-z", "--format=%h%x1f%aI%x1f%an%x1f%B", "--")
-
-
-class NotThere(SourceError):
-    pass
 
 
 @dataclass(frozen=True)
@@ -217,18 +214,27 @@ def _goal(one: goals.Goal) -> Item:
 
 
 def commits(path: str) -> list[Item]:
+    found = _logged([*LOG, path], "Git cannot read the commits of this file. Name a file of the repository in this folder")
+    if not found:
+        raise SourceError("no commit holds this file. Look at its name")
+    return found
+
+
+def all_commits(top: Path) -> list[Item]:
+    return _logged(["git", "-C", str(top), *(word for word in LOG[1:-1] if word not in ("--follow", f"--max-count={MOST_COMMITS}"))], "Git cannot read the commits of this project")
+
+
+def _logged(command: list[str], failed: str) -> list[Item]:
+    clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     try:
-        done = subprocess.run([*LOG, path], capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=GIT_SECONDS, env={**os.environ, **OFFLINE})
+        done = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=GIT_SECONDS, env=clean | OFFLINE)
     except subprocess.TimeoutExpired:
         raise SourceError(f"Git gave no answer in {GIT_SECONDS} seconds") from None
     except OSError:
         raise SourceError("Git does not run here") from None
     if done.returncode:
-        raise SourceError("Git cannot read the commits of this file. Name a file of the repository in this folder")
-    found = [_commit(*entry.split("\x1f", 3)) for entry in done.stdout.split("\0") if entry]
-    if not found:
-        raise SourceError("no commit holds this file. Look at its name")
-    return found
+        raise SourceError(failed)
+    return [_commit(*entry.split("\x1f", 3)) for entry in done.stdout.split("\0") if entry]
 
 
 def _commit(name: str, date: str, writer: str, message: str) -> Item:

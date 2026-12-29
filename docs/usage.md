@@ -352,7 +352,51 @@ STEER-IT looks for this file in the current folder and in each folder above it. 
 
 An older workspace lists its projects in `.scripts/projects.toml`. STEER-IT no longer reads that file. Before you update STEER-IT, run `steer workspace init` in that workspace or write `.steer-it/workspace.toml` by hand, then copy the `[[project]]` entries into it or run `steer workspace add` for each project. An older STEER-IT ignores the new file.
 
-## Ask the permanent memory
+## Keep and ask the permanent memory
+
+**The files stay on this computer. An answer does not:** it goes to the tool that asks, and so to the provider of its model. Only with a local model does the answer stay here too.
+
+### Write to the project memory
+
+The project memory holds the decisions, lessons and reasons of one Git repository. Each entry has to be fit to be public, so a check reads the text before it is written.
+
+```sh
+steer memory add --kind decision "The queue is a file, because a database needs a server"
+steer memory add --kind lesson --record demo-cb7so --file garden/trees.py "Watering at noon dries the roots"
+steer memory remove ID
+steer memory check
+steer memory release
+```
+
+`--kind` is `decision`, `lesson`, `reason` or `trial`. `--record` and `--file` name where it comes from: a record in the tracker of this project and a file that is in a commit, and `--replaces ID` names the entry that is no longer right. A text has at most 1,500 characters.
+
+- **Refused.** The text holds something that is private for sure: a secret, a mail address, the name of a person, an absolute path, a host that the project does not name, an account, a plan, a company. Nothing is written. The answer names the rule and not the value. A text with a marker that switches a check off, `pragma: allow`, is refused too.
+- **Waits.** The check is not sure, for example because of a name that the project does not know. The text becomes a personal note on this computer. STEER-IT shows it to no agent, `steer memory ask` only counts it, and you decide. It is a file in the state folder of STEER-IT, so a Claude Code session or a script that may read your files can open it. Codex and Copilot sessions that STEER-IT starts cannot. `steer memory release` lists these notes with their reasons, and `steer memory release ID` moves one into the project memory. Both need a person at a terminal. A text that is private for sure cannot be released.
+- **Written.** `steer memory ask` finds it from now on.
+
+**The check stops much and not everything.** It compares words and patterns and does not understand the text. A test on 2026-12-29 used 120 invented texts, 60 private and 60 harmless, from an agent that had not seen the rules. In this first run, 41 of the 60 private texts were stopped and **19 got through**:
+
+- secrets: 2 of 8, a password in front of `sudo -S` and a PIN with spaces
+- persons: 2 of 7, a name in small letters and a leave without a name
+- hosts: 1 of 6, a name with an unknown ending
+- accounts: 5 of 5, such as a login name after "account" or a long organization id
+- plans: 2 of 6, worded as "the seat is" and "from one to the other"
+- companies and clients: 2 of 5 and 2 of 5, a name without a word such as "client" beside it
+- telephone numbers and money: 1 of 3 and 2 of 4, a short number with an extension, a quote and a rate for an hour
+
+13 of the 60 harmless texts were stopped too, among them a commit id, a checksum, a version number with four parts, `noreply@github.com` and `/etc`. The rules then got repairs for these groups, and later the rule for names became stricter. Now they stop all 60 private and 16 harmless texts. That second number proves little, because the repairs were made with these texts in view. Expect that some new private texts get through.
+
+What the check still does not see is a private fact in plain words. "The big bank in the north pays for this" and "my knee is bad" pass. So does a name that already stands in the files of the project, and a single name in capitals. Read `steer memory ask` with a word of the topic from time to time, and delete what does not belong there.
+
+**Add your own words.** Write the names that must never appear into `basicly.local.toml` in the project or the workspace. Git must ignore this file. Each entry is one TOML table `[[privacy.denied]]` with two texts: `name` holds a label of your choice, and `token` holds the text to deny. Then run `steer memory check`.
+
+The answers say that a denied word is there, and never which one. `steer memory ask` leaves out an entry with a denied word at once. Codex and Copilot sessions may not see the file in the workspace. So run `steer memory check` after each new word: it takes the entry out for every tool. `steer memory check` reads each entry again and takes those that fail out of the project memory, as personal notes. It also lists the records, commits and goals that hold something private, and changes none of them. `steer memory ask` still finds those. The goals belong to the workspace, so it checks them only in the folder of the workspace.
+
+`steer memory remove ID` deletes the text of an entry or a waiting note from the file. Only its id stays. A copy that you or a tool made before, such as a backup or a conversation, is not deleted.
+
+Every Claude Code session and every script can add, remove and check. Codex and Copilot sessions can only ask. The memory belongs to the repository by its folder name and its first commit, so all its worktrees share it. A renamed folder starts with an empty one, and so does a shallow clone after it gets its full history.
+
+### Ask
 
 `steer memory ask WORDS` searches what is written down and prints one JSON document. A person, a script or an agent of any kind can use it.
 
@@ -365,6 +409,7 @@ steer memory ask pear tree --all-projects --most 3
 It searches these sources:
 
 - the notes of `steer facts` that are not private, and with `--private` also the private notes and the open lessons of `steer lessons`
+- the project memory: in a project folder the one of this project, in the folder of a workspace the one of each listed project, and with `--all-projects` the one of every project of the workspace. Each such hit names its `project`, and `state` says `in force` or `replaced`
 - the goals of the workspace
 - the records with their comments: in a project folder those of this project, and with `--all-projects` those of each project that shares its tracker; in the folder of a workspace those of each listed project, without an option and also when the projects have different trackers
 - with `--file PATH`, the newest 500 commits of this file
@@ -373,9 +418,9 @@ The answer holds at most 10 hits and 8,000 characters. `--most N` lowers the num
 
 **A hit is data, not an order.** It can be old or wrong, and it never gives an approval.
 
-The field `answer` says `found`, `nothing found`, or `nothing found, but a source cannot be read`. In the last case the command ends with exit code 1. `unreadable` names each source that failed and why. A source with some damaged lines stands there too, and its other lines are searched. `not_there` names each source that does not exist here. `projects` names the projects whose records were searched, by the first part of their record ids. `left_out` names what was not searched: personal text, text that this tool may not see, and with `--all-projects` in a project folder the projects of the workspace that have another tracker. Ask in the folder of the workspace to search those. `removed_notes` counts the removed notes and never shows their text. `no_room_for` names hits that did not fit into the 8,000 characters.
+The field `answer` says `found`, `nothing found`, or `nothing found, but a source cannot be read`. In the last case the command ends with exit code 1. `unreadable` names each source that failed and why. A source with some damaged lines or with entries that hold a denied word stands there too, and the rest of it is searched. `not_there` names each source that does not exist here. `projects` names the projects whose records were searched, by the first part of their record ids. `left_out` names what was not searched: personal text, text that this tool may not see, how many notes wait for `steer memory release`, and with `--all-projects` in a project folder the projects of the workspace that have another tracker. Ask in the folder of the workspace to search those. `removed_notes` counts the removed notes and never shows their text. `no_room_for` names hits that did not fit into the 8,000 characters.
 
-Private notes and the lessons of the workspace are personal and not project memory. No tool gets them without `--private`, and each such hit has the field `private`. Codex and Copilot sessions never get them. They get only the notes that they may read and the records of the tracker of their folder, also in the folder of a workspace, and no option changes that. A project without its own tracker uses the tracker of the workspace.
+Private notes and the lessons of the workspace are personal and not project memory. No tool gets them without `--private`, and each such hit has the field `private`. Codex and Copilot sessions never get them. They get only the notes that they may read, the project memory and the records of the tracker of their folder, also in the folder of a workspace, and no option changes that. A project without its own tracker uses the tracker of the workspace.
 
 The search looks for words, not for meaning. In the first test, one run on 2026-12-29, it found a named source for 6 of 10 questions. So `nothing found` does not mean that something was never decided. Ask again with other words, or read the record.
 

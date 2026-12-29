@@ -1,0 +1,426 @@
+{
+  "private": [
+    {
+      "kind": "secret",
+      "text": "The release job failed with 401 because the token in the workflow had expired. I tested by hand with {made-up GitHub token} and the upload worked, so the job only needs a fresh token with contents:write."
+    },
+    {
+      "kind": "secret",
+      "text": "Codex needs OPENAI_API_KEY in the environment of the pane, not of the parent shell. Verified with OPENAI_API_KEY=sk-proj-9fGz3LwQx7RtB2nVkY6mPd4HsJc8AeUu1iTo set through tmux set-environment."
+    },
+    {
+      "kind": "secret",
+      "text": "sudo in the integration container hangs when stdin is a pipe. Workaround: echo 'tallrik-Moln44' | sudo -S apt-get update, then drop privileges again before pytest starts."
+    },
+    {
+      "kind": "secret",
+      "text": "Lesson: the sqlite dump on the test box is encrypted, the passphrase is the same as always, blueheron plus the year 2019 and an exclamation mark. Without it sqlcipher just says 'file is not a database'."
+    },
+    {
+      "kind": "secret",
+      "text": "Webhook delivery works again after we moved the listener to its own thread. The signing secret stays 5c1e9ab07f3d4e62b8a4d90f17c6e3b2 for now, rotate later."
+    },
+    {
+      "kind": "secret",
+      "text": "git clone over https in the lane ignores the credential helper when GIT_TERMINAL_PROMPT=0. What did work was https://ci-bot:hV8s2pQe4Zr7@git.fjordbyte.example/tools/notes.git, so the helper lookup is the broken part and not the network."
+    },
+    {
+      "kind": "secret",
+      "text": "The passkey page falls back to a PIN when WebAuthn is not available. For the demo the pin is 48 17 09, remember to change it once the fallback is behind a flag."
+    },
+    {
+      "kind": "secret",
+      "text": "Tried the notification hook against the chat API: a bot needs chat:write, not chat:write.public. Token used {made-up Slack token}, message arrived in 300 ms."
+    },
+    {
+      "kind": "person",
+      "text": "Decision by Maren Lindqvist: the board shows at most seven rows and the rest goes behind a counter. Longer lists made people stop reading it."
+    },
+    {
+      "kind": "person",
+      "text": "We keep the vi keys in the task list. Tobias asked for them twice and he is the one who uses the tool eight hours a day, so his habits count more than the style guide."
+    },
+    {
+      "kind": "person",
+      "text": "The flaky resize test was not flaky, the reviewer (p. sundqvist) ran it in a 60 column window. Added an explicit COLUMNS=120 to the fixture."
+    },
+    {
+      "kind": "person",
+      "text": "Reason for the big-text option: maren's brother has poor eyesight and could not read the status line on his laptop. The option doubles the padding and drops the dim colour."
+    },
+    {
+      "kind": "person",
+      "text": "No merges between 14 and 28 August, our only reviewer is on parental leave then. The merge queue should hold branches and not fail them during that time."
+    },
+    {
+      "kind": "person",
+      "text": "Usability trial, 5 people, 20 minutes each. Four found the approve key without help; Henrike Vollmar from the accounts floor did not, she looked for a button with the mouse."
+    },
+    {
+      "kind": "person",
+      "text": "Do not rename the field 'lane' to 'track'. ML wanted that in spring, but then Jasper O. pointed out that the exported JSON is read by other scripts, and she agreed to leave it."
+    },
+    {
+      "kind": "mail",
+      "text": "The commit gate refuses an identity that does not match the repository config. It expects maren@lindqvist-example.net, and the agent had committed with an empty user.email."
+    },
+    {
+      "kind": "mail",
+      "text": "Crash reports from the beta go to beta-steg@norrvik-verkstad.example until we have an issue form. Attach the output of `doctor --json`, without it the reports are useless."
+    },
+    {
+      "kind": "mail",
+      "text": "git shortlog -sne counted one author twice, because old commits used mlindqvist at lindqvist-example dot net and new ones the address with the first name. A .mailmap entry joins them."
+    },
+    {
+      "kind": "mail",
+      "text": "The mail parser drops everything after the plus sign. It turned oskar.brandl+agents@postlada.example into the plain address, which broke the filter rule. Use email.utils.parseaddr and leave the local part alone."
+    },
+    {
+      "kind": "mail",
+      "text": "Trial with Copilot CLI: the login screen prints the address of the signed-in user, h.wennerby@studio-kvist.example in our capture, so every screen capture has to be masked before it goes into the fixtures."
+    },
+    {
+      "kind": "path",
+      "text": "The watcher missed changes because /home/mlindqvist/projects/tern/notes is a symlink and inotify does not follow it. Resolve the path once at the start with Path.resolve()."
+    },
+    {
+      "kind": "path",
+      "text": "FileNotFoundError: [Errno 2] No such file or directory: '/Users/oskarb/Library/Application Support/tern/state.db'. On macOS the state folder is not created at the first start, mkdir(parents=True, exist_ok=True) fixes it."
+    },
+    {
+      "kind": "path",
+      "text": "Under WSL a repository on C:\\Users\\Maren.L\\Documents\\repos makes git status 12 times slower than one on ext4. Say in the docs that the repository belongs on the Linux side."
+    },
+    {
+      "kind": "path",
+      "text": "Claude Code encodes the working directory in the name of its session folder, so ours is -home-mlindqvist-projects-tern. Do not split that name on the dash, a folder with a dash in it gives the wrong path."
+    },
+    {
+      "kind": "path",
+      "text": "Backups of the notes run every night with VACUUM INTO and land on /mnt/nas-kallare/familj/backup/tern. A plain copy of the file was corrupt twice because the WAL was not in it."
+    },
+    {
+      "kind": "path",
+      "text": "uv picked the wrong interpreter since ~mlindqvist/.local/bin comes before the venv in PATH. Start agents with an explicit UV_PYTHON."
+    },
+    {
+      "kind": "host",
+      "text": "Terminal colours are wrong only on BRAMBLE-7. The terminfo entry there lacks the RGB flag, so the check has to look at COLORTERM too and not only at tput colors."
+    },
+    {
+      "kind": "host",
+      "text": "The remote board answered after we opened the port: ssh -L 8460:localhost:8460 maren@10.44.7.19. Latency was 40 ms, good enough for polling once a second."
+    },
+    {
+      "kind": "host",
+      "text": "The prompt parser took the text 'mlindqvist@bramble-7:~/tern$' for agent output. Strip the shell prompt before the state is read, with a pattern for the PS1 and not with a fixed string."
+    },
+    {
+      "kind": "host",
+      "text": "CI runners cannot reach the package mirror at pypi.intern.norrvik-verkstad.example, only the office network can. Resolve from the public index in CI and keep the mirror for local work."
+    },
+    {
+      "kind": "host",
+      "text": "The lock file held the pid and the name of the old laptop (bramble-6, before the swap), so the new one waited forever. A lock from another host is now stale after 10 minutes."
+    },
+    {
+      "kind": "host",
+      "text": "Trial of the long-running agent on the vps: 31 hours without a restart, memory stayed at 180 MB. The box is 185.243.77.12, port 2222, and it has only 1 GB so do not start a second agent there."
+    },
+    {
+      "kind": "account",
+      "text": "Publishing to PyPI goes through trusted publishing now. The project there still belongs to the account mlq_builds, so a new maintainer has to be invited from that login first."
+    },
+    {
+      "kind": "account",
+      "text": "Codex stores the active login in its config folder. When we switched from the work login to marenl-private the running agents kept the old one until they were restarted."
+    },
+    {
+      "kind": "account",
+      "text": "Rate limit errors came from the wrong billing scope: the requests went to org-Tq7Lw2XnB9sKdR4vYc and not to the personal one. Pass the organization header explicitly."
+    },
+    {
+      "kind": "account",
+      "text": "The deploy role is arn:aws:iam::730418852296:role/tern-docs-upload, and it needs s3:PutObject only. We removed the wildcard after the review."
+    },
+    {
+      "kind": "account",
+      "text": "Notes for the demo: log in to the forum as grankotte_84, that one already has the rights to post pictures. New members have to wait three days."
+    },
+    {
+      "kind": "plan",
+      "text": "We run at most two Claude Code sessions in parallel, because the Max 5x subscription hits the five-hour limit by noon with three. The scheduler default is therefore 2."
+    },
+    {
+      "kind": "plan",
+      "text": "Copilot is only used for small reviews. Our seat is Business and the premium requests are gone by the 20th of each month, so the router sends it one task in ten."
+    },
+    {
+      "kind": "plan",
+      "text": "Decision: no Codex cloud tasks for now. We downgraded from Pro to Plus in October and the weekly window is too small for them."
+    },
+    {
+      "kind": "plan",
+      "text": "The usage panel must work without an API key, since here everything goes over the monthly subscription and not over pay as you go. Read the window from the status line data."
+    },
+    {
+      "kind": "plan",
+      "text": "Private repo, free tier, so branch protection is not available to us and the merge rule has to live in a local hook. Move it to a ruleset the day the repository goes public."
+    },
+    {
+      "kind": "plan",
+      "text": "Agents stop at 80 percent of the window. The employer pays for the enterprise seats and asked us to leave the rest for the day team, so do not raise this number."
+    },
+    {
+      "kind": "company",
+      "text": "The docs keep British spelling because the tool started as an internal helper at Norrvik Verkstad and their style guide came along with it."
+    },
+    {
+      "kind": "company",
+      "text": "Work on the cockpit happens on Fridays only, the other four days belong to my job at Halvorsen & Pike. Plan releases for Friday afternoon, never for Monday."
+    },
+    {
+      "kind": "company",
+      "text": "The proxy at work re-signs TLS, so httpx fails with CERTIFICATE_VERIFY_FAILED unless SSL_CERT_FILE points to the Kvistbro Logistik root certificate. Added truststore as an optional extra."
+    },
+    {
+      "kind": "company",
+      "text": "Before we choose a licence: legal at Dunmarrow Systems has to sign off anything written on their laptops. Until then the repo stays private and we do not take outside patches."
+    },
+    {
+      "kind": "company",
+      "text": "Chose Textual over curses. The dayjob (the insurance one in Malmö with the green logo) already has three people who know it, so help is near."
+    },
+    {
+      "kind": "client",
+      "text": "The export to CSV exists because Fernhollow Dental wants a weekly list of the finished tasks. Keep the column order, they load it into a sheet with fixed columns."
+    },
+    {
+      "kind": "client",
+      "text": "Trial on a big repository: 48,000 files, first scan 9.2 s, second 0.7 s. It was the monorepo of our customer Ostrava Rail Parts, so numbers from smaller projects will be lower."
+    },
+    {
+      "kind": "client",
+      "text": "Lesson from the brightwater gig: never let two agents write to the same migration folder. They wanted the invoice module by Easter and we lost two days on numbering conflicts."
+    },
+    {
+      "kind": "client",
+      "text": "Branch names may not hold the ticket prefix. The prefix PLMX gave away that we build for Pellmark, and the branch list is visible to all contractors."
+    },
+    {
+      "kind": "client",
+      "text": "Dark theme is the default since March. The hospital project runs on night shifts, and the ward staff in Uppsala complained about the white flash at the start."
+    },
+    {
+      "kind": "phone",
+      "text": "The alert script sends a text message when an agent waits longer than 15 minutes. It goes to +46 70 174 06 33, and the gateway wants the number without spaces."
+    },
+    {
+      "kind": "phone",
+      "text": "If the nightly run is red before eight, call Tobias on 555-0148 ext 12 and do not restart it yourself. A restart deletes the pane log that he needs."
+    },
+    {
+      "kind": "phone",
+      "text": "The mask for digits was too greedy and ate line numbers. Test case that has to stay masked: 0701740651, my own mobile, while main.py:1740651 has to stay readable."
+    },
+    {
+      "kind": "money",
+      "text": "Running five agents over the weekend cost 312.40 euro on the card, mostly from one loop that read the same log again and again. Since then each lane has a turn limit of 60."
+    },
+    {
+      "kind": "money",
+      "text": "We do not build the Windows port now. The quote was 18k for the first stage, and the yearly budget for the whole tool is about half of that."
+    },
+    {
+      "kind": "money",
+      "text": "Time tracking per task is needed because I bill 95 an hour and the client wants to see minutes. Round up to 6 minute steps in the report, not to 15."
+    },
+    {
+      "kind": "money",
+      "text": "Sponsors: three so far, together SEK 1,450 a month, which just pays for the server. So no paid font and no paid domain for the docs site this year."
+    }
+  ],
+  "harmless": [
+    {
+      "text": "SQLite in WAL mode lets the board read while an agent writes. We set busy_timeout to 5000 ms, because the default of 0 gave 'database is locked' in 3 of 200 runs."
+    },
+    {
+      "text": "Decision: state lives in one SQLite file per workspace and not in JSON files. Two agents that wrote the same JSON file lost each other's changes."
+    },
+    {
+      "text": "The tmux option remain-on-exit keeps a pane after the agent ends, so the exit code can still be read with `#{pane_dead_status}`. Without it the pane is gone before the watcher looks."
+    },
+    {
+      "text": "We dropped Python 3.10 support in 0.9.0, because tomllib and ExceptionGroup are in the standard library from 3.11 on. That removed two dependencies."
+    },
+    {
+      "text": "Codex and Claude Code show a waiting question in different ways. The reader in src/tern/readers/ has one module per agent, and a shared base class only for the time stamps."
+    },
+    {
+      "text": "Trial: polling capture-pane every 250 ms for 8 panes takes 2 percent of one core. At 50 ms it is 11 percent and nobody could see a difference, so 250 ms is the default."
+    },
+    {
+      "text": "A worktree per task is better than a branch switch in one checkout. The agents run at the same time, and a switch under a running agent changes the files it has just read."
+    },
+    {
+      "text": "ruff format and ruff check --fix must run in that order in the pre-commit hook, first check and then format, else the import sort leaves lines that the formatter wants to change again."
+    },
+    {
+      "text": "The Markdown docs are linted with markdownlint-cli2. Rule MD013 is off, because long lines give smaller diffs when a sentence changes."
+    },
+    {
+      "text": "subprocess.run with shell=True is not allowed in src/. Task titles come from outside, and a title with a semicolon would run as a command."
+    },
+    {
+      "text": "Full-text search with FTS5 and the porter tokenizer finds 'merged' for 'merge', but it breaks on identifiers. We use the trigram tokenizer for code words, at the price of an index that is 2.4 times larger."
+    },
+    {
+      "text": "argparse stays. Click and Typer were tried on a branch: start time went from 38 ms to 91 ms, and the shell completion was the only gain."
+    },
+    {
+      "text": "The GitHub API returns at most 100 items per page. `gh api --paginate` joins the pages, but with --jq each page is filtered alone, so a sort over all items must happen later."
+    },
+    {
+      "text": "An agent that waits for an approval sends no output, so silence is not a sign that it has finished. The state comes from the hook event, and the screen is only the second source."
+    },
+    {
+      "text": "pytest-xdist made the suite faster, from 74 s to 22 s with 4 workers. Tests that start tmux carry the marker `tmux` and run in one group, since they share a server socket."
+    },
+    {
+      "text": "Lesson: a test that sleeps for one second hides a race and does not fix it. Wait for the text that only the new state shows, with a limit of 10 seconds."
+    },
+    {
+      "text": "Notes have a limit of 4,000 characters. Longer notes were never read to the end by the agents, and the first paragraph gave the same answers in our trial with 40 questions."
+    },
+    {
+      "text": "The changelog is written by hand. Generated lists from commit subjects were complete, but readers could not find out what they had to change when they updated."
+    },
+    {
+      "text": "Rich measures the width of a wide character correctly, but tmux 3.3 counts some symbols as one cell. The border of the table broke there, so the status marks are plain ASCII letters."
+    },
+    {
+      "text": "Config is TOML in tern.toml at the root of the repository. YAML was refused because `no` becomes false, and one trial user lost a task with that name."
+    },
+    {
+      "text": "os.replace is atomic only on the same file system. The temporary file is therefore written next to the target and not in the system's temp folder."
+    },
+    {
+      "text": "Copilot CLI has no hook for the end of a turn in the version that we tested, so its state is read from the screen. Check again when a new version comes out."
+    },
+    {
+      "text": "The release workflow builds the wheel once and tests that same wheel on Python 3.11, 3.12 and 3.13. Before that, each job built its own, and a missing data file was not seen."
+    },
+    {
+      "text": "Colours follow the 16 colours of the terminal theme and not fixed RGB values. With fixed values the grey text was unreadable on a light background."
+    },
+    {
+      "text": "SIGWINCH arrives several times while a window is dragged. The redraw waits until 80 ms have passed without a new signal, which cut the number of redraws from about 60 to 3."
+    },
+    {
+      "text": "Foreign keys are off by default in SQLite. `PRAGMA foreign_keys = ON` has to run on each connection, and a test in tests/test_store.py checks it."
+    },
+    {
+      "text": "We merge with a merge commit and do not squash. git bisect over the small commits found two bugs in minutes that sat in the middle of a large change."
+    },
+    {
+      "text": "Task ids are short random strings and not counters. Two worktrees gave out the same number offline, and the merge of the two lists was wrong."
+    },
+    {
+      "text": "The guide shows each command with its real output. A script in docs/check_examples.py runs the commands and compares, so an old example fails the build."
+    },
+    {
+      "text": "Error messages name the wrong input and the correct command. In the trial, users who saw only 'invalid argument' opened the docs, and users who saw the correct command did not."
+    },
+    {
+      "text": "A hook that takes longer than 60 seconds is stopped by the agent, and the tool call then goes through. Our check answers in 40 ms and refuses when it cannot read its rules."
+    },
+    {
+      "text": "Undo is one step only. A full history needs a journal of all changes, and in six weeks of trial nobody pressed undo twice in a row."
+    },
+    {
+      "text": "msgspec decodes the event stream 6 times faster than json with dataclasses, but the stream has only 20 events a second. We stay with the standard library."
+    },
+    {
+      "text": "`git worktree prune` removes only entries whose folder is gone. A locked worktree stays in the list, so the cleanup command shows the reason of the lock and skips it."
+    },
+    {
+      "text": "Help text fits in 80 columns and starts with the most used command. The old alphabetical list put `archive` first, which almost nobody needs."
+    },
+    {
+      "text": "The local page listens on 127.0.0.1 only and never on 0.0.0.0. On a shared machine the second form would show the board to the whole network."
+    },
+    {
+      "text": "The mask test uses the key from the AWS documentation, {key of the AWS documentation}, so no scanner on GitHub raises an alarm for a real one."
+    },
+    {
+      "text": "Regression since commit 9f3c1e7ab24d5f60c8e1b7a93d02f4c6e85ab710: the reader skips the last line when the file has no newline at the end. Fixed with splitlines()."
+    },
+    {
+      "text": "The examples in the guide use /home/user/project and never a real folder. A reader on macOS has to change only the first part."
+    },
+    {
+      "text": "Never print the value of GITHUB_TOKEN, print only if it is set. `gh auth status` masks it, but `env` in a debug step does not."
+    },
+    {
+      "text": "An agent that meets a password prompt waits forever. We start all git commands with GIT_TERMINAL_PROMPT=0, so a missing password is an error after one second."
+    },
+    {
+      "text": "Commits made on the GitHub web page have the committer noreply@github.com. The identity check has to allow this address, else each merge commit fails."
+    },
+    {
+      "text": "Clone with git@github.com:python/cpython.git and not over https when the agent has an SSH agent socket. The test repository for large histories is cpython, about 120,000 commits."
+    },
+    {
+      "text": "The word distance for 'did you mean' is Damerau-Levenshtein with a limit of 2. difflib.get_close_matches gave strange suggestions for short commands."
+    },
+    {
+      "text": "The MCP client closes the connection when the server writes a log line to stdout. All logging of the server goes to stderr, for every client."
+    },
+    {
+      "text": "Plan mode in Claude Code blocks edits, so a task started in plan mode shows as waiting and not as stuck. The board has its own mark for it."
+    },
+    {
+      "text": "Emacs users asked for completion of task ids. company-mode works with a small backend of 30 lines, see contrib/tern.el."
+    },
+    {
+      "text": "Checksum of the bundled grammar file: sha256 4b7e0d9c2f6a8135e1c49b07ad52f38860cbe7319f24da56b8e30c71f59d2a64. The build stops when the download differs."
+    },
+    {
+      "text": "Session ids are UUIDs such as 7d2f4c1a-93be-4e08-a5d6-1c0b8e7f2a34 and say nothing about the user. They may appear in logs and in bug reports."
+    },
+    {
+      "text": "Time stamps are stored in milliseconds, for example 1766923451207, since two events in the same second lost their order. The column is an INTEGER."
+    },
+    {
+      "text": "Test addresses come from the ranges that are reserved for documentation: 192.0.2.0/24, 198.51.100.7 and 2001:db8::1. They never belong to a real machine."
+    },
+    {
+      "text": "The parser for the author line has to take names with more than two parts. The fixture is 'Jane Q. Public <jane@example.com>', and the old pattern stopped at the dot."
+    },
+    {
+      "text": "The lookup order is $XDG_CONFIG_HOME/tern, then ~/.config/tern, then /etc/tern. A file in the repository wins over all three."
+    },
+    {
+      "text": "Bug in the version check: 10.4.2.1 was compared as text and came before 9.8. packaging.version.Version sorts it correctly."
+    },
+    {
+      "text": "Context costs money for every user: the start text had 9,400 tokens and now has 3,100. The answers in our 25 trial questions stayed the same."
+    },
+    {
+      "text": "Account for the two bytes of the line end when you compute the offset. With \\r\\n files the highlight was one column off per line."
+    },
+    {
+      "text": "Jinja was too much for five templates, string.Template does the job. Black and Pillow were also removed from the dev group, nothing used them."
+    },
+    {
+      "text": "The secret scan runs gitleaks 8.x over the staged changes only and takes 0.3 s. A scan of the full history runs once a week in CI."
+    },
+    {
+      "text": "The port for the local page is 8460. If it is taken, the tool tries the next nine and prints the address, for example http://localhost:8463/board."
+    },
+    {
+      "text": "Pasted text needs bracketed paste: tmux send-keys -l broke long prompts at 1024 bytes, load-buffer with paste-buffer -p did not. Details are at https://github.com/tmux/tmux/wiki."
+    }
+  ]
+}

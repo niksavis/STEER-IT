@@ -271,15 +271,18 @@ def _erase(given: str) -> str:
     with _open(store) as file:
         held = file.read().splitlines()
         gone = {event.line for event in note_lines.events(held) if event.identity == identity}
-        left = "\n".join("" if number in gone else line for number, line in enumerate(held))
-        new = path(store).with_name("facts.new")
-        new.unlink(missing_ok=True)
-        with open(new, "x", encoding="utf-8", opener=_regular) as target:
-            target.write(left)
-            target.flush()
-            os.fsync(target.fileno())
-        new.replace(path(store))
+        _replace(store, "\n".join("" if number in gone else line for number, line in enumerate(held)))
     return f"Deleted: {identity}"
+
+
+def _replace(store: str, text: str) -> None:
+    new = path(store).with_name("facts.new")
+    new.unlink(missing_ok=True)
+    with open(new, "x", encoding="utf-8", opener=_regular) as target:
+        target.write(text)
+        target.flush()
+        os.fsync(target.fileno())
+    new.replace(path(store))
 
 
 def _mark(store: str, identity: str, by: dict[str, str] | None, change: dict[str, object], fits: Callable[[dict], bool]) -> None:

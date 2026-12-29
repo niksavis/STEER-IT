@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
 
-from steer_it import consent, facts, herdr, repository, tracker, wall
+from steer_it import consent, facts, herdr, memory_place, repository, tracker, wall
 from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, not_started, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder, tokens
 from steer_it.transcript import TAIL_BYTES, newest_records, part, shown_line, time_of
 
@@ -249,6 +249,8 @@ def _limits(sandbox: str, fixed: Iterable[Path] = ()) -> list[str]:
     wall.closed_vaults()
     rules = {str(state_folder() / store): access for store, access in files.items()} | tracker.rules("write" if sandbox == SANDBOX else "read")
     rules[str(wall.closed_briefs())] = "deny"
+    if memory := memory_place.opened():
+        rules[str(memory)] = "read"
     here, private, fixed = Path.cwd(), wall.private_folders(), list(fixed)
     committed = [file.place for file in repository.committed(here, private)]
     closed = [folder for folder in private if not any(place.is_relative_to(folder) for place in committed)]
