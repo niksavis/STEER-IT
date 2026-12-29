@@ -1,4 +1,3 @@
-import atexit
 import json
 import os
 import re
@@ -19,8 +18,6 @@ from tests.test_host_start import ORCHESTRATOR_PRESSED, SESSION_ID, STATE_LIMIT,
 
 BAR_LIMIT = 1.0
 COCKPIT_TICK = watch.CHECK_EVERY
-MEASURED: list[str] = []
-atexit.register(lambda: print(*MEASURED, sep="\n"))
 SGR = re.compile(r"\x1b\[([0-9;]*)m")
 SHOWN = {"1", "38;5;221"}
 WAITING = "38;5;209"
@@ -475,11 +472,6 @@ class Digits(Started):
         self._wait_long(lambda: not self._shows(cockpit_window, "No session runs now."), "the row of the started session")
         self.assertNotIn(WAITING, self._tab_style(" Orchestrator ") or set())
         waiting = self.hosting.windows()[0].handle
-        for turn in range(12):
-            time.sleep(0.31 + turn * 0.083)
-            MEASURED.append(self._times_of_a_mark(waiting)[1])
-            subprocess.run([sys.executable, "-m", "steer_it", "state", "set", "--session", SESSION_ID, "--state", "working"], check=True, capture_output=True, timeout=engine.WAIT)
-            wait_until(lambda: WAITING not in (self._tab_style(" Orchestrator ") or set()), "the tab to lose its mark")
         took, parts = self._times_of_a_mark(waiting)
         self.assertLessEqual(took, BAR_LIMIT + COCKPIT_TICK, parts)
         self.hosting.show(self.hosting.open("alpha", ["sleep", "600"], {}))
