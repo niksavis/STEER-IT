@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 import time
 from collections.abc import Iterator
@@ -11,6 +12,7 @@ from steer_it import repository
 from steer_it.session import SourceError, visible
 
 ORIGIN = "origin"
+COMMIT = re.compile(r"[0-9a-f]{40,64}\b")
 HEADS = "refs/heads/"
 SECONDS = 60
 MOST_COMMITS = 400
@@ -18,8 +20,8 @@ OFFLINE = dict(repository.QUIET)
 ONLINE = {name: value for name, value in OFFLINE.items() if name != "GIT_ALLOW_PROTOCOL"} | {"GIT_TERMINAL_PROMPT": "0", "SSH_ASKPASS_REQUIRE": "never", "GCM_INTERACTIVE": "never"}
 OPEN_STEPS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_LOG", "BISECT_START")
 NAMED_BY_A_STEP = ("rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START")
-OWN_STEPS = ("commit", "cherry-pick", "revert", "rebase", "am", "merge", "pull")
-FORWARD = "Fast-forward"
+OWN_STEPS = ("commit", "cherry-pick", "revert", "am")
+OWN_MERGE = "Merge made by"
 
 
 class GitError(SourceError):
@@ -124,7 +126,7 @@ def merged(place: Path, tip: str, default: str, name: str) -> Proof:
         return Proof(False, f"{unmerged}, and together they change nothing, so no comparison can prove them")
     if _special(place, paths, tip, default):
         return Proof(False, f"{unmerged}, and a merge rule of Git for one of its files makes a comparison unsafe")
-    if _landed(place, paths, base, tip, default):
+    if _landed(place, paths, base, tip, default, int(ahead)):
         return Proof(True, f"its changes are on {name} by a squash or a rebase")
     return Proof(False, unmerged)
 
@@ -132,23 +134,30 @@ def merged(place: Path, tip: str, default: str, name: str) -> Proof:
 def _special(place: Path, paths: bytes, *commits: str) -> bool:
     if run(place, "config", "--get", "merge.default", good=(0, 1)).stdout:
         return True
-    for commit in commits:
-        found = run(place, "check-attr", f"--source={commit}", "-z", "--stdin", "merge", given=paths).stdout.split(b"\0")
-        if any(value != b"unspecified" for value in found[2::3]):
-            return True
-    return False
+    return any(attribute(place, "merge", paths, *source) for source in ((), *((f"--source={commit}",) for commit in commits)))
 
 
-def _landed(place: Path, paths: bytes, base: str, tip: str, default: str) -> bool:
-    asked = b"\n".join([default.encode(), b"^" + base.encode(), b"--", *(path for path in paths.split(b"\0") if path)]) + b"\n"
+def attribute(place: Path, name: str, paths: bytes, *source: str) -> list[str]:
+    found = run(place, "check-attr", *source, "-z", "--stdin", name, given=paths).stdout.split(b"\0")
+    return [os.fsdecode(path) for path, value in zip(found[::3], found[2::3], strict=False) if value not in (b"unspecified", b"unset")]
+
+
+def _landed(place: Path, paths: bytes, base: str, tip: str, default: str, ahead: int) -> bool:
     if b"\n" in paths:
         return False
-    listed = run(place, "--literal-pathspecs", "rev-list", "--first-parent", f"--max-count={MOST_COMMITS}", "--format=%T", "--no-commit-header", "--stdin", given=asked).stdout.split()
-    commits = run(place, "--literal-pathspecs", "rev-list", "--first-parent", f"--max-count={MOST_COMMITS}", "--stdin", given=asked).stdout.split()
+    asked = b"\n".join([default.encode(), b"^" + base.encode(), b"--", *(path for path in paths.split(b"\0") if path)]) + b"\n"
+    touched = set(run(place, "--literal-pathspecs", "rev-list", "--first-parent", f"--max-count={MOST_COMMITS}", "--stdin", given=asked).stdout.decode().split())
+    lines = text(place, "rev-list", "--first-parent", "--format=%H %T %P", "--no-commit-header", default, f"^{base}").splitlines()
+    history = [line.split() for line in lines]
+    after = [tree for _, tree, *_ in history]
     with _objects_aside(place) as aside:
-        for commit, tree in zip(commits, listed, strict=True):
-            done = run(place, "merge-tree", "--write-tree", "--no-messages", "-z", commit.decode(), tip, good=(0, 1), extra=aside)
-            if done.returncode == 0 and done.stdout.split(b"\0")[0] == tree:
+        for at, (commit, _, *parents) in enumerate(history):
+            if commit not in touched or not parents:
+                continue
+            before = text(place, "rev-parse", f"{parents[0]}^{{tree}}")
+            done = run(place, "-c", "merge.renormalize=false", "merge-tree", "--write-tree", "--no-messages", "-z", parents[0], tip, good=(0, 1), extra=aside)
+            whole = done.stdout.split(b"\0")[0].decode()
+            if done.returncode == 0 and whole != before and whole in after[max(0, at + 1 - ahead):at + 1]:
                 return True
     return False
 
@@ -183,11 +192,17 @@ def log_of(place: Path, ref: str) -> list[tuple[str, float, str]]:
 
 
 def commits_of(admin: Path) -> list[str]:
-    try:
-        before = [(admin / "ORIG_HEAD").read_text(encoding="utf-8").strip()]
-    except FileNotFoundError:
-        before = []
-    return before + [commit for commit, _, _ in _log(admin / "logs" / "HEAD")]
+    found = []
+    for path in (admin / "ORIG_HEAD", admin / "FETCH_HEAD", *_files(admin / "refs")):
+        try:
+            found += [line.split()[0] for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if COMMIT.match(line)]
+        except FileNotFoundError:
+            continue
+    return found + [commit for path in _files(admin / "logs") for commit, _, _ in _log(path)]
+
+
+def _files(top: Path) -> list[Path]:
+    return [Path(folder, name) for folder, _, names in os.walk(top) for name in names]
 
 
 def _log(path: Path) -> list[tuple[str, float, str]]:
@@ -208,7 +223,7 @@ def _entry(line: str) -> tuple[str, float, str]:
 
 
 def is_own(message: str) -> bool:
-    return message.partition(":")[0].split(" ")[0] in OWN_STEPS and FORWARD not in message
+    return message.partition(":")[0].split(" ")[0] in OWN_STEPS or OWN_MERGE in message
 
 
 def last_touch(admin: Path) -> float:
@@ -226,6 +241,10 @@ def only_here(place: Path, tips: list[str], default: str) -> list[str]:
     if not known:
         return []
     return os.fsdecode(run(place, "rev-list", "--stdin", given="\n".join([*known, f"^{default}", ""]).encode()).stdout).split()
+
+
+def weight(place: Path, tip: str, default: str) -> int:
+    return int(text(place, "rev-list", "--objects", "--disk-usage", tip, f"^{default}"))
 
 
 def ago(moment: float, now: float | None = None) -> str:

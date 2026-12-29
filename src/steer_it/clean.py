@@ -126,16 +126,16 @@ def _judged(item: Item, repository: Repository, judge: Callable[[], tuple[int | 
     try:
         size, reason, saves = judge()
     except (Unproved, SourceError, OSError) as error:
-        return replace(item, reason=str(error), size=_size(item))
-    if repository.older:
-        reason += f"; {clean_git.ORIGIN} is newer than this copy"
+        return replace(item, reason=str(error), size=_size(item, repository))
     return replace(item, size=size, action=REMOVE, reason=reason, saves=saves)
 
 
-def _size(item: Item) -> int | None:
+def _size(item: Item, repository: Repository) -> int | None:
     try:
-        return clean_files.size(Path(item.path)) if item.path and Path(item.path).is_dir() else None
-    except OSError:
+        if item.kind == BRANCH:
+            return clean_git.weight(repository.place, item.tip, repository.known)
+        return clean_files.size(Path(item.path)) if Path(item.path).is_dir() else None
+    except (SourceError, OSError):
         return None
 
 
@@ -163,11 +163,11 @@ def _worktree(repository: Repository, tree: Tree, users: clean_use.Users) -> tup
     return files.size, how, _saves(repository, [tree.head, *logged], files)
 
 
-def _branch(repository: Repository, branch: str, tip: str) -> tuple[None, str, str]:
+def _branch(repository: Repository, branch: str, tip: str) -> tuple[int, str, str]:
     if branch in repository.origin.branches:
         raise Unproved(f"{clean_git.ORIGIN} still has a branch of this name")
     how = _merged(repository, branch, tip)
-    return None, how, _saves(repository, [tip, *(commit for commit, _, _ in clean_git.log_of(repository.place, clean_git.HEADS + branch))], Files())
+    return clean_git.weight(repository.place, tip, repository.known), how, _saves(repository, [tip, *(commit for commit, _, _ in clean_git.log_of(repository.place, clean_git.HEADS + branch))], Files())
 
 
 def _merged(repository: Repository, branch: str, tip: str) -> str:
@@ -177,9 +177,11 @@ def _merged(repository: Repository, branch: str, tip: str) -> str:
     since = time.time() - log[-1][1]
     if since < QUIET_SECONDS:
         raise Unproved(f"its branch changed {clean_git.ago(log[-1][1])} ago; it stays for {QUIET_SECONDS // 60} min after that")
+    if repository.older:
+        raise Unproved(f"{clean_git.ORIGIN} is newer than this copy, so nothing is proved here. Run: git fetch {clean_git.ORIGIN}")
     proof = clean_git.merged(repository.place, tip, repository.known, repository.origin.default)
     if not proof.merged:
-        raise Unproved(proof.how + (f", as far as this copy knows; {clean_git.ORIGIN} is newer" if repository.older else ""))
+        raise Unproved(proof.how)
     if since < UNUSED_SECONDS and not any(clean_git.is_own(message) for _, _, message in log):
         raise Unproved(f"it has no commit of its own yet and is new; it stays for {UNUSED_SECONDS // 3600} h")
     return proof.how

@@ -60,6 +60,9 @@ def tracked(place: Path) -> list[str]:
         raise Unproved("it holds a submodule, and STEER-IT does not look into it")
     if hidden := [entry for entry in listed if entry[:1].islower() or entry[:1] == SKIPPED]:
         raise Unproved(f"Git is told not to look at {len(hidden)} of its files, so changes there would not show")
+    paths = b"\0".join(entry.partition(b"\t")[2] for entry in listed) + b"\0"
+    if listed and (filtered := clean_git.attribute(place, "filter", paths)):
+        raise Unproved(f"a filter of Git changes {len(filtered)} of its files, such as {clean_git.shown(filtered[0])}, so a change there may not show")
     return [os.fsdecode(entry[3:]).rstrip("/") for entry in entries]
 
 
@@ -104,12 +107,16 @@ def _tagged(folder: Path, entries: list[os.DirEntry[str]]) -> bool:
 def _ignored(top: Path, main: Path, path: str, about: os.stat_result, found: Files) -> None:
     if SECRET.fullmatch(Path(path).name):
         raise Unproved(f"it holds {clean_git.shown(path)}, which can hold secrets that exist only here")
-    if not (stat.S_ISREG(about.st_mode) or stat.S_ISLNK(about.st_mode)) or _same(top / path, main / path):
+    if not (stat.S_ISREG(about.st_mode) or stat.S_ISLNK(about.st_mode)) or (_plain(main, path) and _same(top / path, main / path)):
         return
     found.saved.append(path)
     found.saved_size += about.st_size
     if found.saved_size > MOST_SAVED:
         raise Unproved(f"it holds more than {MOST_SAVED // 1_000_000} MB of ignored files that are no known cache, such as {clean_git.shown(path)}")
+
+
+def _plain(main: Path, path: str) -> bool:
+    return os.path.realpath((main / path).parent) == os.path.join(os.path.realpath(main), os.path.dirname(path)).rstrip("/")
 
 
 def _same(one: Path, other: Path) -> bool:

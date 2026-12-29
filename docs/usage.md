@@ -393,12 +393,12 @@ For a Claude Code session, `steer hook --state` and `steer start` also keep the 
 
 It says `remove` only when all of this is proved:
 
-- Each commit of the branch is on the default branch of origin, by a merge, a squash or a rebase. A closed pull request or a branch that is gone on origin is no proof.
-- The worktree has no unsaved or new file, no open merge or rebase, no submodule and no other repository in it, and Git did not work in it in the last 5 minutes.
-- No program of your user works in it, no session of Claude Code, Codex or Copilot is in it, and no person or open record holds its lock.
+- Each commit of the branch is on the default branch of origin, by a merge, a squash or a rebase. A closed pull request or a branch that is gone on origin is no proof. When origin is newer than your copy, nothing is proved until you run `git fetch origin`.
+- The worktree has no unsaved or new file, no open merge or rebase, no submodule, no other repository and no file that a filter of Git changes in it, and Git did not work in it in the last 5 minutes.
+- No program of your user works in it, no session of Claude Code, Codex or Copilot is in it, and it is not locked. One lock does not keep it: a lock that names a tracker record, when that record is closed or when the session that holds it has ended.
 - It has no `.env` file of its own and at most 100 MB of ignored files that are no known cache.
 
-Everything else is `keep`, with the first reason that was found. A branch without a commit of its own stays for 24 hours. A branch without a worktree also stays while origin has a branch of the same name. STEER-IT does not see programs that another user of the computer runs, for example in a container. The size is what a removal frees: a file that has a second name elsewhere counts as nothing.
+Everything else is `keep`, with the first reason that was found. A branch without a commit of its own stays for 24 hours. A branch without a worktree also stays while origin has a branch of the same name. STEER-IT does not see programs that another user of the computer runs, for example in a container, and it does not see a program on another computer that uses the folder over the network. The size is what a removal frees: a file that has a second name elsewhere counts as nothing. For a branch it is the size of the objects that the default branch does not have, and Git frees them only later.
 
 To change a limit, add it to `config.toml` in the STEER-IT settings folder. These are the values that count when you set none:
 

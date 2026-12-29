@@ -4,14 +4,13 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from steer_it import claude, codex, copilot, goal, half_way, lifecycle, needs, processes
+from steer_it import claude, clean_mounts, codex, copilot, goal, half_way, lifecycle, needs, processes
 from steer_it.clean_files import Unproved
 from steer_it.clean_git import Tree
 from steer_it.session import SourceError, visible
 
 AT_REST = ("done", "stopped")
 LANE = re.compile(r"basicly lane: (?P<record>[A-Za-z][\w.-]*-[\w.]+)")
-AGENT = re.compile(r"claude\b.*\bpid\s+(?P<pid>\d+)\b.*", re.IGNORECASE)
 AT_THE_TOP = ("ssh-agent", "gpg-agent")
 MANAGER = "/init.scope"
 CLOSED = "closed"
@@ -66,12 +65,13 @@ def users() -> Users:
 
 def _workers() -> tuple[list[Worker], list[Worker]]:
     seen, unread = [], []
+    here = clean_mounts.world("self")
     for process in processes.every().values():
         if process.state in processes.GONE or not _is_mine(process.pid):
             continue
         name = visible(process.name)[:LONGEST]
         try:
-            seen.append(Worker(process.pid, name, _places(process.pid)))
+            seen.append(Worker(process.pid, name, clean_mounts.seen_from(here, process.pid, _places(process.pid))))
         except (FileNotFoundError, ProcessLookupError):
             continue
         except OSError:
@@ -130,7 +130,8 @@ def _sessions() -> tuple[list[Holder], set[str], list[str]]:
             else:
                 unlisted.append(f"Claude Code names no folder for {name}")
     except claude.NotInstalled:
-        pass
+        if claude._config().is_dir():
+            unlisted.append("Claude Code was used here, but its program is not on PATH")
     except SourceError as error:
         unlisted.append(visible(str(error)))
     for note_place, note in half_way.notes():
@@ -166,8 +167,6 @@ def _real(place: object) -> str:
 
 def check_lock(tree: Tree) -> None:
     if tree.locked is None or LANE.fullmatch(tree.locked):
-        return
-    if (agent := AGENT.fullmatch(tree.locked)) and not (processes.PROCESSES / agent["pid"]).exists():
         return
     said = visible(tree.locked)[:LONGEST]
     raise Unproved(f"it is locked: {said}" if said else "it is locked, and the lock gives no reason")

@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -9,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import clean, clean_files, clean_git, clean_use, cli, guard, lifecycle
+from steer_it import clean, clean_files, clean_git, clean_mounts, clean_use, cli, guard, lifecycle
 from steer_it.clean_files import Unproved
 from steer_it.session import SourceError
 
@@ -145,6 +146,28 @@ class Merged(Workspace):
         git(self.origin, "update-ref", "-d", "refs/heads/lane")
         self.stays("not on trunk")
 
+    def test_a_part_that_was_undone_after_the_squash_is_no_proof(self):
+        place = self.lane(files=(("text", "ONE\n\n\ntwo\n\n\nTHREE\n"), ("new", "work\n"), ("more", "work\n")))
+        self.squash()
+        self.goes("by a squash or a rebase")
+        for name, left in (("more", None), ("text", "ONE\n\n\ntwo\n\n\nthree\n")):
+            with self.subTest(name):
+                if left is None:
+                    (place / name).unlink()
+                else:
+                    (place / name).write_text(left)
+                self.commit(place, "undo")
+                self.stays("not on trunk")
+                git(place, "revert", "--no-edit", "HEAD")
+                self.goes("by a squash or a rebase")
+
+    def test_a_squash_that_origin_took_back_later_is_still_a_proof(self):
+        self.lane()
+        self.squash()
+        git(self.main, "revert", "--no-edit", "HEAD")
+        git(self.main, "push", "--quiet")
+        self.goes("by a squash or a rebase")
+
     def test_commits_that_together_change_nothing_are_no_proof(self):
         place = self.lane()
         (place / "new").unlink()
@@ -158,6 +181,13 @@ class Merged(Workspace):
         git(self.main, "push", "--quiet")
         self.lane(files=(("list", "a\nb\nc\n"),))
         self.squash()
+        self.stays("a merge rule of Git")
+
+    def test_a_union_rule_that_only_a_file_on_disk_gives_is_no_proof(self):
+        self.lane()
+        self.squash()
+        self.goes("by a squash or a rebase")
+        (self.main / ".gitattributes").write_text("new merge=union\n")
         self.stays("a merge rule of Git")
 
     def test_a_merge_driver_for_every_file_is_no_proof(self):
@@ -178,7 +208,7 @@ class Merged(Workspace):
         self.origin.rename(self.top / "away")
         self.stays("origin gave no answer")
 
-    def test_a_newer_origin_is_named(self):
+    def test_a_newer_origin_is_no_proof_until_it_is_fetched(self):
         self.lane()
         self.land()
         other = self.top / "other"
@@ -186,7 +216,9 @@ class Merged(Workspace):
         (other / "newer").write_text("x\n")
         self.commit(other, "newer")
         git(other, "push", "--quiet")
-        self.goes("origin is newer than this copy")
+        self.stays("Run: git fetch origin")
+        git(self.main, "fetch", "--quiet")
+        self.goes("merged into trunk")
 
 
 class Kept(Workspace):
@@ -279,6 +311,36 @@ class Kept(Workspace):
         with mock.patch.object(clean, "QUIET_SECONDS", 300):
             self.stays("it stays for 5 min after that")
 
+    def test_a_step_of_git_that_only_its_folder_shows_stays(self):
+        admin = clean_git.own(self.place)
+        for log in ((clean_git.common(self.main) / "logs" / "refs" / "heads" / "lane"), admin / "logs" / "HEAD"):
+            log.write_text("".join(f"{line.rpartition('> ')[0]}> 1000000000 +0000\t{line.partition(chr(9))[2]}" for line in log.read_text().splitlines(keepends=True)))
+        with mock.patch.object(clean, "QUIET_SECONDS", 300):
+            for path in sorted(admin.rglob("*")):
+                os.utime(path, (1_000_000_000, 1_000_000_000))
+            self.goes("merged")
+            os.utime(admin / "index")
+            self.stays("Git worked in it 0 min ago")
+
+    def test_a_file_that_a_filter_changes_stays(self):
+        (clean_git.common(self.main) / "info").mkdir(exist_ok=True)
+        (clean_git.common(self.main) / "info" / "attributes").write_text("new filter=short\n")
+        self.stays("a filter of Git changes 1 of its files, such as new")
+
+    def test_a_disk_of_its_own_stays(self):
+        about = list(os.lstat(self.place))
+        about[stat.ST_DEV] += 1
+        with mock.patch.object(clean_files.os, "lstat", return_value=os.stat_result(about)):
+            self.stays("another disk is mounted in it")
+
+    def test_a_rebase_without_a_commit_of_its_own_is_no_work(self):
+        place = self.lane("fresh", files=())
+        (self.main / "other").write_text("x\n")
+        self.commit(self.main, "other")
+        git(self.main, "push", "--quiet")
+        git(place, "rebase", "--quiet", "trunk")
+        self.stays("it stays for 24 h", "fresh")
+
     def test_a_new_worktree_without_a_commit_stays_for_a_day(self):
         self.lane("fresh", files=())
         self.stays("it stays for 24 h", "fresh")
@@ -300,6 +362,21 @@ class Kept(Workspace):
         git(self.place, "rm", "--quiet", "--cached", "dropped")
         (self.place / "dropped").unlink()
         self.assertEqual(self.goes("merged").saves, "1 commit that trunk does not have")
+
+    def test_commits_that_only_the_folder_of_git_names_are_saved_first(self):
+        tree, head = clean_git.text(self.place, "rev-parse", "HEAD^{tree}"), clean_git.text(self.place, "rev-parse", "HEAD")
+        kept, fetched, before = (git(self.place, "commit-tree", tree, "-p", head, "-m", name) for name in ("kept", "fetched", "before"))
+        git(self.place, "update-ref", "refs/worktree/kept", kept)
+        admin = clean_git.own(self.place)
+        (admin / "FETCH_HEAD").write_text(f"{fetched}\tnot-for-merge\tbranch 'x' of y\n")
+        (admin / "ORIG_HEAD").write_text(f"{before}\n")
+        self.assertEqual(self.goes("merged").saves, "3 commits that trunk does not have")
+
+    def test_a_copy_that_the_main_folder_reaches_through_a_link_is_no_second_copy(self):
+        (self.place / "build").mkdir()
+        (self.place / "build" / "result").write_text("result")
+        (self.main / "build").symlink_to(self.place / "build")
+        self.assertEqual(self.goes("merged").saves, "1 ignored file, 6 bytes")
 
 
 class Used(Workspace):
@@ -347,7 +424,36 @@ class Used(Workspace):
         self.entries.side_effect = SourceError("no answer")
         self.stays("cannot see every session: no answer")
         self.entries.side_effect = clean_use.claude.NotInstalled("none")
-        self.goes("merged")
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.top / "absent")}):
+            self.goes("merged")
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.top)}):
+            self.stays("its program is not on PATH")
+
+    def test_a_codex_or_copilot_list_that_cannot_be_read_keeps_everything(self):
+        for tool in (clean_use.codex, clean_use.copilot):
+            with self.subTest(tool=tool.__name__), mock.patch.object(tool, "_home", return_value=self.top), mock.patch.object(tool, "read", side_effect=SourceError("broken list")):
+                self.stays("cannot see every session: broken list")
+
+    def test_a_program_whose_open_files_cannot_be_read_is_named(self):
+        with mock.patch.object(clean_use, "_places", side_effect=PermissionError), mock.patch.object(clean_use, "_at_the_top", return_value=False):
+            seen, unread = REAL_WORKERS()
+        self.assertEqual(seen, [])
+        self.assertIn(os.getpid(), [worker.pid for worker in unread])
+
+    def test_a_program_that_sees_the_folder_under_another_name_keeps_it(self):
+        proc, inside = self.top / "proc", self.place / "new"
+        for pid, world, lines in (("self", "mnt:[1]", ("/ /",)), ("7", "mnt:[2]", ("/ /", f"{self.place} /mnt/my\\040work"))):
+            (proc / pid / "ns").mkdir(parents=True)
+            (proc / pid / "ns" / "mnt").symlink_to(world)
+            (proc / pid / "mountinfo").write_text("".join(f"{number} 1 8:1 {line} rw - ext4 disk rw\n" for number, line in enumerate(lines)))
+        with mock.patch.object(clean_mounts.processes, "PROCESSES", proc):
+            here = clean_mounts.world("self")
+            self.assertIn(str(inside), clean_mounts.seen_from(here, 7, ("/mnt/my work/new",)))
+            self.assertIn(str(self.place), clean_mounts.seen_from(here, 7, ("/mnt/my work",)))
+            self.assertNotIn(str(self.place), clean_mounts.seen_from(here, 7, ("/mnt/other",)))
+            (proc / "7" / "mountinfo").unlink()
+            with self.assertRaises(OSError):
+                clean_mounts.seen_from(here, 7, ("/mnt/my work",))
 
     def test_a_waiting_session_without_a_folder_keeps_everything(self):
         self.entries.return_value = [{"name": "lost", "state": "blocked"}]
@@ -371,14 +477,12 @@ class Used(Workspace):
         with mock.patch.object(clean_use.half_way, "notes", return_value=[(self.top / "note.json", {"name": "worker", "place": str(self.place)})]):
             self.stays("a restart of worker")
 
-    def test_a_lock_of_a_person_or_a_live_agent_keeps_it(self):
-        for text, reason in (("", "gives no reason"), ("standing lane, do not remove", "it is locked: standing lane"), (f"claude agent x (pid {os.getpid()})", "it is locked: claude agent")):
+    def test_a_lock_that_names_no_record_keeps_it(self):
+        for text, reason in (("", "gives no reason"), ("standing lane, do not remove", "it is locked: standing lane"), ("claude agent x (pid 99999999)", "it is locked: claude agent")):
             with self.subTest(text):
                 git(self.main, "worktree", "lock", *(("--reason", text) if text else ()), str(self.place))
                 self.stays(reason)
                 git(self.main, "worktree", "unlock", str(self.place))
-        git(self.main, "worktree", "lock", "--reason", "claude agent x (pid 99999999)", str(self.place))
-        self.goes("merged")
 
     def test_a_lock_for_a_record_follows_the_record(self):
         git(self.main, "worktree", "lock", "--reason", "basicly lane: app-1", str(self.place))
@@ -400,7 +504,10 @@ class Branches(Workspace):
     def test_a_merged_branch_without_a_worktree_goes(self):
         self.stays("not on trunk", kind=clean.BRANCH)
         self.land()
-        self.goes("merged into trunk", kind=clean.BRANCH)
+        self.assertGreater(self.goes("merged into trunk", kind=clean.BRANCH).size, -1)
+
+    def test_a_branch_shows_the_size_of_what_only_it_holds(self):
+        self.assertGreater(self.stays("not on trunk", kind=clean.BRANCH).size, 0)
 
     def test_a_branch_that_origin_still_has_stays(self):
         self.land()
