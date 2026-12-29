@@ -168,7 +168,7 @@ def _stored(tracker: "Store", events: Sequence[goals.Event]) -> str:
 
 
 def _was_written(event: goals.Event, notes: Sequence[dict]) -> bool:
-    texts = (str(entry.get("text")) for entry in notes if goals.is_event(entry.get("text")) and not str(entry.get("writer")).startswith(goals.AGENT) and goals.parse(entry) is None)
+    texts = (str(entry.get("text")) for entry in notes if goals.is_event(entry.get("text")) and not str(entry.get("writer")).startswith(goal.AGENT) and goals.parse(entry) is None)
     return any(event.id in text for text in texts)
 
 

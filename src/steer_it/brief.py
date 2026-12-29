@@ -12,6 +12,7 @@ NOTE_MAX = 1_500
 HANDOVER_MAX = 8_000
 HANDOVER = "[handover"
 OWNER = "[owner"
+WRITER = "Written by"
 EXEMPT_DAILY = 3
 NO_SESSIONS = "no session has written its state yet"
 GOAL = re.compile(r"\[goal (?P<day>\d{4}-\d{2}-\d{2}) (?P<repo>[A-Za-z0-9][A-Za-z0-9._-]*)(?: replaces (?P<replaces>\S+))?\]")
@@ -72,7 +73,7 @@ def today(notes: list[dict], day: str) -> dict[str, dict[str, str]]:
         for line in lines[1:]:
             key, _, value = line.partition(": ")
             fields.setdefault(key, value)
-        current[head["repo"]] = fields
+        current[head["repo"]] = {**fields, WRITER: str(note.get("writer") or "")}
     return current
 
 
