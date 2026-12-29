@@ -1,3 +1,4 @@
+import re
 import time
 import unittest
 from datetime import date, datetime
@@ -83,17 +84,25 @@ class Screens(unittest.TestCase):
 
     def test_goals_that_cannot_be_read_say_so_on_each_screen_at_each_place(self):
         parts = [goal(event(f"part{number}", f"Part {number}", parent="farm")) for number in range(12)]
-        page = page_of(goals.History((goal(event("farm", "The farm")), *parts)), why="the store is away")
-        for size in (BIG, SMALL):
-            self.goals = openings.Goals()
-            for place in range(len(page.rows)):
-                with self.subTest(size=size, place=place):
-                    lines = self.lines(page, size)
-                    self.assertRegex(" ".join(line.split("│")[0].strip() for line in lines[:4]), "the goals cannot be read: the store is away. Press Enter to read +again")
-                    self.assertTrue(any("►" in line for line in lines))
-                self.goals.press(cockpit.DOWN[0])
-            with self.subTest(size=size):
-                self.assertIn("the goals cannot be read: the store is away", "\n".join(self.opened(page, size)))
+        for reason in ("the store is away", f"the store is away{' because the network gives no answer' * 9} to the end"):
+            page = page_of(goals.History((goal(event("farm", "The farm")), *parts)), why=reason)
+            for size in (BIG, SMALL):
+                self.goals = openings.Goals()
+                for place in range(len(page.rows)):
+                    with self.subTest(size=size, place=place, reason=reason):
+                        lines = self.lines(page, size)
+                        self.assertRegex(" ".join(line.split("│")[0].strip() for line in lines[:4]), "the goals cannot be read. Press Enter to read again +Reason: the store is away")
+                        self.assertTrue(any("►" in line for line in lines))
+                    self.goals.press(cockpit.DOWN[0])
+                with self.subTest(size=size, reason=reason):
+                    self.assertIn(f"the goals cannot be read. Press Enter to read again Reason: {reason}", " ".join(" ".join(self.opened(page, size)).split()))
+            for size in (BIG, SMALL):
+                for enters in (False, True):
+                    self.goals = openings.Goals()
+                    if enters:
+                        self.goals.press("\r")
+                    with self.subTest(size=size, enters=enters, reason=reason):
+                        self.assertRegex(self.shown(page_of(None, reason), size), "the goals cannot be read. Press Enter to read again")
 
     def test_a_yes_shows_while_the_store_that_was_read_before_is_away(self):
         known, new = (event(goals.new_goal(), title, id=goals.new_yes()) for title in ("The farm", "The well"))
@@ -105,6 +114,19 @@ class Screens(unittest.TestCase):
                 standing._read()
         self.assertEqual({one.now.title: bool(one.now.waits) for one in standing.result.history.goals}, {"The farm": False, "The well": True})
         self.assertEqual(standing.result.why, "gone")
+
+    def test_a_store_that_is_gone_is_not_a_workspace_without_a_goal(self):
+        known, new = (event(goals.new_goal(), title, id=goals.new_yes()) for title in ("The farm", "The well"))
+        note, kept = {"text": goals.note(known), "at": "2026-12-01T08:00:00Z", "writer": "operator"}, goal_yes.Kept("a", "2026-12-29T08:00:00Z", (new,))
+        for before, waiting, titles in (([note], [], ["The farm"]), ([], [kept], ["The well"]), ([note], [kept], ["The farm", "The well"]), ([], [], [])):
+            standing = watch.Standing()
+            with mock.patch.object(needs, "workspace_of", return_value=Path("/none")), mock.patch.object(needs, "tracked", side_effect=[Path("/none"), None]):
+                with mock.patch.object(goal_yes, "finish", return_value=[]), mock.patch.object(goal_yes, "waiting", return_value=waiting), mock.patch.object(goals, "notes", return_value=before):
+                    standing._read()
+                    standing._read()
+            with self.subTest(titles=titles):
+                self.assertEqual(sorted(one.now.title for one in standing.result.history.goals), titles)
+                self.assertEqual(standing.result.why, "the task store of the workspace was not found" if titles else "")
 
     def test_the_chosen_project_stays_chosen_when_the_goals_arrive(self):
         self.lines(page_of(None), BIG)
@@ -174,7 +196,7 @@ class Screens(unittest.TestCase):
         self.assertIn("steer goal start --file FILE", self.shown(page_of(goals.History())))
         self.goals = openings.Goals()
         shown = self.shown(page_of(None, "the store is away"))
-        self.assertIn("the goals cannot be read: the store is away. Press Enter to read again", shown)
+        self.assertIn("the goals cannot be read. Press Enter to read again. Reason: the store is away", shown)
         self.assertNotIn("no goal set", shown)
         self.goals.press("\r")
         self.assertTrue(self.goals.asks_again())
@@ -187,7 +209,7 @@ class Screens(unittest.TestCase):
     def test_a_failed_reading_keeps_the_known_goals_and_says_so(self):
         shown = self.shown(page_of(why="the store is away"))
         self.assertIn("The farm feeds the town", shown)
-        self.assertIn("the goals cannot be read: the store is away", shown)
+        self.assertRegex(shown, r"the goals cannot be read\. Press Enter to read again +│.*\n +Reason: the store is away")
 
     def test_two_versions_are_both_shown(self):
         other = follow(OLD, goals.CHANGES, 21, text="Thirty trees give fruit")
@@ -236,6 +258,28 @@ class Screens(unittest.TestCase):
         self.assertIn("A stored yes waits: the file is cut", shown)
         self.assertIn("1 note of the goals cannot be read", shown)
         self.assertIn("2 changes by an agent: only a person changes a goal", shown)
+
+    def test_what_is_wrong_with_the_store_shows_at_the_end_of_a_long_list(self):
+        many = tuple(goal(event(f"part{number}", f"Part {number}", parent="farm")) for number in range(30))
+        page = page_of(goals.History((goal(START), *many), unreadable=1), waits=("the file is cut",))
+        for size in ((160, 20), SMALL):
+            self.goals = openings.Goals()
+            self.lines(page, size)
+            self.goals.press(cockpit.END[0])
+            shown = " ".join(self.shown(page, size).split())
+            with self.subTest(size=size):
+                self.assertIn("► barn", shown)
+                self.assertIn("A stored yes waits: the file is cut", shown)
+                self.assertIn("1 note of the goals cannot be read", shown)
+
+    def test_a_page_key_moves_one_screen_of_goals_in_a_small_window(self):
+        page = page_of(goals.History((goal(START), *(goal(event(f"part{number}", f"Part {number}", parent="farm")) for number in range(30)))))
+        seen = [self.shown(page, SMALL)]
+        for _ in range(3):
+            self.goals.press(cockpit.PAGE_DOWN)
+            seen.append(self.shown(page, SMALL))
+        self.assertGreater(self.goals.place, 20)
+        self.assertEqual([number for number in range(30) if not re.search(rf"Part {number}\b", "\n".join(seen))], [])
 
     def test_no_control_character_reaches_the_screen(self):
         bad = "\x1b[31m\u202e\u200b\x07"

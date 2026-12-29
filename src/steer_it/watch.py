@@ -1361,14 +1361,17 @@ class Standing(Beside):
         self.notes: list[dict] | None = None
 
     def _read(self) -> None:
-        root = needs.tracked(needs.workspace_of(Path.cwd()), below=False)
-        if root is None:
+        workspace = needs.workspace_of(Path.cwd())
+        root = needs.tracked(workspace, below=False)
+        kept = goal_yes.finish(root) if root else goal_yes.waiting(workspace) if workspace else []
+        if root is None and not kept and not self.notes:
             self.result = goal_page.Found(goal_records.History())
             return
-        kept = goal_yes.finish(root)
         events = [event for one in kept for event in one.shown()]
         waits = tuple(one.why for one in kept if not one.events)
         try:
+            if root is None:
+                raise SourceError("the task store of the workspace was not found")
             self.notes = goal_records.notes(goal.Ledger(root))
             self.result = goal_page.Found(goal_records.joined(self.notes, events), "", waits)
         except (SourceError, OSError, ValueError) as error:
