@@ -19,6 +19,7 @@ LONGEST = 60
 
 
 QUOTES = re.compile(r"""["'\\]""")
+SLASHES = re.compile("//+")
 
 
 @dataclass(frozen=True)
@@ -84,7 +85,7 @@ def _workers() -> tuple[list[Worker], list[Worker]]:
         name = visible(process.name)[:LONGEST]
         try:
             words = _words(at)
-            seen.append(Worker(process.pid, name, clean_mounts.seen_from(here, at, _places(at, words)), tuple({form for word in words for form in (word, QUOTES.sub("", word), unquote(word))})))
+            seen.append(Worker(process.pid, name, clean_mounts.seen_from(here, at, _places(at, words)), tuple({form for word in words for form in (word, SLASHES.sub("/", QUOTES.sub("", word)), unquote(word))})))
         except (FileNotFoundError, ProcessLookupError):
             continue
         except OSError:

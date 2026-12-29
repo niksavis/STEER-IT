@@ -91,6 +91,8 @@ def _candidates(start: Path, prepare: Callable[[Path], None] = lambda place: Non
             found += _in(name, place, users, prepare)
         except (SourceError, OSError) as error:
             problems.append(f"{visible(name)}: {visible(str(error))}")
+        except Exception as error:
+            problems.append(f"{visible(name)}: it has a form that STEER-IT does not know ({type(error).__name__}), so nothing is removed here")
     return found, problems
 
 
@@ -108,8 +110,11 @@ def _places(start: Path) -> tuple[list[tuple[str, Path]], list[str]]:
     problems = []
     for name, folder in folders:
         try:
-            if (folder / ".git").exists():
-                found.setdefault(clean_git.here(folder), (name, folder))
+            (folder / ".git").lstat()
+            found.setdefault(clean_git.here(folder), (name, folder))
+        except (FileNotFoundError, NotADirectoryError):
+            if folder.is_symlink() and not folder.exists():
+                problems.append(f"{visible(name)}: its folder is a link to a place that is not there")
         except (SourceError, OSError) as error:
             problems.append(f"{visible(name)}: Git cannot read this repository ({visible(str(error))})")
     return list(found.values()), problems
@@ -120,6 +125,7 @@ def _in(name: str, place: Path, users: clean_use.Users, prepare: Callable[[Path]
     branches = clean_git.branches(place)
     taken = {tree.branch for tree in trees} | clean_git.named_by_a_step(place)
     try:
+        clean_git.check_entries(place, trees)
         prepare(place)
         repository = _repository(name, place, trees)
     except GitError as error:

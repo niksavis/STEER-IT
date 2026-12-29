@@ -43,6 +43,8 @@ def check(tree: Tree, main: Path) -> Files:
             _ignored(tree.path, main, path, about, found)
         elif not stat.S_ISDIR(about.st_mode) and path not in named and path != ".git":
             raise Unproved(f"it has a new file that Git does not list: {clean_git.shown(path)}")
+    if changed := clean_git.compared(tree.path):
+        raise Unproved(f"it has an unsaved change that git status does not show, in {clean_git.shown(changed[0])}")
     return found
 
 
