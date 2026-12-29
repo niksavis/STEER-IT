@@ -141,6 +141,18 @@ class StartInHost(Started):
         wait_until(lambda: self._shows(cockpit, "the mouse marks text now"), "the note")
         wait_until(lambda: not self._shows(cockpit, "the mouse marks text now"), "the note to go")
 
+    def test_a_state_that_a_session_reports_shows_in_the_cockpit_before_its_next_regular_look(self):
+        self._list_the_new_session("fig")
+        program = COCKPIT.replace("sys.exit", "watch.CHECK_EVERY = 600; sys.exit")
+        self.hosting.start(["env", "-C", str(self.workspace), sys.executable, "-B", "-c", program, str(self.hosting.folder)])
+        cockpit = engine.Handle(self._engine("show-options", "-gqv", "@cockpit"))
+        self._attach_client()
+        wait_until(lambda: self._shows(cockpit, "fig"), "the row of the session")
+        for answer in ("which pear?", "which plum?"):
+            self.assertFalse(self._shows(cockpit, answer))
+            subprocess.run([sys.executable, "-m", "steer_it", "state", "set", "--session", SESSION_ID, "--state", "needs-you", "--waiting", answer], check=True, capture_output=True, timeout=engine.WAIT)
+            wait_until(lambda: self._shows(cockpit, answer), f"the cockpit to show {answer}")
+
     def _codex_pair(self, look=True):
         locks = self.root / ".codex" / "thread-writer-locks"
         locks.mkdir(parents=True)
