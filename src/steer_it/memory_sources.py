@@ -2,6 +2,7 @@ import os
 import re
 import subprocess
 import textwrap
+import tomllib
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,6 +43,18 @@ class Item:
     passages: tuple[Passage, ...]
     title: str = ""
     more: dict[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Tracker:
+    key: str
+    root: Path
+    names: tuple[str, ...]
+    prefix: str
+    prefixes: frozenset[str]
+
+    def listed(self, entries: Iterable[dict]) -> list[dict]:
+        return [entry for entry in entries if not self.prefixes or project(entry) in self.prefixes]
 
 
 def notes(store: str) -> tuple[list[Item], int]:
@@ -86,7 +99,69 @@ def tracker() -> Path:
     return root
 
 
+def of_folder() -> list[Tracker]:
+    return _grouped([tracker()])
+
+
+def of_workspace() -> list[Tracker]:
+    return _grouped(filter(_may_hold, _workspace_folders())) or of_folder()
+
+
+def with_another_tracker(asked: list[Tracker]) -> list[str]:
+    known = {each.key for each in asked}
+    try:
+        folders = _workspace_folders()
+    except SourceError:
+        return []
+    return [name for each in _grouped(filter(_may_hold, folders)) if each.key not in known for name in each.names]
+
+
+def in_workspace_folder() -> bool:
+    here = Path.cwd().resolve()
+    try:
+        root = resolver.workspace(here).resolve()
+    except resolver.NoWorkspace, resolver.OldWorkspace:
+        return False
+    if here != root and resolver.repository(bundle.home(here)) != resolver.repository(root):
+        return False
+    return not any(here.is_relative_to(folder) for folder in _workspace_folders()[1:])
+
+
+def _workspace_folders() -> list[Path]:
+    root = resolver.workspace(Path.cwd())
+    return [root.resolve(), *((root / path).resolve() for path in resolver.projects(root))]
+
+
+def _may_hold(folder: Path) -> bool:
+    try:
+        return reach.holds(folder)
+    except OSError:
+        return True
+
+
+def _grouped(folders: Iterable[Path]) -> list[Tracker]:
+    held: dict[str, list[tuple[Path, str]]] = {}
+    for folder in folders:
+        vault, prefix = _vault(folder)
+        held.setdefault(vault or str(folder), []).append((folder, prefix))
+    return [Tracker(key, group[0][0], tuple(folder.name for folder, _ in group), group[0][1], frozenset(prefix for _, prefix in group if prefix)) for key, group in held.items()]
+
+
+def _vault(folder: Path) -> tuple[str, str]:
+    try:
+        named = tomllib.loads((folder / bundle.CONFIG).read_text(encoding="utf-8"))
+        return named["vault"].rstrip("/").removesuffix(".git"), named["prefix"]
+    except (OSError, ValueError, KeyError, AttributeError):
+        return "", ""
+
+
+def project(entry: dict) -> str:
+    return entry["id"].partition("-")[0]
+
+
 def read_tracker(root: Path, every: bool = False) -> dict:
+    if bundle.home(root) != root:
+        raise SourceError("STEER-IT cannot open this folder")
     return bundle.answer(root, *(bundle.EVERY_TEXT if every else bundle.TEXTS), extra=BYTECODE)
 
 

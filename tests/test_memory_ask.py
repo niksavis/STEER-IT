@@ -142,6 +142,106 @@ class WhoMaySee(Asked):
         self.assertEqual({text for text, mark in marks.items() if mark == memory_sources.PERSONAL}, {"a private orchard", next(text for text in marks if text.startswith("what: prune"))})
 
 
+class EveryProject(unittest.TestCase):
+    CONFIG = 'vault = "https://made-up.invalid/{}"\nprefix = "{}"\n'
+    VAULTS = {"own": ("garden",), "shared": ("plum", "fig", "stranger"), "kiwi": ("kiwi",)}
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve() / "garden"
+        self.closed = set()
+        kept = {name: value for name, value in os.environ.items() if name not in TOOLS}
+        for patch in (
+            mock.patch.dict(os.environ, {**kept, "XDG_STATE_HOME": folder.name}, clear=True),
+            mock.patch.object(memory_sources, "read_tracker", side_effect=self.stored),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+        for name, vault in (("", "own"), ("plum", "shared"), ("fig", "shared.git/"), ("kiwi", "")):
+            place = self.root / name
+            (place / ".git").mkdir(parents=True)
+            if vault:
+                (place / ".basicly-tracker.toml").write_text(self.CONFIG.format(vault, name or "garden"))
+            else:
+                (place / ".basicly" / "ledger").mkdir(parents=True)
+        (self.root / "pot" / "soil").mkdir(parents=True)
+        (self.root / "docs").mkdir()
+        (self.root / ".steer-it").mkdir()
+        listed = "".join(f'[[project]]\npath = "{name}"\n' for name in ("plum", "fig", "kiwi", "pot", "not-here"))
+        (self.root / ".steer-it" / "workspace.toml").write_text(f"version = 1\n{listed}")
+
+    def stored(self, root, every=False):
+        name = "garden" if root == self.root else root.name
+        if name in self.closed:
+            raise SourceError("a made-up reason")
+        vault = next(held for held in self.VAULTS.values() if name in held)
+        return {"age": len(vault), "damaged": 0, "records": [self.record(one) for one in (vault if every else (name,))]}
+
+    def record(self, name):
+        return {"id": f"{name}-1", "status": "open", "claimed": False, "dates": {"created": "2026-12-01", "closed": None}, "writer": "", "closer": "", "fields": {"title": f"frost of {name}"}, "comments": []}
+
+    def ask(self, *place, tool="CLAUDECODE", code=0, **options):
+        printed = io.StringIO()
+        with mock.patch.dict(os.environ, {tool: "1"}), contextlib.chdir(self.root.joinpath(*place)), contextlib.redirect_stdout(printed):
+            self.assertEqual(memory.ask(["frost"], **options), code)
+        answer = json.loads(printed.getvalue())
+        self.assertEqual(answer.get("projects", []), sorted(hit["id"].removesuffix("-1") for hit in answer["hits"]))
+        return answer
+
+    def test_the_workspace_folder_asks_each_listed_project_once(self):
+        for place in ((), ("docs",)):
+            with self.subTest(place):
+                answer = self.ask(*place)
+                self.assertEqual(answer["projects"], ["fig", "garden", "kiwi", "plum"])
+                self.assertEqual((answer["searched"][RECORDS], answer["tracker_read_seconds_ago"]), (4, 3))
+        self.assertEqual(self.ask(all_projects=True)["projects"], ["fig", "garden", "kiwi", "plum", "stranger"])
+
+    def test_a_project_folder_stays_with_its_project(self):
+        self.assertEqual(self.ask("plum")["projects"], ["plum"])
+        self.assertEqual(self.ask("kiwi")["projects"], ["kiwi"])
+        self.assertEqual(self.ask("pot", "soil")["projects"], ["garden"])
+
+    def test_the_option_in_a_project_folder_names_the_projects_that_it_does_not_reach(self):
+        self.assertNotIn("records of projects with another tracker", self.ask("plum")["left_out"])
+        answer = self.ask("plum", all_projects=True)
+        self.assertEqual(answer["projects"], ["fig", "plum", "stranger"])
+        self.assertIn("garden, kiwi", answer["left_out"]["records of projects with another tracker"])
+
+    def test_one_closed_tracker_is_named_and_the_others_are_searched(self):
+        self.closed = {"plum"}
+        answer = self.ask()
+        self.assertEqual(answer["projects"], ["garden", "kiwi"])
+        self.assertEqual(answer["unreadable"], [{"source": RECORDS, "why": "plum, fig: a made-up reason"}])
+
+    def test_codex_and_copilot_get_only_the_tracker_of_their_folder(self):
+        for tool in facts.CODEX_OR_COPILOT:
+            for place, own in (((), "garden"), (("plum",), "plum")):
+                for every in (False, True):
+                    with self.subTest(tool, place=place, every=every):
+                        answer = self.ask(*place, tool=tool, all_projects=every)
+                        self.assertEqual(answer["projects"], [own])
+                        self.assertIn("records of other projects", answer["left_out"])
+                        self.assertNotIn("kiwi", json.dumps(answer))
+
+    def test_a_project_list_that_cannot_be_read_is_named(self):
+        (self.root / ".steer-it" / "workspace.toml").write_text("version = 1\n[[project]]\n")
+        answer = self.ask()
+        self.assertEqual(answer["projects"], ["garden"])
+        self.assertIn(RECORDS, [each["source"] for each in answer["unreadable"]])
+
+    def test_a_folder_without_a_workspace_is_searched_alone(self):
+        (self.root / ".steer-it" / "workspace.toml").unlink()
+        for every, found in ((False, ["plum"]), (True, ["fig", "plum", "stranger"])):
+            answer = self.ask("plum", all_projects=every)
+            self.assertEqual((answer["projects"], answer.get("unreadable")), (found, None))
+
+    def test_the_goals_come_only_from_the_workspace(self):
+        with mock.patch.object(memory_sources, "workspace_goals", return_value=([], 0)) as goals_of:
+            self.ask(all_projects=True)
+        self.assertEqual([entry["id"] for entry in goals_of.call_args.args[0][self.root]["records"]], ["garden-1"])
+
+
 class WhatCannotBeRead(Asked):
     def test_nothing_found_differs_from_a_source_that_cannot_be_read(self):
         self.assertEqual(self.ask("zeppelin")["answer"], memory.NOTHING)
@@ -302,6 +402,27 @@ class RealTracker(unittest.TestCase):
             log.write_text("".join(line[: len(line) // 2] + "\n" if "slow page" in line else line for line in log.read_text().splitlines(keepends=True)))
         answer = json.loads(self.steer("memory", "ask", "pay"))
         self.assertEqual((answer["hits"][0]["id"], [each["source"] for each in answer["unreadable"]]), (started, [RECORDS, GOALS]))
+
+    @unittest.skipIf(os.geteuid() == 0, "root opens every folder")
+    def test_a_locked_project_is_named_and_hides_no_other_one(self):
+        self.steer("workspace", "init", "acme", cwd=self.base)
+        for name in ("plum", "kiwi"):
+            subprocess.run(["git", "init", "-q", str(self.place / name)], env=self.environment, check=True, capture_output=True, timeout=60)
+            self.steer("workspace", "add", name)
+            (self.place / name / ".basicly" / "ledger").mkdir(parents=True)
+        for place in (self.place, self.place / "plum", self.place / "kiwi"):
+            self.steer("ledger", "start", "--title", f"Count the frost in {place.name}", "--why", "It is cold.", "--check", "A number.", cwd=place)
+        for locked in (self.place / "kiwi" / ".basicly", self.place / "kiwi"):
+            locked.chmod(0)
+            self.addCleanup(locked.chmod, 0o700)
+            with self.subTest(locked.name):
+                answer = json.loads(self.steer("memory", "ask", "frost"))
+                self.assertEqual(sorted(hit["title"] for hit in answer["hits"]), ["Count the frost in acme", "Count the frost in plum"])
+                [failed] = answer["unreadable"]
+                self.assertEqual((failed["source"], failed["why"].partition(": ")[0]), (RECORDS, "kiwi"))
+                inside = json.loads(self.steer("memory", "ask", "frost", cwd=self.place / "plum"))
+                self.assertEqual(([hit["title"] for hit in inside["hits"]], inside.get("unreadable")), (["Count the frost in plum"], None))
+            locked.chmod(0o700)
 
 
 if __name__ == "__main__":
