@@ -16,6 +16,8 @@ UNUSED_SECONDS = 86400
 REMOVE, KEEP = "remove", "keep"
 WORKTREE, BRANCH = "worktree", "branch"
 ONLY_LISTS = "this version of steer clean only lists what it would remove. Run: steer clean --dry-run"
+NOWHERE = "this folder is in no workspace and in no Git repository. Go to one of them, then run: steer clean --dry-run"
+KILOBYTE = 1000
 MEGABYTE, GIGABYTE = 1_000_000, 1_000_000_000
 
 
@@ -78,7 +80,10 @@ def _places(start: Path) -> list[tuple[str, Path]]:
         root = resolver.workspace(start)
         folders = [(root.name, root), *((path, root / path) for path in resolver.projects(root))]
     except resolver.NoWorkspace:
-        top = Path(clean_git.text(start, "rev-parse", "--show-toplevel"))
+        try:
+            top = Path(clean_git.text(start, "rev-parse", "--show-toplevel"))
+        except GitError:
+            raise SourceError(NOWHERE) from None
         folders = [(top.name, top)]
     found: dict[Path, tuple[str, Path]] = {}
     for name, folder in folders:
@@ -209,4 +214,6 @@ def _line(item: Item) -> str:
 def shown_size(size: int) -> str:
     if size >= GIGABYTE:
         return f"{size / GIGABYTE:.1f} GB"
-    return f"{size / MEGABYTE:.0f} MB" if size >= MEGABYTE else f"{size / 1000:.0f} kB"
+    if size >= MEGABYTE:
+        return f"{size / MEGABYTE:.0f} MB"
+    return f"{size / KILOBYTE:.0f} kB" if size >= KILOBYTE else f"{size} bytes"

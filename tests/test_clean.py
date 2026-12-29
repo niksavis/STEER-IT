@@ -226,7 +226,7 @@ class Kept(Workspace):
             (self.place / cache).mkdir()
             (self.place / cache / "x.log").write_text("cached")
         (self.place / "cache" / clean_files.TAG).write_bytes(clean_files.SIGNATURE)
-        self.assertEqual(self.goes("merged").saves, "1 ignored file, 0 kB")
+        self.assertEqual(self.goes("merged").saves, "1 ignored file, 6 bytes")
 
     def test_a_settings_file_with_secrets_stays_unless_a_package_brought_it(self):
         (self.place / ".venv").mkdir()
@@ -464,6 +464,12 @@ class Command(Workspace):
         self.assertEqual((code, out), (2, ""))
         self.assertIn("steer clean --dry-run", err)
         self.assertEqual(changed(before, everything(self.top)), [])
+
+    def test_outside_a_repository_it_says_where_to_go(self):
+        with mock.patch.object(clean.Path, "cwd", return_value=self.top):
+            code, out, err = self.ran("clean", "--dry-run")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("in no workspace and in no Git repository", err)
 
     def test_a_workspace_lists_each_project_once(self):
         self.lane()
