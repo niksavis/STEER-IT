@@ -51,6 +51,10 @@ In the cockpit, press `s`, then `Ctrl+R`, and choose the role. The panel shows t
 
 `--autocompact` is the size at which the tool shortens the conversation, from 100k tokens. The 200k in the example is a choice, not advice. Without a given or saved size, STEER-IT passes none and the tool uses its own default. For Claude Code that is about 367,000 tokens, in some cases more, with a model of 1 million tokens, such as Opus 4.7 or Sonnet 5 and later (read in December 2026). Codex does not name its default. Claude Code and Codex take the option. Copilot has no such setting: it shortens at a share of the conversation size, which the variable `COPILOT_BACKGROUND_COMPACTION_THRESHOLD` sets.
 
+## One task, one session
+
+The built-in Orchestrator starts a new worker for each new task, and gives a running worker only more work on the same task. A long session costs more: it is shortened again and again. When the task is delivered and cleaned up, the Orchestrator closes the worker with `steer stop NAME`. It cannot close a Codex or Copilot worker, so it asks you to do that. A resting session stays open only when its task is open and the rest is shorter than about 4 hours.
+
 ## The Orchestrator changes no project
 
 This check is newer than version 0.0.3. There, only the text of the role tells the Orchestrator to change no project.

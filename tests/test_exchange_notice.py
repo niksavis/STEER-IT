@@ -6,7 +6,7 @@ from dataclasses import asdict
 from pathlib import Path
 from unittest import mock
 
-from steer_it import bring, bring_kept, consent, entries, exchange_notice, idle, privacy, role_holder, seen, watch
+from steer_it import bring, bring_kept, consent, entries, exchange_notice, goal_propose, idle, privacy, role_holder, seen, watch
 from steer_it.session import state_folder
 
 FULL = {"O1": bring.MOST_FROM_ONE}
@@ -88,5 +88,5 @@ class ExchangeNotice(unittest.TestCase):
         change = {"what": "added", "id": "", "key": "", "at": ""}
         for passkeys, keys in ((("! passkeys cannot be checked", []), 1), (("! passkey added", [change]), 0)):
             with self.subTest(passkeys=passkeys), mock.patch.object(watch.passkey_notice.Notice, "shown", return_value=passkeys):
-                noticed, confirmable, held_back, holding = watch._notices(watch.passkey_notice.Notice(), self.notice, 200)
+                noticed, confirmable, held_back, holding, _ = watch._notices(watch.passkey_notice.Notice(), self.notice, goal_propose.Notice(), 200)
                 self.assertEqual(((noticed, confirmable), len(holding), "W1 holds back" in held_back), (passkeys, keys, bool(keys)))
