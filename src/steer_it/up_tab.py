@@ -20,7 +20,7 @@ class Tabs:
 
     def has(self, name: str, tool: str, folder: Path) -> bool:
         with _told():
-            return self._has(key(name, tool, folder))
+            return self._has(key(name, tool, folder)) or self._came_back(name, tool, folder)
 
     def by_hand(self, folder: Path) -> bool:
         with _told():
@@ -56,6 +56,11 @@ class Tabs:
                     self.hosting.note(handle, note)
         return True
 
+    def _came_back(self, name: str, tool: str, folder: Path) -> bool:
+        kept = kept_tabs.opened(kept_tabs.identity(self.hosting))
+        there = {window.handle for window in self.hosting.windows() if not window.ended}
+        return any(tab.handle in there and fits(tab, name, tool, folder) for tab in kept)
+
     def _has(self, *wanted: str) -> bool:
         return any(window.key in wanted and not window.ended for window in self.hosting.windows())
 
@@ -89,7 +94,8 @@ def fits(tab: kept_tabs.Tab, name: str, tool: str, folder: Path) -> bool:
     if tab.tool != tool:
         return False
     if tool != "codex":
-        return tab.name == name
+        in_full = tab.key.startswith(f"{tool}:name:")
+        return in_full and tab.key == key(name, tool, folder) or tab.name == (name if in_full else engine.printable(name))
     named = tab.key.startswith(opening.CODEX_ENTRY) and not tab.key.endswith(":")
     return tab.key == key(name, tool, folder) if named else bool(tab.place) and Path(tab.place).resolve() == folder.resolve()
 

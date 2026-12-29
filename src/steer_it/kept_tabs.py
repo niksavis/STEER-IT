@@ -119,6 +119,11 @@ def due(running: str) -> list[Tab]:
     return [tab for tab in tabs if tab.id and (known != running or not tab.handle)]
 
 
+def opened(running: str) -> list[Tab]:
+    known, tabs = read()
+    return [tab for tab in tabs if known == running and tab.id and tab.handle and not tab.stuck]
+
+
 def _best(*versions: Kept | None) -> Kept:
     return next((one for one in versions if one and not one.broken), Kept())
 

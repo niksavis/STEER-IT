@@ -224,6 +224,33 @@ class UpTab(Started):
                 for window in self.hosting.windows():
                     self.hosting.close(window.handle)
 
+    def test_a_tab_that_came_back_and_does_not_show_its_session_yet_gets_no_second_one(self):
+        self._open_steer_it()
+        back = {"claude": f"claude:{BACKGROUND_ID}", "codex": "", "copilot": "copilot:0199"}
+        for stuck in (False, True):
+            with self.subTest(stuck=stuck):
+                handles = {tool: self.hosting.open(name, ["sleep", "600"], {}, back[tool]) for tool, name in NAMES.items()}
+                self._keep(*({"tool": tool, "name": name, "key": back[tool], "handle": handles[tool], "stuck": stuck} for tool, name in NAMES.items()), running=kept_tabs.identity(self.hosting))
+                self._write(*TOOLS)
+                said = self._up()
+                self.assertEqual([f"{name} has a tab of STEER-IT already." in said for name in NAMES.values()], [not stuck] * 3, said)
+                self.assertEqual(len(self.hosting.windows()), 6 if stuck else 3)
+                for window in self.hosting.windows():
+                    self.hosting.close(window.handle)
+
+    def test_a_long_name_that_the_list_of_tabs_cuts_is_still_the_same_session(self):
+        self._open_steer_it()
+        long = {"claude": "p" * 50, "copilot": "f" * 50}
+        self.file.write_text("".join(f'[[session]]\nname = "{name}"\ntool = "{tool}"\nfolder = "orchard"\n' for tool, name in long.items()))
+        for key in ("{tool}:name:{name}", "{tool}:0199"):
+            with self.subTest(key=key):
+                self._keep(*({"tool": tool, "name": engine.printable(name), "key": key.format(tool=tool, name=name)} for tool, name in long.items()))
+                self.assertEqual(self._up().count("is not started: its tab"), 2)
+        self.assertEqual(self._keys(), Counter())
+        self._keep(*({"tool": tool, "name": engine.printable(name), "key": f"{tool}:name:{name}q"} for tool, name in long.items()))
+        self._up()
+        self.assertEqual(self._keys(), Counter(f"{tool}:name:{name}" for tool, name in long.items()))
+
     def test_a_codex_tab_without_the_name_of_the_entry_counts_by_its_folder(self):
         self._open_steer_it()
         self._write("codex")
