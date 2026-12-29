@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TextIO
 
-from steer_it import background_list, caller, claude, codex, copilot, copilot_list, engine, half_way, herdr, lifecycle, resolver, restart, role, role_choice, role_holder, seen, start_values, still_runs, tracker, up_tab, wall
+from steer_it import background_list, caller, claude, codex, copilot, copilot_list, engine, half_way, herdr, lifecycle, resolver, restart, role, role_choice, role_holder, room, seen, start_values, still_runs, tracker, up_tab, wall
 from steer_it.session import FULL_ACCESS, NAMES, SourceError, check_state_folder, private, prompt_text, state_folder
 
 DRIVERS = {"claude": claude, "codex": codex, "copilot": copilot}
@@ -438,6 +438,7 @@ def _stop(name: str, tool: str) -> None:
     if not (who := caller.find()).person:
         restart.may_stop(name, tool, who)
     tab, session = herdr.find(name, tool, codex.tabs() if tool == "codex" else {}) or (None, "")
+    listed = name
     chosen = _codex_record(codex.process(session or name)) if tool == "codex" else None
     if tool == "codex" and tab:
         herdr.close(tab)
@@ -446,6 +447,7 @@ def _stop(name: str, tool: str) -> None:
     with _event_log() as log:
         ended = end(name)
         _write(log, "stop", tool, ended)
+    room.stopped(listed)
     if tool == "claude":
         half_way.forget(ended)
         background_list.end(name)

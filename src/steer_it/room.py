@@ -14,14 +14,13 @@ HOURS, MESSAGES = (8, 4, 12), (200, 100, 400)
 MOST_HOURS, MOST_MESSAGES = 24, 400
 RESTS_FROM = 98.0
 HOUR = 3600
-TIME, MESSAGES_USED, CLOSED = "its time is over", "its number is reached", "its session is not in the list any more"
+TIME, MESSAGES_USED, CLOSED = "its time is over", "its number is reached", "its session ended"
 
 
 @dataclass(frozen=True)
 class Room:
     holder: str
-    number: int
-    conversation: str
+    line: str
     given: float
     until: float
     most: int
@@ -42,7 +41,7 @@ def read() -> Room | None:
     found = seen.read(place())
     try:
         room = Room(**found)
-        whole = all(type(each) is int for each in (room.number, room.most, room.used)) and all(isinstance(each, str) for each in (room.holder, room.conversation))
+        whole = all(type(each) is int for each in (room.most, room.used)) and all(isinstance(each, str) for each in (room.holder, room.line))
         times = all(type(each) in (int, float) and math.isfinite(each) for each in (room.given, room.until))
     except TypeError:
         return None
@@ -114,7 +113,7 @@ def checked(name: str, hours: int, messages: int) -> dict:
 
 def give(name: str, hours: int, messages: int) -> Room:
     entry, now = checked(name, hours, messages), time.time()
-    room = Room(name, entry["number"], entry["conversation"] or "", now, now + hours * HOUR, messages)
+    room = Room(name, entries.line_of(entry), now, now + hours * HOUR, messages)
     _change(lambda _: room)
     return room
 
@@ -131,13 +130,18 @@ def end(name: str) -> bool:
     return ended
 
 
+def stopped(name: str) -> None:
+    with contextlib.suppress(SourceError, OSError, ValueError):
+        _change(lambda room: replace(room, line="") if room and room.holder == name else room)
+
+
 def put_away(over: Room) -> None:
     _change(lambda room: None if room and room.given == over.given and why_over(room, time.time()) else room)
 
 
 def _is_held(room: Room) -> bool:
     entry = entries.read(room.holder)
-    return entry is not None and entry["open"] and (entry["number"] == room.number or (bool(room.conversation) and entry["conversation"] == room.conversation))
+    return entry is not None and entry["open"] and entries.line_of(entry) == room.line
 
 
 def _change(work: Callable[[Room | None], Room | None]) -> None:

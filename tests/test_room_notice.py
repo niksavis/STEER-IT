@@ -33,7 +33,7 @@ class Cockpit(Held):
                 self.assertEqual(f"it rests: {percent:.0f}% of the 5-hour window is used" in self.shown()[0], says)
 
     def test_an_ended_room_shows_one_line_until_its_key_takes_it_away(self) -> None:
-        for ends, why in ((lambda: self.later(8 * 3600), "ended at "), (lambda: mock.patch.object(room, "why_over", return_value=room.CLOSED), "not in the list")):
+        for ends, why in ((lambda: self.later(8 * 3600), "ended at "), (lambda: mock.patch.object(room, "why_over", return_value=room.CLOSED), "its session ended")):
             with self.subTest(why):
                 room.give("CHIEF", 8, 200)
                 with ends():

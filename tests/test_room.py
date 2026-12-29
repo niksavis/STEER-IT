@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
 
-from steer_it import boxes, bring, bring_wait, entries, mail, pace, room
+from steer_it import boxes, bring, bring_wait, control, entries, mail, pace, room
 from steer_it.session import SourceError
 from tests.test_bring_wait import OWNER, Waits
 
@@ -129,12 +129,45 @@ class File(Held):
 
     def test_the_room_goes_on_after_a_restart_and_not_with_another_session_of_the_name(self) -> None:
         room.give("CHIEF", 8, 200)
-        for number, conversation, held in ((2, "oak", 200), (2, "fir", 0), (1, "fir", 200)):
-            with self.subTest(number=number, conversation=conversation), mock.patch.object(entries, "read", return_value={"open": True, "number": number, "conversation": conversation}):
-                self.assertEqual(room.left("W3", "CHIEF"), held)
-        with mock.patch.object(entries, "state", return_value=entries.ENDED), mock.patch.object(boxes, "free"):
-            entries.close("CHIEF", 1)
+        with mock.patch.object(entries, "busy", return_value=""):
+            entries.talks(entries.read("CHIEF"), "fir")
+            self.assertEqual(room.left("W3", "CHIEF"), 200)
+            entries.again("CHIEF", conversation="fir")
+            self.assertEqual(room.left("W3", "CHIEF"), 200)
+            entries.close("CHIEF", 2)
+            self.assertEqual(room.left("W3", "CHIEF"), 0)
+            self.listed("CHIEF", "ash")
         self.assertEqual(room.left("W3", "CHIEF"), 0)
+
+    def test_an_entry_of_an_older_version_keeps_its_room_over_a_restart(self) -> None:
+        old = entries.read("CHIEF")
+        del old["line"]
+        entries._write(old)
+        room.give("CHIEF", 8, 200)
+        with mock.patch.object(entries, "busy", return_value=""):
+            entries.put_back(entries.again("CHIEF"), old)
+            entries.again("CHIEF", conversation="fir")
+        self.assertEqual((entries.read("CHIEF")["number"], room.left("W3", "CHIEF")), (3, 200))
+
+    def test_a_name_that_was_set_aside_gives_its_room_to_no_new_session(self) -> None:
+        room.give("CHIEF", 8, 200)
+        entries.place("CHIEF").unlink()
+        with mock.patch.object(boxes, "refusal"):
+            self.listed("CHIEF", "ash")
+        self.assertEqual((entries.read("CHIEF")["number"], room.left("W3", "CHIEF")), (1, 0))
+
+    def test_steer_stop_ends_the_room_of_each_tool_also_when_the_same_conversation_comes_back(self) -> None:
+        for tool in ("claude", "copilot"):
+            with self.subTest(tool):
+                room.give("CHIEF", 8, 200)
+                with (
+                    mock.patch.object(control.caller, "find", return_value=mock.Mock(person=True)),
+                    mock.patch.object(control, "_action", return_value=lambda _name: "oak"),
+                    mock.patch.object(control.herdr, "find", return_value=None),
+                    mock.patch.object(control, "_end_record"),
+                ):
+                    control._stop("CHIEF", tool)
+                self.assertEqual((room.left("W3", "CHIEF"), room.why_over(room.read(), time.time())), (0, room.CLOSED))
 
     def test_the_file_lies_beside_the_list_and_only_the_person_reads_it(self) -> None:
         room.give("CHIEF", 8, 200)
