@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, goal_page, goal_yes, goals as goal_records, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
+from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, exchange_notice, goal_page, goal_yes, goals as goal_records, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
 from steer_it.cockpit_rules import Place
 from steer_it.needs import collect, visible
 from steer_it.question import open_by, stamp
@@ -154,7 +154,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     asking = consent.Asking(sys.stdin.isatty() and sys.stdout.isatty())
     gate = held.Held()
     gate.start()
-    notice = passkey_notice.Notice()
+    notice, exchange = passkey_notice.Notice(), exchange_notice.Notice()
     news = visibility.News()
     mice = mouse.Mouse()
     pasting = Pasting()
@@ -210,11 +210,12 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         columns, rows = size.columns or 80, size.lines or 24
         view.roomy = spotlight.fits(columns, rows)
         notice.refresh(CHECK_EVERY)
+        exchange.refresh(CHECK_EVERY)
         starter.hear(news)
-        noticed, confirmable = notice.shown(partial(_fits, columns)) if rows >= NOTICE_AT_LEAST else ("", [])
+        noticed, confirmable, held_back, holding = _notices(notice, exchange, columns) if rows >= NOTICE_AT_LEAST else ("", [], "", [])
         if noticed and starter.told == passkey_notice.CONFIRMED:
             starter.told = ""
-        confirms = [(passkey_notice.KEY, passkey_notice.LABEL)] if confirmable else []
+        confirms = [(passkey_notice.KEY, passkey_notice.LABEL)] if confirmable else [(exchange_notice.KEY, exchange_notice.LABEL)] if holding else []
         calls = gate.calls()
         view.unheard = gate.silent()
         if asked_for and told_then in (starter.told, starter.noted) and not any(call["id"] == asked_for for held_calls in calls.values() for call in held_calls):
@@ -296,7 +297,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         fronted = size
         for said in (asks, later(asking, docking, view.call(), opened is None)):
             view.asks = "" if waits else said or hidden
-            bottom = [*_bottom([], columns, noticed, said if waits else "")[:-1], *(cockpit.key_lines(confirms, columns, 1) if confirms else []), *_bottom(bar, columns)]
+            bottom = [*_bottom([], columns, noticed)[:-1], *_bottom([], columns, held_back, said if waits else "")[:-1], *(cockpit.key_lines(confirms, columns, 1) if confirms else []), *_bottom(bar, columns)]
             picture = partial(_picture, view, loud, columns, rows, bottom, feed, acting.text(note_room) or visible(starter.told), opened)
             screen = picture()
             if not asks or readable(asks, screen.lines):
@@ -412,6 +413,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     break
                 if key == passkey_notice.KEY and confirmable:
                     starter.told = notice.confirm(confirmable)
+                    break
+                if key == exchange_notice.KEY and holding:
+                    starter.told = exchange.confirm(holding)
                     break
                 if key == ESCAPE and level == "goals" and goals.leave():
                     continue
@@ -662,6 +666,12 @@ class Pasting:
         if self.open:
             keys.append(start_panel.PASTED + start_panel.pasted_text("".join(text)))
         return keys
+
+
+def _notices(notice: passkey_notice.Notice, exchange: exchange_notice.Notice, columns: int) -> tuple[str, list[passkey_notice.Change], str, list[exchange_notice.Held]]:
+    noticed, confirmable = notice.shown(partial(_fits, columns))
+    held_back, holding = ("", []) if confirmable else exchange.shown(partial(_fits, columns))
+    return noticed, confirmable, held_back, holding
 
 
 def _fits(columns: int, text: str) -> bool:

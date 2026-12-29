@@ -74,32 +74,50 @@ class Row(unittest.TestCase):
 class Brake(unittest.TestCase):
     def test_each_message_of_one_wake_counts(self) -> None:
         kept = bring.Kept().woken(100.0, ["O1"] * 12 + ["O2"])
-        self.assertEqual((kept.wakes, kept.room("O1", 100.0), kept.room("O2", 100.0)), (1, bring.MOST_FROM_ONE - 12, bring.MOST_FROM_ONE - 1))
+        self.assertEqual((kept.wakes, kept.room("O1"), kept.room("O2")), (1, bring.MOST_FROM_ONE - 12, bring.MOST_FROM_ONE - 1))
         kept = kept.woken(101.0, iter(["O1"] * (bring.MOST_FROM_ONE - 12)))
-        self.assertEqual(kept.stopped(101.0), {"O1"})
+        self.assertEqual(kept.stopped(), {"O1"})
 
     def test_twenty_wakes_from_one_sender_and_then_none(self) -> None:
         kept = after(bring.Kept(), bring.MOST_FROM_ONE - 1, 100.0)
-        self.assertEqual(kept.stopped(100.0), set())
-        kept = after(kept, 1, 100.0)
-        self.assertEqual(kept.stopped(100.0), {"O1"})
-        self.assertEqual(kept.stopped(100.0 + bring.WITHIN - 1), {"O1"})
-        self.assertEqual(kept.stopped(100.0 + bring.WITHIN), set())
+        self.assertEqual(kept.stopped(), set())
+        self.assertEqual(after(kept, 1, 100.0 + 9 * 3600).stopped(), {"O1"})
 
     def test_another_sender_is_not_stopped(self) -> None:
         kept = after(bring.Kept(), bring.MOST_FROM_ONE, 100.0)
-        self.assertEqual(after(kept, 1, 100.0, "O2").stopped(100.0), {"O1"})
+        self.assertEqual(after(kept, 1, 100.0, "O2").stopped(), {"O1"})
 
     def test_a_receipt_a_pause_and_a_new_start_do_not_lift_it(self) -> None:
         kept = after(bring.Kept(), bring.MOST_FROM_ONE, 100.0)
-        self.assertEqual(kept.ran().rests(200.0).starts(250.0).stopped(300.0), {"O1"})
+        self.assertEqual(kept.ran().rests(200.0).starts(250.0).stopped(), {"O1"})
 
     def test_only_a_prompt_of_the_person_lifts_it(self) -> None:
         kept = after(bring.Kept(), bring.MOST_FROM_ONE, 100.0)
         for prompt in (OURS, "  <task-notification>", '<cross-session-message from="W2">', "Another Claude session sent a message while you were working:"):
             with self.subTest(prompt):
-                self.assertEqual(kept.prompt(prompt, False, 100.0).stopped(100.0), {"O1"})
-        self.assertEqual(kept.prompt(THE_PERSON, False, 100.0).stopped(100.0), set())
+                self.assertEqual(kept.prompt(prompt, False, 100.0).stopped(), {"O1"})
+        self.assertEqual(kept.prompt(THE_PERSON, False, 100.0).stopped(), set())
+
+    def test_only_a_stopped_sender_with_a_waiting_message_is_held_and_the_person_lets_it_go_on(self) -> None:
+        kept = after(after(bring.Kept(), bring.MOST_FROM_ONE, 100.0), bring.MOST_FROM_ONE, 100.0, "O2")
+        self.assertEqual(kept.holds(["O2", "O3"]).waits, ("O2",))
+        self.assertEqual(kept.holds(["O2"]).holds([]).waits, ())
+        for lifted in (kept.holds(["O2"]).goes_on(), kept.holds(["O2"]).prompt(THE_PERSON, False, 100.0)):
+            self.assertEqual((lifted.waits, lifted.stopped()), ((), set()))
+            self.assertEqual(after(lifted, bring.MOST_FROM_ONE - 1, 200.0).stopped(), set())
+            self.assertEqual(after(lifted, bring.MOST_FROM_ONE, 200.0).stopped(), {"O1"})
+
+    def test_the_session_scheduled_only_the_texts_that_it_gave_and_the_newest_stay(self) -> None:
+        kept = bring.Kept()
+        for number in range(bring.SCHEDULED_KEPT + 1):
+            kept = kept.schedules(f" look {number}\n")
+        self.assertEqual([kept.scheduled_it(text) for text in ("look 0", "look 1", "look 50 ", "look 51")], [False, True, True, False])
+        self.assertNotIn("look", str(asdict(kept)))
+        self.assertEqual(kept.schedules("look 1").scheduled[-1], bring.Kept().schedules("look 1").scheduled[0])
+
+    def test_a_state_file_keeps_the_count_and_the_schedules(self) -> None:
+        full = after(bring.Kept(), bring.MOST_FROM_ONE, 100.0).schedules("look").holds(["O1"])
+        self.assertEqual((bring.Kept.of(asdict(full)), full.waits), (full, ("O1",)))
 
 
 class OfferedAgain(unittest.TestCase):

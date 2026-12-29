@@ -5,12 +5,13 @@ import json
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import bring, bring_wait, engine, host_tab, idle, mail, processes, role
+from steer_it import bring, bring_kept, bring_wait, engine, host_tab, idle, mail, processes, role
 from steer_it.session import SourceError, state_folder
 from tests.test_mail import Boxes
 
@@ -26,6 +27,7 @@ class Waits(Boxes):
         self.who = {"name": "W1", "number": 1}
         self.about = {"sessionId": "plum", "name": "W1", "kind": "interactive", "status": "busy"}
         self.others: dict[int, list[str]] = {}
+        self.beside: dict[int, int] = {}
         self.tab: host_tab.Tab | None = TAB
         for patch in (
             mock.patch.object(bring_wait.seen, "vendor_process", return_value=OWNER),
@@ -43,8 +45,10 @@ class Waits(Boxes):
             self.addCleanup(patch.stop)
 
     def started(self, pid: int) -> int | None:
+        if pid != OWNER[0]:
+            return self.beside.get(pid)
         self.lives -= 1
-        return OWNER[1] if pid == OWNER[0] and self.lives > 0 else None
+        return OWNER[1] if self.lives > 0 else None
 
     def read_screen(self, *_: object) -> host_tab.Screen:
         self.reads += 1
@@ -60,6 +64,11 @@ class Waits(Boxes):
         given = {"hook_event_name": name, "session_id": "plum", **more}
         with mock.patch.object(bring_wait.hook, "_input", return_value=given), contextlib.redirect_stderr(said):
             return bring_wait.run(), said.getvalue()
+
+    @contextlib.contextmanager
+    def process(self, owner: tuple[int, int, str]) -> Iterator[None]:
+        with mock.patch.object(bring_wait.seen, "vendor_process", return_value=owner), mock.patch.object(sys.modules[__name__], "OWNER", owner):
+            yield
 
     def turn(self, said: str) -> tuple[int, str]:
         prompt = f"<task-notification>\n<summary>x</summary>\n</task-notification>\n<system-reminder>\n{bring.LEAD} {said}\n</system-reminder>"
@@ -225,7 +234,7 @@ class Rows(Waits):
             with self.subTest(more):
                 bring_wait._change(OWNER, lambda _: bring.Kept(wakes=8))
                 self.assertEqual(self.event("PostToolUse", tool_name="Bash", **more), (0, ""))
-                self.assertEqual(bring_wait._kept(OWNER).wakes, wakes)
+                self.assertEqual(bring_kept.read(OWNER).wakes, wakes)
 
     def test_a_working_session_without_the_receipt_waits_and_the_sender_reads_why(self) -> None:
         bring_wait._change(OWNER, lambda _: bring.Kept(wakes=8, session="plum"))
@@ -252,12 +261,12 @@ class Rows(Waits):
 
     def test_a_permission_dialog_for_the_receipt_turns_it_off(self) -> None:
         self.assertEqual(self.event("PermissionRequest", tool_name="Bash", tool_input={"command": f"{bring.RECEIPT}"}), (0, ""))
-        self.assertTrue(bring_wait._kept(OWNER).asked)
+        self.assertTrue(bring_kept.read(OWNER).asked)
 
     def test_a_state_that_cannot_be_read_waits_for_the_pause(self) -> None:
         self.event("Stop", lives=2)
         (state_folder() / bring_wait.FOLDER / "4242-7.json").write_text("{")
-        self.assertEqual(bring_wait._kept(OWNER).wakes, bring.MOST_IN_A_ROW)
+        self.assertEqual(bring_kept.read(OWNER).wakes, bring.MOST_IN_A_ROW)
 
     def test_a_turn_that_was_broken_off_counts_as_a_rest_by_the_state_of_the_session(self) -> None:
         bring_wait._change(OWNER, lambda _: bring.Kept(wakes=8, session="plum"))
@@ -273,18 +282,86 @@ class Rows(Waits):
         while code == bring.WAKES:
             count += 1
             self.turn(said)
-            self.now += 3
+            self.now += 1800
             key = self.send("O1", "W1", mail.NOTE, str(count))
             code, said = self.event("Stop")
         self.assertEqual(count, bring.MOST_FROM_ONE)
         state, why = self.state(key)
         self.assertEqual(state, "stored")
-        self.assertIn("20 messages from O1", why)
+        self.assertIn("W1 got 20 messages from O1", why)
+        self.assertEqual(bring_kept.read(OWNER).waits, ("O1",))
         self.send("O2", "W1", mail.NOTE, "of another")
         self.assertEqual(self.event("Stop")[0], bring.WAKES)
         code, said = self.event("UserPromptSubmit", prompt="go on")
         self.assertEqual(code, bring.WAKES)
-        self.assertEqual(self.state(key), ("stored", ""))
+        self.assertEqual((self.state(key), bring_kept.read(OWNER).waits), (("stored", ""), ()))
+
+    def ring(self, *names: str) -> tuple[int, str]:
+        places = {name: {"name": name, "number": 1} for name in names}
+        owners = {name: (5000 + number, len(names), "claude") for number, name in enumerate(names)}
+        self.beside = {pid: began for pid, began, _ in owners.values()}
+        for name in names:
+            mail.make(name)
+        count, key, at = 0, self.send(names[-1], names[0], mail.NOTE, "0"), 0
+        while True:
+            name = names[at % len(names)]
+            self.who, self.about = places[name], self.about | {"name": name}
+            with self.process(owners[name]):
+                code, said = self.event("SessionStart" if at < len(names) else "Stop", source="startup")
+                if code != bring.WAKES:
+                    return count, self.state(key)[1]
+                self.turn(said)
+            count, at, self.now = count + 1, at + 1, self.now + 600
+            key = self.send(name, names[at % len(names)], mail.NOTE, str(count))
+
+    def test_a_pair_and_a_ring_of_three_end_after_a_fixed_number_of_messages(self) -> None:
+        for names in (("A1", "B1"), ("A2", "B2", "C2")):
+            with self.subTest(len(names)):
+                count, why = self.ring(*names)
+                self.assertEqual(count, bring.MOST_FROM_ONE * len(names))
+                self.assertIn(f"{names[0]} got 20 messages from {names[-1]}", why)
+
+    def stopped(self) -> str:
+        bring_wait._change(OWNER, lambda kept: replace(kept, session="plum", rests_since=self.now, sent={"O1": bring.MOST_FROM_ONE}))
+        return self.send("O1", "W1", mail.NOTE, "rain")
+
+    def test_a_restart_goes_on_with_the_count_and_the_schedules_of_the_conversation(self) -> None:
+        key = self.stopped()
+        self.event("PostToolUse", tool_name="CronCreate", tool_input={"prompt": "look"})
+        idle._only((4243, 8, "claude"), idle.BRING).close()
+        for number, session, comes in ((300, "plum", False), (301, "pear", True)):
+            with self.subTest(session), self.process((4242, number, "claude")):
+                self.about |= {"sessionId": session}
+                self.assertEqual(self.event("SessionStart", session_id=session, source="resume")[0] == bring.WAKES, comes)
+                self.assertEqual("got 20 messages from O1" in self.state(key)[1], not comes)
+                self.assertEqual(bring_kept.read(OWNER).scheduled_it("look"), not comes)
+
+    def test_the_count_of_a_conversation_goes_with_a_word_of_the_person_and_after_a_month(self) -> None:
+        self.stopped()
+        place = bring_wait._of_conversation("plum")
+        self.event("UserPromptSubmit", lives=0, prompt="go on")
+        self.assertEqual(bring.Kept.of(json.loads(place.read_text())).sent, {})
+        for age, stays in ((bring_wait.LASTS - 60, True), (bring_wait.LASTS + 60, False)):
+            os.utime(place, (time.time() - age,) * 2)
+            self.event("SessionStart", lives=0, session_id="pear", source="startup")
+            self.assertEqual(place.exists(), stays)
+
+    def test_a_schedule_of_the_session_does_not_lift_it_and_the_same_word_of_the_person_twice_does(self) -> None:
+        self.stopped()
+        for tool in bring.SCHEDULES:
+            self.assertEqual(self.event("PostToolUse", tool_name=tool, tool_input={"prompt": f"look with {tool}"}), (0, ""))
+            self.assertEqual(self.event("UserPromptSubmit", prompt=f"look with {tool}"), (0, ""))
+        self.assertEqual(self.event("PostToolUse", tool_name="CronDelete", tool_input={"prompt": "go on"}), (0, ""))
+        for _ in range(2):
+            self.assertEqual(self.event("UserPromptSubmit", prompt="go on")[0], bring.WAKES)
+            self.take("W1")
+            self.stopped()
+
+    def test_the_key_of_the_person_wakes_the_waiting_program(self) -> None:
+        self.stopped()
+        self.calls = [lambda: None] * 4 + [lambda: bring_wait._change(OWNER, bring.Kept.goes_on)]
+        self.assertEqual(self.event("Stop")[0], bring.WAKES)
+        self.assertLess(self.now - 1000.0, 5.0)
 
     def test_a_sender_with_many_messages_for_each_wake_stops_at_twenty_messages(self) -> None:
         brought, code, number = 0, bring.WAKES, 0
@@ -297,7 +374,7 @@ class Rows(Waits):
             self.turn(said)
             self.now += 3
         self.assertEqual(brought, bring.MOST_FROM_ONE)
-        self.assertIn("brought 20 messages from O1", self.state(key)[1])
+        self.assertIn("got 20 messages from O1", self.state(key)[1])
         code, said = self.event("UserPromptSubmit", prompt="go on")
         self.assertIn("> rain 21\n", said)
 
@@ -337,7 +414,7 @@ class Again(Waits):
     def test_a_message_that_comes_again_from_a_stopped_sender_says_why(self) -> None:
         key = self.send("O1", "W1", mail.QUESTION, "which tree?")
         self.assertEqual(self.event("SessionStart", source="startup")[0], bring.WAKES)
-        bring_wait._change(OWNER, lambda kept: replace(kept, sent={"O1": (self.now,) * bring.MOST_FROM_ONE}))
+        bring_wait._change(OWNER, lambda kept: replace(kept, sent={"O1": bring.MOST_FROM_ONE}))
         self.assertEqual(self.event("SessionStart", source="clear"), (0, ""))
         self.assertIn("20 messages from O1", self.state(key)[1])
 
@@ -368,11 +445,11 @@ class Again(Waits):
         self.assertEqual(self.state(old), ("stored", bring_wait.NO_TURN.format(name="W1")))
 
     def test_a_reason_changes_when_the_person_sends_the_typed_text(self) -> None:
-        for screen, sent, reason in ((host_tab.Screen("❯ half", typed="half"), {}, "text that was not sent"), (CLEAR, {"O1": (1000.0,) * bring.MOST_FROM_ONE}, "20 messages from O1")):
+        for screen, sent, reason in ((host_tab.Screen("❯ half", typed="half"), {}, "text that was not sent"), (CLEAR, {"O1": bring.MOST_FROM_ONE}, "20 messages from O1")):
             with self.subTest(reason), self.process((4242, 300 + len(sent), "claude")):
                 key = self.lost()
                 self.event("UserPromptSubmit", prompt="hello")
-                bring_wait._change(OWNER, lambda kept, sent=sent: replace(kept, sent={each: (self.now,) * len(times) for each, times in sent.items()}))
+                bring_wait._change(OWNER, lambda kept, sent=sent: replace(kept, sent=sent))
                 self.screens = [screen]
                 self.assertEqual(self.event("Stop"), (0, ""))
                 self.assertIn(reason, self.state(key)[1])
@@ -457,14 +534,9 @@ class Again(Waits):
                     mail.withdraw("O1", mail.code(key), self.rules)
                     self.take("W1", 2 * number)
 
-    @contextlib.contextmanager
-    def process(self, owner: tuple[int, int, str]) -> Iterator[None]:
-        with mock.patch.object(bring_wait.seen, "vendor_process", return_value=owner), mock.patch.object(sys.modules[__name__], "OWNER", owner):
-            yield
-
     def test_a_compaction_is_no_new_start(self) -> None:
         self.event("SessionStart", lives=2, source="compact")
-        self.assertFalse(bring_wait._kept(OWNER).again)
+        self.assertFalse(bring_kept.read(OWNER).again)
 
 
 class Hooks(Boxes):
@@ -501,6 +573,8 @@ class Hooks(Boxes):
             each = added[name][0]["hooks"][0]
             self.assertEqual((added[name][0]["matcher"], each["if"]), ("Bash", f"Bash({bring.RECEIPT})"))
             self.assertNotIn("asyncRewake", each)
+        scheduled = added["PostToolUse"][1]
+        self.assertEqual((scheduled["matcher"], sorted(scheduled["hooks"][0])), ("CronCreate|ScheduleWakeup", ["command", "timeout", "type"]))
         self.assertNotIn("permissions", json.dumps(added))
 
 

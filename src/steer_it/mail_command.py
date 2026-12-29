@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from steer_it import caller, copilot_list, entries, mail, mail_inside, role_holder, seen
+from steer_it import bring_kept, caller, copilot_list, entries, mail, mail_inside, role_holder, seen
 from steer_it.masking import masked
 from steer_it.session import SourceError
 
@@ -33,6 +33,9 @@ class Outside:
 
     def carry(self) -> list[str]:
         return mail.carry(RULES)
+
+    def holds(self, to: str) -> str:
+        return bring_kept.full(to, self.name)
 
     def rows(self) -> list[tuple[dict, str, str]]:
         return mail.states(self.name)
@@ -173,8 +176,8 @@ def _store(box: Box, to: str, kind: str, text: str, may_go: Callable[[str | None
     print(f"{'Stored' if new else 'Not stored again, the first one is still open'}: {what}", flush=True)
     _carry(box)
     for message, state, reason in box.rows():
-        if message["id"] == key and reason:
-            print(f"{mail.code(key)}: {state} ({reason})")
+        if message["id"] == key and (why := reason or (box.holds(to) if state == "stored" else "")):
+            print(f"{mail.code(key)}: {state} ({why})")
 
 
 def _reply(box: Box, code: str, result: str, text: str, work: str, allowed: str | None) -> None:

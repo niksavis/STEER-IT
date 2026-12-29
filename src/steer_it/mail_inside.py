@@ -31,6 +31,9 @@ class Inside:
     def carry(self) -> list[str]:
         return []
 
+    def holds(self, to: str) -> str:
+        return ""
+
     def rows(self) -> list[tuple[dict, str, str]]:
         return mail.rows(self.name)
 
