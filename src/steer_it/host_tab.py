@@ -1,5 +1,6 @@
 import contextlib
 import itertools
+import json
 import os
 import re
 import shlex
@@ -22,6 +23,8 @@ ANSWERS_WITHIN = 6
 STAYS = 600
 NAME_LIMIT = 60
 ATTACH_ID = 8
+MANAGED = Path("/etc/claude-code")
+MOVES_THE_LIST = frozenset({"CLAUDE_CONFIG_DIR", "HOME"})
 FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
 NOTICE = ("sh", "-c", f"trap '' INT QUIT TSTP; stty -echo 2>/dev/null; printf '%s\\n' \"$1\"; exec sleep {STAYS}", "sh")
 WORDS = "STEER-IT restarts {name}. This tab shows it again in a moment. When it does not, run in another tab: steer restart {command}"
@@ -386,9 +389,27 @@ def has_another_list(pid: int) -> bool:
         ours = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
         if len(theirs) != len(given) or not os.path.isabs(place) or Path(place).samefile(ours):
             return False
+        if MANAGED.exists() or any(word.startswith("--settings") for word in _words(pid)) or _is_moved({Path(place), ours}, (Path(os.readlink(process / "cwd")), Path.cwd())):
+            return False
         return not any(_is_shared(Path(place, part), ours / part) for part in ("jobs", "sessions", "projects"))
     except (OSError, ValueError, RuntimeError):
         return False
+
+
+def _is_moved(homes: set[Path], work: Iterable[Path]) -> bool:
+    if any((home / "remote-settings.json").exists() for home in homes):
+        return True
+    projects = {folder / ".claude" for place in work for folder in (place, *place.parents)}
+    return any(_moves(folder / file) for folder in homes | projects for file in ("settings.json", "settings.local.json"))
+
+
+def _moves(settings: Path) -> bool:
+    try:
+        found = json.loads(settings.read_text(encoding="utf-8"))
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    given = found.get("env", {}) if isinstance(found, dict) else None
+    return not isinstance(given, dict) or not MOVES_THE_LIST.isdisjoint(given)
 
 
 def _is_shared(theirs: Path, ours: Path) -> bool:

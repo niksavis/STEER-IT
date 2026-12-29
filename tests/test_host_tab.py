@@ -1058,6 +1058,7 @@ class InATab(Asking):
         (process / "ns").mkdir(parents=True)
         (process / "ns" / "mnt").symlink_to(os.readlink("/proc/self/ns/mnt"))
         (process / "root").symlink_to("/")
+        (process / "cwd").symlink_to(self.root)
         shares.mkdir()
         (self.root / "other").mkdir()
         (ours / "projects").mkdir(exist_ok=True)
@@ -1071,6 +1072,44 @@ class InATab(Asking):
         (process / "root").symlink_to(self.root)
         (process / "environ").write_text(f"CLAUDE_CONFIG_DIR={self.root / 'other'}\0")
         self.assertFalse(host_tab.has_another_list(7))
+
+    def test_settings_that_can_name_another_folder_prove_no_other_list(self):
+        ours, other, work, managed = Path(os.environ["CLAUDE_CONFIG_DIR"]), self.root / "other", self.root / "work", self.root / "managed"
+        (work / "below").mkdir(parents=True)
+        self.patched(host_tab, "MANAGED", new=managed)
+        moves, fine = json.dumps({"env": {"CLAUDE_CONFIG_DIR": str(ours)}}), json.dumps({"env": {"LANG": "C"}})
+        cases = (
+            (other / "settings.json", fine, True),
+            (other / "settings.json", moves, False),
+            (other / "settings.json", json.dumps({"env": {"HOME": str(self.root)}}), False),
+            (other / "settings.json", "{", False),
+            (other / "settings.json", "[]", False),
+            (other / "settings.json", json.dumps({"env": None}), False),
+            (other / "settings.local.json", moves, False),
+            (other / "remote-settings.json", "{}", False),
+            (ours / "settings.json", moves, False),
+            (work / ".claude" / "settings.json", moves, False),
+            (work / "below" / ".claude" / "settings.local.json", moves, False),
+            (managed / "managed-settings.json", "{}", False),
+        )
+        with subprocess.Popen(["sleep", "60"], env={**os.environ, "CLAUDE_CONFIG_DIR": str(other)}, cwd=work / "below") as window:
+            self.addCleanup(window.kill)
+            for path, text, proven in cases:
+                with self.subTest(file=str(path.relative_to(self.root)), text=text):
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    before = path.read_text() if path.exists() else None
+                    path.write_text(text)
+                    self.assertEqual(host_tab.has_another_list(window.pid), proven)
+                    path.unlink()
+                    if before is not None:
+                        path.write_text(before)
+                    if path.parent == managed:
+                        managed.rmdir()
+            self.assertTrue(host_tab.has_another_list(window.pid))
+            window.kill()
+        with self.window([sys.executable, "-c", "import time; time.sleep(60)", "--settings=x"], other) as window:
+            wait_until(lambda: b"--settings" in Path(f"/proc/{window.pid}/cmdline").read_bytes(), "the program")
+            self.assertFalse(host_tab.has_another_list(window.pid))
 
     def test_a_tab_with_another_list_of_sessions_is_not_its_tab(self):
         self.background()
