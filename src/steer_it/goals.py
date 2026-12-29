@@ -15,7 +15,6 @@ STARTS, CHANGES, REACHES, STOPS = "start", "change", "reached", "stop"
 RUNNING, REACHED, STOPPED = "running", "reached", "stopped"
 STATES = {STARTS: RUNNING, CHANGES: RUNNING, REACHES: REACHED, STOPS: STOPPED}
 NEEDS_A_REASON = (CHANGES, REACHES, STOPS)
-AGENT = "agent:"
 MARK = "[goal-event "
 HEAD = re.compile(r"\[goal-event 1 (start|change|reached|stop) ([0-9a-f]{12})\]")
 EVENT_ID, DIGEST = re.compile(r"[0-9a-f]{32}"), re.compile(r"[0-9a-f]{64}")
@@ -50,7 +49,7 @@ class Event:
 
     @property
     def counts(self) -> bool:
-        return not self.writer.startswith(AGENT)
+        return not self.writer.startswith(goal.AGENT)
 
     @property
     def said(self) -> dict[str, object]:

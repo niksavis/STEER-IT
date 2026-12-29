@@ -3,7 +3,7 @@
 STEER-IT has two kinds of goals:
 
 - A **goal that runs** says where the workspace or a project is going. It runs until you end it or confirm that it is reached. The page of goals in the cockpit shows it, with the running sessions that took a task of it.
-- A **goal of today** says what a project delivers today. It ends with the day. The check of orders uses it. The page of goals calls it "Order goal of today" and names who confirmed it: you, or the Orchestrator.
+- A **goal of today** says what a project delivers today. It ends with the day. The check of orders uses it. The page of goals calls it "Order goal of today" and names who confirmed it: you, the Orchestrator, or, in quotation marks, the name that your own [`confirm` program](#settings-that-you-can-add) gives.
 
 ## Start goals that run
 

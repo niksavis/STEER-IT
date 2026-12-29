@@ -139,7 +139,7 @@ def listed(page: Page, chosen: int, width: int, room: int, today: date) -> tuple
         lines += [Line(""), *(Line(f"  {line.text.strip()}", GREY) for text in notes for line in team.wrapped(visible(text), width - 4, 3))]
     left = max(room - len(failed), 0)
     at_end, place = max(len(lines) - left, 0), places.get(chosen, 0)
-    first = min(max(place - 1, 0) if chosen == len(page.rows) - 1 else max(place - left + 2, 0), at_end)
+    first = min(max(place - 1, 0) if chosen == len(page.rows) - 1 else max(place - max(left, 3) + 2, 0), at_end)
     seen = [number + 1 for number, at_line in places.items() if first < at_line < first + left]
     told = f"goals {seen[0]} to {seen[-1]} of {len(places)}" if seen and len(seen) < len(places) else ""
     return [*failed[:room], *lines[:min(left, 1)], *lines[first + 1 : first + left]], told
