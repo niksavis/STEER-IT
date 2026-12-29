@@ -1,0 +1,212 @@
+import json
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
+
+from steer_it import clean_files, clean_git, clean_use, resolver
+from steer_it.clean_files import Files, Unproved
+from steer_it.clean_git import GitError, Origin, Tree
+from steer_it.session import SourceError, visible
+
+JSON_VERSION = 1
+QUIET_SECONDS = 300
+UNUSED_SECONDS = 86400
+REMOVE, KEEP = "remove", "keep"
+WORKTREE, BRANCH = "worktree", "branch"
+ONLY_LISTS = "this version of steer clean only lists what it would remove. Run: steer clean --dry-run"
+MEGABYTE, GIGABYTE = 1_000_000, 1_000_000_000
+
+
+@dataclass(frozen=True)
+class Item:
+    repository: str
+    kind: str
+    name: str
+    path: str
+    branch: str
+    tip: str
+    size: int | None
+    action: str
+    reason: str
+    saves: str = ""
+
+
+@dataclass(frozen=True)
+class Repository:
+    name: str
+    place: Path
+    trees: tuple[Tree, ...]
+    origin: Origin
+    known: str
+    older: bool
+
+
+def run(dry_run: bool = False, as_json: bool = False) -> int:
+    if not dry_run:
+        print(f"steer: {ONLY_LISTS}", file=sys.stderr)
+        return 2
+    try:
+        items, problems = listed(Path.cwd())
+    except (SourceError, OSError) as error:
+        print(f"steer: {visible(str(error))}", file=sys.stderr)
+        return 1
+    if as_json:
+        print(json.dumps({"version": JSON_VERSION, "dry_run": True, "items": [asdict(item) for item in items], "problems": problems}))
+    else:
+        print(report(items))
+        for problem in problems:
+            print(f"steer: {problem}", file=sys.stderr)
+    return 1 if problems and not items else 0
+
+
+def listed(start: Path) -> tuple[list[Item], list[str]]:
+    items: list[Item] = []
+    problems: list[str] = []
+    users = clean_use.users()
+    for name, place in _places(start):
+        try:
+            items += _in(name, place, users)
+        except (SourceError, OSError) as error:
+            problems.append(f"{visible(name)}: {visible(str(error))}")
+    return items, problems
+
+
+def _places(start: Path) -> list[tuple[str, Path]]:
+    try:
+        root = resolver.workspace(start)
+        folders = [(root.name, root), *((path, root / path) for path in resolver.projects(root))]
+    except resolver.NoWorkspace:
+        top = Path(clean_git.text(start, "rev-parse", "--show-toplevel"))
+        folders = [(top.name, top)]
+    found: dict[Path, tuple[str, Path]] = {}
+    for name, folder in folders:
+        if (folder / ".git").exists():
+            found.setdefault(clean_git.common(folder), (name, folder))
+    return list(found.values())
+
+
+def _in(name: str, place: Path, users: clean_use.Users) -> list[Item]:
+    trees = clean_git.trees(place)
+    branches = clean_git.branches(place)
+    taken = {tree.branch for tree in trees} | clean_git.named_by_a_step(place)
+    try:
+        repository = _repository(name, place, trees)
+    except GitError as error:
+        loose = [branch for branch in branches if branch not in taken]
+        return [_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path), str(error)) for tree in trees[1:]] + [_item(name, BRANCH, branch, branch, branches[branch], "", str(error)) for branch in loose]
+    found = [_judged(_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path)), repository, lambda tree=tree: _worktree(repository, tree, users)) for tree in trees[1:]]
+    for branch, tip in branches.items():
+        if branch not in taken and branch != repository.origin.default:
+            found.append(_judged(_item(name, BRANCH, branch, branch, tip, ""), repository, lambda branch=branch, tip=tip: _branch(repository, branch, tip)))
+    return found
+
+
+def _repository(name: str, place: Path, trees: list[Tree]) -> Repository:
+    origin = clean_git.origin(place)
+    if clean_git.has(place, origin.tip):
+        return Repository(name, place, tuple(trees), origin, origin.tip, False)
+    own = f"refs/remotes/{clean_git.ORIGIN}/{origin.default}"
+    if not clean_git.has(place, own):
+        raise GitError(f"this copy has never fetched {origin.default} of {clean_git.ORIGIN}, so nothing is proved here")
+    return Repository(name, place, tuple(trees), origin, clean_git.text(place, "rev-parse", own), True)
+
+
+def _item(repository: str, kind: str, name: str, branch: str, tip: str, path: str, reason: str = "") -> Item:
+    return Item(repository, kind, name, path, branch, tip, None, KEEP, reason)
+
+
+def _judged(item: Item, repository: Repository, judge: Callable[[], tuple[int | None, str, str]]) -> Item:
+    try:
+        size, reason, saves = judge()
+    except (Unproved, SourceError, OSError) as error:
+        return replace(item, reason=str(error), size=_size(item))
+    if repository.older:
+        reason += f"; {clean_git.ORIGIN} is newer than this copy"
+    return replace(item, size=size, action=REMOVE, reason=reason, saves=saves)
+
+
+def _size(item: Item) -> int | None:
+    try:
+        return clean_files.size(Path(item.path)) if item.path and Path(item.path).is_dir() else None
+    except OSError:
+        return None
+
+
+def _worktree(repository: Repository, tree: Tree, users: clean_use.Users) -> tuple[int, str, str]:
+    if tree.gone:
+        raise Unproved("its folder is gone; to clear the entry, run: git worktree prune")
+    if not tree.branch:
+        raise Unproved("it is on no branch, so nothing names its commits")
+    if tree.branch == repository.origin.default:
+        raise Unproved(f"it is on {tree.branch}, the default branch")
+    if sum(tree.branch == other.branch for other in repository.trees) > 1:
+        raise Unproved(f"another worktree is on {visible(tree.branch)} too")
+    admin = clean_git.own(tree.path)
+    if step := clean_git.open_step(admin):
+        raise Unproved(f"a merge, rebase or bisect is open in it ({step})")
+    clean_use.check_lock(tree)
+    users.check(tree.path)
+    moment = clean_git.last_touch(admin)
+    if time.time() - moment < QUIET_SECONDS:
+        raise Unproved(f"Git worked in it {clean_git.ago(moment)} ago; it stays for {QUIET_SECONDS // 60} min after that")
+    how = _merged(repository, tree.branch, tree.head)
+    clean_use.check_lane(tree, repository.place, users.resting)
+    files = clean_files.check(tree, repository.trees[0].path)
+    logged = clean_git.commits_of(admin) + [commit for commit, _, _ in clean_git.log_of(repository.place, clean_git.HEADS + tree.branch)]
+    return files.size, how, _saves(repository, [tree.head, *logged], files)
+
+
+def _branch(repository: Repository, branch: str, tip: str) -> tuple[None, str, str]:
+    if branch in repository.origin.branches:
+        raise Unproved(f"{clean_git.ORIGIN} still has a branch of this name")
+    how = _merged(repository, branch, tip)
+    return None, how, _saves(repository, [tip, *(commit for commit, _, _ in clean_git.log_of(repository.place, clean_git.HEADS + branch))], Files())
+
+
+def _merged(repository: Repository, branch: str, tip: str) -> str:
+    log = clean_git.log_of(repository.place, clean_git.HEADS + branch)
+    if not log:
+        raise Unproved("Git kept no history of its branch, so STEER-IT cannot see if work began on it")
+    since = time.time() - log[-1][1]
+    if since < QUIET_SECONDS:
+        raise Unproved(f"its branch changed {clean_git.ago(log[-1][1])} ago; it stays for {QUIET_SECONDS // 60} min after that")
+    proof = clean_git.merged(repository.place, tip, repository.known, repository.origin.default)
+    if not proof.merged:
+        raise Unproved(proof.how + (f", as far as this copy knows; {clean_git.ORIGIN} is newer" if repository.older else ""))
+    if since < UNUSED_SECONDS and not any(clean_git.is_own(message) for _, _, message in log):
+        raise Unproved(f"it has no commit of its own yet and is new; it stays for {UNUSED_SECONDS // 3600} h")
+    return proof.how
+
+
+def _saves(repository: Repository, commits: list[str], files: Files) -> str:
+    count = len(clean_git.only_here(repository.place, commits, repository.known))
+    parts = [f"{count} commit{'s' if count > 1 else ''} that {repository.origin.default} does not have"] if count else []
+    if files.saved:
+        parts.append(f"{len(files.saved)} ignored file{'s' if len(files.saved) > 1 else ''}, {shown_size(files.saved_size)}")
+    return " and ".join(parts)
+
+
+def report(items: list[Item]) -> str:
+    if not items:
+        return "No worktree and no branch is left over."
+    lines = []
+    for repository in dict.fromkeys(item.repository for item in items):
+        lines += [visible(repository), *(_line(item) for item in items if item.repository == repository), ""]
+    gone = [item for item in items if item.action == REMOVE]
+    kept = [item for item in items if item.action == KEEP]
+    freed, held = (sum(item.size or 0 for item in some) for some in (gone, kept))
+    return "\n".join([*lines, f"Would remove {len(gone)} and free {shown_size(freed)}. Keeps {len(kept)} with {shown_size(held)}. This run changed nothing."])
+
+
+def _line(item: Item) -> str:
+    size = f", {shown_size(item.size)}" if item.size is not None else ""
+    saves = f"; saves first {item.saves}" if item.saves else ""
+    return f"  {item.action:<6}  {item.kind} {visible(item.name)}{size}: {visible(item.reason)}{saves}"
+
+
+def shown_size(size: int) -> str:
+    if size >= GIGABYTE:
+        return f"{size / GIGABYTE:.1f} GB"
+    return f"{size / MEGABYTE:.0f} MB" if size >= MEGABYTE else f"{size / 1000:.0f} kB"

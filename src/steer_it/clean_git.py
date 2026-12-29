@@ -1,0 +1,237 @@
+import os
+import subprocess
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from steer_it import repository
+from steer_it.session import SourceError, visible
+
+ORIGIN = "origin"
+HEADS = "refs/heads/"
+SECONDS = 60
+MOST_COMMITS = 400
+OFFLINE = dict(repository.QUIET)
+ONLINE = {name: value for name, value in OFFLINE.items() if name != "GIT_ALLOW_PROTOCOL"} | {"GIT_TERMINAL_PROMPT": "0", "SSH_ASKPASS_REQUIRE": "never", "GCM_INTERACTIVE": "never"}
+OPEN_STEPS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_LOG", "BISECT_START")
+NAMED_BY_A_STEP = ("rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START")
+OWN_STEPS = ("commit", "cherry-pick", "revert", "rebase", "am", "merge", "pull")
+FORWARD = "Fast-forward"
+
+
+class GitError(SourceError):
+    pass
+
+
+@dataclass(frozen=True)
+class Tree:
+    path: Path
+    head: str
+    branch: str
+    locked: str | None
+    gone: bool
+
+
+@dataclass(frozen=True)
+class Origin:
+    default: str
+    tip: str
+    branches: frozenset[str]
+
+
+@dataclass(frozen=True)
+class Proof:
+    merged: bool
+    how: str
+
+
+def run(place: Path, *words: str, given: bytes | None = None, good: tuple[int, ...] = (0,), online: bool = False, extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[bytes]:
+    kept = {name: value for name, value in os.environ.items() if not name.startswith("GIT_") and name != "SSH_ASKPASS"}
+    source = {"input": given} if given is not None else {"stdin": subprocess.DEVNULL}
+    try:
+        done = subprocess.run(["git", "-c", "core.fsmonitor=false", *words], cwd=place, env=kept | (ONLINE if online else OFFLINE) | (extra or {}), capture_output=True, timeout=SECONDS, start_new_session=True, **source)
+    except subprocess.TimeoutExpired:
+        raise GitError(f"git {words[0]} gave no answer in {SECONDS} seconds") from None
+    except OSError as error:
+        raise GitError(f"git did not start: {error.strerror}") from None
+    if done.returncode not in good:
+        raise GitError(f"git {words[0]} failed")
+    return done
+
+
+def text(place: Path, *words: str) -> str:
+    return os.fsdecode(run(place, *words).stdout).strip()
+
+
+def common(place: Path) -> Path:
+    return Path(text(place, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
+
+
+def own(place: Path) -> Path:
+    return Path(text(place, "rev-parse", "--absolute-git-dir")).resolve()
+
+
+def trees(place: Path) -> list[Tree]:
+    found = []
+    for block in os.fsdecode(run(place, "worktree", "list", "--porcelain", "-z").stdout).split("\0\0"):
+        facts = dict(part.partition(" ")[::2] for part in block.strip("\0").split("\0") if part)
+        if "worktree" in facts:
+            path = Path(facts["worktree"])
+            found.append(Tree(path, facts.get("HEAD", ""), facts.get("branch", "").removeprefix(HEADS), facts.get("locked"), "prunable" in facts or not path.is_dir()))
+    return found
+
+
+def branches(place: Path) -> dict[str, str]:
+    lines = text(place, "for-each-ref", "--format=%(objectname) %(refname)", HEADS).splitlines()
+    return {name.removeprefix(HEADS): tip for tip, _, name in (line.partition(" ") for line in lines)}
+
+
+def origin(place: Path) -> Origin:
+    if ORIGIN not in text(place, "remote").split("\n"):
+        raise GitError(f"it has no remote named {ORIGIN}, so nothing proves that work is saved")
+    try:
+        lines = os.fsdecode(run(place, "ls-remote", "--symref", ORIGIN, "HEAD", HEADS + "*", online=True).stdout).splitlines()
+    except GitError as error:
+        raise GitError(f"{ORIGIN} gave no answer ({error}), so nothing proves that work is saved") from None
+    named = [line.split("\t")[0].removeprefix("ref: ") for line in lines if line.startswith("ref: ") and line.endswith("\tHEAD")]
+    tips = {name: tip for tip, _, name in (line.partition("\t") for line in lines if not line.startswith("ref: "))}
+    if len(named) != 1 or not named[0].startswith(HEADS) or named[0] not in tips:
+        raise GitError(f"{ORIGIN} names no default branch, so nothing proves that work is saved")
+    return Origin(named[0].removeprefix(HEADS), tips[named[0]], frozenset(name.removeprefix(HEADS) for name in tips if name.startswith(HEADS)))
+
+
+def has(place: Path, commit: str) -> bool:
+    return run(place, "cat-file", "-e", f"{commit}^{{commit}}", good=(0, 1, 128)).returncode == 0
+
+
+def is_ancestor(place: Path, one: str, other: str) -> bool:
+    return run(place, "merge-base", "--is-ancestor", one, other, good=(0, 1)).returncode == 0
+
+
+def merged(place: Path, tip: str, default: str, name: str) -> Proof:
+    if is_ancestor(place, tip, default):
+        return Proof(True, f"merged into {name}")
+    base = os.fsdecode(run(place, "merge-base", tip, default, good=(0, 1)).stdout).strip()
+    if not base:
+        return Proof(False, f"it shares no commit with {name} of {ORIGIN}")
+    paths = run(place, "diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", base, tip).stdout
+    ahead = text(place, "rev-list", "--count", f"{default}..{tip}")
+    unmerged = f"{ahead} of its commits {'is' if ahead == '1' else 'are'} not on {name} of {ORIGIN}"
+    if not paths:
+        return Proof(False, f"{unmerged}, and together they change nothing, so no comparison can prove them")
+    if _special(place, paths, tip, default):
+        return Proof(False, f"{unmerged}, and a merge rule of Git for one of its files makes a comparison unsafe")
+    if _landed(place, paths, base, tip, default):
+        return Proof(True, f"its changes are on {name} by a squash or a rebase")
+    return Proof(False, unmerged)
+
+
+def _special(place: Path, paths: bytes, *commits: str) -> bool:
+    if run(place, "config", "--get", "merge.default", good=(0, 1)).stdout:
+        return True
+    for commit in commits:
+        found = run(place, "check-attr", f"--source={commit}", "-z", "--stdin", "merge", given=paths).stdout.split(b"\0")
+        if any(value != b"unspecified" for value in found[2::3]):
+            return True
+    return False
+
+
+def _landed(place: Path, paths: bytes, base: str, tip: str, default: str) -> bool:
+    asked = b"\n".join([default.encode(), b"^" + base.encode(), b"--", *(path for path in paths.split(b"\0") if path)]) + b"\n"
+    if b"\n" in paths:
+        return False
+    listed = run(place, "--literal-pathspecs", "rev-list", "--first-parent", f"--max-count={MOST_COMMITS}", "--format=%T", "--no-commit-header", "--stdin", given=asked).stdout.split()
+    commits = run(place, "--literal-pathspecs", "rev-list", "--first-parent", f"--max-count={MOST_COMMITS}", "--stdin", given=asked).stdout.split()
+    with _objects_aside(place) as aside:
+        for commit, tree in zip(commits, listed, strict=True):
+            done = run(place, "merge-tree", "--write-tree", "--no-messages", "-z", commit.decode(), tip, good=(0, 1), extra=aside)
+            if done.returncode == 0 and done.stdout.split(b"\0")[0] == tree:
+                return True
+    return False
+
+
+@contextmanager
+def _objects_aside(place: Path) -> Iterator[dict[str, str]]:
+    objects = str(common(place) / "objects")
+    if os.pathsep in objects or objects.startswith('"'):
+        raise GitError("the folder name of the repository has a character that Git needs for itself")
+    with TemporaryDirectory(prefix="steer-it-clean-") as folder:
+        yield {"GIT_OBJECT_DIRECTORY": folder, "GIT_ALTERNATE_OBJECT_DIRECTORIES": objects}
+
+
+def open_step(admin: Path) -> str:
+    return next((name for name in OPEN_STEPS if (admin / name).exists()), "")
+
+
+def named_by_a_step(place: Path) -> set[str]:
+    home = common(place)
+    found = set()
+    for admin in (home, *(home / "worktrees").glob("*")):
+        for name in NAMED_BY_A_STEP:
+            try:
+                found.add((admin / name).read_text(encoding="utf-8").strip().removeprefix(HEADS))
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+    return found
+
+
+def log_of(place: Path, ref: str) -> list[tuple[str, float, str]]:
+    return _log(common(place) / "logs" / ref)
+
+
+def commits_of(admin: Path) -> list[str]:
+    try:
+        before = [(admin / "ORIG_HEAD").read_text(encoding="utf-8").strip()]
+    except FileNotFoundError:
+        before = []
+    return before + [commit for commit, _, _ in _log(admin / "logs" / "HEAD")]
+
+
+def _log(path: Path) -> list[tuple[str, float, str]]:
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        return []
+    return [_entry(line) for line in lines if line]
+
+
+def _entry(line: str) -> tuple[str, float, str]:
+    head, _, message = line.partition("\t")
+    words = head.split()
+    try:
+        return words[1], float(words[-2]), message
+    except (IndexError, ValueError):
+        raise GitError("the history of a branch in the Git folder cannot be read") from None
+
+
+def is_own(message: str) -> bool:
+    return message.partition(":")[0].split(" ")[0] in OWN_STEPS and FORWARD not in message
+
+
+def last_touch(admin: Path) -> float:
+    times = [0.0]
+    for name in ("HEAD", "logs/HEAD", "index"):
+        try:
+            times.append((admin / name).stat().st_mtime)
+        except FileNotFoundError:
+            continue
+    return max(times)
+
+
+def only_here(place: Path, tips: list[str], default: str) -> list[str]:
+    known = [tip for tip in dict.fromkeys(tips) if tip.strip("0") and has(place, tip)]
+    if not known:
+        return []
+    return os.fsdecode(run(place, "rev-list", "--stdin", given="\n".join([*known, f"^{default}", ""]).encode()).stdout).split()
+
+
+def ago(moment: float, now: float | None = None) -> str:
+    minutes = max(0, int(((now if now is not None else time.time()) - moment) // 60))
+    return f"{minutes} min" if minutes < 120 else f"{minutes // 60} h"
+
+
+def shown(path: str) -> str:
+    return visible(path)
