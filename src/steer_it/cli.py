@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_propose, goal_set, goal_start, goals, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, mail_command, migration, move, needs, note_command, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
+from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, clean, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_propose, goal_set, goal_start, goals, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, mail_command, migration, move, needs, note_command, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -432,6 +432,10 @@ def main() -> int:
     command = changes.add_parser("add", help="list the project at PATH in the workspace file and make Claude Code read its AGENTS.md; a second run adds nothing")
     command.set_defaults(run=workspace.run_add)
     command.add_argument("path", help="the top folder of a git repository inside the workspace")
+    command = commands.add_parser("clean", help="list the worktrees and branches that coding agents left behind in the workspace, with the size, the reason and what would happen; it removes nothing yet")
+    command.set_defaults(run=clean.run)
+    command.add_argument("--dry-run", action="store_true", help="list each item and change nothing")
+    command.add_argument("--json", action="store_true", dest="as_json", help="print the list for another program")
     command = commands.add_parser("server", help="start, stop or check the STEER-IT server that checks signed answers to gated tool calls")
     changes = command.add_subparsers(required=True)
     for name, run, text in (
