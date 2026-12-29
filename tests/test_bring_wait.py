@@ -5,12 +5,13 @@ import json
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import bring, bring_wait, engine, host_tab, idle, mail, processes, progress, role
+from steer_it import bring, bring_wait, engine, host_tab, idle, mail, processes, role
 from steer_it.session import SourceError, state_folder
 from tests.test_mail import Boxes
 
@@ -26,16 +27,13 @@ class Waits(Boxes):
         self.who = {"name": "W1", "number": 1}
         self.about = {"sessionId": "plum", "name": "W1", "kind": "interactive", "status": "busy"}
         self.others: dict[int, list[str]] = {}
-        self.closed: dict[str, float] = {}
         self.beside: dict[int, int] = {}
-        self.asked: list[tuple[set[str], float]] = []
         self.tab: host_tab.Tab | None = TAB
         for patch in (
             mock.patch.object(bring_wait.seen, "vendor_process", return_value=OWNER),
             mock.patch.object(bring_wait.seen, "started", side_effect=self.started),
             mock.patch.object(bring_wait.role_holder, "who", side_effect=lambda _: self.who),
             mock.patch.object(bring_wait.claude, "of_process", side_effect=lambda *_: self.about),
-            mock.patch.object(progress, "closed_since", side_effect=self.closed_since),
             mock.patch.object(bring_wait.processes, "every", side_effect=lambda: {pid: processes.Process(pid, 1, 1, "claude", "S", 0, 0) for pid in self.others}),
             mock.patch.object(bring_wait.host_tab, "_words", side_effect=lambda pid: self.others[pid]),
             mock.patch.object(bring_wait.host_tab, "of", side_effect=lambda *_: self.tab),
@@ -45,10 +43,6 @@ class Waits(Boxes):
         ):
             patch.start()
             self.addCleanup(patch.stop)
-
-    def closed_since(self, _: Path, sessions: set[str], since: float) -> dict[str, float]:
-        self.asked.append((sessions, since))
-        return {name: at for name, at in self.closed.items() if name in sessions and at >= since}
 
     def started(self, pid: int) -> int | None:
         if pid != OWNER[0]:
@@ -328,33 +322,29 @@ class Rows(Waits):
                 self.assertIn(f"{names[0]} got 20 messages from {names[-1]}", why)
 
     def stopped(self) -> str:
-        bring_wait._change(OWNER, lambda kept: replace(kept, session="plum", rests_since=self.now, sent={"O1": (self.now,) * bring.MOST_FROM_ONE}))
+        bring_wait._change(OWNER, lambda kept: replace(kept, session="plum", rests_since=self.now, sent={"O1": bring.MOST_FROM_ONE}))
         return self.send("O1", "W1", mail.NOTE, "rain")
 
-    def test_a_task_that_the_receiver_or_the_sender_finished_lets_it_go_on(self) -> None:
-        for number, (name, comes) in enumerate((("W1", True), ("O1", True), ("O2", False))):
-            with self.subTest(name), self.process((4242, 300 + number, "claude")), mock.patch.object(bring_wait.time, "time", side_effect=lambda: self.now + 5000):
-                self.closed = {}
-                key = self.stopped()
-                self.assertEqual(self.event("Stop"), (0, ""))
-                self.closed = {name: self.now + 5000}
-                self.assertEqual(self.event("Stop")[0] == bring.WAKES, comes)
-                self.assertEqual(self.state(key)[1] == "", comes)
-                self.take("W1")
+    def test_a_restart_goes_on_with_the_count_and_the_schedules_of_the_conversation(self) -> None:
+        key = self.stopped()
+        self.event("PostToolUse", tool_name="CronCreate", tool_input={"prompt": "look"})
+        idle._only((4243, 8, "claude"), idle.BRING).close()
+        for number, session, comes in ((300, "plum", False), (301, "pear", True)):
+            with self.subTest(session), self.process((4242, number, "claude")):
+                self.about |= {"sessionId": session}
+                self.assertEqual(self.event("SessionStart", session_id=session, source="resume")[0] == bring.WAKES, comes)
+                self.assertEqual("got 20 messages from O1" in self.state(key)[1], not comes)
+                self.assertEqual(bring_wait._kept(OWNER).scheduled_it("look"), not comes)
 
-    def test_an_old_finished_task_lets_nothing_go_on(self) -> None:
-        self.closed = {"W1": 999.0}
-        with mock.patch.object(bring_wait.time, "time", side_effect=lambda: self.now):
-            self.stopped()
-            self.assertEqual(self.event("Stop"), (0, ""))
-
-    def test_a_finished_task_is_asked_for_only_while_a_message_is_held_and_seldom(self) -> None:
-        looked = bring_wait.Looked()
-        asked = [looked.asks(held, now) for held, now in ((set(), 0.0), ({"a"}, 1.0), ({"a"}, 299.0), ({"a", "b"}, 30.0), ({"a", "b"}, 61.0), ({"b"}, 300.0), ({"b"}, 361.0))]
-        self.assertEqual(asked, [False, True, False, False, True, False, True])
-        self.send("O1", "W1", mail.NOTE, "rain")
-        self.event("Stop")
-        self.assertEqual(self.asked, [])
+    def test_the_count_of_a_conversation_goes_with_a_word_of_the_person_and_after_a_month(self) -> None:
+        self.stopped()
+        place = bring_wait._of_conversation("plum")
+        self.event("UserPromptSubmit", lives=0, prompt="go on")
+        self.assertEqual(bring.Kept.of(json.loads(place.read_text())).sent, {})
+        for age, stays in ((bring_wait.LASTS - 60, True), (bring_wait.LASTS + 60, False)):
+            os.utime(place, (time.time() - age,) * 2)
+            self.event("SessionStart", lives=0, session_id="pear", source="startup")
+            self.assertEqual(place.exists(), stays)
 
     def test_a_schedule_of_the_session_does_not_lift_it_and_the_same_word_of_the_person_twice_does(self) -> None:
         self.stopped()
@@ -424,7 +414,7 @@ class Again(Waits):
     def test_a_message_that_comes_again_from_a_stopped_sender_says_why(self) -> None:
         key = self.send("O1", "W1", mail.QUESTION, "which tree?")
         self.assertEqual(self.event("SessionStart", source="startup")[0], bring.WAKES)
-        bring_wait._change(OWNER, lambda kept: replace(kept, sent={"O1": (self.now,) * bring.MOST_FROM_ONE}))
+        bring_wait._change(OWNER, lambda kept: replace(kept, sent={"O1": bring.MOST_FROM_ONE}))
         self.assertEqual(self.event("SessionStart", source="clear"), (0, ""))
         self.assertIn("20 messages from O1", self.state(key)[1])
 
@@ -455,11 +445,11 @@ class Again(Waits):
         self.assertEqual(self.state(old), ("stored", bring_wait.NO_TURN.format(name="W1")))
 
     def test_a_reason_changes_when_the_person_sends_the_typed_text(self) -> None:
-        for screen, sent, reason in ((host_tab.Screen("❯ half", typed="half"), {}, "text that was not sent"), (CLEAR, {"O1": (1000.0,) * bring.MOST_FROM_ONE}, "20 messages from O1")):
+        for screen, sent, reason in ((host_tab.Screen("❯ half", typed="half"), {}, "text that was not sent"), (CLEAR, {"O1": bring.MOST_FROM_ONE}, "20 messages from O1")):
             with self.subTest(reason), self.process((4242, 300 + len(sent), "claude")):
                 key = self.lost()
                 self.event("UserPromptSubmit", prompt="hello")
-                bring_wait._change(OWNER, lambda kept, sent=sent: replace(kept, sent={each: (self.now,) * len(times) for each, times in sent.items()}))
+                bring_wait._change(OWNER, lambda kept, sent=sent: replace(kept, sent=sent))
                 self.screens = [screen]
                 self.assertEqual(self.event("Stop"), (0, ""))
                 self.assertIn(reason, self.state(key)[1])

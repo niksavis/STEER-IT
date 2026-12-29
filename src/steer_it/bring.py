@@ -39,7 +39,7 @@ def hooks(program: str, seconds: int) -> dict[str, list[dict]]:
     return found
 
 
-def _mark(text: str) -> str:
+def mark(text: str) -> str:
     return hashlib.sha256(text.strip().encode(errors="backslashreplace")).hexdigest()
 
 
@@ -50,7 +50,7 @@ class Kept:
     again: bool = False
     brought: tuple[str, ...] = ()
     asked: bool = False
-    sent: Mapping[str, tuple[float, ...]] = field(default_factory=dict)
+    sent: Mapping[str, int] = field(default_factory=dict)
     session: str = ""
     waits: tuple[str, ...] = ()
     scheduled: tuple[str, ...] = ()
@@ -61,10 +61,10 @@ class Kept:
             wakes, since, sent = found["wakes"], found["rests_since"], found["sent"]
             if type(wakes) is not int or not isinstance(sent, dict):
                 raise TypeError
-            times = {str(sender): tuple(float(at) for at in each) for sender, each in sent.items()}
+            counts = {str(sender): int(each) for sender, each in sent.items()}
             brought = tuple(map(str, found["brought"]))
-            waits, scheduled = (tuple(map(str, found.get(name, ()))) for name in ("waits", "scheduled"))
-            return cls(wakes, None if since is None else float(str(since)), found["again"] is True, brought, found["asked"] is not False, times, str(found["session"]), waits, scheduled)
+            waits, scheduled = (tuple(map(str, found[name])) for name in ("waits", "scheduled"))
+            return cls(wakes, None if since is None else float(str(since)), found["again"] is True, brought, found["asked"] is not False, counts, str(found["session"]), waits, scheduled)
         except (KeyError, OverflowError, TypeError, ValueError):
             return cls(wakes=MOST_IN_A_ROW, asked=True)
 
@@ -78,14 +78,17 @@ class Kept:
             return replace(self, rests_since=None, wakes=self._row(now) + 1)
         return replace(self, rests_since=None, wakes=self._row(now), again=True, brought=()).goes_on()
 
+    def counts_from(self, before: Self) -> Self:
+        return replace(self, sent=before.sent, scheduled=before.scheduled)
+
     def goes_on(self) -> Self:
         return replace(self, sent={}, waits=())
 
     def schedules(self, text: str) -> Self:
-        return replace(self, scheduled=(*(each for each in self.scheduled if each != _mark(text)), _mark(text))[-SCHEDULED_KEPT:])
+        return replace(self, scheduled=(*(each for each in self.scheduled if each != mark(text)), mark(text))[-SCHEDULED_KEPT:])
 
     def scheduled_it(self, text: str) -> bool:
-        return _mark(text) in self.scheduled
+        return mark(text) in self.scheduled
 
     def typed(self, now: float) -> Self:
         return replace(self, rests_since=None, wakes=self._row(now))
@@ -120,18 +123,13 @@ class Kept:
         return max(now, (now if self.rests_since is None else self.rests_since) + PAUSE)
 
     def woken(self, now: float, senders: Iterable[str]) -> Self:
-        counts = Counter(senders)
-        sent = {sender: (*self.sent.get(sender, ()), *[now] * counts[sender]) for sender in {*self.sent, *counts}}
-        return replace(self, wakes=self._row(now) + 1, sent=sent)
-
-    def finished(self, sender: str, at: float) -> Self:
-        return replace(self, sent={**self.sent, sender: tuple(each for each in self.sent.get(sender, ()) if each > at)})
+        return replace(self, wakes=self._row(now) + 1, sent=dict(Counter(self.sent) + Counter(senders)))
 
     def stopped(self) -> set[str]:
         return {sender for sender in self.sent if self.room(sender) <= 0}
 
     def room(self, sender: str) -> int:
-        return MOST_FROM_ONE - len(self.sent.get(sender, ()))
+        return MOST_FROM_ONE - self.sent.get(sender, 0)
 
     def holds(self, writers: Iterable[str]) -> Self:
         return replace(self, waits=tuple(sorted(self.stopped() & {*writers})))

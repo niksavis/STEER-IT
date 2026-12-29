@@ -9,7 +9,7 @@ from unittest import mock
 from steer_it import bring, bring_wait, consent, entries, exchange_notice, idle, privacy, role_holder, seen, watch
 from steer_it.session import state_folder
 
-FULL = {"O1": (1.0,) * bring.MOST_FROM_ONE}
+FULL = {"O1": bring.MOST_FROM_ONE}
 
 
 class ExchangeNotice(unittest.TestCase):

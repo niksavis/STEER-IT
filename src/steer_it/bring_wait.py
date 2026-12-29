@@ -1,24 +1,24 @@
+import contextlib
 import fcntl
 import os
 import sys
 import time
 from collections import Counter
 from collections.abc import Callable, Collection
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
-from steer_it import bring, claude, hook, host_tab, idle, mail, mail_command, own_text, processes, progress, role_holder, seen
-from steer_it.session import SourceError, private
+from steer_it import bring, claude, hook, host_tab, idle, mail, mail_command, own_text, processes, role_holder, seen
+from steer_it.session import SourceError, private, state_folder
 
 FOLDER = idle.BRING
 LOOKS = 0.5
 FIRST_AGAIN = 1.0
 LAST_AGAIN = 5.0
 SELDOM = 60.0
-FINISHED_EVERY = 300.0
 BETWEEN = 0.2
 TRIES = 5
-HOLDS = "{name} got {most} messages from {sender} since the person last wrote there, and STEER-IT saw no task of the two finished in that time. This one waits. It comes when the person writes to {name}, lets it go on in the cockpit, or one of the two finishes a task"
+HOLDS = "{name} got {most} messages from {sender} since the person last wrote there. This one waits. It comes when the person writes to {name} or lets it go on in the cockpit"
 LONG = "a message of {sender} to {name} has more text or lines than STEER-IT can bring into a session. This one waits until {name} runs steer mail read"
 NO_TURN = "STEER-IT brought this message to {name} and did not see a turn begin with it. STEER-IT brings it once more when {name} rests after the person wrote there or after {name} started again"
 TYPED = "the input line of {name} holds text that was not sent. STEER-IT brings this message when that line is empty"
@@ -26,23 +26,9 @@ UNSEEN = "STEER-IT cannot see an empty input line of {name}. A question, a dialo
 NO_VIEW = "STEER-IT cannot find the one tab that shows {name}, or the session is open in a second view, so it cannot see if text or a question is open there. STEER-IT brings this message when it can see that"
 WORKS = "the count of messages and notices in a row for {name} is at {most} or more, and STEER-IT did not see the command {receipt} run. STEER-IT brings this message when {name} has rested for about 2 seconds"
 MOST_TEXT = 9_300
+LASTS = 30 * 86_400
 
 type Owner = tuple[int, int, str]
-
-
-@dataclass
-class Looked:
-    told: dict[str, str] = field(default_factory=dict)
-    held: frozenset[str] = frozenset()
-    asked_at: float | None = None
-
-    def asks(self, held: set[str], now: float) -> bool:
-        if not held:
-            return False
-        if self.asked_at is not None and now - self.asked_at < (FINISHED_EVERY if held <= self.held else SELDOM):
-            return False
-        self.held, self.asked_at = frozenset(held), now
-        return True
 
 
 def run() -> int:
@@ -74,7 +60,7 @@ def _applies(owner: Owner, event: dict) -> None:
     elif name == "PermissionRequest" and bring.RECEIPT in command:
         _change(owner, bring.Kept.was_asked)
     elif name == "SessionStart":
-        _change(owner, lambda kept: replace(kept if event.get("source") == "compact" else kept.starts(now), session=session))
+        _change(owner, lambda kept: replace(kept if event.get("source") == "compact" else _before(session, kept).starts(now), session=session))
     elif name == "UserPromptSubmit":
         text = str(event.get("prompt") or "")
         ours = _arrived(owner, text)
@@ -94,7 +80,7 @@ def _arrived(owner: Owner, prompt: str) -> bool:
 
 
 def _waits(owner: Owner) -> int:
-    looked = Looked()
+    told: dict[str, str] = {}
     before, step, due = None, FIRST_AGAIN, 0.0
     while seen.started(owner[0]) == owner[1]:
         marks = _marks(owner)
@@ -102,7 +88,7 @@ def _waits(owner: Owner) -> int:
             before, step, due = marks, FIRST_AGAIN, 0.0
         if time.monotonic() >= due:
             try:
-                text, wait = _look(owner, looked)
+                text, wait = _look(owner, told)
             except Exception:
                 text, wait = "", FIRST_AGAIN
             if text:
@@ -114,15 +100,14 @@ def _waits(owner: Owner) -> int:
     return 0
 
 
-def _look(owner: Owner, looked: Looked | None = None) -> tuple[str, float]:
+def _look(owner: Owner, told: dict[str, str] | None = None) -> tuple[str, float]:
     entry = role_holder.who(owner[:2])
     if entry is None:
         return "", FIRST_AGAIN
-    looked = looked or Looked()
     name, number, rules = entry["name"], entry["number"], mail_command.RULES
     about = claude.of_process(owner[0], owner[1])
     unread = mail.waiting(name, number, rules)
-    kept, now = _rested(_holds(owner, name, about, unread, looked), about), time.monotonic()
+    kept, now = _rested(_holds(owner, unread), about), time.monotonic()
     new, again, reasons = _sorted(name, unread, kept, now)
     due, wait, why = new or again, _pause(new, again, kept, now), ""
     if due and not wait:
@@ -130,7 +115,7 @@ def _look(owner: Owner, looked: Looked | None = None) -> tuple[str, float]:
         wait = FIRST_AGAIN if why else 0.0
     elif new and kept.rests_since is None:
         why = WORKS.format(most=bring.MOST_IN_A_ROW, name=name, receipt=bring.RECEIPT)
-    _says(name, number, unread, reasons | (dict.fromkeys(_keys([*new, *again]), why) if why else {}), looked.told)
+    _says(name, number, unread, reasons | (dict.fromkeys(_keys([*new, *again]), why) if why else {}), {} if told is None else told)
     if wait:
         return "", wait
     handed, _, _ = mail.bring(name, number, rules, _keys(_within(due, kept)))
@@ -140,16 +125,8 @@ def _look(owner: Owner, looked: Looked | None = None) -> tuple[str, float]:
     return f"{bring.ASKS if kept.asks() else bring.FOLLOW}\n\n{mail.together(handed)}", 0.0
 
 
-def _holds(owner: Owner, name: str, about: dict, unread: list[mail.Handed], looked: Looked) -> bring.Kept:
+def _holds(owner: Owner, unread: list[mail.Handed]) -> bring.Kept:
     kept, writers = _kept(owner), {mail.writer(one) for one in unread}
-    stopped = kept.stopped() & writers
-    if looked.asks({one.message["id"] for one in unread if mail.writer(one) in stopped}, time.monotonic()):
-        started = time.time() - time.monotonic()
-        since = min(min(kept.sent[sender]) for sender in stopped) + started
-        done = progress.closed_since(Path(str(about.get("cwd") or "/")), {name, *stopped}, since)
-        for sender in stopped:
-            if at := max(done.get(name, 0.0), done.get(sender, 0.0)):
-                kept = _change(owner, lambda found, sender=sender, at=at: found.finished(sender, at - started))
     return kept if kept.holds(writers) == kept else _change(owner, lambda found: found.holds(writers))
 
 
@@ -267,6 +244,22 @@ def _change(owner: Owner, work: Callable[[bring.Kept], bring.Kept]) -> bring.Kep
     seen._private(place.parent)
     with open(place.with_suffix(".change"), "w", encoding="utf-8", opener=private) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        kept = work(_kept(owner))
+        before = _kept(owner)
+        kept = work(before)
         seen._replace(place, asdict(kept))
+        if kept.session and (kept.session, kept.sent, kept.scheduled) != (before.session, before.sent, before.scheduled):
+            seen._replace(_of_conversation(kept.session), asdict(kept))
     return kept
+
+
+def _of_conversation(session: str) -> Path:
+    return state_folder().resolve() / FOLDER / f"of-{bring.mark(session)}.json"
+
+
+def _before(session: str, kept: bring.Kept) -> bring.Kept:
+    place = _of_conversation(session)
+    for old in place.parent.glob("of-*.json"):
+        with contextlib.suppress(FileNotFoundError):
+            if time.time() - old.stat().st_mtime > LASTS:
+                old.unlink()
+    return kept.counts_from(bring.Kept.of(seen.read(place))) if place.exists() else kept

@@ -98,19 +98,14 @@ class Brake(unittest.TestCase):
                 self.assertEqual(kept.prompt(prompt, False, 100.0).stopped(), {"O1"})
         self.assertEqual(kept.prompt(THE_PERSON, False, 100.0).stopped(), set())
 
-    def test_a_finished_task_takes_only_the_messages_before_it_from_the_count_of_that_sender(self) -> None:
-        kept = after(after(after(bring.Kept(), 15, 100.0), 5, 200.0), bring.MOST_FROM_ONE, 100.0, "O2")
-        for at, room in ((99.0, 0), (100.0, 15), (150.0, 15), (200.0, 20)):
-            with self.subTest(at):
-                done = kept.finished("O1", at)
-                self.assertEqual((done.room("O1"), done.finished("O1", at).room("O1"), done.room("O2")), (room, room, 0))
-
     def test_only_a_stopped_sender_with_a_waiting_message_is_held_and_the_person_lets_it_go_on(self) -> None:
         kept = after(after(bring.Kept(), bring.MOST_FROM_ONE, 100.0), bring.MOST_FROM_ONE, 100.0, "O2")
         self.assertEqual(kept.holds(["O2", "O3"]).waits, ("O2",))
         self.assertEqual(kept.holds(["O2"]).holds([]).waits, ())
         for lifted in (kept.holds(["O2"]).goes_on(), kept.holds(["O2"]).prompt(THE_PERSON, False, 100.0)):
             self.assertEqual((lifted.waits, lifted.stopped()), ((), set()))
+            self.assertEqual(after(lifted, bring.MOST_FROM_ONE - 1, 200.0).stopped(), set())
+            self.assertEqual(after(lifted, bring.MOST_FROM_ONE, 200.0).stopped(), {"O1"})
 
     def test_the_session_scheduled_only_the_texts_that_it_gave_and_the_newest_stay(self) -> None:
         kept = bring.Kept()
@@ -120,12 +115,9 @@ class Brake(unittest.TestCase):
         self.assertNotIn("look", str(asdict(kept)))
         self.assertEqual(kept.schedules("look 1").scheduled[-1], bring.Kept().schedules("look 1").scheduled[0])
 
-    def test_a_state_file_of_the_version_before_still_counts(self) -> None:
-        kept = after(bring.Kept(), 3, 100.0)
-        old = {name: value for name, value in asdict(kept).items() if name not in ("waits", "scheduled")}
-        self.assertEqual(bring.Kept.of(old), kept)
-        full = kept.schedules("look").holds(["O1"])
-        self.assertEqual(bring.Kept.of(asdict(full)), full)
+    def test_a_state_file_keeps_the_count_and_the_schedules(self) -> None:
+        full = after(bring.Kept(), bring.MOST_FROM_ONE, 100.0).schedules("look").holds(["O1"])
+        self.assertEqual((bring.Kept.of(asdict(full)), full.waits), (full, ("O1",)))
 
 
 class OfferedAgain(unittest.TestCase):

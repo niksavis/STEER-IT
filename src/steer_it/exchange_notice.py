@@ -18,17 +18,17 @@ class Held:
     senders: tuple[str, ...]
 
     def told(self) -> str:
-        return f"{self.receiver} holds back new messages of {', '.join(self.senders)}: {bring.MOST_FROM_ONE} from one sender came since you last wrote there, and no task was finished"
+        return f"{self.receiver} holds back new messages of {', '.join(self.senders)}: {bring.MOST_FROM_ONE} from one sender came since you last wrote there"
 
 
 def held() -> list[Held]:
     found = []
     for place in sorted((state_folder().resolve() / idle.BRING).glob("*-*.json")):
         pid, _, began = place.stem.partition("-")
-        waits = bring.Kept.of(seen.read(place)).waits
-        if not waits or not (pid + began).isdigit() or seen.started(int(pid)) != int(began):
+        if not (pid + began).isdigit() or seen.started(int(pid)) != int(began):
             continue
-        if entry := role_holder.who((int(pid), int(began))):
+        waits = bring.Kept.of(seen.read(place)).waits
+        if waits and (entry := role_holder.who((int(pid), int(began)))):
             tools = {each["name"]: each["tool"] for each in entries.every()[0] if each["open"]}
             found.append(Held(int(pid), int(began), entry["name"], tuple(privacy.name_with(tools.get(name, ""), name) for name in waits)))
     return found
