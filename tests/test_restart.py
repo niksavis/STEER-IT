@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, caller, claude, cli, control, delivery, herdr, hook, idle, lifecycle, move, needs, processes, restart, role, role_holder, seat, seen, start_values, state, tracker, turn_end, watch
+from steer_it import asked, background_list, caller, claude, cli, control, delivery, herdr, hook, idle, lifecycle, move, needs, processes, restart, role, role_holder, seat, seen, start_values, state, tracker, turn_end, watch
 from steer_it.session import Group, SourceError, state_folder
 from tests.test_move import ATTACH, COPIED, IDENTITY, Window
 
@@ -397,6 +397,17 @@ class Restarts(Restarting):
         self.assertEqual(self.calls()[0][1:], ["--bg", "--resume", IDENTITY])
         self.assertIn("It goes on in plan mode", out)
         self.assertIn("cannot see it: background tasks, subagents and timers, because steer hook --state kept no count of them at the end of a turn, its tracker session name", out)
+
+    def test_a_background_session_that_takes_messages_restarts_as_before_and_takes_them_after_it(self):
+        window = self.behind("--model", "small")
+        background_list.begin("plum", IDENTITY)
+        self.assertEqual(role_holder.who((window.pid, int(move._began(window.pid))))["name"], "plum")
+        self.in_an_empty_herdr_tab()
+        code, _, err = self.run_it("y")
+        self.assertEqual((code, err), (0, ""))
+        now = next(entry["pid"] for entry in move.claude._entries(5) if entry["sessionId"] == IDENTITY)
+        self.assertNotEqual(now, window.pid)
+        self.assertEqual(role_holder.who((now, int(move._began(now))))["name"], "plum")
 
     def behind(self, *flags, mode="default"):
         window = self.session(kind="background", id=ATTACH)

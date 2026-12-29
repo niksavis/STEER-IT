@@ -7,7 +7,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from steer_it import asked, claude, pane, prompts, role_holder, seen, start_steps, start_values, turn_end
+from steer_it import asked, background_list, claude, pane, prompts, role_holder, seen, start_steps, start_values, turn_end
 from steer_it.masking import masked
 
 INPUT_SECONDS = 2
@@ -29,7 +29,7 @@ def run(label: bool = False, state: bool = False) -> int:
     if not isinstance(event, dict):
         return 0
     if state:
-        for keep in (seen.write, role_holder.at_event, start_values.at_event, turn_end.at_event):
+        for keep in (seen.write, role_holder.at_event, background_list.at_event, start_values.at_event, turn_end.at_event):
             try:
                 keep(event)
             except Exception:

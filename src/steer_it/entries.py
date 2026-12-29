@@ -61,12 +61,12 @@ def again(name: str, **changes: object) -> Ticket:
         return _begin({**old, **changes, "number": old["number"] + 1})
 
 
-def enter(name: str, number: int, key: str) -> dict:
+def enter(name: str, number: int, key: str, pid: int | None = None) -> dict:
     with _lock():
         entry = read(name)
         if entry is None or not entry["open"] or entry["number"] != number or entry["process"] or not hmac.compare_digest(entry.get("key") or "", _mark(key)):
             raise SourceError(f"nothing starts here, because no start of {name} waits for this process")
-        own = process(os.getpid())
+        own = process(pid or os.getpid())
         if own is None:
             raise SourceError(f"nothing starts here, because STEER-IT cannot read the start time of this process, so it could not tell later whether {name} runs")
         if other := next((each["name"] for each in every()[0] if is_of(each, own)), None):
@@ -95,6 +95,13 @@ def saw(ticket: Ticket) -> None:
         entry = read(ticket.name)
         if entry and entry["number"] == ticket.number and entry["process"]:
             _write(entry | {"unseen": False})
+
+
+def talks(before: dict, conversation: str) -> None:
+    with _lock():
+        entry = read(before["name"])
+        if entry and entry["number"] == before["number"] and entry["process"] == before["process"]:
+            _write(entry | {"conversation": conversation})
 
 
 def not_this_one(ticket: Ticket, wrong: dict) -> None:
