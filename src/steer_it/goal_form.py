@@ -491,7 +491,8 @@ class Form:
         if event is None:
             return []
         if self.proposal is not None:
-            return [*_flowing(f"{event.proposed_by[:1].upper()}{event.proposed_by[1:]} proposed this on {_when(replace(event, at=self.proposal.at))}.", width, GREY), Line(""), *self._told_of(event, width)]
+            called = _flowing(self.goal.now.title, width, BOLD) if self.kind == CHANGE and self.goal else [Line("")]
+            return [*_flowing(f"{event.proposed_by[:1].upper()}{event.proposed_by[1:]} proposed this on {_when(replace(event, at=self.proposal.at))}.", width, GREY), *called, *self._told_of(event, width)]
         return self._told_of(event, width)
 
     def _told_of(self, event: Event, width: int) -> list[Line]:

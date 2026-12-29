@@ -150,6 +150,39 @@ class ByTwoTools(Proposing):
                 self.no()
                 self.assertIn("a person refused this proposal", self.refused("--title", "The mill grinds", "--text", "Flour for a year", agent=second))
 
+    def test_a_refused_text_of_a_tool_that_cannot_see_the_refusal_hides_no_other(self):
+        self.proposed("--goal", START.title, "--text", "Feed two towns")
+        (refused,) = self.waits()
+        self.asks()
+        self.no()
+        self.proposed("--goal", START.title, "--text", "Feed four towns")
+        goal_propose._write(goal_propose.state.OWN[1][2], replace(refused, at=datetime.now(UTC).isoformat()))
+        self.assertEqual([one.event.text for one in self.waits()], ["Feed four towns"])
+
+    def test_a_time_that_has_not_come_yet_hides_no_other(self):
+        self.proposed("--goal", START.title, "--text", "Feed two towns", agent=CODEX)
+        (one,) = self.waits()
+        for at in ("9999-12-01T00:00:00Z", (datetime.now(UTC) + timedelta(hours=2)).isoformat(), "0001-01-01T00:00:00+23:00", "9999-12-31T23:59:59-23:00"):
+            with self.subTest(at=at):
+                goal_propose._write(one.store, replace(one, at=at))
+                self.proposed("--goal", START.title, "--text", "Feed four towns")
+                self.assertEqual([one.event.text for one in self.waits()], ["Feed four towns"])
+
+    def test_a_store_that_cannot_be_written_stops_nothing(self):
+        self.proposed("--title", "The mill grinds", "--text", "Flour for a year", agent=CODEX)
+        (one,) = self.waits()
+        goal_propose._write(one.store, replace(one, at="2020-01-01T00:00:00Z", state=goal_propose.REFUSED))
+        write = goal_propose._write
+        with mock.patch.object(goal_propose.os, "unlink", side_effect=PermissionError(13, "Permission denied")):
+            self.assertIn("The mill grinds", self.asks())
+            with mock.patch.object(goal_propose, "_write", side_effect=lambda store, said: self.fail_for(store, one.store) or write(store, said)):
+                self.no()
+        self.assertEqual((self.form, self.starter.told, self.waits()), (None, goal_form.REFUSED, []))
+
+    def fail_for(self, store, closed):
+        if store == closed:
+            raise PermissionError(13, "Permission denied")
+
     def test_a_proposal_that_does_not_fit_any_more_does_not_count_for_the_limit(self):
         for number in range(goal_propose.MOST_WAITING):
             self.proposed("--title", f"Goal {number}", "--text", "x")
@@ -310,6 +343,15 @@ class ByThePerson(Proposing):
                 self.assertIn("Store this change?", self.said(*size))
 
 
+    def test_a_change_shows_the_whole_title_in_a_small_window(self):
+        long = replace(START, title=" ".join(f"word{number:02}" for number in range(8)))
+        self.looks(goals.History((goals.Goal(FARM, (long,), (long,)),)))
+        self.proposed("--goal", FARM, "--text", "Feed two towns")
+        self.asks()
+        shown = self.read(62, 20)
+        self.assertEqual([word for word in long.title.split() if word not in shown.split("before:")[0]], [])
+
+
 class Kept(Proposing):
     def folder(self):
         return next(self.root.parent.rglob(goal_propose.FOLDER))
@@ -339,6 +381,23 @@ class Kept(Proposing):
                     self.assertEqual(len(self.waits()), waits)
                     goal_propose.drop(one)
 
+    def test_a_new_goal_with_words_that_the_question_does_not_show_is_not_offered(self):
+        store, whole = goal_propose.goal_request.OF_THE_OWNER, str(self.root.resolve())
+        for hidden, waits in (({}, 1), ({"project": "shop"}, 1), ({"parent": FARM}, 1), ({"previous": "Sell the farm"}, 0), ({"project": "shop", "parent": FARM}, 0)):
+            with self.subTest(hidden=hidden):
+                event = replace(START, goal=goals.new_goal(), id=goals.new_yes(), title="The mill grinds", at="", **hidden)
+                one = goal_propose.Proposal(store, SESSION, "2026-12-10T10:00:00Z", event, goal_propose._digest(whole, event), goal_propose.WAITS, whole)
+                goal_propose._write(store, one)
+                self.assertEqual(len(self.waits()), waits)
+                goal_propose.drop(one)
+
+    def test_a_refusal_counts_from_the_day_of_the_answer(self):
+        self.proposed("--title", "The mill grinds", "--text", "x")
+        (one,) = self.waits()
+        goal_propose.refuse(replace(one, at=(datetime.now(UTC) - goal_propose.OLD - timedelta(days=1)).isoformat()))
+        goal_propose.tidy(self.root, HISTORY)
+        self.assertIn("a person refused this proposal", self.refused("--title", "The mill grinds", "--text", "x"))
+
     def test_a_proposal_of_another_workspace_is_not_offered(self):
         self.proposed("--title", "The mill grinds", "--text", "Flour for a year")
         self.assertEqual(goal_propose.waiting(self.root.parent, HISTORY), [])
@@ -349,7 +408,7 @@ class Kept(Proposing):
             self.proposed("--title", title, "--text", "x")
         waits, refused, new = sorted(self.waits(), key=lambda one: ("Waits", "Refused", "New refusal").index(one.event.title))
         goal_propose._write(waits.store, replace(waits, at=old))
-        goal_propose.refuse(replace(refused, at=old))
+        goal_propose._write(refused.store, replace(refused, state=goal_propose.REFUSED, at=old))
         goal_propose.refuse(new)
         goal_propose.tidy(self.root, HISTORY)
         left = {(one.event.title, one.state) for store in goal_propose.state.STORES for one in goal_propose._of(store)}

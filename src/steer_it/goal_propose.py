@@ -1,3 +1,4 @@
+import contextlib
 import hashlib
 import json
 import os
@@ -136,10 +137,14 @@ def _digest(root: str, event: Event) -> str:
     return hashlib.sha256(whole.encode("utf-8")).hexdigest()
 
 
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
 def _given(root: Path, event: Event) -> Proposal:
     store, session = goal_request.asker()
     whole = str(root.resolve())
-    return Proposal(store, session, datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z"), event, _digest(whole, event), WAITS, whole)
+    return Proposal(store, session, _now(), event, _digest(whole, event), WAITS, whole)
 
 
 def _keep(root: Path, given: Proposal, history: History) -> None:
@@ -169,13 +174,15 @@ def _drop_older(than: Proposal, every: list[Proposal]) -> None:
 def waiting(root: Path, history: History) -> list[Proposal]:
     every = _every(root)
     refused = _refused([one for one in every if one.store == goal_request.OF_THE_OWNER])
-    newest = {one.target: one for one in sorted(every, key=lambda one: (one.moment, one.digest))}
-    return [one for one in newest.values() if one.digest not in refused and stands(one, history)]
+    offered = [one for one in every if one.digest not in refused and stands(one, history)]
+    return list({one.target: one for one in sorted(offered, key=lambda one: (one.moment, one.digest))}.values())
 
 
 def stands(proposal: Proposal, history: History) -> bool:
     event = proposal.event
     if event.action == goals.STARTS:
+        if event.previous or (event.project and event.parent):
+            return False
         try:
             goals.starts(history, event)
         except SourceError:
@@ -190,17 +197,17 @@ def stands(proposal: Proposal, history: History) -> bool:
 
 
 def refuse(proposal: Proposal) -> None:
-    for store in dict.fromkeys((goal_request.OF_THE_OWNER, proposal.store)):
-        _write(store, replace(proposal, state=REFUSED))
+    refused = replace(proposal, state=REFUSED, at=_now())
+    _write(goal_request.OF_THE_OWNER, refused)
+    if proposal.store != goal_request.OF_THE_OWNER:
+        with contextlib.suppress(OSError):
+            _write(proposal.store, refused)
     _drop_older(proposal, _every(Path(proposal.root)))
 
 
 def drop(proposal: Proposal) -> None:
-    try:
-        with goal_request._folder(proposal.store, last=FOLDER) as folder:
-            os.unlink(f"{proposal.digest}.json", dir_fd=folder)
-    except FileNotFoundError:
-        return
+    with contextlib.suppress(OSError), goal_request._folder(proposal.store, last=FOLDER) as folder:
+        os.unlink(f"{proposal.digest}.json", dir_fd=folder)
 
 
 def tidy(root: Path, history: History) -> None:
@@ -235,15 +242,16 @@ def _read(store: str, folder: int, name: str) -> Proposal | None:
         event = goals.parse({"text": said["note"]})
     except (ValueError, RecursionError):
         return None
-    if event is None or said["digest"] != name.removesuffix(".json") or _digest(said["root"], event) != said["digest"] or not _is_time(said["at"]):
+    if event is None or said["digest"] != name.removesuffix(".json") or _digest(said["root"], event) != said["digest"] or not _is_past(said["at"]):
         return None
     return Proposal(store, said["session"], said["at"], event, said["digest"], said["state"], said["root"])
 
 
-def _is_time(at: str) -> bool:
+def _is_past(at: str) -> bool:
     try:
-        return datetime.fromisoformat(at).tzinfo is not None
-    except ValueError:
+        moment = datetime.fromisoformat(at)
+        return moment.tzinfo is not None and moment <= datetime.now(UTC)
+    except (ValueError, OverflowError):
         return False
 
 

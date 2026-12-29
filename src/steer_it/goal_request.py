@@ -150,6 +150,7 @@ def _write(store: str, record: dict, last: str = FOLDER) -> None:
                 file.flush()
                 os.fsync(file.fileno())
             os.replace(part, f"{record['digest']}.json", src_dir_fd=folder, dst_dir_fd=folder)
+            os.fsync(folder)
         except BaseException:
             with contextlib.suppress(OSError):
                 os.unlink(part, dir_fd=folder)
