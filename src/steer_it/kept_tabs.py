@@ -418,14 +418,14 @@ class Tabs:
         self.tabs = tabs
         self._save()
 
-    def at_work(self, sessions: list[Session]) -> None:
+    def at_work(self, sessions: list[Session], told: bool) -> None:
         live = {one: session for session in sessions if session.group is not Group.STOPPED for one in (session.id, session.attach_id) if one}
         for tab in self.tabs:
             session = live.get(tab.id) if tab.handle else None
             if session is None:
                 continue
             self.turns.pop(tab.id, None)
-            if session.group is not Group.IDLE and session.pid:
+            if told and session.group is not Group.IDLE and session.pid:
                 self.turns[tab.id] = _process(session.pid)
         self._save()
 

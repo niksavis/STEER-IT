@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import codex, consent, engine, kept_tabs, opening
+from steer_it import codex, consent, copilot, engine, kept_tabs, opening
 from steer_it.session import Group, Session
 from tests.test_engine import wait_until
 from tests.test_host_start import Started
@@ -167,7 +167,8 @@ class Back(Kept):
         self.assertEqual(opener.came_back(), "3 tabs of the last time are open again; Codex is read-only in: orchard. To let it change files, type /permissions there")
         self.assertEqual(opener.came_back(), "")
 
-    def _works(self, *groups: Group) -> subprocess.Popen:
+    def _works(self, *groups: Group, reads: bool = True) -> subprocess.Popen:
+        self._consents(reads)
         opener = self._opener()
         self._claude(opener)
         process = subprocess.Popen(["/bin/sleep", "600"])
@@ -191,6 +192,27 @@ class Back(Kept):
                 self._crash(starts=False)
                 kept_tabs.forget()
                 self._cockpit()
+
+    def test_a_copilot_session_at_work_is_named_too(self):
+        for reads in (True, False):
+            with self.subTest(reads=reads):
+                self._consents(reads)
+                opener = self._opener()
+                self._copilot(opener)
+                (self.root / ".copilot" / "session-state" / TALK / "events.jsonl").write_text(json.dumps({"type": "user.message", "data": {"content": "go"}}) + "\n")
+                opener.know(copilot.read())
+                self._crash()
+                self.assertEqual("at work when STEER-IT last saw them: pear." in self._opener().came_back(), reads)
+                self._crash(starts=False)
+                kept_tabs.forget()
+                self._cockpit()
+
+    def test_without_the_permission_to_read_sessions_no_session_is_named(self):
+        process = self._works(Group.UNKNOWN, reads=False)
+        process.kill()
+        process.wait()
+        self._crash()
+        self.assertEqual(self._opener().came_back(), "1 tab of the last time is open again")
 
     def test_a_session_that_ran_on_while_the_engine_stopped_lost_nothing(self):
         self._works(Group.WORKING)

@@ -154,7 +154,7 @@ class Opener:
         self.live_names = Counter((session.tool, session.name) for session in sessions if session.group is not Group.STOPPED)
         if self.kept:
             with contextlib.suppress(OSError):
-                self.kept.at_work(sessions)
+                self.kept.at_work([replace(session, pid=_process(session)) for session in sessions], consent.read_sessions())
 
     def link_codex(self, sessions: list[Session]) -> list[Session]:
         self.codex_tabs.clear()
