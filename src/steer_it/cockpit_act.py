@@ -10,6 +10,7 @@ from steer_it.session import Session
 
 LEAST_ROOM = 54
 NOTHING = ". Your key did nothing"
+DID = {"open": "opened the tab", "close": "closed the tab", "send": "sent a text to"}
 
 
 class Chosen(NamedTuple):
@@ -23,6 +24,7 @@ class Acting:
         self.rules = Rules(clock())
         self.chosen: Chosen | None = None
         self.was_away = False
+        self.stamp, self.newest = cockpit_log.stamp(), _newest()
 
     def key(self, key: str) -> bool:
         return self.rules.key(key, self.clock())
@@ -38,8 +40,15 @@ class Acting:
     def text(self, room: int) -> str:
         if (shown := self.rules.shown) is None:
             return ""
-        before, after = f'{shown.who} chose "', f'", {shown.at}{NOTHING if self.rules.held_back else ""}'
+        before, after = f'{shown.who} {shown.did} "', f'", {shown.at}{NOTHING if self.rules.held_back else ""}'
         return before + cockpit.clip(shown.name, max(room - cockpit.width_of(before + after), 0)) + after
+
+    def look(self) -> None:
+        if (stamp := cockpit_log.stamp()) == self.stamp:
+            return
+        self.stamp, before, self.newest = stamp, self.newest, _newest()
+        if (newest := self.newest) and newest != before:
+            self.rules.told(Shown(newest["who"], newest["name"], time.strftime("%H:%M"), DID[newest["action"]]), self.clock())
 
     def take(self, view: cockpit.View, place: Callable[[], Place]) -> None:
         if (asked := self.actions.take()) is not None and (refusal := self._starts(asked, view, place)) is not None:
@@ -60,7 +69,7 @@ class Acting:
         told = cockpit_state.chosen(row)
         name = f"{told['tool']} {told['number']}" if _private(row.session) else seen.clean(row.session.name or row.session.id, cockpit_log.LONGEST_NAME)
         try:
-            cockpit_log.keep({"action": "choose", **({"tool": told["tool"], "number": told["number"]} if _private(row.session) else {"name": name})})
+            cockpit_log.keep({"action": "choose", "who": asked.who, **({"tool": told["tool"], "number": told["number"]} if _private(row.session) else {"name": name})})
         except OSError:
             return Refusal(words.LOG)
         view.choose(row.number)
@@ -74,6 +83,10 @@ class Acting:
             return
         row, chosen, self.chosen = view.selected(), self.chosen, None
         self.actions.done({"chosen": chosen.told} if row is not None and row.key == chosen.key else {"code": UNSURE, "wait": None})
+
+
+def _newest() -> dict | None:
+    return next((each for each in reversed(cockpit_log.last()) if each["action"] in DID and each.get("who") == cockpit_log.LEAD and "name" in each), None)
 
 
 def _found(view: cockpit.View, action: dict) -> cockpit.Row | str:

@@ -52,6 +52,31 @@ class Choosing(unittest.TestCase):
         self.assertEqual((self.acting.text(100), cockpit_log.last()), ("", []))
         return reply
 
+    def test_the_page_says_which_agent_opened_or_closed_a_tab_until_a_key_comes_after_three_seconds(self):
+        for action, words_ in (("open", "opened the tab"), ("send", "sent a text to"), ("close", "closed the tab")):
+            with self.subTest(action):
+                self.now += 100
+                cockpit_log.keep({"action": action, "who": cockpit_log.LEAD, "name": "plum"})
+                with mock.patch.object(cockpit_act.time, "strftime", return_value="12:40"):
+                    self.acting.look()
+                self.assertEqual(self.acting.text(100), f'Orchestrator {words_} "plum", 12:40')
+                self.now += 1
+                self.assertTrue(self.acting.key("j"))
+                self.assertNotEqual(self.acting.text(100), "")
+                self.now += 3
+                self.assertTrue(self.acting.key("j"))
+                self.acting.look()
+                self.assertEqual(self.acting.text(100), "")
+
+    def test_the_page_says_nothing_of_a_person_or_of_what_happened_before_it_opened(self):
+        cockpit_log.keep({"action": "open", "who": cockpit_log.LEAD, "name": "plum"})
+        acting = cockpit_act.Acting(self.actions, lambda: self.now)
+        acting.look()
+        self.assertEqual(acting.text(100), "")
+        cockpit_log.keep({"action": "close", "who": cockpit_log.PERSON, "name": "plum"})
+        acting.look()
+        self.assertEqual(acting.text(100), "")
+
     def test_a_session_is_chosen_by_its_name_and_by_its_id(self):
         for name in ("plum", "id-lime"):
             with self.subTest(name=name):

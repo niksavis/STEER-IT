@@ -57,6 +57,7 @@ FROM_BEFORE = "{why}, so STEER-IT uses the version before it. A tab that you ope
 OLDER = "These tabs come from the older list and can show an older conversation than your last one: {names}. The newer one is not deleted: type /resume in the tab to find it"
 NONE_LEFT = "{why}, and the version before it could not be read either, so no tab of the last time opens again. Your conversations are not deleted: open them with steer attach"
 NO_BEFORE = "{why}, and there is no version before it, so no tab of the last time opens again. Your conversations are not deleted: open them with steer attach"
+WAITS = "An agent opened this cockpit, so these tabs of the last time stay closed here: {names}. They open again in the cockpit that you open yourself"
 LOST = "{count} of the last time could not be read"
 PUT_ASIDE = "the file {file} could not be read in full. STEER-IT keeps it as {aside}. When you do not need it, delete it with: {command}"
 STILL_ASIDE = "STEER-IT keeps a list of tabs that it could not read in full. When you do not need it any more, delete it with: {command}"
@@ -313,9 +314,13 @@ def _attached(pid: int) -> str:
     return words[-1] if len(words) >= 3 and Path(words[-3]).name == "claude" and words[-2] == "attach" and ID.fullmatch(words[-1]) else ""
 
 
+def _once(tabs: list[Tab]) -> list[Tab]:
+    return [tab for at, tab in enumerate(tabs) if not tab.id or all((tab.tool, tab.id) != (one.tool, one.id) for one in tabs[:at])]
+
+
 class Tabs:
-    def __init__(self, hosting: engine.Engine) -> None:
-        self.hosting = hosting
+    def __init__(self, hosting: engine.Engine, waits: bool = False) -> None:
+        self.hosting, self.waits = hosting, waits
         self.running = ""
         self.tabs: list[Tab] = []
         self.turns: dict[str, str] = {}
@@ -339,10 +344,12 @@ class Tabs:
             return
         self.said += _still_aside()
         self.running = running
-        self.tabs = tabs if known == running else [replace(tab, handle="", stuck=False) for tab in tabs if tab.id or tab.seen or not tab.stuck]
+        self.tabs = tabs if known == running else _once([replace(tab, handle="", stuck=False) for tab in tabs if tab.id or tab.seen or not tab.stuck])
         self.turns = kept.turns
         self._save()
         self.said += _lost(newest, older)
+        if self.waits and (names := [tab.name for tab in self.tabs if not tab.handle]):
+            self.said.append(WAITS.format(names=", ".join(names)))
 
     def _save(self) -> None:
         ids = {tab.id for tab in self.tabs}
@@ -357,7 +364,7 @@ class Tabs:
         self.saved = list(self.tabs), dict(self.turns)
 
     def open_due(self, windows: list[engine.Window]) -> dict[str, Tab]:
-        if all(tab.handle for tab in self.tabs):
+        if self.waits or all(tab.handle for tab in self.tabs):
             return {}
         busy = writers() if time.monotonic() < self.until else {}
         known = {tab.handle for tab in self.tabs}
