@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 import re
 import shlex
@@ -10,7 +11,7 @@ from collections import Counter
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, codex, control, copilot, engine, herdr, opening, role, tracker, up, up_tab, wall
+from steer_it import claude, codex, control, copilot, engine, entries, herdr, kept_tabs, opening, role, tracker, up, up_tab, wall
 from steer_it.session import Group, Session
 from tests.test_engine import wait_until
 from tests.test_host_start import BACKGROUND_ID, Started
@@ -178,6 +179,115 @@ class UpTab(Started):
         self.assertIn("pear has a tab of STEER-IT already.", self._up())
         self.assertEqual(self._keys(), Counter({KEYS["codex"]: 2}))
         self.assertEqual({line.split("|")[1] for line in self._opened(2)}, {str(self.workspace / place) for place in ("orchard", "meadow")})
+
+    def _keep(self, *tabs: dict[str, str], running: str = "") -> None:
+        kept_tabs.place().parent.mkdir(parents=True, exist_ok=True)
+        kept_tabs.place().write_text(json.dumps({"engine": running, "tabs": [{"id": "0199", "place": str(self.workspace / "orchard"), **tab} for tab in tabs]}))
+
+    def test_after_a_restart_an_entry_whose_tab_comes_back_is_not_started(self):
+        kept = [{"tool": tool, "name": name, "key": up_tab.key(name, tool, self.workspace / "orchard")} for tool, name in NAMES.items()]
+        self._write(*TOOLS)
+        self._keep(*kept)
+        said = self._up()
+        self._open_steer_it()
+        said += self._up()
+        self._keep(*kept, running=kept_tabs.identity(self.hosting))
+        said += self._up()
+        self.assertEqual(self._keys(), Counter())
+        self.assertFalse(self.log.exists())
+        self.assertEqual(claude.names(), set())
+        for name in NAMES.values():
+            self.assertEqual(said.count(f"{name} is not started: its tab {name} comes back"), 3, said)
+
+    def test_a_running_claude_session_whose_tab_comes_back_gets_no_second_tab(self):
+        self._open_steer_it()
+        self._list_the_new_session("plum")
+        self._write("claude")
+        self._keep({"tool": "claude", "name": "plum", "id": BACKGROUND_ID})
+        self.assertIn("its tab plum comes back", self._up())
+        self.assertEqual(self._keys(), Counter())
+
+    def test_a_kept_tab_that_does_not_come_back_stops_no_start(self):
+        self._open_steer_it()
+        self._write(*TOOLS)
+        now, meadow = kept_tabs.identity(self.hosting), str(self.workspace / "meadow")
+        shown = [{"tool": tool, "name": name, "handle": "@99"} for tool, name in NAMES.items()]
+        others = [{"tool": "claude", "name": "fig"}, {"tool": "codex", "name": "pear", "place": meadow}, {"tool": "copilot", "name": "plum"}]
+        others.append({"tool": "codex", "name": "lime", "key": up_tab.key("lime", "codex", self.workspace / "orchard")})
+        empty = [{"tool": tool, "name": name, "id": ""} for tool, name in NAMES.items()]
+        another = f"{kept_tabs._boot()} {os.getpid()} {kept_tabs.seat.started(os.getpid())}"
+        for tabs, running in ((shown, now), (others, ""), (empty, ""), ([{**tab, "handle": ""} for tab in shown], another)):
+            with self.subTest(tabs=tabs):
+                self._keep(*tabs, running=running)
+                self.assertNotIn("is not started", self._up())
+                self.assertEqual(self._keys(), Counter(KEYS.values()))
+                for window in self.hosting.windows():
+                    self.hosting.close(window.handle)
+
+    def test_a_tab_that_came_back_and_does_not_show_its_session_yet_gets_no_second_one(self):
+        self._open_steer_it()
+        back = {"claude": f"claude:{BACKGROUND_ID}", "codex": "", "copilot": "copilot:0199"}
+        for stuck in (False, True):
+            with self.subTest(stuck=stuck):
+                handles = {tool: self.hosting.open(name, ["sleep", "600"], {}, back[tool]) for tool, name in NAMES.items()}
+                self._keep(*({"tool": tool, "name": name, "key": back[tool], "handle": handles[tool], "stuck": stuck} for tool, name in NAMES.items()), running=kept_tabs.identity(self.hosting))
+                self._write(*TOOLS)
+                said = self._up()
+                self.assertEqual([f"{name} has a tab of STEER-IT already." in said for name in NAMES.values()], [not stuck] * 3, said)
+                self.assertEqual(len(self.hosting.windows()), 6 if stuck else 3)
+                for window in self.hosting.windows():
+                    self.hosting.close(window.handle)
+
+    def test_a_system_that_keeps_no_list_of_tabs_starts_every_entry(self):
+        self._open_steer_it()
+        self._write(*TOOLS)
+        with mock.patch.object(entries, "BOOT", self.workspace / "no-such-file"):
+            said = self._up()
+        self.assertEqual(self._keys(), Counter(KEYS.values()), said)
+
+    def test_a_long_name_that_the_list_of_tabs_cuts_is_still_the_same_session(self):
+        self._open_steer_it()
+        long = {"claude": "p" * 50, "copilot": "f" * 50}
+        self.file.write_text("".join(f'[[session]]\nname = "{name}"\ntool = "{tool}"\nfolder = "orchard"\n' for tool, name in long.items()))
+        for key in ("{tool}:name:{name}", "{tool}:0199"):
+            with self.subTest(key=key):
+                self._keep(*({"tool": tool, "name": engine.printable(name), "key": key.format(tool=tool, name=name)} for tool, name in long.items()))
+                self.assertEqual(self._up().count("is not started: its tab"), 2)
+        self.assertEqual(self._keys(), Counter())
+        self._keep(*({"tool": tool, "name": engine.printable(name), "key": f"{tool}:name:{name}q"} for tool, name in long.items()))
+        self._up()
+        self.assertEqual(self._keys(), Counter(f"{tool}:name:{name}" for tool, name in long.items()))
+
+    def test_a_codex_tab_without_the_name_of_the_entry_counts_by_its_folder(self):
+        self._open_steer_it()
+        self._write("codex")
+        for key in ("", "codex:0199", opening.codex_key(self.workspace / "orchard")):
+            with self.subTest(key=key):
+                self._keep({"tool": "codex", "name": "orchard", "key": key})
+                self.assertIn("pear is not started: its tab orchard comes back", self._up())
+        self.assertEqual(self._keys(), Counter())
+
+    def test_inside_herdr_a_kept_tab_stops_no_start(self):
+        self._write("codex")
+        self._keep({"tool": "codex", "name": "pear"})
+        herdr.inside.return_value = True
+        with mock.patch.object(herdr, "find", return_value=True), mock.patch.object(herdr, "open_tab") as opened:
+            self._up()
+        opened.assert_called_once()
+
+    def test_a_codex_session_that_s_opened_and_that_does_not_show_itself_yet_is_not_opened_again(self):
+        self._open_steer_it()
+        opener = opening.Opener(self.hosting)
+        for _ in range(2):
+            opener.start("codex", "orchard", [str(self.bin / "steer"), "start", "--tool", "codex"], self.workspace / "orchard", False)
+        self._opened(2)
+        self._write("codex")
+        self.assertIn("pear: a Codex session runs in its folder already.", self._up())
+        self.assertEqual(len(self.hosting.windows()), 2)
+        (self.workspace / "meadow").mkdir()
+        self.file.write_text('[[session]]\nname = "pear"\ntool = "codex"\nfolder = "meadow"\n')
+        self._up()
+        self.assertEqual(len(self.hosting.windows()), 3)
 
     def test_an_ended_tab_with_the_list_of_conversations_stays_when_the_entry_starts_again(self):
         self._open_steer_it()
