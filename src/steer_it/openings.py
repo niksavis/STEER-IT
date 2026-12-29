@@ -152,6 +152,11 @@ class Goals:
         self.beside = True
         self.rows: tuple[goal_page.Row, ...] = ()
         self.failed = self.again = False
+        self.found = goal_page.Found()
+
+    @property
+    def chosen(self) -> goal_page.Row | None:
+        return self.rows[self.place] if self.place < len(self.rows) else None
 
     def turn(self, project: str) -> None:
         self.open, self.scroll, self.wanted, self.entered = not self.open, 0, project, False
@@ -199,7 +204,7 @@ class Goals:
 
     def opened(self, page: goal_page.Page, places: list[Place], view: View, now: float, reading: str) -> Opened:
         before = self.rows[self.place] if self.place < len(self.rows) else None
-        self.rows, self.failed = page.rows, bool(page.found.why)
+        self.rows, self.failed, self.found = page.rows, bool(page.found.why), page.found
         same = next((at for at, row in enumerate(self.rows) if before and row.goal and before.goal and row.goal.id == before.goal.id), None)
         same = next((at for at, row in enumerate(self.rows) if before and before.goal is None and row.place == before.place), None) if same is None else same
         self.place = next((at for at, row in enumerate(self.rows) if row.place == self.wanted), min(self.place, len(self.rows) - 1) if same is None else same)

@@ -11,7 +11,7 @@ from steer_it.scene import laid
 
 READING = "reading the goals"
 NOT_READ = "the goals cannot be read"
-HOW = "To add a goal, write it in a file and run in a terminal: steer goal start --file FILE"
+HOW = "Press a to add one. To add several at once, write them in a file and run in a terminal: steer goal start --file FILE"
 OLD_WORK = "Old and later work counts too, so this does not say how near the goal is."
 MARKS = {goals.RUNNING: "●", goals.REACHED: "✓", goals.STOPPED: "■"}
 DONE = {goals.STARTS: "set", goals.CHANGES: "changed", goals.REACHES: "confirmed as reached", goals.STOPS: "stopped"}
@@ -37,7 +37,7 @@ class Found:
     def told(self) -> str:
         if self.why:
             return f"{NOT_READ_AGAIN}. Reason: {self.why}"
-        return READING if self.history is None else f"{NO_GOAL}. Press Enter to see how to add one"
+        return READING if self.history is None else f"{NO_GOAL}. Press a to add one"
 
     @property
     def notes(self) -> list[str]:
@@ -167,7 +167,7 @@ def _state(goal: Goal, today: date) -> str:
         return f"{len(goal.versions)} versions"
     if goal.now.waits:
         return "not stored yet"
-    changed = goal.state == goals.RUNNING and _moment(goal.changed)
+    changed = goal.state == goals.RUNNING and moment_of(goal.changed)
     return f"changed {_day(changed, today)}" if changed else goal.state
 
 
@@ -181,10 +181,10 @@ def _tasks(page: Page, goal: Goal) -> str:
 
 
 def _since(goal: Goal) -> date | None:
-    return date.fromisoformat(goal.now.since) if goal.state == goals.RUNNING else _moment(goal.now.at)
+    return date.fromisoformat(goal.now.since) if goal.state == goals.RUNNING else moment_of(goal.now.at)
 
 
-def _moment(at: str) -> datetime | None:
+def moment_of(at: str) -> datetime | None:
     try:
         return datetime.fromisoformat(at).astimezone() if at else None
     except (ValueError, OverflowError):
@@ -195,7 +195,7 @@ def _day(day: date | None, today: date) -> str:
     return "" if day is None else f"{day.day} {day:%b}" if day.year == today.year else f"{day:%b %Y}"
 
 
-def _long(day: date) -> str:
+def day_of(day: date) -> str:
     return f"{day.day} {day:%b %Y}"
 
 
@@ -245,7 +245,7 @@ def _stands(goal: Goal, today: date) -> str:
         return f"Not stored yet: {goal.now.waits}"
     changed = sum(event.action == goals.CHANGES for event in goal.events)
     since = _since(goal)
-    told = f" since {_long(since)}" if since else ""
+    told = f" since {day_of(since)}" if since else ""
     if goal.state == goals.RUNNING and since:
         days = (today - since).days
         told += f", {_many(days, 'day')}" if days > 0 else ""
@@ -255,7 +255,7 @@ def _stands(goal: Goal, today: date) -> str:
 def _counted(page: Page, goal: Goal) -> str:
     count = page.count(goal)
     if count is None:
-        return "No task is named for this goal, so its closed tasks are not counted."
+        return f"No task is named for this goal, so its closed tasks are not counted.{' Press c to name one.' if goal.state == goals.RUNNING and not goal.is_split and not goal.now.waits else ''}"
     if not page.progress.is_read:
         return "The tasks of this goal are not read yet."
     lost = f" Not found in any task store: {', '.join(count.missing)}." if count.missing else ""
@@ -271,8 +271,8 @@ def _today(page: Page, row: Row, width: int) -> list[Line]:
 
 
 def _when(event: Event) -> str:
-    at = _moment(event.at)
-    return f"{_long(at)} {at:%H:%M}" if at else "not stored yet"
+    at = moment_of(event.at)
+    return f"{day_of(at)} {at:%H:%M}" if at else "not stored yet"
 
 
 def _changes(goal: Goal, width: int, is_whole: bool) -> list[Line]:

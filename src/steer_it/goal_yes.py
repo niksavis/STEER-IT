@@ -114,7 +114,10 @@ def discard(kept: Kept) -> None:
     with _alone(place) as held:
         if not held:
             raise SourceError("another STEER-IT stores this change now. Look again in a moment")
-        (place / kept.name).unlink(missing_ok=True)
+        try:
+            (place / kept.name).unlink()
+        except FileNotFoundError:
+            raise SourceError("it is in the task store by now, so it cannot be discarded") from None
         _settle_folder(place)
 
 
