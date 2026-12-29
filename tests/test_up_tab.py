@@ -1,0 +1,222 @@
+import contextlib
+import io
+import os
+import shlex
+import signal
+import sys
+from collections import Counter
+from pathlib import Path
+from unittest import mock
+
+from steer_it import claude, codex, control, copilot, engine, herdr, opening, role, tracker, up, up_tab, wall
+from steer_it.session import Group, Session
+from tests.test_engine import wait_until
+from tests.test_host_start import BACKGROUND_ID, Started
+
+TOOLS = ("claude", "codex", "copilot")
+NAMES = {"claude": "plum", "codex": "pear", "copilot": "fig"}
+KEYS = {"claude": "claude:name:plum", "codex": "codex:entry:pear", "copilot": "copilot:name:fig"}
+
+
+class UpTab(Started):
+    def setUp(self):
+        super().setUp()
+        self.log = self.root / "opened"
+        self._program(
+            "steer",
+            f'echo "$*|$PWD|$STEER_IT_HOSTED|$STEER_IT_FROM_COCKPIT" >> {shlex.quote(str(self.log))}\n'
+            f'for a in "$@"; do case "$a" in --prompt=*) /bin/cat "${{a#--prompt=}}" >> {shlex.quote(str(self.root / "message"))} ;; esac; done\n'
+            "exec sleep 600",
+        )
+        self.states: dict[str, str] = {}
+        patches = (
+            mock.patch.object(sys, "argv", [str(self.bin / "steer"), "up"]),
+            mock.patch.object(herdr, "inside", return_value=False),
+            mock.patch.object(copilot, "state_of", side_effect=lambda name: self.states.get(name, "new")),
+            mock.patch.object(codex, "runs_in", return_value=False),
+            *(mock.patch.object(tool, check) for tool in (copilot, codex) for check in ("available", "check")),
+            mock.patch.object(wall, "refuse_linked_start"),
+            mock.patch.object(control, "reap"),
+        )
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        for variable in tracker.AGENTS:
+            os.environ.pop(variable, None)
+        self.file = self.workspace / "steer-it.toml"
+
+    def _open_steer_it(self) -> engine.Handle:
+        self.hosting.start(["/bin/sleep", "600"])
+        return engine.Handle(self._engine("show-options", "-gqv", "@cockpit"))
+
+    def _write(self, *tools: str, more: str = "") -> None:
+        self.file.write_text("".join(f'[[session]]\nname = "{NAMES[tool]}"\ntool = "{tool}"\nfolder = "orchard"\n{more}' for tool in tools))
+
+    def _up(self, code: int = 0) -> str:
+        with contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(said):
+            self.assertEqual(up.run(str(self.file)), code, said.getvalue())
+        return said.getvalue()
+
+    def _keys(self) -> Counter[str]:
+        return Counter(window.key for window in self.hosting.windows())
+
+    def _opened(self, count: int) -> list[str]:
+        read = lambda: self.log.read_text().splitlines() if self.log.exists() else []
+        wait_until(lambda: len(read()) >= count, f"{count} starts")
+        return read()
+
+    def test_each_entry_opens_in_a_tab_with_the_start_command_of_its_tool(self):
+        self._open_steer_it()
+        self._write(*TOOLS)
+        said = self._up()
+        self.assertEqual(self._keys(), Counter(KEYS.values()))
+        place = f"{self.workspace / 'orchard'}|1|"
+        self.assertEqual(sorted(self._opened(3)), sorted((f"start plum --tool claude|{place}", f"start --tool codex|{place}", f"start fig --tool copilot|{place}")))
+        for name in NAMES.values():
+            self.assertIn(f"{name} opens in a tab of STEER-IT.", said)
+
+    def test_a_second_run_before_a_tool_shows_itself_opens_no_second_tab(self):
+        self._open_steer_it()
+        self._write(*TOOLS)
+        self._up()
+        said = self._up()
+        self.assertEqual(self._keys(), Counter(KEYS.values()))
+        for name in NAMES.values():
+            self.assertIn(f"{name} has a tab of STEER-IT already.", said)
+
+    def test_a_tab_that_another_run_opened_after_the_look_is_not_opened_twice(self):
+        self._open_steer_it()
+        self._write(*TOOLS)
+        self._up()
+        with mock.patch.object(up_tab.Tabs, "has", return_value=False):
+            said = self._up()
+        self.assertEqual(self._keys(), Counter(KEYS.values()))
+        self.assertEqual(said.count("has a tab of STEER-IT already."), 3)
+
+    def test_entries_open_when_no_terminal_shows_the_cockpit_or_its_process_ended(self):
+        cockpit = self._open_steer_it()
+        self._attach_client()
+        self.assertTrue(self.hosting.attached())
+        self._engine("detach-client", "-s", "=steer-it")
+        wait_until(lambda: not self.hosting.attached(), "no client")
+        self._write("codex", "claude")
+        self._up()
+        self.assertEqual(self._keys(), Counter((KEYS["codex"], KEYS["claude"])))
+        os.kill(int(self._engine("display-message", "-p", "-t", f"{cockpit}.0", "#{pane_pid}")), signal.SIGKILL)
+        wait_until(lambda: not self.hosting.cockpit_alive(), "the end of the cockpit process")
+        self._write(*TOOLS)
+        self._up()
+        self.assertEqual(self._keys(), Counter(KEYS.values()))
+
+    def test_without_steer_it_codex_and_copilot_are_refused_and_claude_starts_in_the_background(self):
+        self._write(*TOOLS)
+        said = self._up(code=1)
+        self.assertFalse(self.hosting.running())
+        self.assertFalse(self.log.exists())
+        for command in ("steer start --tool codex", "steer start fig --tool copilot"):
+            self.assertRegex(said, f"STEER-IT is not open. Run steer first, .*{command}")
+        self.assertEqual(claude.names(), {"plum"})
+
+    def test_a_session_that_runs_is_not_started_again(self):
+        self._open_steer_it()
+        self.states["fig"] = "runs"
+        self._list_the_new_session("plum")
+        self._write(*TOOLS)
+        with mock.patch.object(codex, "runs_in", return_value=True):
+            said = self._up()
+        self.assertFalse(self.log.exists())
+        self.assertEqual(self._keys(), Counter([f"claude:{BACKGROUND_ID}"]))
+        [window] = self.hosting.windows()
+        wait_until(lambda: self._shows(window.handle, f"ATTACHED {BACKGROUND_ID}"), "the running session in its tab")
+        self.assertIn("plum opens in a tab of STEER-IT.", said)
+        for told in ("plum runs already", "fig runs already", "pear: a Codex session runs in its folder already"):
+            self.assertIn(told, said)
+
+    def test_a_running_claude_session_with_a_tab_gets_no_second_one(self):
+        self._open_steer_it()
+        self._list_the_new_session("plum")
+        self._write("claude")
+        for number, wanted in enumerate((f"claude:{BACKGROUND_ID}", KEYS["claude"])):
+            with self.subTest(wanted):
+                handle = self.hosting.open("plum", ["/bin/sleep", "600"], {}, wanted)
+                self.assertNotIn("opens in a tab", self._up())
+                self.assertEqual(self._keys(), Counter([wanted]))
+                self.hosting.close(handle)
+        for answer in (mock.Mock(return_value=object()), mock.Mock(side_effect=up_tab.host_tab.SeveralTabs("two"))):
+            with mock.patch.object(up_tab.host_tab, "of", answer):
+                self.assertNotIn("opens in a tab", self._up())
+            self.assertEqual(self._keys(), Counter())
+
+    def test_an_ended_copilot_session_opens_again_once(self):
+        self._open_steer_it()
+        self.states["fig"] = "ended"
+        self._write("copilot")
+        self.assertIn("fig ran before. It opens again.", self._up())
+        self._up()
+        self.assertEqual(self._keys(), Counter([KEYS["copilot"]]))
+        self.assertEqual(self._opened(1), [f"attach fig --tool copilot|{self.workspace / 'orchard'}||"])
+
+    def test_an_agent_gives_no_full_access_and_no_tab_opens(self):
+        self._open_steer_it()
+        self._write("codex", "copilot", more='access = "full"\n')
+        for state in ("new", "ended"):
+            self.states["fig"] = state
+            with mock.patch.dict(os.environ, {next(iter(tracker.AGENTS)): "1"}):
+                self.assertIn(control.FULL_ACCESS_FOR_A_PERSON, self._up(code=1))
+        self.assertEqual(self._keys(), Counter())
+        self._up()
+        self.assertEqual([line.partition("|")[0].endswith(" --full-access") for line in self._opened(2)], [True, True])
+
+    def test_the_first_message_reaches_the_tab_and_none_stays_when_no_tab_opens(self):
+        (self.workspace / "task.txt").write_text("Water the plum tree.")
+        self._open_steer_it()
+        self._write("copilot", more='prompt = "task.txt"\nmodel = "auto"\n')
+        self._up()
+        [line] = self._opened(1)
+        self.assertIn("--model=auto", line)
+        wait_until(lambda: (self.root / "message").exists() and (self.root / "message").read_text() == "Water the plum tree.", "the first message")
+        kept = control.state_folder() / control.FIRST_MESSAGES
+        before = set(kept.iterdir())
+        self._write("codex", more='prompt = "task.txt"\n')
+        with mock.patch.object(engine.TmuxEngine, "open", side_effect=engine.EngineError("no window")):
+            self.assertIn("the tabs of STEER-IT did not answer: no window", self._up(code=1))
+        self.assertEqual(set(kept.iterdir()), before)
+
+    def test_a_role_with_saved_choices_goes_to_the_tab_and_does_not_read_them_again(self):
+        self._open_steer_it()
+        self.file.write_text('[[session]]\nname = "Orchestrator"\nrole = "orchestrator"\n')
+        with mock.patch.object(role, "check"):
+            self._up()
+        self.assertEqual(self._opened(1), [f"start Orchestrator --tool claude --role=orchestrator --unsaved|{self.workspace}|1|"])
+
+    def test_a_codex_tab_says_who_approves_unless_it_has_full_access(self):
+        self._open_steer_it()
+        self._write("codex")
+        self._up()
+        [window] = self.hosting.windows()
+        self.assertIn(codex.APPROVES_HERE, self._engine("show-options", "-wqv", "-t", window.handle, "pane-border-format"))
+        self.hosting.close(window.handle)
+        self._write("codex", more='access = "full"\n')
+        self._up()
+        [window] = self.hosting.windows()
+        self.assertNotIn(codex.APPROVES_HERE, self._engine("show-options", "-wqv", "-t", window.handle, "pane-border-format"))
+
+    def test_the_cockpit_links_a_codex_session_to_the_tab_that_steer_up_opened(self):
+        self._open_steer_it()
+        self._write("codex")
+        self._up()
+        [window] = self.hosting.windows()
+        opener = opening.Opener(self.hosting)
+        opener._read_windows()
+        session = Session(Group.IDLE, "codex", "", "orchard", "", None, id="0199", place=str(self.workspace / "orchard"), pid=window.pane_pid)
+        [linked] = opener.link_codex([session])
+        self.assertEqual((linked.tab, linked.tab_name), (window.handle, "pear"))
+
+    def test_herdr_keeps_its_tabs_unless_the_command_runs_in_a_tab_of_steer_it(self):
+        self._open_steer_it()
+        herdr.inside.return_value = True
+        self.assertIsNone(up_tab.of_steer_it())
+        own = self.hosting.open("shell", ["/bin/sleep", "600"], {}, "terminal:1")
+        [pid] = [window.pane_pid for window in self.hosting.windows() if window.handle == own]
+        with mock.patch.object(up_tab.os, "getsid", return_value=pid):
+            self.assertIsNotNone(up_tab.of_steer_it())

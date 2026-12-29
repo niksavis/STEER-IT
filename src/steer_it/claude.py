@@ -148,8 +148,17 @@ def pid(name: str) -> int | None:
     return int(found[0]["pid"]) if len(found) == 1 else None
 
 
+def in_background(name: str) -> tuple[str, str, int] | None:
+    found = _in_background(name)
+    return (str(found[0]["sessionId"]), str(found[0]["id"]), int(found[0]["pid"])) if len(found) == 1 else None
+
+
+def _in_background(name: str) -> list[dict]:
+    return [entry for entry in _named(name) if entry.get("kind") == "background" and entry.get("id")]
+
+
 def _background(name: str) -> dict:
-    found = [entry for entry in _named(name) if entry.get("kind") == "background" and entry.get("id")]
+    found = _in_background(name)
     if len(found) != 1:
         raise SourceError(f"{len(found)} running background sessions have the name {name}. Run: claude agents")
     return found[0]

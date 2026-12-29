@@ -799,7 +799,7 @@ git status --short -uno; git log -3 --format="%s %an"
             os.chdir(self.work)
             for shell, given in ((way, "steer-it.toml"), (self.work, way / "steer-it.toml"), (self.work, self.away / "tools" / "steer-it.toml"), (self.work, "steer-it.toml")):
                 through = tool != "claude" and way in (shell, *Path(given).parents) or tool != "claude" and "tools" in Path(given).parts
-                patches = (mock.patch.dict(os.environ, {"PWD": str(shell)}), mock.patch.object(control, "reap"), mock.patch.object(claude, "names", return_value=set()), mock.patch.object(up.herdr, "inside", return_value=True), mock.patch.object(control.DRIVERS.get(tool, claude), "available", create=True), mock.patch.object(control, "start", return_value=0))
+                patches = (mock.patch.dict(os.environ, {"PWD": str(shell)}), mock.patch.object(control, "reap"), mock.patch.object(claude, "names", return_value=set()), mock.patch.object(up.herdr, "inside", return_value=True), mock.patch.object(up.up_tab, "of_steer_it", return_value=None), mock.patch.object(control.DRIVERS.get(tool, claude), "available", create=True), mock.patch.object(control, "start", return_value=0))
                 with self.subTest(tool, shell=shell.name, given=str(given)), contextlib.ExitStack() as stack, contextlib.redirect_stderr(io.StringIO()) as said:
                     *_, started = [stack.enter_context(patch) for patch in patches]
                     self.assertEqual(up.run(str(given)), int(through), said.getvalue())

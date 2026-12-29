@@ -222,7 +222,9 @@ agent = "planner"
 
 `tool` is `claude` when not given. Inside [Herdr](https://herdr.dev), `steer start` and `steer up` open one tab per session, named like the session, and `steer stop` closes it. `steer up` also opens a tab for a Claude Code session that runs already and has none. `steer start --here` opens Codex or Copilot in this window instead. A program in Herdr, also an agent, can read such a tab and type into it, also an answer to a permission prompt.
 
-Outside Herdr, `steer up` cannot start Codex or Copilot, because they open in a terminal window. It says so and starts the other sessions. It does the same when Codex is missing or signed out, and when Copilot is missing. It cannot tell whether Copilot is signed out, or whether a tool has reached its limit. The tab of that tool shows it, and the other sessions start.
+Outside Herdr, `steer up` opens each entry in a tab of STEER-IT, with the same start as `s` in the cockpit. Run `steer` first. The tabs also open when you closed the window of the cockpit or quit it with `q`, because STEER-IT keeps running. A session that runs already is not started again. A Claude Code session that runs in the background without a tab gets one. A start that fails says why in its tab. When you type `steer up` in a tab of STEER-IT, the sessions open there too, also when STEER-IT runs inside Herdr. The cockpit takes the new tabs into its list of [tabs after a restart](#tabs-after-a-restart) while it runs. After a restart of the computer, a session that began with full access opens without it.
+
+When STEER-IT is not open, `steer up` starts the Claude Code sessions in the background. It refuses Codex and Copilot, because they need a tab, and says so. It also refuses an entry and starts the others when Codex is missing or signed out, and when Copilot is missing. It cannot tell whether Copilot is signed out, or whether a tool has reached its limit. The tab of that tool shows it, and the other sessions start.
 
 When an ended Copilot session has the name of an entry, `steer up` opens it again. With a `prompt`, it refuses the entry, because the old session would not get it.
 
