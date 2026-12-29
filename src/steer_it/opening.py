@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import os
 import re
 import shutil
@@ -518,7 +519,7 @@ class Opener:
         hosting = self.hosting
         if hosting is None:
             return f"{name} did not start: this cockpit has no tabs. Run steer without --plain, with tmux 3.2 or later"
-        key = started_key(tool, name) if keyed else ""
+        key = started_key(tool, name) if keyed else codex_key(place) if tool == "codex" else ""
         try:
             self._read_windows()
             for handle in [handle for handle, begun in self.begun.items() if (begun.tool, begun.name) == (tool, name) and begun.failed_at and not self._holds(handle)]:
@@ -609,7 +610,7 @@ class Opener:
             return []
         hosted = self.hosting.windows()
         owners = {window.key: window.handle for window in sorted(hosted, key=lambda window: not window.ended)}
-        now = {window.key if window.key and owners[window.key] == window.handle else window.handle: window for window in hosted}
+        now = {window.key if not names_codex(window) and owners[window.key] == window.handle else window.handle: window for window in hosted}
         for key, window in self.windows.items():
             if not window.ended and (key not in now or now[key].ended):
                 self.gone[key] = time.monotonic()
@@ -629,6 +630,10 @@ def why_not(session: Session) -> str:
 
 def started_key(tool: str, name: str) -> str:
     return f"{tool}:name:{name}" if NAME.fullmatch(name) else ""
+
+
+def codex_key(folder: Path, name: str = "") -> str:
+    return f"{CODEX_ENTRY}{hashlib.sha256(os.fsencode(folder.resolve())).hexdigest()[:12]}:{name}"
 
 
 def _key(session: Session) -> str:

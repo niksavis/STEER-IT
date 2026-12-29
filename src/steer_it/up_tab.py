@@ -1,11 +1,10 @@
 import contextlib
-import hashlib
 import os
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
-from steer_it import claude, codex, engine, herdr, host_tab, opening
+from steer_it import claude, codex, engine, herdr, host_tab, kept_tabs, opening
 from steer_it.session import SourceError
 
 FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
@@ -22,6 +21,10 @@ class Tabs:
     def has(self, name: str, tool: str, folder: Path) -> bool:
         with _told():
             return self._has(key(name, tool, folder))
+
+    def by_hand(self, folder: Path) -> bool:
+        with _told():
+            return self._has(opening.codex_key(folder))
 
     def start(self, name: str, tool: str, argv: list[str], approves: bool = False) -> bool:
         return self._open(name, key(name, tool, Path.cwd()), argv, {engine.HOSTED: "1"}, codex.APPROVES_HERE if approves else "")
@@ -74,9 +77,21 @@ def of_steer_it() -> tuple[Tabs | None, str]:
 
 
 def key(name: str, tool: str, folder: Path) -> str:
+    return opening.codex_key(folder, name) if tool == "codex" else opening.started_key(tool, name)
+
+
+def due(tabs: Tabs | None) -> list[kept_tabs.Tab]:
+    with _told():
+        return kept_tabs.due(kept_tabs.identity(tabs.hosting) if tabs else "")
+
+
+def fits(tab: kept_tabs.Tab, name: str, tool: str, folder: Path) -> bool:
+    if tab.tool != tool:
+        return False
     if tool != "codex":
-        return opening.started_key(tool, name)
-    return f"{opening.CODEX_ENTRY}{hashlib.sha256(os.fsencode(folder.resolve())).hexdigest()[:12]}:{name}"
+        return tab.name == name
+    named = tab.key.startswith(opening.CODEX_ENTRY) and not tab.key.endswith(":")
+    return tab.key == key(name, tool, folder) if named else bool(tab.place) and Path(tab.place).resolve() == folder.resolve()
 
 
 @contextlib.contextmanager

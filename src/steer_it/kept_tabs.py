@@ -112,6 +112,13 @@ def read() -> tuple[str, list[Tab]]:
     return kept.running, kept.tabs
 
 
+def due(running: str) -> list[Tab]:
+    known, tabs = read()
+    if known != running and lives(known):
+        return []
+    return [tab for tab in tabs if tab.id and (known != running or not tab.handle)]
+
+
 def _best(*versions: Kept | None) -> Kept:
     return next((one for one in versions if one and not one.broken), Kept())
 
