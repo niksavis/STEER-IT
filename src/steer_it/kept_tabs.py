@@ -231,13 +231,13 @@ def _sound(one: object) -> Tab | None:
         return None
 
 
-def _write(running: str, tabs: list[Tab], turns: dict[str, str]) -> None:
+def _write(running: str, tabs: list[Tab], turns: dict[str, str] | None = None) -> None:
     target = place()
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     handle, part = tempfile.mkstemp(dir=target.parent, prefix=".tabs-", suffix=".part")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as file:
-            file.write(json.dumps({"engine": running, "tabs": [_entry(tab) for tab in tabs[:MOST]], "turns": turns}))
+            file.write(json.dumps({"engine": running, "tabs": [_entry(tab) for tab in tabs[:MOST]], "turns": turns or {}}))
             file.flush()
             os.fsync(file.fileno())
         if target.exists() and not _spoiled(target):
