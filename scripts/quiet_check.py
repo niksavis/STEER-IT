@@ -14,8 +14,9 @@ import os
 import sys
 import traceback
 from unittest import mock
-from steer_it import bring_wait, seen
+from steer_it import bring_wait, cli, seen
 pid, name = int(sys.argv[1]), sys.argv[2]
+sys.argv[1:] = ["mail", "wait"]
 look = bring_wait._look
 def looks(*given):
     try:
@@ -30,7 +31,7 @@ with (
     mock.patch.object(bring_wait.hook, "_input", return_value={"hook_event_name": "Stop", "session_id": name}),
     mock.patch.object(bring_wait, "_look", side_effect=looks),
 ):
-    sys.exit(bring_wait.run())
+    sys.exit(cli.main())
 """
 
 
@@ -41,9 +42,9 @@ def used(pid: int) -> tuple[float, float]:
     return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK"), memory / 1024
 
 
-def _end(waits: subprocess.Popen) -> int | None:
+def _end(waits: subprocess.Popen, until: float) -> int | None:
     try:
-        return waits.wait(timeout=ENDS_WITHIN)
+        return waits.wait(timeout=max(until - time.monotonic(), 0))
     except subprocess.TimeoutExpired:
         return None
 
@@ -66,7 +67,8 @@ def measure(sessions: int, seconds: float) -> dict:
             for each in owners:
                 each.kill()
                 each.wait()
-            ends = [_end(each) for each in waits]
+            until = time.monotonic() + ENDS_WITHIN
+            ends = [_end(each, until) for each in waits]
         finally:
             for each in (*owners, *waits):
                 each.kill()
