@@ -3,6 +3,7 @@ import json
 import os
 import pty
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -1030,6 +1031,40 @@ class InATab(Asking):
                     self.assertEqual((code, self.calls(), len(self.notes())), (1, [], 1))
                     self.assertIn(f"the process {window.pid} can still show it", err)
         self.assertFalse(host_tab.has_another_list(window.pid))
+
+    def sleeping(self, pid):
+        return [each.pid for each in processes.tree(pid, processes.every()) if Path(f"/proc/{each.pid}/comm").read_text() == "sleep\n"]
+
+    @unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
+    def test_a_window_that_sees_other_folders_than_steer_it_proves_no_other_list(self):
+        other = self.root / "other"
+        other.mkdir()
+        for walls, proven in (([], True), (["bwrap", "--die-with-parent", "--bind", "/", "/", "--dev-bind", "/dev", "/dev"], False)):
+            with self.subTest(walls=walls), subprocess.Popen([*walls, "sleep", "60"], env={**os.environ, "CLAUDE_CONFIG_DIR": str(other)}) as window:
+                self.addCleanup(window.kill)
+                wait_until(lambda window=window: self.sleeping(window.pid), "the program")
+                self.assertEqual(host_tab.has_another_list(self.sleeping(window.pid)[0]), proven)
+                window.kill()
+
+    def test_an_environment_or_a_folder_that_can_mean_the_same_list_proves_no_other_list(self):
+        ours, shares = Path(os.environ["CLAUDE_CONFIG_DIR"]), self.root / "shares"
+        process = self.root / "processes" / "7"
+        (process / "ns").mkdir(parents=True)
+        (process / "ns" / "mnt").symlink_to(os.readlink("/proc/self/ns/mnt"))
+        (process / "root").symlink_to("/")
+        shares.mkdir()
+        (self.root / "other").mkdir()
+        (ours / "projects").mkdir(exist_ok=True)
+        (shares / "projects").symlink_to(ours / "projects")
+        self.patched(processes, "PROCESSES", new=process.parent)
+        for places, proven in (((self.root / "other",), True), ((ours, self.root / "other"), False), ((shares,), False)):
+            with self.subTest(places=places):
+                (process / "environ").write_text("".join(f"CLAUDE_CONFIG_DIR={place}\0" for place in places))
+                self.assertEqual(host_tab.has_another_list(7), proven)
+        (process / "root").unlink()
+        (process / "root").symlink_to(self.root)
+        (process / "environ").write_text(f"CLAUDE_CONFIG_DIR={self.root / 'other'}\0")
+        self.assertFalse(host_tab.has_another_list(7))
 
     def test_a_tab_with_another_list_of_sessions_is_not_its_tab(self):
         self.background()

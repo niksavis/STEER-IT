@@ -378,11 +378,15 @@ def can_open(words: list[str], session_id: str, name: str, listed: Callable[[], 
 def has_another_list(pid: int) -> bool:
     process = processes.PROCESSES / str(pid)
     try:
-        theirs = dict(line.partition("=")[::2] for line in os.fsdecode((process / "environ").read_bytes()).split("\0"))
+        if os.readlink(process / "ns/mnt") != os.readlink("/proc/self/ns/mnt") or not (process / "root").samefile("/"):
+            return False
+        given = [line.partition("=")[::2] for line in os.fsdecode((process / "environ").read_bytes()).split("\0") if line.startswith(("CLAUDE_CONFIG_DIR=", "HOME="))]
+        theirs = dict(given)
         place = theirs.get("CLAUDE_CONFIG_DIR") or os.path.join(theirs.get("HOME") or "", ".claude")
         ours = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-        seen_there = Path(f"{process / 'root'}{place}")
-        return os.path.isabs(place) and not seen_there.samefile(ours) and not any(_is_shared(seen_there / part, ours / part) for part in ("jobs", "sessions"))
+        if len(theirs) != len(given) or not os.path.isabs(place) or Path(place).samefile(ours):
+            return False
+        return not any(_is_shared(Path(place, part), ours / part) for part in ("jobs", "sessions", "projects"))
     except (OSError, ValueError, RuntimeError):
         return False
 
