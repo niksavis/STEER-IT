@@ -24,7 +24,7 @@ PART = re.compile(r"\.[0-9a-f]{32}\.json\.part")
 LEFT_OVER = 60
 STANDING = "[standing goals of the workspace] STEER-IT keeps each goal and each change here. This task stays."
 NOT_YET = "it is stored at the next look"
-ALTERED = "the task store holds it with other words, because it hides paths and secrets. Discard it and write it again without them"
+ALTERED = "the task store holds it with other words, because it hides paths and secrets. Start it again without them"
 
 type Open = Callable[[Path], "Store"]
 

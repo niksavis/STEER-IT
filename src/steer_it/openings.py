@@ -219,6 +219,7 @@ class Goals:
             listed = 0 if self.entered else min(max(width * 45 // 100, LEAST_LIST), MOST_LIST) if self.beside else width - 1
             left, seen = goal_page.listed(page, self.place, listed, room - 1, today) if listed else ([], "")
             if listed and not self.beside:
+                self.page = max(room - 3, 1)
                 return [laid(width, [(width - len(seen) - 1, seen, GREY)]) if seen else Line(""), *left]
             at = listed + 3 if listed else 2
             lines = detail(width - at - 2)

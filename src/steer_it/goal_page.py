@@ -19,6 +19,8 @@ PLACES = {"terminal": ", in a terminal", "cockpit": ", in the cockpit"}
 PERSON = ("", "operator")
 STATE, TASKS, SINCE = 16, 14, 9
 MOST_SEEN = 3
+NOT_READ_AGAIN = f"{NOT_READ}. Press Enter to read again"
+WHOLE = 99
 
 
 @dataclass(frozen=True)
@@ -34,7 +36,7 @@ class Found:
     @property
     def told(self) -> str:
         if self.why:
-            return f"{NOT_READ}: {self.why}. Press Enter to read again"
+            return f"{NOT_READ_AGAIN}. Reason: {self.why}"
         return READING if self.history is None else f"{NO_GOAL}. Press Enter to see how to add one"
 
     @property
@@ -136,14 +138,17 @@ def listed(page: Page, chosen: int, width: int, room: int, today: date) -> tuple
     if notes := page.found.notes:
         lines += [Line(""), *(Line(f"  {line.text.strip()}", GREY) for text in notes for line in team.wrapped(visible(text), width - 4, 3))]
     left = max(room - len(failed), 0)
-    first = min(max(places.get(chosen, 0) - left + 2, 0), max(len(lines) - left, 0))
-    seen = [number + 1 for number, place in places.items() if first < place < first + left]
+    at_end, place = max(len(lines) - left, 0), places.get(chosen, 0)
+    first = min(max(place - 1, 0) if chosen == len(page.rows) - 1 else max(place - left + 2, 0), at_end)
+    seen = [number + 1 for number, at_line in places.items() if first < at_line < first + left]
     told = f"goals {seen[0]} to {seen[-1]} of {len(places)}" if seen and len(seen) < len(places) else ""
     return [*failed[:room], *lines[:min(left, 1)], *lines[first + 1 : first + left]], told
 
 
-def _failed(page: Page, width: int, indent: str = "") -> list[Line]:
-    return [Line(f"{indent}{line.text.strip()}", BOLD) for line in team.wrapped(visible(page.found.told), width, 3)] if page.found.why else []
+def _failed(page: Page, width: int, indent: str = "", most: int = 2) -> list[Line]:
+    if not page.found.why:
+        return []
+    return [Line(f"{indent}{line.text.strip()}", BOLD) for text, most in ((NOT_READ_AGAIN, 2), (f"Reason: {page.found.why}", most)) for line in team.wrapped(visible(text), width, most)]
 
 
 def _row(page: Page, row: Row, is_chosen: bool, width: int, at: tuple[int, ...], today: date) -> Line:
@@ -204,7 +209,7 @@ def detail(page: Page, row: Row, width: int, is_whole: bool, today: date, taken:
     if goal is None:
         said = f"{NO_GOAL}. {HOW}" if is_whole and page.found.words == NO_GOAL else page.found.told
         return [laid(width, [(0, "Goal of ", GREY), (8, name, BOLD)]), *_flowing(said, width), *_today(page, row, width)]
-    lines = [Line(clip(f"{name}: {visible(goal.now.title)}" if row.is_project else visible(goal.now.title), width), BOLD), *(_failed(page, width) if is_whole else []), *_flowing(_stands(goal, today), width)]
+    lines = [Line(clip(f"{name}: {visible(goal.now.title)}" if row.is_project else visible(goal.now.title), width), BOLD), *(_failed(page, width, most=WHOLE) if is_whole else []), *_flowing(_stands(goal, today), width)]
     if goal.is_split:
         lines += [*_flowing(f"This goal has {len(goal.versions)} versions, because two computers changed it at the same time. Each one is shown here.", width)]
     lines += _flowing(_counted(page, goal), width)
