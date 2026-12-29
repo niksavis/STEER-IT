@@ -1,6 +1,6 @@
 import contextlib
-import io
 import errno
+import io
 import json
 import os
 import tarfile
