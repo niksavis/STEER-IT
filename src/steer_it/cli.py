@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, goal_start, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, mail_command, migration, move, needs, note_command, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
+from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, goal_start, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, mail_command, memory, migration, move, needs, note_command, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -204,6 +204,14 @@ def main() -> int:
     command = lesson.add_parser("search", help="list the open lessons that hold all these words")
     command.set_defaults(run=lessons.show)
     command.add_argument("words", nargs="+")
+    command = commands.add_parser("memory", help="ask the permanent memory: notes, lessons, goals, records and commits").add_subparsers(required=True)
+    command = command.add_parser("ask", help="print one JSON answer with the best hits for these words; it reads only", description=memory.ABOUT)
+    command.set_defaults(run=memory.ask)
+    command.add_argument("words", nargs="+", help="what you look for; hits with all words come first")
+    command.add_argument("--file", metavar="PATH", help="search the commits of this file too, and put the records that they name first")
+    command.add_argument("--all-projects", action="store_true", help="search the records of every project that shares this tracker")
+    command.add_argument("--private", action="store_true", help="also search private notes and lessons, when the tool is not Claude Code; Codex and Copilot never get them")
+    command.add_argument("--most", type=int, choices=range(1, memory.MOST + 1), default=memory.MOST, metavar="N", help=f"at most this number of hits, 1 to {memory.MOST}")
     command = commands.add_parser("report", help="write a report on a record in the tracker")
     command.set_defaults(run=report.write)
     command.add_argument("record", help="the record id, such as demo-cb7so")

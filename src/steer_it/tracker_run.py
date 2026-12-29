@@ -14,6 +14,11 @@ CLOSED = "the tracker vault of this repository is closed for this session, so no
 HELD = ["list", "--json", "--all-projects"]
 FOLDER = ["describe", "--json", "--vault-folder"]
 EARLIER = ["list", "--json", "--earlier"]
+TEXTS = ["list", "--json", "--texts"]
+EVERY_TEXT = [*TEXTS, "--all-projects"]
+NO_COPY = "this computer has no copy of the shared tracker yet. Get it with: steer ledger list"
+TOLD = ("title", "description", "acceptance_criteria", "requirements", "issue_type", "labels", "close_reason", "close_resolution", "superseded_by")
+TRIES, WAITS = 5, 0.2
 
 
 def mounts() -> list[tuple[str, str]]:
@@ -155,6 +160,57 @@ def earlier(kit) -> dict:
     }
 
 
+def texts(kit, every: bool = False) -> dict:
+    config, clone = _clone(kit)
+    if clone is None:
+        events = kit("events")
+        found = events.canonical_order(events.read_events(kit("commands").resolve_ledger(LEDGER, starts=False))[0])
+        return {"age": None, "records": _texts(events, found, lambda name, state: bool(_assignee(state, events.HOLDER_FIELD)))}
+    view, queue = kit("vault_view"), kit("vault_queue")
+    if not view.settled_head(clone):
+        raise ValueError(NO_COPY)
+    pending = queue.pending(clone.folder / queue.QUEUE_NAME)
+    lines = [*_published(view, clone), *pending]
+    owners = view.vault_fold.fold(lines).records
+    found = view.renumbered(view.carried(lines, view.Want(config.prefix, every)), {})
+    return {"age": view.fetched_age(clone, time.time), "records": _texts(view.events, found, lambda name, _: name in owners and owners[name].holder is not None)}
+
+
+def _published(view, clone) -> list[dict]:
+    for _ in range(TRIES):
+        try:
+            return view.vault_clone.valid_events(clone)
+        except json.JSONDecodeError:
+            time.sleep(WAITS)
+    raise ValueError("the copy of the shared tracker on this computer has a damaged line")
+
+
+def _texts(events, found, claimed) -> list[dict]:
+    fold = events.fold(found)
+    withdrawn = {each.target for each in fold.withdrawals}
+    comments, made, closed = {}, {}, {}
+    for event in found:
+        if event.kind in (events.KIND_NOTE, events.KIND_COMMENT) and event.id not in withdrawn:
+            comments.setdefault(event.record, []).append({"seq": event.seq, "at": event.ts, "writer": event.actor, "text": str(event.payload.get("text") or "")})
+        made.setdefault(event.record, event.actor)
+        if event.kind == events.KIND_STATUS:
+            closed[event.record] = event.actor
+    return [
+        {
+            "id": name,
+            "status": state.status,
+            "claimed": claimed(name, state),
+            "dates": state.dates,
+            "writer": made.get(name, ""),
+            "closer": closed.get(name, ""),
+            "fields": {field: state.fields[field] for field in TOLD if state.fields.get(field)},
+            "comments": comments.get(name, []),
+        }
+        for name, state in sorted(fold.records.items())
+        if not state.tombstoned
+    ]
+
+
 def _named(name: str, state) -> dict[str, str]:
     return {"id": name, "title": str(state.fields.get("title") or "")}
 
@@ -170,7 +226,7 @@ def _values(events, event, state) -> list[tuple]:
 def main(argv: list[str]) -> int:
     cli, kit = _loaded(Path(argv[0]))
     words = argv[1:]
-    own = next((run for named, run in ((HELD, held), (FOLDER, folder), (EARLIER, earlier)) if words == named), None)
+    own = next((run for named, run in ((HELD, held), (FOLDER, folder), (EARLIER, earlier), (TEXTS, texts), (EVERY_TEXT, partial(texts, every=True))) if words == named), None)
     if own is not folder:
         _guarded(kit)
     if own is None:

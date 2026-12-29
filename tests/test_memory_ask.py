@@ -1,0 +1,258 @@
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from steer_it import facts, goals, lessons, memory, memory_sources
+from steer_it.memory_sources import COMMITS, GOALS, LESSONS, NOTES, RECORDS, Item, NotThere, Passage
+from steer_it.session import SourceError
+
+ROOT = Path(__file__).resolve().parent.parent
+TOOLS = (*memory.CLAUDE, *facts.CODEX_OR_COPILOT)
+LESSON = {"event": "add", "id": "0a1b2c3d", "time": "2026-12-01T10:00:00+00:00", "member": "plum", "what": "prune the orchard late", "requirement": "wait for frost", "enforcement": "a calendar", "record": "pear-1", "scope": "local"}
+
+
+def item(name, *texts, source=RECORDS, title="", **more):
+    return Item(source, name, tuple(Passage("comment", "2026-12-01", "plum", text) for text in texts), title, more)
+
+
+class Asked(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.base = Path(folder.name).resolve()
+        (self.base / lessons.MARKER).write_text("")
+        (self.base / lessons.LOG).write_text(json.dumps(LESSON) + "\n")
+        kept = {name: value for name, value in os.environ.items() if name not in TOOLS}
+        self.start(mock.patch.dict(os.environ, {**kept, "XDG_STATE_HOME": str(self.base / "state"), lessons.ROOT_ENV: str(self.base)}, clear=True))
+        self.entries = []
+        self.start(mock.patch.object(memory_sources, "tracker", return_value=self.base))
+        self.read = self.start(mock.patch.object(memory_sources, "read_tracker", side_effect=lambda *_: {"age": 5, "records": self.entries}))
+        self.start(mock.patch.object(memory_sources, "workspace_goals", return_value=([item("goal-1", "an orchard for all", source=GOALS)], 0)))
+
+    def start(self, patch):
+        self.addCleanup(patch.stop)
+        return patch.start()
+
+    def ask(self, *words, code=0, tool="CLAUDECODE", **options):
+        printed = io.StringIO()
+        with mock.patch.dict(os.environ, {tool: "1"} if tool else {}), contextlib.redirect_stdout(printed):
+            self.assertEqual(memory.ask(list(words), **options), code)
+        self.assertLessEqual(len(printed.getvalue().rstrip("\n")), memory.LONGEST)
+        return json.loads(printed.getvalue())
+
+    def note(self, text, not_private=False):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(facts.add("made-up", text, not_private), 0)
+
+    def entry(self, name, *comments, **changes):
+        said = [{"seq": number, "at": "2026-12-02", "writer": "fig", "text": text} for number, text in enumerate(comments, 2)]
+        return {"id": name, "status": "open", "claimed": False, "dates": {"created": "2026-12-01", "closed": None}, "writer": "plum", "closer": "", "fields": {"title": f"Title of {name}"}, "comments": said} | changes
+
+
+class WhatComesBack(Asked):
+    def test_each_source_gives_a_hit_with_its_origin(self):
+        self.note("the orchard has ten trees")
+        self.entries = [self.entry("plum-1", "water the orchard")]
+        with mock.patch.object(memory_sources, "commits", return_value=[item("abc1234", "orchard", source=COMMITS)]) as commits:
+            answer = self.ask("orchard", file="trees.py")
+        commits.assert_called_once_with("trees.py")
+        self.assertEqual({hit["source"] for hit in answer["hits"]}, {NOTES, LESSONS, GOALS, RECORDS, COMMITS})
+        for hit in answer["hits"]:
+            with self.subTest(hit["source"]):
+                self.assertTrue(all(hit[name] for name in ("source", "id", "date", "writer", "kind", "text")), hit)
+        states = {hit["source"]: hit.get("state") for hit in answer["hits"]}
+        self.assertEqual((states[LESSONS], states[RECORDS]), ("open", "open"))
+        self.assertTrue(states[NOTES])
+
+    def test_a_claimed_record_is_in_progress_and_a_closed_one_has_its_result(self):
+        closed = self.entry("plum-2", "frost", status="closed", closer="fig", fields={"title": "Pick", "close_reason": "all picked", "close_resolution": "completed"})
+        self.entries = [self.entry("plum-1", "frost", claimed=True), closed]
+        found = {hit["id"]: hit for hit in self.ask("frost")["hits"] if hit["source"] == RECORDS}
+        self.assertEqual((found["plum-1"]["state"], found["plum-2"]["state"], found["plum-2"]["result"]), ("in progress", "completed", "all picked"))
+
+    def test_without_a_file_no_commit_is_searched(self):
+        with mock.patch.object(memory_sources, "commits", side_effect=AssertionError("asked Git")):
+            self.assertNotIn(COMMITS, self.ask("orchard")["searched"])
+
+    def test_other_projects_are_read_only_when_asked(self):
+        self.ask("orchard")
+        self.ask("orchard", all_projects=True)
+        self.assertEqual([call.args[1] for call in self.read.call_args_list], [False, True])
+
+    def test_a_removed_note_is_counted_and_never_printed(self):
+        self.note("a zeppelin over the orchard")
+        [identity] = facts._facts([facts.PRIVATE])
+        with contextlib.redirect_stdout(io.StringIO()):
+            facts.remove(identity)
+        answer = self.ask("zeppelin")
+        self.assertEqual(answer["removed_notes"], 1)
+        self.assertNotIn("a zeppelin over the orchard", json.dumps(answer))
+
+
+class WhoMaySee(Asked):
+    def setUp(self):
+        super().setUp()
+        self.note("a private orchard")
+        self.note("an open orchard", not_private=True)
+
+    def seen(self, answer):
+        return [hit["text"] for hit in answer["hits"] if hit["source"] in (NOTES, LESSONS)]
+
+    def test_codex_and_copilot_never_get_private_text(self):
+        for tool in facts.CODEX_OR_COPILOT:
+            for more in ({}, {"CLAUDECODE": "1"}):
+                with self.subTest(tool, more=more), mock.patch.dict(os.environ, more):
+                    answer = self.ask("orchard", tool=tool, private=True, all_projects=True)
+                    self.assertEqual(self.seen(answer), ["an open orchard"])
+                    self.assertEqual(set(answer["left_out"]), {"private notes", LESSONS, GOALS, "records of other projects"})
+                    self.assertNotIn(GOALS, answer["searched"])
+                    self.assertFalse(self.read.call_args.args[1])
+
+    def test_an_unknown_tool_gets_private_text_only_when_it_says_so(self):
+        answer = self.ask("orchard", tool=None)
+        self.assertEqual(self.seen(answer), ["an open orchard"])
+        self.assertIn("--private", answer["left_out"][LESSONS])
+        self.assertIn("a private orchard", self.seen(self.ask("orchard", tool=None, private=True)))
+
+    def test_claude_code_gets_private_text(self):
+        answer = self.ask("orchard")
+        self.assertEqual(len(self.seen(answer)), 3)
+        self.assertNotIn("left_out", answer)
+
+
+class WhatCannotBeRead(Asked):
+    def test_nothing_found_differs_from_a_source_that_cannot_be_read(self):
+        self.assertEqual(self.ask("zeppelin")["answer"], memory.NOTHING)
+        self.read.side_effect = SourceError("a made-up reason")
+        answer = self.ask("zeppelin", code=1)
+        self.assertEqual((answer["answer"], answer["unreadable"]), (memory.UNSURE, [{"source": RECORDS, "why": "a made-up reason"}]))
+        self.assertEqual(self.ask("orchard")["answer"], memory.FOUND)
+
+    def test_a_source_that_does_not_exist_is_no_failure(self):
+        self.read.side_effect = NotThere("no tracker")
+        answer = self.ask("zeppelin")
+        self.assertEqual((answer["answer"], answer["not_there"]), (memory.NOTHING, {RECORDS: "no tracker"}))
+
+    def test_a_damaged_lessons_file_is_named(self):
+        (self.base / lessons.LOG).write_text("{half")
+        self.assertEqual([each["source"] for each in self.ask("zeppelin", code=1)["unreadable"]], [LESSONS])
+
+    def test_words_without_a_letter_are_refused(self):
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            self.assertEqual(memory.ask(["?", "--"]), 1)
+            self.assertEqual(memory.ask(["tree" * 200]), 1)
+        self.assertIn("a word with a letter", said.getvalue())
+
+
+class StoredGoals(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        for name, value in (("workspace", self.root), ("holds", True)):
+            patch = mock.patch.object(memory_sources.resolver if name == "workspace" else memory_sources.reach, name, return_value=value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def goals(self, *texts):
+        said = [{"seq": number, "at": f"2026-12-0{number}T10:00:00Z", "writer": "person:plum", "text": text} for number, text in enumerate(texts, 1)]
+        return memory_sources.workspace_goals({self.root: [{"id": "acme-1", "fields": {"labels": [goals.LABEL]}, "comments": said}]})
+
+    def test_a_stored_goal_is_an_item_with_its_state_and_next_step(self):
+        event = goals.checked(goals.Event(action=goals.STARTS, goal=goals.new_goal(), title="Orchard", text="ten trees give fruit", next="plant one", since="2026-12-01", id=goals.new_yes(), project="acme"))
+        [[found], unreadable] = self.goals(goals.note(event))
+        self.assertEqual((found.id, found.title, found.more["state"], found.more["project"], unreadable), (event.goal, "Orchard", goals.RUNNING, "acme", 0))
+        self.assertEqual(found.passages[0].text, "ten trees give fruit\nnext: plant one")
+
+    def test_no_goal_is_said_and_a_damaged_one_is_counted(self):
+        with self.assertRaisesRegex(NotThere, "no goal is stored"):
+            self.goals()
+        self.assertEqual(self.goals(f"{goals.MARK}broken"), ([], 1))
+
+    def test_a_goal_record_is_no_hit_of_the_records(self):
+        self.assertEqual(memory_sources.records([{"id": "acme-1", "fields": {"labels": [goals.LABEL]}}]), [])
+
+
+class Order(unittest.TestCase):
+    def ranked(self, items, *words):
+        return [hit.item.id for hit in memory._ranked(items, memory._wanted(list(words)))]
+
+    def test_trees_finds_tree_and_all_words_come_first(self):
+        some = item("some", "trees trees trees trees")
+        everything = item("all", "one tree", "far away stands a pump")
+        self.assertEqual(self.ranked([some, everything, item("none", "a lake")], "trees", "pump"), ["all", "some"])
+
+    def test_the_record_of_a_commit_comes_first(self):
+        commit = item("abc1234", "a pump", source=COMMITS, record="plum-2")
+        self.assertEqual(self.ranked([item("plum-1", "pump pump"), item("plum-2", "the pump and many other words"), commit], "pump")[0], "plum-2")
+
+    def test_search_signs_are_only_text(self):
+        for words in (['a"b'], ["NEAR(tree"], ["title:tree"], ["tree*"], ["-tree"], ["AND"], ["tree' OR 1=1"]):
+            with self.subTest(words):
+                self.ranked([item("one", "a tree")], *words)
+
+    def test_small_words_do_not_count_unless_they_stand_alone(self):
+        self.assertEqual(memory._wanted(["why is the tree"]), ["tree"])
+        self.assertEqual(memory._wanted(["why"]), ["why"])
+
+
+class Size(Asked):
+    def test_at_most_ten_whole_hits_and_most_lowers_the_number(self):
+        self.entries = [self.entry(f"plum-{number}", "frost") for number in range(30)]
+        self.assertEqual(len(self.ask("frost")["hits"]), memory.MOST)
+        self.assertEqual(len(self.ask("frost", most=3)["hits"]), 3)
+        self.assertEqual(self.ask("frost")["matches"], 31)
+
+    def test_a_long_answer_is_cut_between_hits(self):
+        text = "frost " + "ü" * 590
+        self.entries = [self.entry(f"plum-{number}", text, fields={"title": "t" * 900}) for number in range(12)]
+        answer = self.ask("frost")
+        records = [hit for hit in answer["hits"] if hit["source"] == RECORDS]
+        self.assertTrue(records)
+        self.assertEqual({hit["text"] for hit in records}, {text})
+        self.assertEqual(len(answer["hits"]) + len(answer["no_room_for"]), memory.MOST)
+
+
+class RealTracker(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.base = Path(folder.name).resolve()
+        self.place = self.base / "acme"
+        self.environment = {"PATH": f"{Path(shutil.which('git')).parent}", "HOME": str(self.base), "XDG_STATE_HOME": str(self.base / "state"), "PYTHONPATH": str(ROOT / "src"), "CLAUDE_CONFIG_DIR": str(self.base), "CLAUDE_CODE_SESSION_ID": "0a1b2c3d-made-up"}
+
+    def steer(self, *words, cwd=None):
+        done = subprocess.run([sys.executable, "-B", "-m", "steer_it", *words], cwd=cwd or self.place, env=self.environment, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done.stdout
+
+    def files(self):
+        return {path: path.stat().st_mtime_ns for path in self.base.rglob("*")}
+
+    def test_records_and_commits_are_found_and_no_file_changes(self):
+        self.steer("workspace", "init", "acme", cwd=self.base)
+        started = json.loads(self.steer("ledger", "start", "--title", "Fix the pay button", "--why", "Two clicks make two charges.", "--check", "One charge."))["record"]
+        self.steer("ledger", "comment", started, "--text", "The clicks come from a slow page.")
+        for words in (["init", "-q"], ["add", "-A"], ["-c", "user.name=made-up", "-c", "user.email=made-up@example.invalid", "commit", "-q", "-m", f"fix: count clicks once ({started})"]):
+            subprocess.run(["git", *words], cwd=self.place, env=self.environment, check=True, capture_output=True, timeout=60)
+        file = next(path for path in (self.place / ".basicly" / "ledger").rglob("*") if path.is_file())
+        before = self.files()
+        answer = json.loads(self.steer("memory", "ask", "slow", "clicks", "--file", str(file.relative_to(self.place))))
+        self.assertEqual(self.files(), before)
+        first, commit = answer["hits"][0], next(hit for hit in answer["hits"] if hit["source"] == COMMITS)
+        self.assertEqual((first["id"], first["kind"], first["state"], first["title"]), (started, "comment", "in progress", "Fix the pay button"))
+        self.assertEqual((commit["record"], commit["writer"]), (started, "made-up"))
+        self.assertNotIn("unreadable", answer)
+
+
+if __name__ == "__main__":
+    unittest.main()
