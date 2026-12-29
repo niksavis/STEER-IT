@@ -5,6 +5,8 @@ import sys
 import tempfile
 import time
 
+import quiet_check
+
 SECONDS = 180
 SESSION = "overload-check"
 BUSY = "while True: pass"
@@ -26,6 +28,7 @@ def main() -> int:
     if os.environ.get("GITHUB_ACTIONS") != "true":
         print("overload check: refused; it keeps every core busy for 3 minutes and runs only on GitHub", file=sys.stderr)
         return 2
+    quiet = quiet_check.main()
     cores = os.cpu_count() or 1
     with tempfile.TemporaryDirectory() as state:
         steer(state, "hook", "--state", event={"hook_event_name": "SessionStart", "session_id": SESSION, "session_title": "Orchestrator", "source": "startup", "cwd": os.getcwd()})
@@ -47,7 +50,7 @@ def main() -> int:
         ("no load line in steer status during the load", not shown),
     ) if wrong]
     print("\n".join(failed) or "overload check: passed")
-    return 1 if failed else 0
+    return 1 if failed or quiet else 0
 
 
 if __name__ == "__main__":
