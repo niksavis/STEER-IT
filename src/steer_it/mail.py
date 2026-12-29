@@ -35,7 +35,7 @@ INSIDE = re.compile(rf"{KEY}(?:~(?:{END}|{GONE}|{WITHDRAWN}|{STUCK}))?")
 GIVEN = re.compile(rf"{INSIDE.pattern}~[0-9]+-{NAME}")
 EVENT = re.compile(rf"({KEY}(?:~(?:{END}|{GONE}|{WITHDRAWN}|{STUCK}))?)~({READ}|{ACCEPTED})")
 HANDED = re.compile(rf"({INSIDE.pattern})~{DELIVERED}~([0-9]+)-({NAME})")
-TAG = re.compile(r"<(?=\s*/?\s*[A-Za-z][A-Za-z0-9]*(?:[-_]|:(?![:/])))")
+TAG = re.compile(r"<(?=[A-Za-z!?]|\s*/|\s*[A-Za-z][A-Za-z0-9]*(?:[-_]|:(?![:/])))")
 CODE = re.compile(rf"(0|[1-9][0-9]{{0,7}})-({NAME})")
 RECORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
 LONGEST = 8192
@@ -351,11 +351,11 @@ def writer(one: Handed) -> str:
     return one.message["id"].partition("~")[0][9:]
 
 
-def holds(reader: str, key: str, reason: str) -> None:
+def holds(reader: str, number: int, key: str, reason: str) -> None:
     with _lock():
         if MESSAGE.fullmatch(key) and _held(reader, key):
-            receipts = _part(key[9:], "receipt")
-            if reason:
+            receipts, given, mark = _part(key[9:], "receipt"), _part(reader, "given"), f"{key}~{number}-{reader}"
+            if reason and (not _there(given, mark) or _marked(given, mark).get("unsure")):
                 _replace(receipts, {"at": time.time(), "reason": reason}, f"{key}~{HELD}")
             else:
                 (receipts / f"{key}~{HELD}").unlink(missing_ok=True)
@@ -371,10 +371,12 @@ def arrived(reader: str, number: int, prompt: str) -> list[str]:
             message = _copy(reader, key)
             if _first(message) not in lines or _was_read(reader, message):
                 continue
-            given = _load(_part(reader, "given") / entry)
+            given = _marked(_part(reader, "given"), entry)
             if given.get("unsure"):
                 _replace(_part(reader, "given"), {**given, "unsure": False}, entry)
                 found.append(key)
+                if message["kind"] != NOTICE:
+                    (_part(message["from"], "receipt") / f"{key}~{HELD}").unlink(missing_ok=True)
             if not _has_read(reader, message):
                 if message["kind"] != NOTICE:
                     _put(_part(message["from"], "receipt"), f"{key}~{DELIVERED}", {"at": time.time()})
@@ -899,7 +901,7 @@ def _next(box: str, message: dict, mark: str, now: dict | None) -> Handed | None
         return None
     if mark in earlier:
         read = _has_read(box, message)
-        return Handed(message, MAYBE_SEEN if _load(given / mark).get("unsure") else STILL_OPEN, read)
+        return Handed(message, MAYBE_SEEN if _marked(given, mark).get("unsure") else STILL_OPEN, read)
     how = AGAIN if earlier else NEW
     if message["kind"] == ORDER:
         if now and now.get("over"):
@@ -910,9 +912,16 @@ def _next(box: str, message: dict, mark: str, now: dict | None) -> Handed | None
     return Handed(message, how, _has_read(box, message))
 
 
+def _marked(given: Path, mark: str) -> dict:
+    try:
+        return _load(given / mark)
+    except OSError:
+        return {}
+
+
 def _give(box: str, message: dict, mark: str, now: dict | None, is_seen: bool) -> None:
     given = _part(box, "given")
-    held = _load(given / mark) if _there(given, mark) else None
+    held = _marked(given, mark) if _there(given, mark) else None
     if held is None:
         _put(given, mark, {"at": time.time(), "facts": now, "unsure": not is_seen})
     elif is_seen and held.get("unsure"):
@@ -967,11 +976,10 @@ def _state(sender: str, message: dict) -> tuple[str, str]:
     box = _box(message["to"]) if message["to"] else None
     if box and box["closed"] is not None:
         return state, f"{message['to']} has ended, and nobody takes its messages yet" if message["kind"] == ANSWER else _ended(box, message)
+    with contextlib.suppress(OSError):
+        return state, _load(receipts / f"{key}~{HELD}")["reason"]
     if state == READ and message["kind"] in RESULTS and time.time() - _load(receipts / f"{key}~{READ}")["at"] > ANSWER_SECONDS:
         return state, "no answer yet"
-    if state == "stored":
-        with contextlib.suppress(FileNotFoundError):
-            return state, _load(receipts / f"{key}~{HELD}")["reason"]
     return state, "not known if read" if state == DELIVERED else ""
 
 

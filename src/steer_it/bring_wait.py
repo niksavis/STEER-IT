@@ -17,8 +17,8 @@ LAST_AGAIN = 5.0
 SELDOM = 60.0
 BETWEEN = 0.2
 TRIES = 5
-HOLDS = "STEER-IT brought {most} messages from {sender} in {minutes} minutes, and the person wrote nothing there in that time. This one waits until the person writes there or that time is over"
-LONG = "a message of {sender} to {name} has more text or lines than STEER-IT can bring into a session. That message and the later ones of {sender} wait until {name} runs steer mail read"
+HOLDS = "STEER-IT brought {most} messages from {sender} in {minutes} minutes, and the person wrote nothing there in that time. This one waits, and it comes when the person writes there or that time is over"
+LONG = "a message of {sender} to {name} has more text or lines than STEER-IT can bring into a session. That message waits until {name} runs steer mail read, and so does each message of {sender} behind it"
 TYPED = "the input line of {name} holds text that was not sent. STEER-IT brings this message when that line is empty"
 UNSEEN = "STEER-IT cannot see an empty input line of {name}. A question, a dialog, a menu or another view can be open there. STEER-IT brings this message when it sees the empty line"
 NO_VIEW = "STEER-IT cannot find the one tab that shows {name}, or the session is open in a second view, so it cannot see if text or a question is open there. STEER-IT brings this message when it can see that"
@@ -104,10 +104,10 @@ def _look(owner: Owner, told: dict[str, str] | None = None) -> tuple[str, float]
     kept, now = _rested(_kept(owner), about), time.monotonic()
     unread = mail.waiting(name, number, rules)
     told = {} if told is None else told
-    due, stopped = _free(name, [one for one in unread if one.how != mail.MAYBE_SEEN], kept.stopped(now), told)
+    due, stopped = _free(name, number, [one for one in unread if one.how != mail.MAYBE_SEEN], kept.stopped(now), told)
     if not due:
         again = [one for one in unread if one.how == mail.MAYBE_SEEN and kept.may_come_again(one.message["id"])]
-        due, more = _free(name, again, kept.stopped(now), told)
+        due, more = _free(name, number, again, kept.stopped(now), told)
         stopped |= more
         if due and (rests := kept.rested_for(now)) < bring.PAUSE:
             return "", bring.PAUSE - rests
@@ -115,10 +115,10 @@ def _look(owner: Owner, told: dict[str, str] | None = None) -> tuple[str, float]
         return "", SELDOM if not stopped else LAST_AGAIN
     if (left := kept.row_ends(now) - now) > 0:
         if kept.rests_since is None:
-            _says(name, due, {mail.writer(one): WORKS.format(most=bring.MOST_IN_A_ROW, name=name, receipt=bring.RECEIPT) for one in due}, told)
+            _says(name, number, due, {mail.writer(one): WORKS.format(most=bring.MOST_IN_A_ROW, name=name, receipt=bring.RECEIPT) for one in due}, told)
         return "", left
     why = _unclear(owner, about, kept.session).format(name=name)
-    _says(name, due, {mail.writer(one): why for one in due}, told)
+    _says(name, number, due, {mail.writer(one): why for one in due}, told)
     if why:
         return "", FIRST_AGAIN
     handed, _, _ = mail.bring(name, number, rules, _keys(_within(due, kept, now)))
@@ -128,9 +128,9 @@ def _look(owner: Owner, told: dict[str, str] | None = None) -> tuple[str, float]
     return f"{bring.ASKS if kept.asks() else bring.FOLLOW}\n\n{mail.together(handed)}", 0.0
 
 
-def _free(name: str, due: list[mail.Handed], braked: Collection[str], told: dict[str, str]) -> tuple[list[mail.Handed], dict[str, str]]:
+def _free(name: str, number: int, due: list[mail.Handed], braked: Collection[str], told: dict[str, str]) -> tuple[list[mail.Handed], dict[str, str]]:
     stopped = _stopped(name, due, braked)
-    _says(name, [one for one in due if mail.writer(one) in stopped], stopped, told)
+    _says(name, number, [one for one in due if mail.writer(one) in stopped], stopped, told)
     return [one for one in due if mail.writer(one) not in stopped], stopped
 
 
@@ -159,11 +159,11 @@ def _longest(one: mail.Handed) -> int:
     return max(len(mail.shown(each)) for each in (one, replace(one, how=mail.MAYBE_SEEN)))
 
 
-def _says(name: str, due: list[mail.Handed], stopped: dict[str, str], told: dict[str, str]) -> None:
+def _says(name: str, number: int, due: list[mail.Handed], stopped: dict[str, str], told: dict[str, str]) -> None:
     for one in due:
         key, reason = one.message["id"], stopped.get(mail.writer(one), "")
         if told.get(key) != reason:
-            mail.holds(name, key, reason)
+            mail.holds(name, number, key, reason)
             told[key] = reason
 
 

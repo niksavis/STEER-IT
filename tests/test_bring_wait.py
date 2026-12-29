@@ -326,6 +326,18 @@ class Again(Waits):
         self.assertEqual(self.event("SessionStart", source="clear"), (0, ""))
         self.assertIn("20 messages from O1", self.state(key)[1])
 
+    def test_a_message_that_was_read_before_a_restart_waits_and_the_sender_reads_why(self) -> None:
+        cases = (("O1", "y\n" * 4090, CLEAR, "steer mail read"), ("O2", "plant", host_tab.Screen("❯ half", typed="half"), "text that was not sent"))
+        for number, (sender, text, screen, reason) in enumerate(cases, 2):
+            with self.subTest(reason):
+                key = self.send(sender, "W1", mail.QUESTION, text)
+                self.assertIn(key, [one.message["id"] for one in mail.take("W1", number - 1, mail.NOBODY)[0]])
+                mail.tell("W1", key, mail.READ)
+                self.who, self.screens = {"name": "W1", "number": number}, [screen]
+                self.assertEqual(self.event("SessionStart", source="resume"), (0, ""))
+                self.assertEqual(self.state(key)[0], "read")
+                self.assertIn(reason, self.state(key)[1])
+
     def test_an_open_order_that_was_read_before_a_restart_comes_again_when_its_wake_was_lost(self) -> None:
         self.send("O1", "W1", mail.ORDER, "plant", record="demo-1")
         _, said = self.event("SessionStart", source="startup")
