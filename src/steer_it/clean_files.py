@@ -30,7 +30,7 @@ class Files:
 
 
 def check(tree: Tree, main: Path) -> Files:
-    ignored = tracked(tree.path)
+    named, ignored = tracked(tree.path)
     if mounted := clean_mounts.inside(tree.path):
         raise Unproved(f"another folder is mounted in it at {clean_git.shown(mounted)}")
     found = Files()
@@ -41,6 +41,8 @@ def check(tree: Tree, main: Path) -> Files:
             _check_secret(path, PATTERN.fullmatch(path) is None)
         elif _below(path, ignored):
             _ignored(tree.path, main, path, about, found)
+        elif not stat.S_ISDIR(about.st_mode) and path not in named and path != ".git":
+            raise Unproved(f"it has a new file that Git does not list: {clean_git.shown(path)}")
     return found
 
 
@@ -55,7 +57,7 @@ def size(top: Path) -> int:
     return found
 
 
-def tracked(place: Path) -> list[str]:
+def tracked(place: Path) -> tuple[set[str], list[str]]:
     entries = _status(place)
     changed = [entry for entry in entries if entry[:2] != b"!!"]
     if changed:
@@ -68,7 +70,7 @@ def tracked(place: Path) -> list[str]:
     paths = b"\0".join(entry.partition(b"\t")[2] for entry in listed) + b"\0"
     if listed and (filtered := clean_git.attribute(place, "filter", paths)):
         raise Unproved(f"a filter of Git changes {len(filtered)} of its files, such as {clean_git.shown(filtered[0])}, so a change there may not show")
-    return [os.fsdecode(entry[3:]).rstrip("/") for entry in entries]
+    return {os.fsdecode(entry.partition(b"\t")[2]) for entry in listed}, [os.fsdecode(entry[3:]).rstrip("/") for entry in entries]
 
 
 def _status(place: Path) -> list[bytes]:

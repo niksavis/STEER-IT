@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote
 
-from steer_it import claude, clean_mounts, codex, copilot, goal, half_way, lifecycle, needs, processes
+from steer_it import claude, clean_git, clean_mounts, codex, copilot, goal, half_way, lifecycle, needs, processes
 from steer_it.clean_files import Unproved
 from steer_it.clean_git import Tree
 from steer_it.session import SourceError, visible
@@ -16,6 +16,9 @@ AT_THE_TOP = ("ssh-agent", "gpg-agent")
 MANAGER = "/init.scope"
 CLOSED = "closed"
 LONGEST = 60
+
+
+QUOTES = re.compile(r"""["'\\]""")
 
 
 @dataclass(frozen=True)
@@ -57,8 +60,8 @@ class Users:
 
 
 def _forms(place: Path) -> list[str]:
-    home = Path.home()
-    return [str(place), *(f"{start}/{place.relative_to(home)}" for start in ("~", "$HOME", "${HOME}") if place.is_relative_to(home))]
+    homes = [home for home in {Path.home(), Path.home().resolve()} if place.is_relative_to(home)]
+    return [str(place), f"{place.parent.name}/{place.name}", *(f"{start}/{place.relative_to(home)}" for home in homes for start in ("~", "$HOME", "${HOME}"))]
 
 
 def _inside(place: str, roots: Iterable[Path]) -> bool:
@@ -81,7 +84,7 @@ def _workers() -> tuple[list[Worker], list[Worker]]:
         name = visible(process.name)[:LONGEST]
         try:
             words = _words(at)
-            seen.append(Worker(process.pid, name, clean_mounts.seen_from(here, at, _places(at, words)), tuple({form for word in words for form in (word, word.replace("\\", ""), unquote(word))})))
+            seen.append(Worker(process.pid, name, clean_mounts.seen_from(here, at, _places(at, words)), tuple({form for word in words for form in (word, QUOTES.sub("", word), unquote(word))})))
         except (FileNotFoundError, ProcessLookupError):
             continue
         except OSError:
@@ -105,7 +108,7 @@ def _living(process: processes.Process) -> str:
 
 def _is_mine(pid: int) -> bool:
     try:
-        lines = (processes.PROCESSES / str(pid) / "status").read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = clean_git.rows((processes.PROCESSES / str(pid) / "status").read_bytes())
     except OSError:
         return False
     return any(line.startswith("Uid:") and str(os.getuid()) in line.split()[1:] for line in lines)
@@ -128,7 +131,7 @@ def _places(at: str, words: list[str]) -> tuple[str, ...]:
         for part in {word, word.partition("=")[2], word.rpartition("=")[2], word.rpartition("file://")[2]} - {""}:
             path = os.path.join(here, part)
             found |= {os.path.normpath(path), os.path.realpath(path)}
-    for line in (home / "maps").read_text(encoding="utf-8", errors="surrogateescape").splitlines():
+    for line in clean_git.rows((home / "maps").read_bytes()):
         if (at := line.find("/")) > 0:
             found.add(line[at:])
     return tuple(place for place in found if place.startswith("/"))
