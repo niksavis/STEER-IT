@@ -1,0 +1,507 @@
+import contextlib
+import io
+import itertools
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Iterator
+from dataclasses import replace
+from pathlib import Path
+from unittest import mock
+
+from steer_it import bring, bring_wait, engine, host_tab, idle, mail, processes, role
+from steer_it.session import SourceError, state_folder
+from tests.test_mail import Boxes
+
+OWNER = (4242, 7, "claude")
+CLEAR = host_tab.Screen("❯ ")
+TAB = host_tab.Tab("%1", engine.Handle("@1"), 10, False, program=11)
+
+
+class Waits(Boxes):
+    def setUp(self) -> None:
+        super().setUp()
+        self.now, self.screens, self.reads, self.lives, self.calls = 1000.0, [CLEAR], 0, 40, []
+        self.who = {"name": "W1", "number": 1}
+        self.about = {"sessionId": "plum", "name": "W1", "kind": "interactive", "status": "busy"}
+        self.others: dict[int, list[str]] = {}
+        self.tab: host_tab.Tab | None = TAB
+        for patch in (
+            mock.patch.object(bring_wait.seen, "vendor_process", return_value=OWNER),
+            mock.patch.object(bring_wait.seen, "started", side_effect=self.started),
+            mock.patch.object(bring_wait.role_holder, "who", side_effect=lambda _: self.who),
+            mock.patch.object(bring_wait.claude, "of_process", side_effect=lambda *_: self.about),
+            mock.patch.object(bring_wait.processes, "every", side_effect=lambda: {pid: processes.Process(pid, 1, 1, "claude", "S", 0, 0) for pid in self.others}),
+            mock.patch.object(bring_wait.host_tab, "_words", side_effect=lambda pid: self.others[pid]),
+            mock.patch.object(bring_wait.host_tab, "of", side_effect=lambda *_: self.tab),
+            mock.patch.object(bring_wait.host_tab, "read", side_effect=self.read_screen),
+            mock.patch.object(bring_wait.time, "monotonic", side_effect=lambda: self.now),
+            mock.patch.object(bring_wait.time, "sleep", side_effect=self.sleep),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def started(self, pid: int) -> int | None:
+        self.lives -= 1
+        return OWNER[1] if pid == OWNER[0] and self.lives > 0 else None
+
+    def read_screen(self, *_: object) -> host_tab.Screen:
+        self.reads += 1
+        return self.screens.pop(0) if len(self.screens) > 1 else self.screens[0]
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+        if self.calls:
+            self.calls.pop(0)()
+
+    def event(self, name: str, lives: int = 40, **more: object) -> tuple[int, str]:
+        self.lives, said = lives, io.StringIO()
+        given = {"hook_event_name": name, "session_id": "plum", **more}
+        with mock.patch.object(bring_wait.hook, "_input", return_value=given), contextlib.redirect_stderr(said):
+            return bring_wait.run(), said.getvalue()
+
+    def turn(self, said: str) -> tuple[int, str]:
+        prompt = f"<task-notification>\n<summary>x</summary>\n</task-notification>\n<system-reminder>\n{bring.LEAD} {said}\n</system-reminder>"
+        self.event("UserPromptSubmit", lives=0, prompt=prompt)
+        return self.event("Stop", lives=0)
+
+
+class Wakes(Waits):
+    def test_a_message_that_a_hook_would_cut_waits_and_the_sender_reads_why(self) -> None:
+        long = self.send("O1", "W1", mail.NOTE, "x\n" * 4000 + "x")
+        later = self.send("O1", "W1", mail.NOTE, "later")
+        other = self.send("O2", "W1", mail.NOTE, "y" * 8192)
+        code, said = self.event("SessionStart", source="startup")
+        self.assertEqual(code, bring.WAKES)
+        self.assertIn("y" * 8192, said)
+        self.assertNotIn("later", said)
+        self.assertLess(len(f"{bring.LEAD} {bring.ASKS} {said}"), 10_000)
+        self.assertEqual(self.state(other), ("stored", ""))
+        for key in (long, later):
+            self.assertIn("steer mail read", self.state(key)[1])
+
+    def test_a_stored_message_wakes_the_session_and_counts_as_read_when_the_turn_held_it(self) -> None:
+        key = self.send("O1", "W1", mail.QUESTION, "which tree?")
+        code, said = self.event("SessionStart", source="startup")
+        self.assertEqual(code, bring.WAKES)
+        self.assertIn("> which tree?", said.split("\n"))
+        self.assertEqual(self.state(key), ("stored", ""))
+        self.turn(said)
+        self.event("Stop", lives=4)
+        self.assertEqual(self.state(key), ("read", ""))
+
+    def test_a_message_that_comes_later_wakes_it_within_two_seconds(self) -> None:
+        self.calls = [lambda: None] * 5 + [lambda: self.send("O1", "W1", mail.NOTE, "rain")]
+        code, _ = self.event("Stop")
+        self.assertEqual(code, bring.WAKES)
+        self.assertLess(self.now - 1000.0 - 6 * bring_wait.LOOKS, 1.0)
+
+    def test_a_message_that_no_command_carried_yet_wakes_it_too(self) -> None:
+        self.write_late = [lambda: mail.send("O2", "W1", mail.NOTE, "from the wall", last=0)]
+        self.calls = list(self.write_late)
+        self.assertEqual(self.event("Stop")[0], bring.WAKES)
+
+    def test_a_working_session_is_woken_too(self) -> None:
+        self.send("O1", "W1", mail.NOTE, "rain")
+        self.assertEqual(self.event("UserPromptSubmit", prompt="go on")[0], bring.WAKES)
+
+    def test_it_ends_in_silence_with_the_session(self) -> None:
+        self.assertEqual(self.event("Stop", lives=3), (0, ""))
+
+    def test_only_one_waits(self) -> None:
+        self.send("O1", "W1", mail.NOTE, "rain")
+        with idle._only(OWNER, bring_wait.FOLDER):
+            self.assertEqual(self.event("Stop"), (0, ""))
+
+    def test_the_state_of_an_ended_process_goes(self) -> None:
+        old = state_folder() / bring_wait.FOLDER / "99-5.json"
+        old.parent.mkdir(parents=True, exist_ok=True)
+        old.write_text("{}")
+        self.event("Stop", lives=2)
+        self.assertFalse(old.exists())
+        self.assertTrue(old.with_name("4242-7.json").exists())
+
+
+class Proof(Waits):
+    def refused(self, why: str) -> None:
+        key = self.send("O1", "W1", mail.NOTE, "rain")
+        self.assertEqual(self.event("Stop"), (0, ""))
+        self.assertEqual(self.state(key), ("stored", why.format(name="W1")))
+        mail.withdraw("O1", mail.code(key), self.rules)
+
+    def test_typed_text_a_doubt_or_no_screen_means_no_wake(self) -> None:
+        typed, unseen = bring_wait.TYPED, bring_wait.UNSEEN
+        for screens, why in (([host_tab.Screen("❯ hel", "hel")], typed), ([host_tab.Screen(None, doubt="a menu")], unseen), ([host_tab.Screen(None)], unseen), ([CLEAR, host_tab.Screen("❯ h", "h")] * 40, typed)):
+            with self.subTest(screens[0]):
+                self.screens = [*screens]
+                self.refused(why)
+
+    def test_the_reason_goes_when_the_message_is_brought(self) -> None:
+        key = self.send("O1", "W1", mail.NOTE, "rain")
+        self.screens = [host_tab.Screen("❯ h", "h")]
+        self.event("Stop")
+        self.assertNotEqual(self.state(key), ("stored", ""))
+        self.screens = [CLEAR]
+        self.assertEqual(self.event("Stop")[0], bring.WAKES)
+        self.assertEqual(self.state(key), ("stored", ""))
+
+    def test_no_tab_an_unclear_tab_or_an_error_means_no_wake(self) -> None:
+        for tab in (None, replace(TAB, unclear="claude agents"), replace(TAB, waits=True)):
+            with self.subTest(tab):
+                self.tab = tab
+                self.refused(bring_wait.NO_VIEW)
+        with mock.patch.object(bring_wait.host_tab, "of", side_effect=SourceError("gone")):
+            self.refused(bring_wait.NO_VIEW)
+
+    def test_another_conversation_or_an_unknown_kind_means_no_wake(self) -> None:
+        for change in ({"sessionId": "fig"}, {"name": None}, {"kind": "print"}, {"kind": "bg"}):
+            with self.subTest(change):
+                self.about = {"sessionId": "plum", "name": "W1", "kind": "interactive", **change}
+                self.refused(bring_wait.NO_VIEW)
+
+    def test_a_second_view_of_a_background_session_means_no_wake(self) -> None:
+        self.about |= {"kind": "bg", "jobId": "plum"}
+        for words in (["claude", "attach", "plum"], ["claude", "agents"]):
+            with self.subTest(words):
+                self.others = {11: ["claude", "attach", "plum"], 12: words}
+                self.refused(bring_wait.NO_VIEW)
+        self.others = {11: ["claude", "attach", "plum"], 12: ["claude", "agents", "--json"], 13: ["claude", "attach", "fig"]}
+        self.send("O1", "W1", mail.NOTE, "rain")
+        self.assertEqual(self.event("Stop")[0], bring.WAKES)
+
+    def test_the_screen_is_not_read_when_nothing_waits(self) -> None:
+        self.event("Stop")
+        self.assertEqual(self.reads, 0)
+
+    def test_the_wake_comes_when_the_line_is_empty_again(self) -> None:
+        self.send("O1", "W1", mail.NOTE, "rain")
+        self.screens = [*[host_tab.Screen("❯ h", "h")] * 3, CLEAR]
+        self.assertEqual(self.event("Stop")[0], bring.WAKES)
+
+    def test_a_session_that_is_not_in_the_list_is_not_woken(self) -> None:
+        self.send("O1", "W1", mail.NOTE, "rain")
+        self.who = None
+        self.assertEqual(self.event("Stop"), (0, ""))
+
+
+class Rows(Waits):
+    def wakes(self, count: int, receipt: bool = False) -> list[float]:
+        waited = []
+        for number in range(count):
+            self.send("O1" if number % 2 else "O2", "W1", mail.NOTE, f"rain {number}")
+            before = self.now
+            code, said = self.event("Stop") if not number else self.last
+            self.assertEqual(code, bring.WAKES)
+            waited.append(self.now - before)
+            self.asked = bring.RECEIPT in said
+            if number + 1 == count:
+                break
+            self.send("O1", "W1", mail.NOTE, f"next {number}")
+            self.turn(said)
+            if receipt and self.asked:
+                self.event("PostToolUse", tool_name="Bash", tool_input={"command": bring.RECEIPT})
+            before = self.now
+            self.last = self.event("Stop")
+            waited[-1] = self.now - before
+        return waited
+
+    def test_the_eighth_wake_asks_for_the_receipt_and_without_it_the_ninth_waits(self) -> None:
+        waited = self.wakes(9)
+        self.assertLess(max(waited[:7]), 1.0)
+        self.assertGreaterEqual(waited[7], bring.PAUSE)
+        self.assertLess(waited[7], bring.PAUSE + 0.5)
+
+    def test_a_receipt_that_ran_takes_the_pause_away(self) -> None:
+        self.assertLess(max(self.wakes(10, receipt=True)), 1.0)
+
+    def test_only_the_exact_command_of_the_session_itself_counts(self) -> None:
+        for more, wakes in (
+            ({"tool_input": {"command": f"{bring.RECEIPT}; ls"}}, 8),
+            ({"tool_input": {"command": bring.RECEIPT}, "agent_id": "fig"}, 8),
+            ({"tool_input": {"command": "ls"}}, 8),
+            ({"tool_input": {"command": bring.RECEIPT}}, 0),
+        ):
+            with self.subTest(more):
+                bring_wait._change(OWNER, lambda _: bring.Kept(wakes=8))
+                self.assertEqual(self.event("PostToolUse", tool_name="Bash", **more), (0, ""))
+                self.assertEqual(bring_wait._kept(OWNER).wakes, wakes)
+
+    def test_a_working_session_without_the_receipt_waits_and_the_sender_reads_why(self) -> None:
+        bring_wait._change(OWNER, lambda _: bring.Kept(wakes=8, session="plum"))
+        key = self.send("O1", "W1", mail.NOTE, "rain")
+        self.assertEqual(self.event("UserPromptSubmit", lives=8, prompt="<x>"), (0, ""))
+        self.assertIn(bring.RECEIPT, self.state(key)[1])
+        code, said = self.event("Stop")
+        self.assertEqual((code, "> rain" in said, self.state(key)), (bring.WAKES, True, ("stored", "")))
+
+    def test_notices_with_a_rest_between_them_do_not_hold_the_first_message_back(self) -> None:
+        notice = "<task-notification>\n<summary>Background command</summary>\n</task-notification>"
+        for rest, brought in ((60.0, True), (0.0, False)):
+            with self.subTest(rest):
+                bring_wait._change(OWNER, lambda _: bring.Kept(session="plum"))
+                for _ in range(bring.MOST_IN_A_ROW):
+                    self.event("UserPromptSubmit", lives=0, prompt=notice)
+                    self.event("Stop", lives=0)
+                    self.now += rest
+                self.event("UserPromptSubmit", lives=0, prompt=notice)
+                key = self.send("O1", "W1", mail.NOTE, f"rain {rest}")
+                code, _ = self.event("UserPromptSubmit", lives=8, prompt=notice)
+                self.assertEqual(code, bring.WAKES if brought else 0)
+                self.assertEqual("in a row" in self.state(key)[1], not brought)
+
+    def test_a_permission_dialog_for_the_receipt_turns_it_off(self) -> None:
+        self.assertEqual(self.event("PermissionRequest", tool_name="Bash", tool_input={"command": f"{bring.RECEIPT}"}), (0, ""))
+        self.assertTrue(bring_wait._kept(OWNER).asked)
+
+    def test_a_state_that_cannot_be_read_waits_for_the_pause(self) -> None:
+        self.event("Stop", lives=2)
+        (state_folder() / bring_wait.FOLDER / "4242-7.json").write_text("{")
+        self.assertEqual(bring_wait._kept(OWNER).wakes, bring.MOST_IN_A_ROW)
+
+    def test_a_turn_that_was_broken_off_counts_as_a_rest_by_the_state_of_the_session(self) -> None:
+        bring_wait._change(OWNER, lambda _: bring.Kept(wakes=8, session="plum"))
+        self.send("O1", "W1", mail.NOTE, "rain")
+        with mock.patch.object(bring_wait.time, "time", side_effect=lambda: self.now):
+            self.about |= {"status": "idle", "statusUpdatedAt": 997_000.0}
+            text, _ = bring_wait._look(OWNER)
+        self.assertIn("> rain", text)
+
+    def test_two_sessions_that_always_answer_each_other_stop(self) -> None:
+        key, count = self.send("O1", "W1", mail.NOTE, "0"), 0
+        code, said = self.event("SessionStart", source="startup")
+        while code == bring.WAKES:
+            count += 1
+            self.turn(said)
+            self.now += 3
+            key = self.send("O1", "W1", mail.NOTE, str(count))
+            code, said = self.event("Stop")
+        self.assertEqual(count, bring.MOST_FROM_ONE)
+        state, why = self.state(key)
+        self.assertEqual(state, "stored")
+        self.assertIn("20 messages from O1", why)
+        self.send("O2", "W1", mail.NOTE, "of another")
+        self.assertEqual(self.event("Stop")[0], bring.WAKES)
+        code, said = self.event("UserPromptSubmit", prompt="go on")
+        self.assertEqual(code, bring.WAKES)
+        self.assertEqual(self.state(key), ("stored", ""))
+
+    def test_a_sender_with_many_messages_for_each_wake_stops_at_twenty_messages(self) -> None:
+        brought, code, number = 0, bring.WAKES, 0
+        while code == bring.WAKES:
+            for _ in range(8):
+                number += 1
+                key = self.send("O1", "W1", mail.NOTE, f"rain {number}")
+            code, said = self.event("Stop")
+            brought += said.count("> rain")
+            self.turn(said)
+            self.now += 3
+        self.assertEqual(brought, bring.MOST_FROM_ONE)
+        self.assertIn("brought 20 messages from O1", self.state(key)[1])
+        code, said = self.event("UserPromptSubmit", prompt="go on")
+        self.assertIn("> rain 21\n", said)
+
+
+class Again(Waits):
+    def test_a_new_message_does_not_take_the_place_of_one_that_comes_again(self) -> None:
+        self.send("O1", "W1", mail.QUESTION, "which tree?")
+        self.assertEqual(self.event("SessionStart", source="startup")[0], bring.WAKES)
+        self.assertEqual(self.event("UserPromptSubmit", prompt="hello"), (0, ""))
+        self.send("O2", "W1", mail.NOTE, "rain")
+        code, said = self.event("Stop")
+        self.assertEqual((code, "> rain" in said, "which tree?" in said), (bring.WAKES, True, False))
+        self.turn(said)
+        code, said = self.event("Stop")
+        self.assertEqual((code, "> which tree?" in said), (bring.WAKES, True))
+        self.assertEqual(self.event("Stop"), (0, ""))
+
+    def test_each_of_more_messages_than_fit_comes_again_once(self) -> None:
+        for each in "abc":
+            self.send("O1", "W1", mail.NOTE, each * 4000)
+        self.assertEqual([self.event("SessionStart", source="startup")[0], self.event("Stop")[0]], [bring.WAKES] * 2)
+        self.event("UserPromptSubmit", prompt="hello")
+        said = [self.event("Stop") for _ in range(3)]
+        self.assertEqual([code for code, _ in said], [bring.WAKES, bring.WAKES, 0])
+        self.assertEqual([sum(each * 4000 in text for _, text in said) for each in "abc"], [1, 1, 1])
+
+    def test_a_message_near_the_limit_of_a_hook_comes_again_or_never_came(self) -> None:
+        for number, size in enumerate(range(bring_wait.MOST_TEXT - 300, bring_wait.MOST_TEXT, 10)):
+            with self.subTest(size), self.process((4242, 300 + number, "claude")):
+                key = self.send("O1", "W1", mail.NOTE, "\n".join(["ab"] * (size // 5)) + "a" * (size % 5))
+                code, _ = self.event("SessionStart", source="startup")
+                self.event("UserPromptSubmit", lives=4, prompt="hello")
+                self.assertEqual(self.event("Stop")[0], code)
+                self.assertEqual("steer mail read" in self.state(key)[1], code == 0)
+                self.take("W1")
+
+    def test_a_message_that_comes_again_from_a_stopped_sender_says_why(self) -> None:
+        key = self.send("O1", "W1", mail.QUESTION, "which tree?")
+        self.assertEqual(self.event("SessionStart", source="startup")[0], bring.WAKES)
+        bring_wait._change(OWNER, lambda kept: replace(kept, sent={"O1": (self.now,) * bring.MOST_FROM_ONE}))
+        self.assertEqual(self.event("SessionStart", source="clear"), (0, ""))
+        self.assertIn("20 messages from O1", self.state(key)[1])
+
+    def lost(self) -> str:
+        key = self.send("O1", "W1", mail.QUESTION, "which tree?")
+        self.assertEqual(self.event("SessionStart", source="startup")[0], bring.WAKES)
+        return key
+
+    def test_a_message_whose_wake_was_lost_says_why_it_waits(self) -> None:
+        key, why = self.lost(), ("stored", bring_wait.NO_TURN.format(name="W1"))
+        self.assertEqual(self.state(key), ("stored", ""))
+        self.assertEqual((self.event("Stop"), self.state(key)), ((0, ""), why))
+        self.assertEqual((self.event("UserPromptSubmit", prompt="hello"), self.state(key)), ((0, ""), why))
+        self.assertEqual(self.event("Stop")[0], bring.WAKES)
+        self.assertEqual((self.event("Stop"), self.state(key)), ((0, ""), why))
+
+    def test_each_waiting_message_has_the_reason_of_the_last_look(self) -> None:
+        old = self.lost()
+        self.event("UserPromptSubmit", prompt="hello")
+        new = self.send("O2", "W1", mail.NOTE, "rain")
+        self.screens = [host_tab.Screen("❯ half", typed="half")]
+        self.assertEqual(self.event("Stop"), (0, ""))
+        for key in (old, new):
+            self.assertEqual(self.state(key), ("stored", bring_wait.TYPED.format(name="W1")))
+        self.screens = [CLEAR]
+        code, said = self.event("UserPromptSubmit", prompt="half")
+        self.assertEqual((code, "> rain" in said, self.state(new)), (bring.WAKES, True, ("stored", "")))
+        self.assertEqual(self.state(old), ("stored", bring_wait.NO_TURN.format(name="W1")))
+
+    def test_a_reason_changes_when_the_person_sends_the_typed_text(self) -> None:
+        for screen, sent, reason in ((host_tab.Screen("❯ half", typed="half"), {}, "text that was not sent"), (CLEAR, {"O1": (1000.0,) * bring.MOST_FROM_ONE}, "20 messages from O1")):
+            with self.subTest(reason), self.process((4242, 300 + len(sent), "claude")):
+                key = self.lost()
+                self.event("UserPromptSubmit", prompt="hello")
+                bring_wait._change(OWNER, lambda kept, sent=sent: replace(kept, sent={each: (self.now,) * len(times) for each, times in sent.items()}))
+                self.screens = [screen]
+                self.assertEqual(self.event("Stop"), (0, ""))
+                self.assertIn(reason, self.state(key)[1])
+                self.screens = [CLEAR]
+                self.assertEqual(self.event("UserPromptSubmit", prompt="half"), (0, ""))
+                self.assertEqual(self.state(key), ("stored", bring_wait.NO_TURN.format(name="W1")))
+                self.assertEqual(self.event("Stop")[0], bring.WAKES)
+                mail.withdraw("O1", mail.code(key), self.rules)
+                self.take("W1")
+
+    def test_a_message_that_was_read_before_a_restart_waits_and_the_sender_reads_why(self) -> None:
+        cases = (("O1", "y\n" * 4090, CLEAR, "steer mail read"), ("O2", "plant", host_tab.Screen("❯ half", typed="half"), "text that was not sent"))
+        for number, (sender, text, screen, reason) in enumerate(cases, 2):
+            with self.subTest(reason):
+                key = self.send(sender, "W1", mail.QUESTION, text)
+                self.assertIn(key, [one.message["id"] for one in mail.take("W1", number - 1, mail.NOBODY)[0]])
+                mail.tell("W1", key, mail.READ)
+                self.who, self.screens = {"name": "W1", "number": number}, [screen]
+                self.assertEqual(self.event("SessionStart", source="resume"), (0, ""))
+                self.assertEqual(self.state(key)[0], "read")
+                self.assertIn(reason, self.state(key)[1])
+
+    def test_an_open_order_that_was_read_before_a_restart_comes_again_when_its_wake_was_lost(self) -> None:
+        self.send("O1", "W1", mail.ORDER, "plant", record="demo-1")
+        _, said = self.event("SessionStart", source="startup")
+        self.turn(said)
+        self.who = {"name": "W1", "number": 2}
+        self.assertEqual(self.event("SessionStart", source="resume")[0], bring.WAKES)
+        self.event("UserPromptSubmit", prompt="hello")
+        code, said = self.event("Stop")
+        self.assertEqual((code, "> plant" in said), (bring.WAKES, True))
+        self.turn(said)
+        self.event("UserPromptSubmit", prompt="hello")
+        self.assertEqual(self.event("Stop"), (0, ""))
+
+    def test_a_wake_that_held_no_turn_is_offered_once_more_after_a_prompt_of_the_person(self) -> None:
+        self.send("O1", "W1", mail.QUESTION, "which tree?")
+        self.assertEqual(self.event("SessionStart", source="startup")[0], bring.WAKES)
+        self.assertEqual(self.event("Stop"), (0, ""))
+        self.assertEqual(self.event("UserPromptSubmit", prompt="hello"), (0, ""))
+        code, said = self.event("Stop")
+        self.assertEqual(code, bring.WAKES)
+        self.assertIn("You may have seen this.", said)
+        self.assertEqual(self.event("Stop"), (0, ""))
+
+    def test_a_restart_at_any_step_of_a_wake_loses_no_message(self) -> None:
+        real_give, real_change = mail._give, bring_wait._change
+
+        def first_gives(*given: object) -> None:
+            real_give(*given)
+            raise KeyboardInterrupt
+
+        def first_writes(*given: object) -> bring.Kept:
+            real_change(*given)
+            raise KeyboardInterrupt
+
+        cuts = {
+            "before the mark": (mail, "_give", KeyboardInterrupt),
+            "after the mark": (mail, "_give", first_gives),
+            "before the state": (bring_wait, "_change", KeyboardInterrupt),
+            "after the state": (bring_wait, "_change", first_writes),
+            "after the text": (bring_wait, "print", KeyboardInterrupt),
+        }
+        for number, (kind, (step, (module, name, cut))) in enumerate(itertools.product((mail.QUESTION, mail.NOTE), cuts.items()), 1):
+            with self.subTest(step, kind=kind):
+                key, old = self.send("O1", "W1", kind, f"which tree {number}?"), (4242, 100 + number, "claude")
+                self.who = {"name": "W1", "number": 2 * number - 1}
+                with self.process(old):
+                    real_change(old, lambda kept: replace(kept, session="plum", rests_since=0.0))
+                    with mock.patch.object(bring_wait, "_applies"), mock.patch.object(module, name, side_effect=cut, create=True) as cutter, self.assertRaises(KeyboardInterrupt):
+                        self.event("Stop")
+                    cutter.assert_called_once()
+                self.assertEqual(self.state(key)[0], "stored")
+                self.who = {"name": "W1", "number": 2 * number}
+                with self.process((4242, 200 + number, "claude")):
+                    code, said = self.event("SessionStart", source="resume")
+                    self.assertEqual((code, said.count(f"> which tree {number}?")), (bring.WAKES, 1))
+                    self.turn(said)
+                    self.assertEqual(self.event("Stop"), (0, ""))
+                self.assertEqual(self.state(key), ("read", ""))
+                if kind == mail.QUESTION:
+                    mail.withdraw("O1", mail.code(key), self.rules)
+                    self.take("W1", 2 * number)
+
+    @contextlib.contextmanager
+    def process(self, owner: tuple[int, int, str]) -> Iterator[None]:
+        with mock.patch.object(bring_wait.seen, "vendor_process", return_value=owner), mock.patch.object(sys.modules[__name__], "OWNER", owner):
+            yield
+
+    def test_a_compaction_is_no_new_start(self) -> None:
+        self.event("SessionStart", lives=2, source="compact")
+        self.assertFalse(bring_wait._kept(OWNER).again)
+
+
+class Hooks(Boxes):
+    def test_only_the_code_of_a_wake_wakes_the_session(self) -> None:
+        program = Path(os.environ["XDG_STATE_HOME"]) / "steer"
+        with mock.patch.object(role, "_program", return_value=str(program)):
+            hooks = role.with_messages(role.state_hooks())
+        line = hooks["Stop"][-1]["hooks"][0]
+        self.assertEqual((line["asyncRewake"], line["rewakeMessage"]), (True, bring.LEAD))
+        for code, wakes in ((bring.WAKES, 2), (0, 0), (1, 0), (2, 0)):
+            with self.subTest(code):
+                program.write_text(f"#!/bin/sh\necho $1 $2 >&2\nexit {code}\n")
+                program.chmod(0o755)
+                done = subprocess.run(["sh", "-c", line["command"]], capture_output=True, text=True)
+                self.assertEqual((done.returncode, done.stderr), (wakes, "mail wait\n"))
+
+    def test_only_the_same_hook_of_another_program_name_is_replaced(self) -> None:
+        state = role.state_hooks()["Stop"][0]
+        commands = ("steer-my-boat mail wait", "/opt/steer hook --state && notify", "/opt/steer hook --state; notify", "/opt/steer mail wait")
+        own = [*({"hooks": [{**state["hooks"][0], "command": each}]} for each in commands), {**state, "matcher": "*"}]
+        with mock.patch.object(role, "_program", return_value="/a b/steerly"):
+            old = role.with_messages(role.state_hooks())
+        old["Stop"][1:1] = own
+        with mock.patch.object(role, "_program", return_value="/c/steer"):
+            new = role.with_messages(role.state_hooks())
+            both = role.joined(old, new)
+        self.assertEqual(both, new | {"Stop": [*own, *new["Stop"]]})
+        self.assertEqual(role.joined(both, new), both)
+
+    def test_no_hook_waits_in_front_of_a_tool_or_answers_a_dialog(self) -> None:
+        added = role.with_messages({})
+        self.assertEqual(set(added), {"SessionStart", "UserPromptSubmit", "Stop", "PostToolUse", "PermissionRequest"})
+        for name in ("PostToolUse", "PermissionRequest"):
+            each = added[name][0]["hooks"][0]
+            self.assertEqual((added[name][0]["matcher"], each["if"]), ("Bash", f"Bash({bring.RECEIPT})"))
+            self.assertNotIn("asyncRewake", each)
+        self.assertNotIn("permissions", json.dumps(added))
+
+
+del Waits

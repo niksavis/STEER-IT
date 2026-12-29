@@ -7,13 +7,14 @@ import time
 from pathlib import Path
 from typing import TextIO
 
-from steer_it import goal, needs, order, privacy, processes, resolver, seen, state
+from steer_it import bring, goal, needs, order, privacy, processes, resolver, seen, state
 from steer_it.session import Group, Session, SourceError, private, state_folder
 
 LIMIT_MINUTES = 15
 EVERY_SECONDS = 60
-WAKES = 86
+WAKES = bring.WAKES
 FOLDER = "idle"
+BRING = "bring"
 SAID = "said.json"
 LEADS = (needs.ORCHESTRATOR, "overseer")
 AWAKE = (Group.WORKING, Group.WAITING)
@@ -27,15 +28,18 @@ def hook(program: str, workspace: str) -> str:
 
 
 def own(pid: int, began: str, programs: list[str], known: dict[int, processes.Process]) -> set[int]:
-    place = _place(pid, began)
+    found: set[int] = set()
     for process in processes.tree(pid, known)[1:]:
         shell = known.get(process.parent)
-        if shell is None or shell.parent != pid or not _holds(process.pid, place):
+        if shell is None or shell.parent != pid:
             continue
         words, line = _words(process.pid), _words(shell.pid)
-        if words and len(line) == 3 and line[1] == "-c" and line[2] in {hook(program, words[-1]) for program in programs}:
-            return {each.pid for each in processes.tree(shell.pid, known)}
-    return set()
+        if not words or len(line) != 3 or line[1] != "-c":
+            continue
+        for place, lines in ((_place(pid, began), {hook(program, words[-1]) for program in programs}), (_place(pid, began, BRING), {bring.hook(program) for program in programs})):
+            if line[2] in lines and _holds(process.pid, place):
+                found |= {each.pid for each in processes.tree(shell.pid, known)}
+    return found
 
 
 def _words(pid: int) -> list[str]:
@@ -187,18 +191,18 @@ def _mark(session: Session) -> float:
     return session.since or 0
 
 
-def _place(pid: int, began: int | str) -> Path:
-    return state_folder().resolve() / FOLDER / f"{pid}-{began}.lock"
+def _place(pid: int, began: int | str, folder: str = FOLDER) -> Path:
+    return state_folder().resolve() / folder / f"{pid}-{began}.lock"
 
 
-def _only(owner: tuple[int, int, str] | None) -> TextIO | None:
+def _only(owner: tuple[int, int, str] | None, folder: str = FOLDER) -> TextIO | None:
     if owner is None:
         return None
-    place = _place(owner[0], owner[1])
+    place = _place(owner[0], owner[1], folder)
     place.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for old in place.parent.glob("*.lock"):
+    for old in place.parent.glob("*-*.*"):
         pid, _, began = old.stem.partition("-")
-        if pid.isdigit() and str(seen.started(int(pid))) != began:
+        if old.stem != place.stem and pid.isdigit() and str(seen.started(int(pid))) != began:
             old.unlink(missing_ok=True)
     lock = open(place, "w", encoding="utf-8", opener=private)
     try:
