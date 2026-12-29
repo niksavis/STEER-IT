@@ -23,7 +23,7 @@ NO_TURN = "STEER-IT brought this message to {name} and did not see a turn begin 
 TYPED = "the input line of {name} holds text that was not sent. STEER-IT brings this message when that line is empty"
 UNSEEN = "STEER-IT cannot see an empty input line of {name}. A question, a dialog, a menu or another view can be open there. STEER-IT brings this message when it sees the empty line"
 NO_VIEW = "STEER-IT cannot find the one tab that shows {name}, or the session is open in a second view, so it cannot see if text or a question is open there. STEER-IT brings this message when it can see that"
-WORKS = "STEER-IT brought {most} times in a row to {name} and did not see the command {receipt} run. STEER-IT brings this message when {name} has rested for about 2 seconds"
+WORKS = "the count of messages and notices in a row for {name} is at {most} or more, and STEER-IT did not see the command {receipt} run. STEER-IT brings this message when {name} has rested for about 2 seconds"
 MOST_TEXT = 9_300
 
 type Owner = tuple[int, int, str]
@@ -60,7 +60,7 @@ def _applies(owner: Owner, event: dict) -> None:
     elif name == "UserPromptSubmit":
         text = str(event.get("prompt") or "")
         ours = _arrived(owner, text)
-        _change(owner, lambda kept: replace(kept.typed() if own_text.typed(text) else kept.prompt(text, ours), session=session))
+        _change(owner, lambda kept: replace(kept.typed(now) if own_text.typed(text) else kept.prompt(text, ours, now), session=session))
     elif name == "Stop":
         _change(owner, lambda kept: replace(kept.rests(now), session=session))
 

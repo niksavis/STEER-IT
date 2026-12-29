@@ -8,7 +8,7 @@ OURS, THE_PERSON = "<task-notification>\n<summary>STEER-IT brought a message</su
 
 def after(kept: bring.Kept, wakes: int, now: float, sender: str = "O1") -> bring.Kept:
     for _ in range(wakes):
-        kept = kept.woken(now, [sender]).prompt(OURS, True).rests(now)
+        kept = kept.woken(now, [sender]).prompt(OURS, True, now).rests(now)
     return kept
 
 
@@ -26,8 +26,22 @@ class Row(unittest.TestCase):
         kept = after(bring.Kept(), bring.MOST_IN_A_ROW, 100.0)
         self.assertEqual(kept.woken(100.0 + bring.PAUSE, ["O1"]).wakes, 1)
 
+    def test_each_pause_starts_the_count_again_also_before_a_turn_of_another_program(self) -> None:
+        notice = "<task-notification>\n<summary>Background command</summary>"
+        for number in range(1, bring.MOST_IN_A_ROW + 1):
+            with self.subTest(number):
+                kept = after(bring.Kept(), number, 100.0)
+                self.assertEqual(kept.woken(100.0 + bring.PAUSE, ["O1"]).wakes, 1)
+                self.assertEqual(kept.prompt(notice, False, 100.0 + bring.PAUSE).wakes, 1)
+                self.assertEqual(kept.prompt(THE_PERSON, False, 100.0 + bring.PAUSE).wakes, 0)
+                self.assertEqual(kept.typed(100.0 + bring.PAUSE).wakes, 0)
+                self.assertEqual(kept.prompt(notice, False, 100.0 + bring.PAUSE - 0.01).wakes, number + 1)
+
+    def test_the_turn_of_a_message_does_not_take_its_own_wake_out_of_the_count(self) -> None:
+        self.assertEqual(bring.Kept().rests(100.0).woken(101.0, ["O1"]).prompt(OURS, True, 100.0 + bring.PAUSE).wakes, 1)
+
     def test_a_working_session_never_starts_the_count_again(self) -> None:
-        kept = after(bring.Kept(), bring.MOST_IN_A_ROW, 100.0).prompt(THE_PERSON, False)
+        kept = after(bring.Kept(), bring.MOST_IN_A_ROW, 100.0).prompt(THE_PERSON, False, 100.0)
         self.assertGreater(kept.row_ends(10_000.0), 10_000.0)
 
     def test_a_clock_that_went_back_proves_no_pause(self) -> None:
@@ -42,7 +56,7 @@ class Row(unittest.TestCase):
         self.assertFalse(kept.asks())
         kept = kept.woken(100.0, ["O1"])
         self.assertTrue(kept.asks())
-        kept = kept.prompt(OURS, True)
+        kept = kept.prompt(OURS, True, 100.0)
         self.assertEqual(kept.rests(100.0).wakes, bring.MOST_IN_A_ROW)
         self.assertEqual(kept.ran().rests(100.0).row_ends(100.0), 100.0)
         self.assertFalse(kept.ran().asks())
@@ -53,8 +67,8 @@ class Row(unittest.TestCase):
         self.assertFalse(after(kept.ran(), bring.MOST_IN_A_ROW, 200.0).asks())
 
     def test_a_turn_that_another_program_started_counts_too(self) -> None:
-        self.assertEqual(bring.Kept().prompt("<task-notification>\n<summary>Background command</summary>", False).wakes, 1)
-        self.assertEqual(bring.Kept().prompt(THE_PERSON, False).wakes, 0)
+        self.assertEqual(bring.Kept().prompt("<task-notification>\n<summary>Background command</summary>", False, 1.0).wakes, 1)
+        self.assertEqual(bring.Kept().prompt(THE_PERSON, False, 1.0).wakes, 0)
 
 
 class Brake(unittest.TestCase):
@@ -84,8 +98,8 @@ class Brake(unittest.TestCase):
         kept = after(bring.Kept(), bring.MOST_FROM_ONE, 100.0)
         for prompt in (OURS, "  <task-notification>", '<cross-session-message from="W2">', "Another Claude session sent a message while you were working:"):
             with self.subTest(prompt):
-                self.assertEqual(kept.prompt(prompt, False).stopped(100.0), {"O1"})
-        self.assertEqual(kept.prompt(THE_PERSON, False).stopped(100.0), set())
+                self.assertEqual(kept.prompt(prompt, False, 100.0).stopped(100.0), {"O1"})
+        self.assertEqual(kept.prompt(THE_PERSON, False, 100.0).stopped(100.0), set())
 
 
 class OfferedAgain(unittest.TestCase):
@@ -95,8 +109,8 @@ class OfferedAgain(unittest.TestCase):
         kept = kept.gave({"a"}, {"a", "b"})
         self.assertFalse(kept.may_come_again("a"))
         self.assertTrue(kept.may_come_again("b"))
-        self.assertFalse(kept.prompt(OURS, True).rests(101.0).may_come_again("a"))
-        kept = kept.prompt(THE_PERSON, False)
+        self.assertFalse(kept.prompt(OURS, True, 101.0).rests(101.0).may_come_again("a"))
+        kept = kept.prompt(THE_PERSON, False, 101.0)
         self.assertFalse(kept.may_come_again("a"))
         self.assertTrue(kept.rests(101.0).may_come_again("a"))
 

@@ -60,13 +60,15 @@ class Kept:
     def starts(self, now: float) -> Self:
         return replace(self, rests_since=now, again=True, brought=())
 
-    def prompt(self, text: str, is_ours: bool) -> Self:
+    def prompt(self, text: str, is_ours: bool, now: float) -> Self:
+        if is_ours:
+            return replace(self, rests_since=None)
         if text.lstrip().startswith(NOT_THE_PERSON):
-            return replace(self, rests_since=None, wakes=self.wakes + (not is_ours))
-        return replace(self, rests_since=None, again=True, brought=(), sent={})
+            return replace(self, rests_since=None, wakes=self._row(now) + 1)
+        return replace(self, rests_since=None, wakes=self._row(now), again=True, brought=(), sent={})
 
-    def typed(self) -> Self:
-        return replace(self, rests_since=None)
+    def typed(self, now: float) -> Self:
+        return replace(self, rests_since=None, wakes=self._row(now))
 
     def rests(self, now: float) -> Self:
         return replace(self, rests_since=now)
@@ -89,6 +91,9 @@ class Kept:
     def asks(self) -> bool:
         return not self.asked and self.wakes >= MOST_IN_A_ROW
 
+    def _row(self, now: float) -> int:
+        return 0 if self.rests_since is not None and self.rests_since + PAUSE <= now else self.wakes
+
     def row_ends(self, now: float) -> float:
         if self.wakes < MOST_IN_A_ROW:
             return now
@@ -97,8 +102,7 @@ class Kept:
     def woken(self, now: float, senders: Iterable[str]) -> Self:
         counts = Counter(senders)
         sent = {sender: (*self._recent(sender, now), *[now] * counts[sender]) for sender in {*self.sent, *counts}}
-        rested = self.wakes >= MOST_IN_A_ROW and self.row_ends(now) <= now
-        return replace(self, wakes=1 if rested else self.wakes + 1, sent={sender: times for sender, times in sent.items() if times})
+        return replace(self, wakes=self._row(now) + 1, sent={sender: times for sender, times in sent.items() if times})
 
     def stopped(self, now: float) -> set[str]:
         return {sender for sender in self.sent if self.room(sender, now) <= 0}

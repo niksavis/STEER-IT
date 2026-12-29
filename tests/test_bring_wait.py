@@ -235,6 +235,21 @@ class Rows(Waits):
         code, said = self.event("Stop")
         self.assertEqual((code, "> rain" in said, self.state(key)), (bring.WAKES, True, ("stored", "")))
 
+    def test_notices_with_a_rest_between_them_do_not_hold_the_first_message_back(self) -> None:
+        notice = "<task-notification>\n<summary>Background command</summary>\n</task-notification>"
+        for rest, brought in ((60.0, True), (0.0, False)):
+            with self.subTest(rest):
+                bring_wait._change(OWNER, lambda _: bring.Kept(session="plum"))
+                for _ in range(bring.MOST_IN_A_ROW):
+                    self.event("UserPromptSubmit", lives=0, prompt=notice)
+                    self.event("Stop", lives=0)
+                    self.now += rest
+                self.event("UserPromptSubmit", lives=0, prompt=notice)
+                key = self.send("O1", "W1", mail.NOTE, f"rain {rest}")
+                code, _ = self.event("UserPromptSubmit", lives=8, prompt=notice)
+                self.assertEqual(code, bring.WAKES if brought else 0)
+                self.assertEqual("in a row" in self.state(key)[1], not brought)
+
     def test_a_permission_dialog_for_the_receipt_turns_it_off(self) -> None:
         self.assertEqual(self.event("PermissionRequest", tool_name="Bash", tool_input={"command": f"{bring.RECEIPT}"}), (0, ""))
         self.assertTrue(bring_wait._kept(OWNER).asked)
