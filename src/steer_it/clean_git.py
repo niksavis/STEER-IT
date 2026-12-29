@@ -176,10 +176,9 @@ def branches(place: Path) -> dict[str, str]:
 
 
 def fetch(place: Path) -> None:
-    if ORIGIN not in text(place, "remote").split("\n"):
-        return
+    default = origin(place).default
     try:
-        run(place, "-c", "maintenance.auto=false", "fetch", "--quiet", "--no-write-fetch-head", "--no-recurse-submodules", ORIGIN, online=True, seconds=LONG)
+        run(place, "-c", "maintenance.auto=false", "fetch", "--quiet", "--no-write-fetch-head", "--no-recurse-submodules", "--no-prune", "--no-tags", "--refmap=", ORIGIN, f"+{HEADS}{default}:refs/remotes/{ORIGIN}/{default}", online=True, seconds=LONG)
     except GitError as error:
         raise GitError(f"{ORIGIN} gave no answer ({error}), so nothing proves that work is saved") from None
 

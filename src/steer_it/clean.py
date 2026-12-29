@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import time
 from collections.abc import Callable
@@ -70,17 +71,26 @@ def cleaned(start: Path) -> tuple[list[Item], list[str]]:
         problems = clean_remove.recover()
         clean_saved.expire(time.time())
         found, more = _candidates(start, clean_git.fetch)
-        return [_removed(each) if each.item.action == REMOVE else each.item for each in found], problems + more
+        items, stopped = [], False
+        for each in found:
+            if each.item.action != REMOVE:
+                items.append(each.item)
+            elif stopped:
+                items.append(replace(each.item, action=KEEP, reason=clean_remove.STOPPED, saves=""))
+            else:
+                item, stopped = _removed(each)
+                items.append(item)
+        return items, problems + more
 
 
-def _removed(each: Candidate) -> Item:
+def _removed(each: Candidate) -> tuple[Item, bool]:
     item, repository = each.item, each.repository
     if repository is None:
-        return item
+        return item, False
     done = clean_remove.worktree(repository, each.tree) if each.tree else clean_remove.branch(repository, item.branch, item.tip)
     if not done.removed:
-        return replace(item, action=KEEP, reason=done.text, saves="")
-    return replace(item, action=REMOVED, reason=done.text, saves=item.saves if done.saved else "", saved=done.saved, until=clean_saved.day(done.until) if done.saved else "")
+        return replace(item, action=KEEP, reason=done.text, saves=""), done.stopped
+    return replace(item, action=REMOVED, reason=done.text, saves=item.saves if done.saved else "", saved=done.saved, until=clean_saved.day(done.until) if done.saved else ""), done.stopped
 
 
 def _candidates(start: Path, prepare: Callable[[Path], None] = lambda place: None) -> tuple[list[Candidate], list[str]]:
@@ -123,6 +133,8 @@ def _places(start: Path) -> tuple[list[tuple[str, Path]], list[str]]:
 
 def _in(name: str, place: Path, users: clean_use.Users, prepare: Callable[[Path], None]) -> list[Candidate]:
     trees = clean_git.trees(place)
+    if os.path.realpath(place) in {os.path.realpath(tree.path) for tree in trees[1:]}:
+        place = trees[0].path
     found, known = _items(name, place, trees, users, prepare)
     return [each if each.item.size is not None else replace(each, item=replace(each.item, size=_size(each.item, place, known))) for each in found]
 

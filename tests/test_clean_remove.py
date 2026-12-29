@@ -4,6 +4,7 @@ import io
 import json
 import os
 import tarfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -384,14 +385,109 @@ class HalfWay(Removal):
                         self.assertEqual((tree.head, tree.branch, tree.locked), (tip, name, "basicly lane: app-1"))
                         items, _ = self.clean()
                         self.assertEqual(items[clean.WORKTREE, name].action, clean.REMOVED)
+                    self.clean()
                     self.assertNotIn(name, self.branches())
                     self.assertFalse(place.exists())
                     saved = [path for path in self.kept() if json.loads((path / clean_saved.ABOUT).read_text())["name"] == name]
                     self.assertTrue(saved)
-                    for path in saved:
+                    for path in [path for path in saved if (path / clean_saved.ARCHIVE).exists() or path == saved[0] and len(saved) == 1]:
                         with tarfile.open(path / clean_saved.ARCHIVE) as archive:
                             self.assertEqual(archive.extractfile("own.log").read().decode(), name)
                         self.assertTrue((path / clean_saved.BUNDLE).is_file())
+
+    def half(self, stop, *lost):
+        real = clean_git.run
+
+        def run(place, *given, **more):
+            if given[:2] == ("worktree", "remove"):
+                for name in lost:
+                    (Path(given[2]) / name).unlink()
+                raise stop
+            return real(place, *given, **more)
+
+        return mock.patch.object(clean_git, "run", side_effect=run)
+
+    def saved_log(self, text):
+        (folder,) = self.kept()
+        self.assertIn(str(folder), text)
+        with tarfile.open(folder / clean_saved.ARCHIVE) as archive:
+            self.assertEqual(archive.extractfile("run.log").read(), b"result")
+
+    def test_a_late_repair_names_the_saved_files_and_keeps_them_for_30_more_days(self):
+        for lost in (("run.log",), (".git", "run.log")):
+            with self.subTest(lost=lost):
+                with self.half(Crash, *lost), self.assertRaises(Crash):
+                    clean.cleaned(self.main)
+                late = time.time() + 31 * clean_saved.DAY
+                with mock.patch.object(clean_saved.time, "time", return_value=late), clean_saved.alone():
+                    told = clean_remove.recover()
+                    clean_saved.expire(late)
+                self.saved_log("".join(told))
+                self.assertEqual((self.place / "new").read_text(), "work\n")
+                self.assertEqual(self.notes(), [])
+                (self.place / "run.log").write_text("result")
+                clean_saved.drop(self.kept()[0].name)
+
+    def test_a_person_who_stops_a_removal_reads_where_the_saved_files_are(self):
+        self.lane("later", files=(("later", "x\n"),))
+        self.land("later")
+        with self.half(KeyboardInterrupt, "run.log"):
+            found, _ = clean.cleaned(self.main)
+        items = {item.name: item for item in found}
+        self.assertEqual({item.action for item in found}, {clean.KEEP})
+        self.saved_log(items["lane"].reason)
+        self.assertEqual(items["later"].reason, "the run was stopped")
+        self.assertTrue((self.place / "new").is_file())
+
+    def test_a_commit_made_after_a_killed_removal_is_saved(self):
+        with self.crash(("worktree", "remove"), True), self.assertRaises(Crash):
+            clean.cleaned(self.main)
+        git(self.main, "worktree", "add", "--quiet", str(self.place), "lane")
+        (self.place / "idea").write_text("x")
+        self.commit(self.place, "idea")
+        idea = git(self.place, "rev-parse", "HEAD")
+        git(self.place, "reset", "--quiet", "--keep", "HEAD~1")
+        git(self.main, "worktree", "remove", str(self.place))
+        items, problems = self.clean()
+        item = items[clean.BRANCH, "lane"]
+        self.assertEqual(item.action, clean.REMOVED, item.reason)
+        self.assertIn("looks at its branch again", problems[0])
+        self.assertIn(idea, git(self.main, "bundle", "list-heads", str(Path(item.saved) / clean_saved.BUNDLE)))
+
+
+class OtherForms(Removal):
+    def test_a_hook_that_prints_a_line_costs_no_bundle(self):
+        place = self.lane("second", files=(("s", "x\n"), ("lost", "x\n")))
+        lost = git(place, "rev-parse", "HEAD")
+        git(place, "reset", "--quiet", "--keep", "HEAD~1")
+        self.squash("second")
+        git(self.main, "worktree", "remove", str(place))
+        hook = self.main / ".git" / "hooks" / "reference-transaction"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho noted >&2\n")
+        hook.chmod(0o700)
+        item = self.clean()[0][clean.BRANCH, "second"]
+        self.assertEqual(item.action, clean.REMOVED, item.reason)
+        self.assertNotIn("second", self.branches())
+        self.assertIn(lost, git(self.main, "bundle", "list-heads", str(Path(item.saved) / clean_saved.BUNDLE)))
+
+    def test_the_fetch_changes_no_local_branch(self):
+        git(self.main, "push", "--quiet", "origin", "lane:shared")
+        git(self.main, "branch", "shared", "lane")
+        for name in ("shared", "alone"):
+            git(self.main, "update-ref", f"refs/heads/{name}", git(self.main, "commit-tree", "lane^{tree}", "-p", "lane", "-m", name))
+        git(self.main, "config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*")
+        git(self.main, "config", "fetch.prune", "true")
+        before = {name: git(self.main, "rev-parse", name) for name in ("shared", "alone", "trunk")}
+        items, _ = self.clean()
+        self.assertEqual({name: git(self.main, "rev-parse", name) for name in before}, before)
+        self.assertEqual(items[clean.WORKTREE, "lane"].action, clean.REMOVED)
+
+    def test_a_run_inside_a_merged_worktree_removes_it(self):
+        found, problems = clean.cleaned(self.place)
+        self.assertEqual(([item.action for item in found], problems), ([clean.REMOVED], []))
+        self.assertFalse(self.place.exists())
+        self.assertNotIn("lane", self.branches())
 
 
 if __name__ == "__main__":

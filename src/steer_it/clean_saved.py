@@ -89,6 +89,19 @@ def save(key: str, repository: Repository, tree: Path | None, branch: str, tip: 
     return until
 
 
+def until(key: str) -> float:
+    try:
+        return float(json.loads((place(key) / ABOUT).read_text(encoding="utf-8"))["until"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return time.time() + DAYS * DAY
+
+
+def renew(key: str) -> None:
+    about = place(key) / ABOUT
+    with contextlib.suppress(OSError, ValueError, TypeError):
+        _write(about, json.loads(about.read_text(encoding="utf-8")) | {"until": time.time() + DAYS * DAY})
+
+
 def drop(key: str) -> None:
     if KEY.fullmatch(key) and place(key).is_dir():
         shutil.rmtree(place(key))
