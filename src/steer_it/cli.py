@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, clean, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, mail_command, migration, move, needs, note_command, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
+from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, clean, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, goal_start, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, mail_command, migration, move, needs, note_command, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -114,7 +114,7 @@ def main() -> int:
     command.add_argument("--stamp", required=True, help="the entry stamp of the decision, as in 2026-11-28T12:38:42+00:00")
     command.add_argument("--reason", required=True, help="the fact that changed")
     command.add_argument("--record", help="the record of the workspace ledger that holds the decision; the orchestration record when left out. The void always goes on the orchestration record, where steer accept reads it")
-    changes = commands.add_parser("goal", help="check, set or confirm the goal of today for a project").add_subparsers(required=True)
+    changes = commands.add_parser("goal", help="start goals that run until you end them; check, set or confirm the goal of today for a project").add_subparsers(required=True)
     for name, run, text in (
         ("check", goal_set.check, "check a goal and print the digest that the owner confirms; writes nothing"),
         ("set", goal_set.put, "ask the owner and write the confirmed goal on the orchestration record; exit 2 while the owner has not answered"),
@@ -127,6 +127,9 @@ def main() -> int:
         command.add_argument("--replace", action="store_true", help="replace the goal of today of this project")
     command.add_argument("--by-orchestrator", action="store_true", help="confirm as the Orchestrator, without the program, when each named record is under an anchor of the goal record")
     changes.add_parser("confirm", help="show each goal that waits for the owner and ask yes or no; runs only in a terminal of the owner").set_defaults(run=goal_set.confirm)
+    command = changes.add_parser("start", help="show the goals of a file, ask once and start them; each runs until a person ends it; runs only in a terminal of the owner")
+    command.set_defaults(run=goal_start.start)
+    command.add_argument("--file", required=True, help="a TOML file with each goal as [[goal]] and each part as [[goal.part]]")
     command = commands.add_parser("pace", help="print the used percent and reset time of the 5-hour and 7-day usage windows")
     command.set_defaults(run=pace.show)
     stop = command.add_subparsers().add_parser("stop", help="set the stop of a UTC day, as the owner gave it; steer pace and steer send use it")

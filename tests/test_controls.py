@@ -44,6 +44,9 @@ BRANCHES = {
     ("cockpit.View.press", "key == 'e'"): "ended",
     ("consent.Asking.press", "pressed != NO or not self.open()"): "question-no question-no-more",
     ("openings.Goals.press", "key in LEFT_RIGHT"): "goals-project",
+    ("openings.Goals.press", "key in ('\\r', '\\n')"): "goals-open-one",
+    ("openings.Goals.press", "key in ways / key in (*cockpit.UP, *cockpit.DOWN)"): "goals-line",
+    ("openings.Goals.press", "key in ways / key in cockpit.HOME"): "goals-end",
     ("openings.Goals.press", "key in LEFT_RIGHT / key in LEFT_RIGHT[2:]"): "goals-project",
     ("start_panel.Panel.press", "key == ESCAPE"): "panel-cancel",
     ("start_panel.Panel.press", "key in ENTER"): "panel-start panel-worker",
@@ -71,6 +74,7 @@ BRANCHES = {
     ("watch._watch", "key == team.ALL_KEYS and (not goals.open)"): "all-keys",
     ("watch._watch", "key == passkey_notice.KEY and confirmable"): "passkeys goals-others",
     ("watch._watch", "key == exchange_notice.KEY and holding"): "let-go-on goals-others",
+    ("watch._watch", "key == ESCAPE and level == 'goals' and goals.leave()"): "goals-close",
     ("watch._watch", "key == 'b' or (key == ESCAPE and level == 'goals')"): "goals-open goals-close",
     ("watch._watch", "key == ESCAPE and level == 'screen'"): "screen-close",
     ("watch._watch", "key == ' ' and view.big and (not goals.open) and (not reading)"): "cards-or-board",
@@ -91,11 +95,11 @@ BRANCHES = {
 }
 GIVE_NO_MEANING = {"watch.Aim.pressed", "watch.Digits.pressed"}
 READ_ANOTHER_WAY = {
-    "mouse.Mouse.act: EVENT.fullmatch(token)", "mouse.is_event: token.startswith('\\x1b[<')", "openings.Goals.press: key in step", "openings.Goals.press: step[key]",
+    "mouse.Mouse.act: EVENT.fullmatch(token)", "mouse.is_event: token.startswith('\\x1b[<')", "openings.Goals.press: key in pages", "openings.Goals.press: key in ways", "openings.Goals.press: pages[key]", "openings.Goals.press: ways[key]",
     "start_panel.Panel._folder: self.typed = key", "start_panel._typed: key not in allowed", "start_panel._typed: key.isprintable()", "start_panel._typed: len(key)",
     "start_panel._typed: text + key", "watch.Digits.key: self.typed + digit", "watch.Starter.press: key.removeprefix(start_panel.PASTED)", "watch.Starter.press: key.startswith(start_panel.PASTED)",
 }
-SCROLLS_GOALS = "goals-line goals-page goals-end goals-project"
+SCROLLS_GOALS = "goals-open-one goals-line goals-page goals-end goals-project"
 MOUSE = {"wheel": "choose-wheel goals-line keys-click", "open": "open goals-click", "key": "press-by-click goals-others", "row": "choose-click goals-click"}
 TMUX = {"F6": "tab-waiting", "F7": "tab-scroll docked-scroll", "F9": "tab-near", "F10": "tab-near", "F12": "tab-cockpit", "MouseDown1Status": "tab-click", "DoubleClick1Status": "tab-click", "TripleClick1Status": "tab-click"}
 READS_THE_KEYBOARD = {"watch._pressed", "watch._until_released"}
