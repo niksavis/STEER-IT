@@ -86,7 +86,7 @@ class TabOfASession(test_host_tab.InATab):
         self.told(cockpit_tab.close, NAME)
         self.assertEqual((self.keys(), cockpit_tab.tabs()), ([], []))
         self.assertEqual(len(self.running()), 1)
-        self.assertEqual([(each["action"], each["name"]) for each in cockpit_log.last()], [("open", NAME), ("close", NAME)])
+        self.assertEqual([(each["action"], each["name"], each["who"]) for each in cockpit_log.last()], [("open", NAME, "A person"), ("close", NAME, "A person")])
         self.refused(cockpit_words.NO_TAB, cockpit_tab.read, NAME)
 
     def test_a_reader_gets_the_lines_without_colours_and_without_a_secret(self):
@@ -110,6 +110,7 @@ class TabOfASession(test_host_tab.InATab):
         with mock.patch.object(cockpit_tab.role_holder, "leads", return_value=True):
             self.told(cockpit_tab.send, NAME, "second")
         wait_until(lambda: self.taken().count("\n") == 2, "the second text")
+        self.assertEqual([each["who"] for each in cockpit_log.last()], ["A person", "A person", "Orchestrator"])
         self.assertEqual([line.rstrip() for line in self.taken().splitlines()], ["say $(date) 'x';", cockpit_tab.FROM.format(text="second")])
         self.assertNotIn("date", (cockpit_log.state_folder() / cockpit_log.FILE).read_text())
 
@@ -167,7 +168,9 @@ class TabOfASession(test_host_tab.InATab):
         self.assertFalse(self.hosting.running())
 
     def test_a_cockpit_closes_only_when_an_agent_opened_it_and_nothing_is_open_in_it(self):
-        self.refused(cockpit_words.OF_A_PERSON, cockpit_tab.close)
+        lead = caller.Caller(False, object(), False)
+        with mock.patch.object(self, "who", lead), mock.patch.object(cockpit_tab.role_holder, "leads", return_value=True):
+            self.refused(cockpit_words.OF_A_PERSON, cockpit_tab.close)
         with mock.patch.object(home, "of_an_agent", return_value=True):
             with mock.patch.object(engine.TmuxEngine, "attached", return_value=True):
                 self.refused(cockpit_words.SEEN, cockpit_tab.close)
@@ -175,6 +178,10 @@ class TabOfASession(test_host_tab.InATab):
             self.refused(cockpit_words.HAS_TABS, cockpit_tab.close)
             self.told(cockpit_tab.close, NAME)
             with mock.patch.object(kept_tabs, "read", return_value=("", [])):
+                with mock.patch.object(engine.TmuxEngine, "attached", side_effect=[False, True]):
+                    self.refused(cockpit_words.SEEN, cockpit_tab.close)
+                self.assertTrue(self.hosting.running())
+            with mock.patch.object(kept_tabs, "read", return_value=("", [kept_tabs.Tab("codex", "orchard", id="pear")])):
                 self.told(cockpit_tab.close)
         wait_until(lambda: not self.hosting.running(), "the end of the engine")
         self.assertEqual(len(self.running()), 1)

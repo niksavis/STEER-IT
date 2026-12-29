@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import cells, codex, consent, copilot, dialog, engine, herdr, kept_tabs, privacy, seat, tab_screen, terminal
+from steer_it import cells, codex, consent, copilot, dialog, engine, herdr, kept_tabs, privacy, seat, tab_screen, terminal, tracker
 from steer_it.session import DID_NOT_START, NAME, Group, Kind, Session, SourceError, visible
 
 READ_EVERY = 5.0
@@ -34,6 +34,10 @@ GONE_FOR = 60.0
 WIDE, HIGH = 200, 200
 ASKS = "a question or a permission prompt, in its tab"
 CODEX_ENTRY = "codex:entry:"
+
+
+def of_an_agent(hosting: engine.Engine) -> bool:
+    return any(map(hosting.given, tracker.AGENTS))
 
 
 @dataclass(frozen=True, repr=False)
@@ -102,7 +106,7 @@ class Opener:
         if self.hosting is not None:
             self.keeps = True
             with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
-                self.kept = kept_tabs.Tabs(self.hosting)
+                self.kept = kept_tabs.Tabs(self.hosting, of_an_agent(self.hosting))
 
     def came_back(self) -> str:
         return self.kept.news() if self.kept else ""

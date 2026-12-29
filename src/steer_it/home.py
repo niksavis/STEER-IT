@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from steer_it import beside, beside_build, consent, engine, kept_tabs, last_workspace, lifecycle, privacy, repository, resolver, tracker, verifier, version, watch
+from steer_it.opening import of_an_agent
 from steer_it.session import SourceError
 
 NONE_SAVED = "no workspace is known yet. Run steer once inside your workspace,\nor make one with: steer setup FOLDER"
@@ -120,10 +121,6 @@ def _of_an_agent(hosting: engine.TmuxEngine) -> str:
     if names := live(hosting):
         return OF_AN_AGENT.format(names=", ".join(names))
     return "" if not hosting.attached() and end(hosting) else OF_AN_AGENT.format(names="none")
-
-
-def of_an_agent(hosting: engine.TmuxEngine) -> bool:
-    return any(map(hosting.given, tracker.AGENTS))
 
 
 def live(hosting: engine.TmuxEngine) -> list[str]:

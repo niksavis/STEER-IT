@@ -152,17 +152,22 @@ def _close_tab(name: str) -> dict:
 def _close_cockpit() -> dict:
     hosting = _hosting()
     with hosting.turn():
-        if hosting.attached():
-            raise Refused(words.SEEN)
-        if not home.of_an_agent(hosting):
+        if not home.of_an_agent(hosting) and not caller.find().person:
             raise Refused(words.OF_A_PERSON)
-        if names := home.live(hosting):
-            raise Refused(words.HAS_TABS, ", ".join(names))
+        _unused(hosting)
         _log("close")
-        _within(FORGOTTEN_WITHIN, lambda: hosting.cockpit() is None or not kept_tabs.read()[1])
+        _within(FORGOTTEN_WITHIN, lambda: hosting.cockpit() is None or not any(tab.handle for tab in kept_tabs.read()[1]))
+        _unused(hosting)
         if not home.end(hosting):
             raise Refused(words.STILL_RUNS)
     return {}
+
+
+def _unused(hosting: engine.TmuxEngine) -> None:
+    if hosting.attached():
+        raise Refused(words.SEEN)
+    if names := home.live(hosting):
+        raise Refused(words.HAS_TABS, ", ".join(names))
 
 
 def _line(text: str) -> str:
@@ -235,6 +240,6 @@ def _within(limit: float, is_so: Callable[[], bool]) -> bool:
 
 def _log(action: str, name: str | None = None) -> None:
     try:
-        cockpit_log.keep({"action": action, **({"name": name} if name is not None else {})})
+        cockpit_log.keep({"action": action, "who": cockpit_log.PERSON if caller.find().person else cockpit_log.LEAD, **({"name": name} if name is not None else {})})
     except OSError:
         raise Refused(words.LOG) from None

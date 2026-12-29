@@ -25,7 +25,6 @@ READ_WITHIN = 1.0
 ANSWER_WITHIN = 5.0
 FRESH_FOR = 5.0
 WAITING = 8
-PERSON, LEAD = "A person", "Orchestrator"
 
 
 class Latest(NamedTuple):
@@ -192,7 +191,7 @@ class Listener:
             only = cockpit_words.ONLY if asked is None else cockpit_words.ONLY_LEAD
             return {"code": only if listed or who.process is None else cockpit_words.NOT_LISTED}
         if asked is not None:
-            return self._act(Asked(asked, PERSON if who.person else LEAD, lambda: _still_waits(peer, connection)), who.process)
+            return self._act(Asked(asked, cockpit_log.PERSON if who.person else cockpit_log.LEAD, lambda: _still_waits(peer, connection)), who.process)
         if latest is None or time.monotonic() - latest.at > FRESH_FOR:
             return {"code": cockpit_words.STILL}
         return {"screen": latest.screen}

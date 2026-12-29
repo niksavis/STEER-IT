@@ -231,6 +231,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         opener.know(shown)
         starter.poll()
         note_room = scene.note_room(view, columns, rows)
+        acting.look()
         if not acting.text(note_room):
             starter.fade(note_room, time.monotonic())
         starter.take_acted()
