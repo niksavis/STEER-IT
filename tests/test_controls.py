@@ -42,6 +42,9 @@ BRANCHES = {
     ("goal_form.Field.press", "not (self.choices) / key in (*cockpit.HOME, *cockpit.END)"): "goal-caret",
     ("goal_form.Field.press", "not (self.choices) / key in (*cockpit.HOME, *cockpit.END) / key in cockpit.HOME"): "goal-caret",
     ("goal_form.Form._answered", "key == 'y'"): "goal-yes",
+    ("goal_form.Form._answered", "key == 'y' and self.blocked"): "goal-yes",
+    ("goal_form.Form._answered", "key == 'y' and self.proposal is not None and (not self.is_read)"): "goal-yes",
+    ("goal_form.Form._answered", "key == 'n' and self.proposal is not None"): "proposal-no",
     ("goal_form.Form._answered", "key in (ESCAPE, 'n')"): "goal-no",
     ("cockpit.View.press", "key in UP or key in DOWN"): "choose-near",
     ("cockpit.View.press", "key in UP or key in DOWN / rows / not (place is None) / key in UP"): "choose-near",
@@ -91,6 +94,7 @@ BRANCHES = {
     ("watch._watch", "key == team.ALL_KEYS and (not goals.open)"): "all-keys",
     ("watch._watch", "key == passkey_notice.KEY and confirmable"): "passkeys goals-others",
     ("watch._watch", "key == exchange_notice.KEY and holding"): "let-go-on goals-others",
+    ("watch._watch", "key == goal_propose.KEY and proposed"): "read-proposal goals-others",
     ("watch._watch", "key == ESCAPE and level == 'goals' and goals.leave()"): "goals-close",
     ("watch._watch", "key == 'b' or (key == ESCAPE and level == 'goals')"): "goals-open goals-close",
     ("watch._watch", "key == ESCAPE and level == 'screen'"): "screen-close",
@@ -351,7 +355,7 @@ class TestEachKeyHasAnEntry(unittest.TestCase):
         self.assertEqual(set(goal_form.KEYS), {token for name in CHANGES_GOALS.split() for token in tokens_of(name)})
         every = {token for name in ROWS for token in tokens_of(name)}
         moves = set()
-        for key in every - tokens_of("goal-yes") - tokens_of("goal-no"):
+        for key in every - tokens_of("goal-yes") - tokens_of("goal-no") - tokens_of("proposal-no"):
             form = goal_form.Form(goal_form.ADD, Path(), goals.History(), [], asks=True, page=3, last=9)
             form.scroll = 4
             form.press(key)

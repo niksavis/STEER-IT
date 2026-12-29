@@ -61,6 +61,26 @@ A change that is not stored yet waits on this computer. Press `x` on the goal to
 
 When two computers changed the same goal, the page shows both versions. Press `c` on the goal, choose the version that stays, and give a reason.
 
+## Goals that an agent proposes
+
+A coding agent cannot set, change or end a goal that runs. It can propose one:
+
+```sh
+steer goal propose --title "Open the shop" --text "A customer can order and pay on the start page." --reason "The payments are ready"
+steer goal propose --goal "Open the shop" --text "A customer can order, pay and return." --reason "Returns were asked for"
+steer goal propose --goal "Open the shop" --reached --reason "The first order was paid"
+```
+
+`--project` or `--part-of` says where a new goal belongs. Without them, it belongs to the workspace. `--next`, `--records` and `--since` are optional, and `--stopped` proposes to stop the goal.
+
+The last lines of the cockpit then name the proposal. Press `v` to read it. The question shows which session proposed it, its reason, and for a change the old and the new text. It cuts no text: every line can be read with `↓`.
+
+- `y` stores it. It counts only after the last line was on the screen, so press `↓` when the text is longer than the box.
+- `n` refuses it. For 90 days from your answer, STEER-IT does not ask you about the same proposal again. With another text or another reason, or after a change of the goal, it is a new proposal.
+- `Esc` closes the question, and the proposal waits. It does not end with the day. When more proposals wait, the next one is named first.
+
+A newer proposal for the same goal takes the place of the older one, and a new goal that you store also answers every proposal for a new goal with the same title before it. When the goal is changed in the meantime, STEER-IT no longer offers the proposal. A proposal that the task store cannot take can only be refused. While 20 proposals wait, STEER-IT takes one more only for a goal that has one already. A Codex or Copilot session that STEER-IT starts cannot see the proposals of Claude Code, so it counts only those of Codex and Copilot. It also does not learn that you refused a text of Claude Code. When it proposes that text, the command takes it, and STEER-IT does not ask you. Proposals stay on this computer, and only a yes writes to the task store. The name of the session comes from the session itself. A program of your user account that writes these files itself, or that sets out to look like you or like another session, can still get around this.
+
 ## Goals of today
 
 A goal says what a project delivers today and how you see that it is done. `steer send --order` needs a goal of today for the project of the order.
