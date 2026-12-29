@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
@@ -61,6 +61,10 @@ class Page:
     rows: tuple[Row, ...] = ()
     progress: Progress = field(default_factory=Progress)
     today: dict[str, str] = field(default_factory=dict)
+    agreed: dict[str, str] = field(default_factory=dict)
+
+    def tasks_of(self, goal: Goal) -> set[str]:
+        return self.progress.tasks.covered(named_for(self.found.history or History(), goal))
 
     def count(self, goal: Goal) -> Count | None:
         named = named_for(self.found.history or History(), goal)
@@ -187,7 +191,7 @@ def _many(count: int, word: str) -> str:
     return f"{count} {word}{'' if count == 1 else 's'}"
 
 
-def detail(page: Page, row: Row, width: int, is_whole: bool, today: date) -> list[Line]:
+def detail(page: Page, row: Row, width: int, is_whole: bool, today: date, taken: Sequence[Line] = ()) -> list[Line]:
     goal = row.goal
     name = visible(row.place)
     if goal is None:
@@ -203,6 +207,7 @@ def detail(page: Page, row: Row, width: int, is_whole: bool, today: date) -> lis
             lines += [Line(""), *_flowing(f"Next: {version.next}", width)]
     if goal.now.records:
         lines += [Line(""), *_named(page, goal, width)]
+    lines += [Line(""), *taken] if taken else []
     return [*lines, *_today(page, row, width), Line(""), *_changes(goal, width, is_whole)]
 
 
@@ -250,7 +255,7 @@ def _counted(page: Page, goal: Goal) -> str:
 
 def _today(page: Page, row: Row, width: int) -> list[Line]:
     text = page.today.get(row.place) if not row.depth and not row.is_past else None
-    return [Line(""), *_flowing(f"Order goal of today: {text}", width)] if text else []
+    return [Line(""), *_flowing(f"Order goal of today{f', confirmed by {agreed}' if (agreed := page.agreed.get(row.place)) else ''}: {text}", width)] if text else []
 
 
 def _when(event: Event) -> str:

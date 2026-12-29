@@ -2,8 +2,9 @@ import time
 import unittest
 from datetime import date, datetime
 
-from steer_it import cockpit, goal_page, goals, openings
+from steer_it import cockpit, goal_page, goals, needs, openings
 from steer_it.progress import Progress, Tasks
+from steer_it.session import Group, Session
 
 NOW = datetime(2026, 12, 29, 12).timestamp()
 TODAY = date(2026, 12, 29)
@@ -127,6 +128,40 @@ class Screens(unittest.TestCase):
                 self.assertEqual(shown[at + 1 : at + 6], [
                     "open, 1 of 2 below it closed: Plant the field (farm-1)", "open: Paint the sign (shop-1)", "closed: Build the shop (shop-2)", "dropped: Sell ice (shop-3)", f"{word}: shop-9",
                 ])
+
+    def test_an_opened_goal_names_the_sessions_that_took_a_task_of_it(self):
+        one = Session(Group.WORKING, "claude", "fig", "/farm", "", NOW - 180, id="fig-id")
+        self.view.rows = [cockpit.Row(("claude", "fig-id"), 1, one, "farm", {}, [])]
+        taken = lambda name, title, holder: {"id": name, "title": title, "holder": {"session": holder}}
+        self.places = [
+            ("farm", None, [taken("farm-1.2", "Water the field", "fig"), taken("farm-9", "Rake the leaves", "fig"), taken("farm-1.1", "Dig the field", "gone")], []),
+            ("shop", None, [taken("shop-1", "Paint the sign", "fig-id")], []),
+            ("barn", None, None, []),
+        ]
+        for size in ((160, 60), (80, 60)):
+            shown = "\n".join(line.strip() for line in self.opened(page_of(), size))
+            goal = shown.partition("Tasks of farm")[0]
+            with self.subTest(size=size):
+                self.assertRegex(goal, r"Taken by a session, for this goal  2\n.* fig  works 3m\nfarm-1\.2  Water the field\nshop-1 +Paint the sign\n")
+                self.assertNotRegex(goal, "Rake the leaves|Dig the field")
+                self.assertIn("The tasks of barn could not be read", goal)
+                self.assertRegex("\n".join(self.opened(page_of(), size, row=1)), "No running session has taken a task of this goal")
+                self.assertNotRegex("\n".join(self.opened(page_of(), size, row=4)), "taken a task|Taken by")
+
+    def test_a_goal_does_not_say_that_nobody_works_on_it_while_the_claims_are_not_read(self):
+        self.goals.press("\r")
+        opened = self.goals.opened(page_of(), self.places, self.view, NOW, openings.READING)
+        shown = "\n".join(line.text for line in opened.fill(160, 60))
+        self.assertIn(openings.READING, shown.partition("Changes")[0])
+        self.assertNotIn("No running session", shown)
+
+    def test_the_order_goal_of_today_says_who_confirmed_it(self):
+        for said, told in (("the owner in a terminal at 2026-12-29T08:00:00+00:00", ", confirmed by you"), ("Orchestrator (0rch-mad) at 2026-12-29T08:00:00+00:00", ", confirmed by the Orchestrator"), ("board at 2026-12-29T08:00:00+00:00", ", confirmed by board"), ("", "")):
+            agreed = {"farm": who} if (who := needs._agreed(said)) else {}
+            page = page_of(today={"farm": "Rake the field"})
+            shown = self.shown(goal_page.Page(page.found, page.rows, page.progress, page.today, agreed))
+            with self.subTest(said=said):
+                self.assertIn(f"Order goal of today{told}: Rake the field", shown)
 
     def test_a_goal_that_ended_long_ago_can_still_be_read(self):
         self.lines(page_of())

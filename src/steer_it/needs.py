@@ -339,17 +339,22 @@ def orchestration(root: Path | None) -> Led:
     return directed(root)[0]
 
 
-def directed(root: Path | None) -> tuple[Led, dict[str, str]]:
+def directed(root: Path | None) -> tuple[Led, dict[str, str], dict[str, str]]:
     if root is None:
-        return (None, {}, []), {}
+        return (None, {}, []), {}, {}
     try:
         tracker = goal.Ledger(root)
         record = goal.find(tracker)
         notes = goal.notes_of(tracker.show(record))
     except (SourceError, OSError, ValueError) as error:
-        return (None, {}, [f"STEER-IT could not read the goals of today: {visible(str(error))}"]), {}
+        return (None, {}, [f"STEER-IT could not read the goals of today: {visible(str(error))}"]), {}, {}
     found = brief.today(notes, datetime.now(UTC).date().isoformat())
-    return (record, {repo: text for repo, fields in found.items() if (text := _text(fields.get("Goal")))}, []), {repo: str(fields.get("Words") or "") for repo, fields in found.items()}
+    return (record, {repo: text for repo, fields in found.items() if (text := _text(fields.get("Goal")))}, []), {repo: str(fields.get("Words") or "") for repo, fields in found.items()}, {repo: who for repo, fields in found.items() if (who := _agreed(fields.get("Confirmed")))}
+
+
+def _agreed(value: object) -> str | None:
+    who = (_text(value) or "").rpartition(" at ")[0]
+    return "you" if who == goal.OWNER else "the Orchestrator" if who.startswith(goal.BY_ORCHESTRATOR) else who or None
 
 
 def _text(value: object) -> str | None:

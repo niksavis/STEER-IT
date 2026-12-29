@@ -1,5 +1,5 @@
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 
 from steer_it import cells, cockpit, goal_page, spotlight, tab_screen, team
@@ -207,7 +207,8 @@ class Goals:
         today = datetime.fromtimestamp(now).date()
 
         def detail(width: int) -> list[Line]:
-            told = goal_page.detail(page, chosen, width, self.entered, today)
+            taken = _taken(page, chosen, places, view, now, width, reading)
+            told = goal_page.detail(page, chosen, width, self.entered, today, taken)
             return [*told, *([Line(""), *_tasks(work, view, now, width, reading)] if work and not chosen.is_past and not chosen.depth else [])]
 
         def fill(width: int, room: int) -> list[Line]:
@@ -240,27 +241,55 @@ def without_goals(told: str, back: str) -> Opened:
     return Opened(TITLE, "", f"[Esc] {back}", lambda width, room: [Line(""), Line(f"  {clip(told, width - 3)}")], 4)
 
 
-def _tasks(place: Place, view: View, now: float, width: int, reading: str) -> list[Line]:
-    name, _, held, ready = place
-    rows = {key: row for row in [*view.beyond, *view.hidden, *view.rows] for key in (row.name, row.session.id) if key}
-    lines = [laid(width, [(0, "Tasks of ", GREY), (9, visible(name), BOLD)])]
-    if reading or held is None:
-        return [*lines, *(Line(line.text.strip()) for line in team.wrapped(reading or NOT_READ, width, 3))]
-    longest = min(max((width_of(str(entry["id"])) for entry in [*held, *ready]), default=0), max(width // 3, 12))
-    left = [] if view.failed else [entry for entry in held if held_by(entry) not in rows]
-    kept = [entry for entry in held if entry not in left]
-    lines += _heading(f"Taken by a session  {len(kept)}" if kept else "No running session has taken a task of the tracker", width)
+def _taken(page: goal_page.Page, chosen: goal_page.Row, places: list[Place], view: View, now: float, width: int, reading: str) -> list[Line]:
+    if chosen.goal is None or chosen.is_past or not page.progress.is_read or not (records := page.tasks_of(chosen.goal)):
+        return []
+    if reading:
+        return [Line(line.text.strip()) for line in team.wrapped(reading, width, 3)]
+    rows = _rows_of(view)
+    found = [entry for *_, held, _ in places for entry in held or () if str(entry["id"]) in records]
+    kept = [entry for entry in found if view.failed or held_by(entry) in rows]
+    lines = _heading(f"Taken by a session, for this goal  {len(kept)}" if kept else "No running session has taken a task of this goal", width)
+    lines += _by_session(kept, rows, _longest(kept, width), now, width)
+    unread = [visible(name) for name, _, held, _ in places if held is None and chosen.goal.now.project in ("", name)]
+    return [*lines, *(_heading(f"The tasks of {', '.join(unread)} could not be read, so a session can be missing here.", width) if unread else [])]
+
+
+def _rows_of(view: View) -> dict[str, Row]:
+    return {key: row for row in [*view.beyond, *view.hidden, *view.rows] for key in (row.name, row.session.id) if key}
+
+
+def _longest(entries: Sequence[dict], width: int) -> int:
+    return min(max((width_of(str(entry["id"])) for entry in entries), default=0), max(width // 3, 12))
+
+
+def _by_session(entries: Sequence[dict], rows: dict[str, Row], longest: int, now: float, width: int) -> list[Line]:
+    lines: list[Line] = []
     holders: dict[tuple[bool, str, int], tuple[Row | None, list[dict]]] = {}
-    for entry in kept:
+    for entry in entries:
         holder = held_by(entry)
         row = rows.get(holder)
         name = team.called(row) if row else holder[:8] if SESSION_ID.fullmatch(holder) else holder
         holders.setdefault((row is None, name, row.number if row else 0), (row, []))[1].append(entry)
-    for (_, name, _), (row, entries) in sorted(holders.items(), key=lambda one: one[0]):
+    for (_, name, _), (row, taken) in sorted(holders.items(), key=lambda one: one[0]):
         sign, state, colour = state_of(row) if row else STATES[Group.STOPPED]
         colour = NEED if row and row.waits else colour
         lines.append(laid(width, [(0, sign, colour), (2, visible(name), BOLD), (4 + width_of(visible(name)), f"{state} {team.since(row, now)}" if row else "not known", GREY)]))
-        lines += [_task(entry, longest, width) for entry in entries]
+        lines += [_task(entry, longest, width) for entry in taken]
+    return lines
+
+
+def _tasks(place: Place, view: View, now: float, width: int, reading: str) -> list[Line]:
+    name, _, held, ready = place
+    rows = _rows_of(view)
+    lines = [laid(width, [(0, "Tasks of ", GREY), (9, visible(name), BOLD)])]
+    if reading or held is None:
+        return [*lines, *(Line(line.text.strip()) for line in team.wrapped(reading or NOT_READ, width, 3))]
+    longest = _longest([*held, *ready], width)
+    left = [] if view.failed else [entry for entry in held if held_by(entry) not in rows]
+    kept = [entry for entry in held if entry not in left]
+    lines += _heading(f"Taken by a session  {len(kept)}" if kept else "No running session has taken a task of the tracker", width)
+    lines += _by_session(kept, rows, longest, now, width)
     if left:
         lines += [Line(""), *_heading(f"Left behind, the session that took it has ended  {len(left)}", width), *(_task(entry, longest, width, held_by(entry)) for entry in left)]
     if ready:

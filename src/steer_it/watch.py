@@ -768,7 +768,7 @@ def _opened(
         places = needs.blocks(root, found.aims, known.claims.records or [], known.claims.silent or ())
         unread = TRACKER_NOT_READ if known.claims.silent is None else openings.READING if known.claims.records is None else ""
         standing = known.standing.result
-        page = goal_page.Page(standing, goal_page.rows(standing.history, root.name, [name for name, *_ in places]), known.progress.result, found.aims)
+        page = goal_page.Page(standing, goal_page.rows(standing.history, root.name, [name for name, *_ in places]), known.progress.result, found.aims, known.goals.agreed)
         entered = goals.entered
         return goals.opened(page, places, view, time.time(), unread), [("Esc", "list of goals" if entered else team.back(view)), *(OPENED_KEYS if entered else BOARD_KEYS)]
     if docking:
@@ -1344,9 +1344,10 @@ class Goals(Beside):
         super().__init__()
         self.result: needs.Led | None = None
         self.words: dict[str, str] = {}
+        self.agreed: dict[str, str] = {}
 
     def _read(self) -> None:
-        self.result, self.words = needs.directed(needs.tracked(needs.workspace_of(Path.cwd()), below=False))
+        self.result, self.words, self.agreed = needs.directed(needs.tracked(needs.workspace_of(Path.cwd()), below=False))
 
     def _failed(self, why: str) -> None:
         self.result = (None, {}, [why])

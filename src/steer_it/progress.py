@@ -43,6 +43,9 @@ class Tasks:
     is_whole: bool = True
     titles: dict[str, str] = field(default_factory=dict)
 
+    def covered(self, named: Iterable[str]) -> set[str]:
+        return set(named) | _below(self.children, set(named))
+
     def count(self, named: Iterable[str]) -> Count:
         wanted = dict.fromkeys(named)
         missing = tuple(record for record in wanted if record not in self.states)
