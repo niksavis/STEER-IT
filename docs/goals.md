@@ -3,7 +3,7 @@
 STEER-IT has two kinds of goals:
 
 - A **goal that runs** says where the workspace or a project is going. It runs until you end it or confirm that it is reached. The page of goals in the cockpit shows it, with the running sessions that took a task of it.
-- A **goal of today** says what a project delivers today. It ends with the day. The check of orders uses it. The page of goals calls it "Order goal of today" and names who confirmed it: you, the Orchestrator, or, in quotation marks, the name that your own [`confirm` program](#settings-that-you-can-add) gives.
+- A **goal of today** says what a project delivers today. It ends with the day. The check of orders uses it. The page of goals calls it "Order goal of today" and names who confirmed it: you, the Orchestrator, or, in quotation marks, the name that your own [`confirm` program](#settings-that-you-can-add) gives. When an agent wrote the goal of today down for you, the page says "you, says an agent".
 
 ## Start goals that run
 
@@ -42,7 +42,24 @@ The goals are stored in the task store of the workspace, in a task with the titl
 
 `steer goal start` refuses a goal with the same title that runs already, a text with a path or a secret that the task store would hide, and every start inside a coding agent. The task store does not know each form of a path or a password, so read the text before you answer yes. An agent can write to the task store itself, but the page does not count a goal that an agent wrote there. A program of your user account that sets out to look like you can still get around this.
 
-There is no command yet that changes, reaches or stops a goal.
+## Add, change or end a goal in the cockpit
+
+1. Press `b` to open the page of goals, and choose a goal with `↑` and `↓`.
+2. Press one of these keys:
+   - `a` adds a goal. The field "Belongs to" says where: the workspace, a part of a goal of the workspace, or a project. Change it with `←` and `→`.
+   - `c` changes the goal. When the goal has ended, the change starts it again.
+   - `x` ends the goal. Choose "reached" or "stopped, without being reached".
+3. Fill in the fields. `Tab` goes to the next field. `Enter` checks the form and does not start a new line. To write more than one line in the field "Goal", paste the text. A change and an end need a reason.
+4. Press `Enter`. STEER-IT shows what it will store. For a change, it shows the old and the new text. Nothing is stored yet.
+5. Press `y` to store it, or `Esc` to go back to the form. When the text is longer than the window, press `↓` to read on before you answer.
+
+STEER-IT refuses a text with a path or a secret, a text that is too long for the task store, and a day that has not come yet. It also refuses your yes when the goal was changed while the form was open. Close the form then and start again. The form does not work in a cockpit inside a coding agent.
+
+When you end a goal, its parts go on until you end each of them. The earlier texts stay: choose the goal and press `Enter` to read each change with its time, its reason and the text before it.
+
+A change that is not stored yet waits on this computer. Press `x` on the goal to discard it. Changes that you confirmed with one yes are discarded together.
+
+When two computers changed the same goal, the page shows both versions. Press `c` on the goal, choose the version that stays, and give a reason.
 
 ## Goals of today
 

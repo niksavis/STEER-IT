@@ -38,6 +38,7 @@ ENDS = (("reached", goals.REACHES), ("stopped, without being reached", goals.STO
 QUESTIONS = {ADD: "Store this goal?", CHANGE: "Store this change?", END: "End this goal?", CHOOSE: "Keep this version?", DISCARD: "Discard it? You cannot get it back."}
 TOLD = {ADD: f"the goal is added; {goal_yes.NOT_YET}", CHANGE: f"the goal is changed; {goal_yes.NOT_YET}", END: f"the goal has ended; {goal_yes.NOT_YET}", CHOOSE: f"the version is chosen; {goal_yes.NOT_YET}", DISCARD: "the change is discarded"}
 WARNED = "Your text is not stored. Press Esc again to close and lose it"
+MORE = ". Press ↓ to read on"
 AGAIN = "Press y again when you have read it"
 ONLY_A_PERSON = "only a person sets a goal, so this does not work in a cockpit inside a coding agent"
 
@@ -416,7 +417,7 @@ class Form:
         self.last, self.page = max(len(told) - left, 0), max(left - 1, 1)
         self.scroll = min(self.scroll, self.last)
         self.is_shown = room >= ASKS_LEAST and left > 0
-        more = f"  lines {self.scroll + 1} to {self.scroll + left} of {len(told)}" if self.last else ""
+        more = f"  lines {self.scroll + 1} to {self.scroll + left} of {len(told)}{MORE if self.scroll < self.last else ""}" if self.last else ""
         return [Line(more, GREY), *told[self.scroll : self.scroll + left], Line(""), *said, *asked][:room]
 
     def _told(self, width: int) -> list[Line]:
