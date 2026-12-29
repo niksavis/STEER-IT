@@ -335,9 +335,8 @@ class Panel:
         if self.focus not in TEXT_FIELDS:
             return
         self.starting = False
-        for character in text:
-            if character not in ENTER:
-                self.press(character)
+        for character in pasted_text(text):
+            self.press(character)
 
     def _offered(self) -> list[str]:
         return self.tools[:-1] if ROLES[self.role] in FIXED_NAMES else self.tools
@@ -584,6 +583,11 @@ def fitted(text: str, width: int, most: int) -> str:
 def pasted_text(raw: str) -> str:
     text = LINE_BREAKS.sub(" ", raw).replace("\t", " ")
     return "".join(character for character in text if character.isprintable())
+
+
+def pasted_lines(raw: str) -> str:
+    text = raw.replace("\r\n", "\n").replace("\r", "\n").replace("\t", " ")
+    return "".join(character for character in text if character == "\n" or character.isprintable())
 
 
 def suggested(folder: Path, taken: set[str], ending: str = "") -> str:

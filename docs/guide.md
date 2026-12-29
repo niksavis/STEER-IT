@@ -78,8 +78,9 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `e` | Show or hide sessions that ended. `Esc` also hides them |
 | `s` | Start a session: Claude Code, Codex or Copilot. Or open a [terminal tab](#open-a-terminal-tab) |
 | `x` or `Del` | Ask to stop the selected session. Wait for the prompt, then press `y` to confirm or `n` to cancel. For a hosted Codex session, this closes its tab and keeps the conversation unarchived. |
-| `b` | Goals and tasks of the workspace |
+| `b` | Goals and tasks of the workspace; there, `a`, `c` and `x` [add, change and end a goal](goals.md#add-change-or-end-a-goal-in-the-cockpit) |
 | `g` | Let the sessions go on that the marked line above the keys names. They hold back messages because one session sent 20. Press it again for the next ones |
+| `v` | Read the goal that an agent proposes, when the last lines name one. See [goals that an agent proposes](goals.md#goals-that-an-agent-proposes) |
 | `a` | Show or stop showing what each agent is doing. See [Privacy](#privacy) |
 | `m` | Give the mouse back to the terminal, to mark text |
 | `?` | Show all keys |
@@ -205,7 +206,7 @@ These reads happen only after your yes:
 | Folder | What it holds |
 | --- | --- |
 | `~/.config/steer-it/` | `config.toml` with your answer and the page port, and your registered passkeys |
-| `~/.local/state/steer-it/` | each `yes` to a goal until the task store has it; the sessions that STEER-IT saw, with name, folder, process id, state times and the path of the Claude conversation file; the history of the live view; the notes that sessions share; usage stops; the gate log; the tracker folders; the messages between sessions with their text, in `mail`; for each Claude Code session with the message hooks, and for each of its conversations, its session id, the names of the senders, the ids of messages, times, counts and the hashes of scheduled prompts; the place of the cockpit; for each workspace the project that you used last in the New session panel; the build caches of Codex and Copilot sessions and the cleaned copies of your settings for them |
+| `~/.local/state/steer-it/` | each `yes` to a goal until the task store has it; the goals that agents propose, and which of them you refused; the sessions that STEER-IT saw, with name, folder, process id, state times and the path of the Claude conversation file; the history of the live view; the notes that sessions share; usage stops; the gate log; the tracker folders; the messages between sessions with their text, in `mail`; for each Claude Code session with the message hooks, and for each of its conversations, its session id, the names of the senders, the ids of messages, times, counts and the hashes of scheduled prompts; the place of the cockpit; for each workspace the project that you used last in the New session panel; the build caches of Codex and Copilot sessions and the cleaned copies of your settings for them |
 | `~/.local/state/basicly-briefs/` | the briefs of sessions that STEER-IT started |
 | `$XDG_RUNTIME_DIR/steer-it/` and `$XDG_RUNTIME_DIR/steer-it-verifier/` | open permission requests with the tool input, the server socket and the socket of the cockpit. These folders are in memory, and they are gone after you log out |
 
@@ -220,6 +221,7 @@ STEER-IT itself makes no network call. Some programs that it starts can:
 - `steer up` runs `codex login status` to check that Codex is ready.
 - `steer decide` runs `gh pr view` and `git ls-remote` to check a merge or a push.
 - `steer goal set` runs the confirmation program of your workspace when you name one.
+- `steer clean --dry-run` runs `git ls-remote` for each repository to read the branches and pull requests of origin, and `gh pr view` for a pull request whose last commit is the last commit of a local branch that is not merged.
 
 ### Remove all STEER-IT data
 

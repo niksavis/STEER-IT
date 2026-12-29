@@ -182,6 +182,14 @@ def _plain(value: str | tuple[str, ...]) -> str:
     return value if isinstance(value, str) else ", ".join(value)
 
 
+def starts(history: History, event: Event) -> None:
+    same = (one for one in history.goals if one.id != event.goal and one.state == RUNNING)
+    if any((one.now.project, one.now.parent, one.now.title) == (event.project, event.parent, event.title) for one in same):
+        raise SourceError(f"a goal with the title {event.title!r} runs here already. Give this one another title")
+    if event.parent and history.find(event.parent) is None:
+        raise SourceError("the goal that gets this part is gone. Choose another one")
+
+
 def changed(current: Goal, action: str, reason: str, by: str, **fields: object) -> Event:
     if current.is_split:
         raise SourceError(f"{current.now.title} has two versions. Choose one of them first")
