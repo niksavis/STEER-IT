@@ -155,7 +155,7 @@ class Damaged(Workspace):
             with self.subTest(harm=harm.__name__):
                 landed = next(item for item in self.harmed(path, harm)[0] if item.name == "landed")
                 self.assertEqual(landed.action, clean.KEEP)
-                self.assertRegex(landed.reason, "cannot read the commit|refs/worktree/idea lies in its Git folder")
+                self.assertRegex(landed.reason, "reports damage|could not read everything|cannot read the commit|refs/worktree/idea lies in its Git folder")
 
     def test_a_folder_of_git_that_cannot_be_read_hides_no_work(self):
         home = self.main / ".git" / "worktrees"
@@ -191,6 +191,15 @@ class Damaged(Workspace):
         items, problems = clean.listed(self.main)
         self.assertEqual([item.name for item in items if item.action == clean.REMOVE], [])
         self.assertIn("alias", " ".join(problems))
+
+    def test_damage_that_only_the_check_of_git_reports_keeps_everything(self):
+        self.assertIn(clean.REMOVE, [item.action for item in clean.listed(self.main)[0]])
+        tags = self.main / ".git" / "refs" / "tags"
+        tags.mkdir(exist_ok=True)
+        (tags / "broken").write_text("no commit\n")
+        items, problems = clean.listed(self.main)
+        self.assertEqual([item.name for item in items if item.action == clean.REMOVE], [])
+        self.assertIn("reports damage", " ".join([*problems, *(item.reason for item in items)]))
 
     def test_a_damaged_line_of_a_history_keeps_the_branch_or_the_worktree(self):
         git_folder = self.main / ".git"

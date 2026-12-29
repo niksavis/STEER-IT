@@ -71,7 +71,7 @@ class Proof:
     how: str
 
 
-def run(place: Path, *words: str, given: bytes | None = None, good: tuple[int, ...] = (0,), online: bool = False, extra: dict[str, str] | None = None, silent: bool = False) -> subprocess.CompletedProcess[bytes]:
+def run(place: Path, *words: str, given: bytes | None = None, good: tuple[int, ...] = (0,), online: bool = False, extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[bytes]:
     kept = {name: value for name, value in os.environ.items() if not name.startswith("GIT_") and name != "SSH_ASKPASS"}
     source = {"input": given} if given is not None else {"stdin": subprocess.DEVNULL}
     try:
@@ -83,8 +83,9 @@ def run(place: Path, *words: str, given: bytes | None = None, good: tuple[int, .
     verb = next(word for word in words if word[0] != "-" and "=" not in word)
     if done.returncode not in good:
         raise GitError(f"git {verb} failed")
-    if silent and done.stderr:
-        raise GitError(f"git {verb} could not read everything ({visible(os.fsdecode(done.stderr.splitlines()[0]))}), so nothing is removed here")
+    said = [row for row in rows(done.stderr) if not row.startswith("hint:")]
+    if not online and not done.returncode and said:
+        raise GitError(f"git {verb} could not read everything ({visible(said[0])}), so nothing is removed here")
     return done
 
 
@@ -117,7 +118,7 @@ def stands_on(place: Path) -> tuple[str, str]:
 
 def trees(place: Path) -> list[Tree]:
     found = []
-    for block in os.fsdecode(run(place, "worktree", "list", "--porcelain", "-z", silent=True).stdout).split("\0\0"):
+    for block in os.fsdecode(run(place, "worktree", "list", "--porcelain", "-z").stdout).split("\0\0"):
         facts = dict(part.partition(" ")[::2] for part in block.strip("\0").split("\0") if part)
         if "worktree" in facts:
             path = Path(facts["worktree"])
@@ -141,9 +142,16 @@ def _entries(home: Path) -> list[str]:
     return [] if absent(home / "worktrees") else sorted(os.listdir(home / "worktrees"))
 
 
+def check_health(place: Path) -> None:
+    found = run(place, "fsck", "--connectivity-only", "--no-dangling", "--no-progress", good=tuple(range(256)))
+    said = [row for row in rows(found.stderr) + rows(found.stdout) if not row.startswith("hint:")]
+    if said or found.returncode:
+        raise GitError(f"git fsck reports damage ({visible(said[0]) if said else f'exit code {found.returncode}'}), so nothing is removed here")
+
+
 def check_entries(place: Path, trees: list[Tree]) -> None:
     home = common(place)
-    if any(rows(run(place, "for-each-ref", "--format=%(symref)", HEADS, silent=True).stdout)):
+    if any(rows(run(place, "for-each-ref", "--format=%(symref)", HEADS).stdout)):
         raise GitError("one of its branches is only another name for a branch, so nothing is removed here")
     listed = Counter((tree.path.resolve(), tree.branch or tree.head) for tree in trees[1:])
     for name in _entries(home):
@@ -166,7 +174,7 @@ def _named(home: Path, admin: Path) -> tuple[Path, str] | None:
 
 
 def branches(place: Path) -> dict[str, str]:
-    lines = rows(run(place, "for-each-ref", "--format=%(objectname) %(refname)", HEADS, silent=True).stdout)
+    lines = rows(run(place, "for-each-ref", "--format=%(objectname) %(refname)", HEADS).stdout)
     listed = {name.removeprefix(HEADS): tip for tip, _, name in (line.partition(" ") for line in lines)}
     home = common(place) / HEADS
     if not stat.S_ISDIR(home.lstat().st_mode):

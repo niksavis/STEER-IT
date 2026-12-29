@@ -109,6 +109,7 @@ def _in(name: str, place: Path, users: clean_use.Users) -> list[Item]:
     taken, busy = {tree.branch for tree in trees}, clean_git.named_by_a_step(place)
     try:
         clean_git.check_entries(place, trees)
+        clean_git.check_health(place)
         repository = _repository(name, place, trees)
     except GitError as error:
         items = [_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path), _why(error)) for tree in trees[1:]] + [_item(name, BRANCH, branch, branch, tip, "", _why(error)) for branch, tip in branches.items() if branch not in taken]
