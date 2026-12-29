@@ -1,8 +1,10 @@
 import contextlib
 import io
 import os
+import re
 import shlex
 import signal
+import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
@@ -58,7 +60,7 @@ class UpTab(Started):
         return said.getvalue()
 
     def _keys(self) -> Counter[str]:
-        return Counter(window.key for window in self.hosting.windows())
+        return Counter(re.sub("(?<=^codex:entry:)[0-9a-f]{12}:", "", window.key) for window in self.hosting.windows())
 
     def _opened(self, count: int) -> list[str]:
         read = lambda: self.log.read_text().splitlines() if self.log.exists() else []
@@ -116,6 +118,82 @@ class UpTab(Started):
         for command in ("steer start --tool codex", "steer start fig --tool copilot"):
             self.assertRegex(said, f"STEER-IT is not open with tabs. Run steer in a terminal first, .*{command}")
         self.assertEqual(claude.names(), {"plum"})
+
+    def test_with_other_settings_folders_than_steer_it_no_tab_opens_and_claude_starts_with_the_folders_of_the_caller(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("CODEX_HOME", None)
+            self._open_steer_it()
+        self._write(*TOOLS)
+        for name in ("CLAUDE_CONFIG_DIR", "XDG_STATE_HOME", "CODEX_HOME", "COPILOT_HOME", "HOME"):
+            with self.subTest(name), mock.patch.dict(os.environ, {name: str(self.root / "other")}):
+                tabs, why_not = up_tab.of_steer_it()
+                self.assertIsNone(tabs)
+                self.assertIn(f"another value of {name} than this terminal", why_not)
+        with mock.patch.dict(os.environ):
+            del os.environ["CLAUDE_CONFIG_DIR"]
+            self.assertIsNone(up_tab.of_steer_it()[0])
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(self.root / "other")}):
+            said = self._up(code=1)
+        self.assertEqual(self._keys(), Counter())
+        self.assertEqual(claude.names(), {"plum"})
+        self.assertIn("than this terminal, so steer up opens nothing in its tabs. Run steer up in a tab of STEER-IT to use the value there. Claude Code sessions start in the background.", said)
+        for command in ("steer start --tool codex", "steer start fig --tool copilot"):
+            self.assertRegex(said, f"needs a tab. The running STEER-IT has another value of CODEX_HOME .*{command}")
+        self._up()
+        self.assertEqual(self._keys()[KEYS["codex"]], 1)
+
+    def test_a_folder_that_other_users_can_reach_starts_claude_in_the_background_as_before(self):
+        self._write(*TOOLS)
+        open_to_all = self.root / "temp" / f"steer-it-{os.getuid()}"
+        open_to_all.mkdir(parents=True)
+        open_to_all.chmod(0o755)
+        with mock.patch.dict(os.environ), mock.patch.object(engine.tempfile, "gettempdir", return_value=str(self.root / "temp")):
+            del os.environ["XDG_RUNTIME_DIR"]
+            said = self._up(code=1)
+        self.assertEqual(claude.names(), {"plum"})
+        self.assertIn("STEER-IT cannot open here, because", said)
+        self.assertIn("steer start --tool codex", said)
+
+    def test_a_server_that_does_not_answer_stops_no_start_that_needs_no_tab_of_it(self):
+        self._open_steer_it()
+        self._write(*TOOLS)
+        silent = mock.patch.object(engine.TmuxEngine, "running", side_effect=subprocess.TimeoutExpired(["tmux", "secret-place"], 5))
+        with silent:
+            said = self._up(code=1)
+        self.assertEqual(claude.names(), {"plum"})
+        self.assertIn("The tabs of STEER-IT did not answer: tmux gave no answer in", said)
+        self.assertNotIn("secret-place", said)
+        herdr.inside.return_value = True
+        with silent, mock.patch.object(herdr, "find", return_value=True), mock.patch.object(herdr, "open_tab") as opened:
+            self.assertNotIn("did not answer", self._up())
+        self.assertEqual({call.args[0] for call in opened.call_args_list}, {"pear", "fig"})
+
+    def test_two_codex_entries_with_one_name_in_two_folders_open_both(self):
+        self._open_steer_it()
+        (self.workspace / "meadow").mkdir()
+        self._write("codex")
+        self._up()
+        self.file.write_text('[[session]]\nname = "pear"\ntool = "codex"\nfolder = "meadow"\n')
+        self._up()
+        self.assertIn("pear has a tab of STEER-IT already.", self._up())
+        self.assertEqual(self._keys(), Counter({KEYS["codex"]: 2}))
+        self.assertEqual({line.split("|")[1] for line in self._opened(2)}, {str(self.workspace / place) for place in ("orchard", "meadow")})
+
+    def test_the_tab_of_a_failed_start_goes_when_the_next_one_opens(self):
+        self._open_steer_it()
+        self._write("copilot")
+        self._program("steer", "exit 3")
+        for _ in range(3):
+            self._up()
+            wait_until(lambda: [window.ended for window in self.hosting.windows()] == [True], "one failed tab")
+
+    def test_a_tab_that_does_not_answer_in_time_says_no_command(self):
+        self._open_steer_it()
+        self._write("codex")
+        with mock.patch.object(engine.TmuxEngine, "open", side_effect=subprocess.TimeoutExpired(["tmux", "secret-place"], 5)):
+            said = self._up(code=1)
+        self.assertIn("tmux gave no answer in", said)
+        self.assertNotIn("secret-place", said)
 
     def test_a_session_that_runs_is_not_started_again(self):
         self._open_steer_it()
@@ -179,7 +257,7 @@ class UpTab(Started):
         before = set(kept.iterdir())
         self._write("codex", more='prompt = "task.txt"\n')
         with mock.patch.object(engine.TmuxEngine, "open", side_effect=engine.EngineError("no window")):
-            self.assertIn("the tabs of STEER-IT did not answer: no window", self._up(code=1))
+            self.assertIn("The tabs of STEER-IT did not answer: no window", self._up(code=1))
         self.assertEqual(set(kept.iterdir()), before)
 
     def test_a_role_with_saved_choices_goes_to_the_tab_and_does_not_read_them_again(self):
@@ -215,8 +293,8 @@ class UpTab(Started):
     def test_herdr_keeps_its_tabs_unless_the_command_runs_in_a_tab_of_steer_it(self):
         self._open_steer_it()
         herdr.inside.return_value = True
-        self.assertIsNone(up_tab.of_steer_it())
+        self.assertEqual(up_tab.of_steer_it(), (None, ""))
         own = self.hosting.open("shell", ["/bin/sleep", "600"], {}, "terminal:1")
         [pid] = [window.pane_pid for window in self.hosting.windows() if window.handle == own]
         with mock.patch.object(up_tab.os, "getsid", return_value=pid):
-            self.assertIsNotNone(up_tab.of_steer_it())
+            self.assertIsNotNone(up_tab.of_steer_it()[0])

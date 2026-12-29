@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import os
 import subprocess
 from collections.abc import Iterator
@@ -8,29 +9,32 @@ from steer_it import claude, codex, engine, herdr, host_tab, opening
 from steer_it.session import SourceError
 
 FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
-SILENT = "the tabs of STEER-IT did not answer: {error}"
+SILENT = "The tabs of STEER-IT did not answer: {error}"
+FOLDERS = ("HOME", *herdr.PASSED_ON)
+OTHER_FOLDERS = "The running STEER-IT has another value of {names} than this terminal, so steer up opens nothing in its tabs. Run steer up in a tab of STEER-IT to use the value there."
+NO_FOLDER = "STEER-IT cannot open here, because {error}."
 
 
 class Tabs:
     def __init__(self, hosting: engine.TmuxEngine) -> None:
         self.hosting = hosting
 
-    def has(self, name: str, tool: str) -> bool:
+    def has(self, name: str, tool: str, folder: Path) -> bool:
         with _told():
-            return self._has(key(name, tool))
+            return self._has(key(name, tool, folder))
 
     def start(self, name: str, tool: str, argv: list[str], approves: bool = False) -> bool:
-        return self._open(name, key(name, tool), argv, {engine.HOSTED: "1"}, codex.APPROVES_HERE if approves else "")
+        return self._open(name, key(name, tool, Path.cwd()), argv, {engine.HOSTED: "1"}, codex.APPROVES_HERE if approves else "")
 
     def attach(self, name: str, tool: str, argv: list[str]) -> bool:
-        return self._open(name, key(name, tool), argv, {})
+        return self._open(name, key(name, tool, Path.cwd()), argv, {})
 
     def show(self, name: str) -> bool:
         if (known := claude.in_background(name)) is None:
             return False
         session, attached, pid = known
         with _told():
-            if self._has(key(name, "claude"), f"claude:{attached}"):
+            if self._has(opening.started_key("claude", name), f"claude:{attached}"):
                 return False
         try:
             if host_tab.of(session, attached, name, pid):
@@ -43,6 +47,9 @@ class Tabs:
         with _told(), self.hosting.turn():
             if self._has(wanted):
                 return False
+            for window in self.hosting.windows():
+                if window.key == wanted and window.ended:
+                    self.hosting.close(window.handle)
             handle = self.hosting.open(name, argv, env, wanted, Path.cwd())
             if note:
                 with contextlib.suppress(*FAILED):
@@ -53,18 +60,26 @@ class Tabs:
         return any(window.key in wanted and not window.ended for window in self.hosting.windows())
 
 
-def of_steer_it() -> Tabs | None:
-    hosting = engine.TmuxEngine(engine.folder())
-    with _told():
+def of_steer_it() -> tuple[Tabs | None, str]:
+    try:
+        hosting = engine.TmuxEngine(engine.folder())
+    except FAILED as error:
+        return None, NO_FOLDER.format(error=error)
+    try:
         if not hosting.socket.exists() or not hosting.running():
-            return None
+            return None, ""
         if herdr.inside() and os.getsid(0) not in {window.pane_pid for window in hosting.windows()}:
-            return None
-    return Tabs(hosting)
+            return None, ""
+        others = [name for name in FOLDERS if hosting.given(name) != os.environ.get(name, "")]
+    except FAILED as error:
+        return None, f"{SILENT.format(error=_words(error))}."
+    return (None, OTHER_FOLDERS.format(names=" and ".join(others))) if others else (Tabs(hosting), "")
 
 
-def key(name: str, tool: str) -> str:
-    return f"{opening.CODEX_ENTRY}{name}" if tool == "codex" else opening.started_key(tool, name)
+def key(name: str, tool: str, folder: Path) -> str:
+    if tool != "codex":
+        return opening.started_key(tool, name)
+    return f"{opening.CODEX_ENTRY}{hashlib.sha256(os.fsencode(folder.resolve())).hexdigest()[:12]}:{name}"
 
 
 @contextlib.contextmanager
@@ -72,4 +87,8 @@ def _told() -> Iterator[None]:
     try:
         yield
     except FAILED as error:
-        raise SourceError(SILENT.format(error=error)) from None
+        raise SourceError(SILENT.format(error=_words(error))) from None
+
+
+def _words(error: Exception) -> str:
+    return f"tmux gave no answer in {engine.WAIT} seconds" if isinstance(error, subprocess.TimeoutExpired) else str(error)

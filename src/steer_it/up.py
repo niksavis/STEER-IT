@@ -21,21 +21,23 @@ def run(file: str) -> int:
         if any(entry["tool"] in control.NEED_WINDOW for entry in entries):
             wall.refuse_linked_start(path)
         running = claude.names() if any(entry["tool"] == "claude" for entry in entries) else set()
-        tabs = up_tab.of_steer_it()
+        tabs, why_not = up_tab.of_steer_it()
     except SourceError as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
+    if why_not and any(entry["tool"] == "claude" and "here" not in entry for entry in entries) and not herdr.inside():
+        print(f"steer: {why_not} Claude Code sessions start in the background.", file=sys.stderr)
     failed = False
     for entry in sorted(entries, key=lambda entry: "here" in entry):
         try:
-            failed |= _open(entry, running, tabs)
+            failed |= _open(entry, running, tabs, why_not)
         except SourceError as error:
             print(f"steer: {entry['name']} was not started. {error}", file=sys.stderr)
             failed = True
     return int(failed)
 
 
-def _open(entry: dict[str, str], running: set[str], tabs: up_tab.Tabs | None = None) -> bool:
+def _open(entry: dict[str, str], running: set[str], tabs: up_tab.Tabs | None = None, why_not: str = "") -> bool:
     name, tool = entry["name"], entry["tool"]
     if "here" in entry:
         return _open_here(entry, name in running)
@@ -49,9 +51,10 @@ def _open(entry: dict[str, str], running: set[str], tabs: up_tab.Tabs | None = N
         if tabs is None and not herdr.inside():
             command = "steer start --tool codex" if tool == "codex" else f"steer start {name} --tool {tool}"
             command += " --full-access" if access else ""
-            raise SourceError(f"{tool} opens in a tab, and STEER-IT is not open with tabs. Run steer in a terminal first, then steer up again in another one. Or: {command}")
+            closed = "STEER-IT is not open with tabs. Run steer in a terminal first, then steer up again in another one."
+            raise SourceError(f"{tool} needs a tab. {why_not or closed} Or: {command}")
         control.DRIVERS[tool].available()
-    if tabs is not None and tabs.has(name, tool):
+    if tabs is not None and tabs.has(name, tool, Path(entry["folder"])):
         print(f"{name} {control.HAS_A_TAB}{kept}")
         return False
     state = copilot.state_of(name) if tool == "copilot" else "new"
