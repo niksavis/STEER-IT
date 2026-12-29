@@ -7,7 +7,7 @@ from steer_it.session import state_folder
 
 KEY = "g"
 LABEL = "let them go on"
-GOES_ON = "the waiting messages come now"
+GOES_ON = f"the waiting messages can come now, up to {bring.MOST_FROM_ONE} from each sender"
 
 
 @dataclass(frozen=True)
@@ -18,7 +18,7 @@ class Held:
     senders: tuple[str, ...]
 
     def told(self) -> str:
-        return f"{self.receiver} holds back new messages of {', '.join(self.senders)}: {bring.MOST_FROM_ONE} from one sender came since you last wrote there"
+        return f"{self.receiver} holds back new messages of {', '.join(self.senders)}: the limit of {bring.MOST_FROM_ONE} from one sender is reached"
 
 
 def held() -> list[Held]:

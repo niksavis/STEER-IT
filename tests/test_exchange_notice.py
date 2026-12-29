@@ -43,7 +43,7 @@ class ExchangeNotice(unittest.TestCase):
         self.assertEqual(self.text(), "")
         place = self.put(4242, 7, "O1")
         said = self.text()
-        self.assertTrue(said.startswith("! W1 holds back new messages of O1: 20 "), said)
+        self.assertTrue(said.startswith("! W1 holds back new messages of O1: the limit of 20 "), said)
         self.assertEqual(self.notice.confirm(self.notice.held), exchange_notice.GOES_ON)
         kept = bring.Kept.of(json.loads(place.read_text()))
         self.assertEqual((kept.waits, kept.stopped(), self.text()), ((), set(), ""))
@@ -81,3 +81,12 @@ class ExchangeNotice(unittest.TestCase):
         self.put(4243, 8, "O1")
         said = self.text(80)
         self.assertLessEqual(len(watch._bottom([], 80, said)), watch.NOTICE_LINES + 1)
+
+    def test_it_stands_below_a_passkey_line_without_a_key_and_waits_for_one_with_a_key(self) -> None:
+        self.put(4242, 7, "O1")
+        self.notice.refresh(0)
+        change = {"what": "added", "id": "", "key": "", "at": ""}
+        for passkeys, keys in ((("! passkeys cannot be checked", []), 1), (("! passkey added", [change]), 0)):
+            with self.subTest(passkeys=passkeys), mock.patch.object(watch.passkey_notice.Notice, "shown", return_value=passkeys):
+                noticed, confirmable, held_back, holding = watch._notices(watch.passkey_notice.Notice(), self.notice, 200)
+                self.assertEqual(((noticed, confirmable), len(holding), "W1 holds back" in held_back), (passkeys, keys, bool(keys)))

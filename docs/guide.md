@@ -79,7 +79,7 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `s` | Start a session: Claude Code, Codex or Copilot. Or open a [terminal tab](#open-a-terminal-tab) |
 | `x` or `Del` | Ask to stop the selected session. Wait for the prompt, then press `y` to confirm or `n` to cancel. For a hosted Codex session, this closes its tab and keeps the conversation unarchived. |
 | `b` | Goals and tasks of the workspace |
-| `g` | Let the messages come that wait because one session sent 20. A marked line above the keys names the sessions while messages wait |
+| `g` | Let the sessions go on that the marked line above the keys names. They hold back messages because one session sent 20. Press it again for the next ones |
 | `a` | Show or stop showing what each agent is doing. See [Privacy](#privacy) |
 | `m` | Give the mouse back to the terminal, to mark text |
 | `?` | Show all keys |
@@ -126,7 +126,7 @@ steer start Overseer --role overseer
 
 [Roles](roles.md) says how to start a worker and how to choose the tool, the model and your own text. See [what works across tools today](design/metaharness.md) for the limits of automatic delivery.
 
-When you leave sessions alone for long, look at the cockpit from time to time. After 20 messages from one sender without a word of yours in the receiving session, the next ones wait. No message is lost. A marked line above the keys names the sessions. Press `g` there, or write in the receiving session, and the messages come. [Messages between sessions](usage.md#send-messages-between-sessions) says why.
+When you leave sessions alone for long, look at the cockpit from time to time. After 20 messages from one sender without a word of yours in the receiving session, the next ones wait. No message is lost. A marked line above the keys names the sessions, as many as fit, and counts the others. Press `g` to let the named ones go on, and again for the next ones. Or write in the receiving session. [Messages between sessions](usage.md#send-messages-between-sessions) says why.
 
 ## Privacy
 

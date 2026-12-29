@@ -3,7 +3,7 @@ from pathlib import Path
 from steer_it import bring, entries, idle, seen
 from steer_it.session import SourceError
 
-HOLDS = "{name} got {most} messages from {sender} since the person last wrote there. This one is stored and waits, so do not send it again. It comes when the person writes to {name} or lets it go on in the cockpit"
+HOLDS = "{name} got {most} messages from {sender}, and that is the limit until the person writes to {name} or lets it go on in the cockpit. This one is stored and waits for that, so do not send it again"
 TOOL = "claude"
 
 type Owner = tuple[int, int, str]
