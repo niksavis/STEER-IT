@@ -221,8 +221,20 @@ class EveryProject(unittest.TestCase):
                     with self.subTest(tool, place=place, every=every):
                         answer = self.ask(*place, tool=tool, all_projects=every)
                         self.assertEqual(answer["projects"], [own])
-                        self.assertEqual("records of other projects" in answer["left_out"], every or not place)
+                        self.assertIn("records of other projects", answer["left_out"])
                         self.assertNotIn("kiwi", json.dumps(answer))
+
+    def test_a_project_list_that_cannot_be_read_is_named(self):
+        (self.root / ".steer-it" / "workspace.toml").write_text("version = 1\n[[project]]\n")
+        answer = self.ask()
+        self.assertEqual(answer["projects"], ["garden"])
+        self.assertIn(RECORDS, [each["source"] for each in answer["unreadable"]])
+
+    def test_a_folder_without_a_workspace_is_searched_alone(self):
+        (self.root / ".steer-it" / "workspace.toml").unlink()
+        for every, found in ((False, ["plum"]), (True, ["fig", "plum", "stranger"])):
+            answer = self.ask("plum", all_projects=every)
+            self.assertEqual((answer["projects"], answer.get("unreadable")), (found, None))
 
     def test_the_goals_come_only_from_the_workspace(self):
         with mock.patch.object(memory_sources, "workspace_goals", return_value=([], 0)) as goals_of:
@@ -390,6 +402,27 @@ class RealTracker(unittest.TestCase):
             log.write_text("".join(line[: len(line) // 2] + "\n" if "slow page" in line else line for line in log.read_text().splitlines(keepends=True)))
         answer = json.loads(self.steer("memory", "ask", "pay"))
         self.assertEqual((answer["hits"][0]["id"], [each["source"] for each in answer["unreadable"]]), (started, [RECORDS, GOALS]))
+
+    @unittest.skipIf(os.geteuid() == 0, "root opens every folder")
+    def test_a_locked_project_is_named_and_hides_no_other_one(self):
+        self.steer("workspace", "init", "acme", cwd=self.base)
+        for name in ("plum", "kiwi"):
+            subprocess.run(["git", "init", "-q", str(self.place / name)], env=self.environment, check=True, capture_output=True, timeout=60)
+            self.steer("workspace", "add", name)
+            (self.place / name / ".basicly" / "ledger").mkdir(parents=True)
+        for place in (self.place, self.place / "plum", self.place / "kiwi"):
+            self.steer("ledger", "start", "--title", f"Count the frost in {place.name}", "--why", "It is cold.", "--check", "A number.", cwd=place)
+        for locked in (self.place / "kiwi" / ".basicly", self.place / "kiwi"):
+            locked.chmod(0)
+            self.addCleanup(locked.chmod, 0o700)
+            with self.subTest(locked.name):
+                answer = json.loads(self.steer("memory", "ask", "frost"))
+                self.assertEqual(sorted(hit["title"] for hit in answer["hits"]), ["Count the frost in acme", "Count the frost in plum"])
+                [failed] = answer["unreadable"]
+                self.assertEqual((failed["source"], failed["why"].partition(": ")[0]), (RECORDS, "kiwi"))
+                inside = json.loads(self.steer("memory", "ask", "frost", cwd=self.place / "plum"))
+                self.assertEqual(([hit["title"] for hit in inside["hits"]], inside.get("unreadable")), (["Count the frost in plum"], None))
+            locked.chmod(0o700)
 
 
 if __name__ == "__main__":

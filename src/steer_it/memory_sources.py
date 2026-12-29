@@ -99,32 +99,44 @@ def tracker() -> Path:
     return root
 
 
-def trackers(alone: bool = False) -> tuple[list[Tracker], list[Tracker]]:
-    folders = [] if alone else _workspace_folders()
-    if folders and _asks_for_all(folders) and (found := _grouped(filter(reach.holds, folders))):
-        return found, []
-    [own] = _grouped([tracker()])
-    return [own], [each for each in _grouped(filter(reach.holds, folders)) if each.key != own.key]
+def of_folder() -> list[Tracker]:
+    return _grouped([tracker()])
+
+
+def of_workspace() -> list[Tracker]:
+    return _grouped(filter(_may_hold, _workspace_folders())) or of_folder()
+
+
+def with_another_tracker(asked: list[Tracker]) -> list[str]:
+    known = {each.key for each in asked}
+    try:
+        folders = _workspace_folders()
+    except SourceError:
+        return []
+    return [name for each in _grouped(filter(_may_hold, folders)) if each.key not in known for name in each.names]
 
 
 def in_workspace_folder() -> bool:
-    folders = _workspace_folders()
-    return bool(folders) and _asks_for_all(folders)
+    here = Path.cwd().resolve()
+    try:
+        root = resolver.workspace(here).resolve()
+    except resolver.NoWorkspace, resolver.OldWorkspace:
+        return False
+    if here != root and resolver.repository(bundle.home(here)) != resolver.repository(root):
+        return False
+    return not any(here.is_relative_to(folder) for folder in _workspace_folders()[1:])
 
 
 def _workspace_folders() -> list[Path]:
+    root = resolver.workspace(Path.cwd())
+    return [root.resolve(), *((root / path).resolve() for path in resolver.projects(root))]
+
+
+def _may_hold(folder: Path) -> bool:
     try:
-        root = resolver.workspace(Path.cwd())
-        return [root.resolve(), *((root / path).resolve() for path in resolver.projects(root))]
-    except SourceError:
-        return []
-
-
-def _asks_for_all(folders: list[Path]) -> bool:
-    here, (root, *projects) = Path.cwd().resolve(), folders
-    if any(here.is_relative_to(folder) for folder in projects):
-        return False
-    return here == root or resolver.repository(bundle.home(here)) == resolver.repository(root)
+        return reach.holds(folder)
+    except OSError:
+        return True
 
 
 def _grouped(folders: Iterable[Path]) -> list[Tracker]:
@@ -148,6 +160,8 @@ def project(entry: dict) -> str:
 
 
 def read_tracker(root: Path, every: bool = False) -> dict:
+    if bundle.home(root) != root:
+        raise SourceError("STEER-IT cannot open this folder")
     return bundle.answer(root, *(bundle.EVERY_TEXT if every else bundle.TEXTS), extra=BYTECODE)
 
 

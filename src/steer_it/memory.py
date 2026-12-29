@@ -98,10 +98,11 @@ def _read(file: str | None, every: bool, private: bool) -> _Read:
         read.take(LESSONS, memory_sources.open_lessons)
     held = {}
     if refused:
-        read.left_out |= {GOALS: CLOSED} | ({"records of other projects": CLOSED} if every or memory_sources.in_workspace_folder() else {})
-    asked, others = read.reached(RECORDS, lambda: memory_sources.trackers(alone=refused)) or ([], [])
-    if every and others:
-        read.left_out["records of projects with another tracker"] = f"{', '.join(name for each in others for name in each.names)}. Ask in the folder of the workspace to search them"
+        read.left_out |= {GOALS: CLOSED} | {"records of other projects": CLOSED}
+    wide = not refused and read.reached(RECORDS, memory_sources.in_workspace_folder)
+    asked = read.reached(RECORDS, memory_sources.of_workspace if wide else memory_sources.of_folder) or []
+    if every and asked and not refused and not wide and (others := memory_sources.with_another_tracker(asked)):
+        read.left_out["records of projects with another tracker"] = f"{', '.join(others)}. Ask in the folder of the workspace to search them"
 
     def records(one: memory_sources.Tracker, whose: str) -> list[Item]:
         found = memory_sources.read_tracker(one.root, not refused and (every or len(one.names) > 1))
@@ -122,7 +123,7 @@ def _read(file: str | None, every: bool, private: bool) -> _Read:
         return found
 
     for one in asked:
-        whose = f"{', '.join(one.names)}: " if len(asked) > 1 else ""
+        whose = f"{', '.join(one.names)}: " if wide else ""
         read.take(RECORDS, lambda one=one, whose=whose: records(one, whose), whose)
     if not refused:
         read.take(GOALS, goals)
