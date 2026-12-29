@@ -67,10 +67,14 @@ def of_steer_it() -> tuple[Tabs | None, str]:
             return None, ""
         if herdr.inside() and os.getsid(0) not in {window.pane_pid for window in hosting.windows()}:
             return None, ""
-        others = [name for name in FOLDERS if hosting.given(name) != os.environ.get(name, "")]
+        others = other_folders(hosting)
     except FAILED as error:
         return None, f"{SILENT.format(error=_words(error))}."
     return (None, OTHER_FOLDERS.format(names=" and ".join(others))) if others else (Tabs(hosting), "")
+
+
+def other_folders(hosting: engine.TmuxEngine) -> list[str]:
+    return [name for name in FOLDERS if hosting.given(name) != os.environ.get(name, "")]
 
 
 def key(name: str, tool: str, folder: Path) -> str:

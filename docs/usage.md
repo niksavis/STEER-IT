@@ -51,9 +51,10 @@ With the mouse, a click selects a session, two clicks within 0.4 seconds open it
 - `box`: what stands in front of the page, or `null`: `panel`, `goal` for the form of a goal, `goal-question` for its question, `stop`, `keys`, `note`, `question` or `number`. `page` is then the page that you see again when the box closes.
 - `chosen`: the tool, the number and the session id of the selected session, or `null` when no session is selected. For Codex and Copilot the id is `null`.
 - `toggles`, `size` and `at`: what is switched on, the size of the window, and the time of the picture.
-- `actions`: the last 20 sessions that `steer cockpit choose` selected, each with its time. A Codex or Copilot session has its tool and its number in place of a name.
+- `actions`: the last 20 sessions that `steer cockpit choose` selected, each with its time. A Codex or Copilot session has its tool and its number in place of a name. The sessions that `steer cockpit open`, `send` and `close` changed stand there too, with the word of the action.
+- `tabs`: the name of each background session of Claude Code that has a tab open, as `steer cockpit open` and `steer up` make them.
 
-It holds no text from the screen of a session and nothing that you typed. Only you and the session that leads get `screen`: the Orchestrator that STEER-IT started, or the Overseer that STEER-IT started while it has the seat. Every other session gets `null`, and `screen_missing` says why. This keeps a session from a view that is not its own. It does not stop a program that hides that an agent started it. Codex and Copilot cannot run the command. With two open cockpits, the command shows the one that opened first. When that one closes, open the other again to see it. The command changes nothing.
+It holds no text from the screen of a session and nothing that you typed. Only you and the session that leads get `screen`: the Orchestrator that STEER-IT started, or the Overseer that STEER-IT started while it has the seat. Every other session gets `null`, and `screen_missing` says why. This keeps a session from a view that is not its own. It does not stop a program that hides that an agent started it. Codex and Copilot cannot run the command. With two open cockpits, the command shows the one that opened first. When that one closes, open the other again to see it. The command changes nothing. It also reads a cockpit that `steer cockpit open` started without a terminal.
 
 `steer cockpit choose NAME` selects a session in the open cockpit, as a key does. `NAME` is the name or the id of a Claude Code session, or the name of the tab of a Codex or Copilot session. `--next-waiting` selects the next session that waits for you, and `--role orchestrator` the Orchestrator. The command only moves the selection. It opens no session, types nothing and answers no question of a session.
 
@@ -67,7 +68,34 @@ It is made for you, in a terminal of your own, and for the Orchestrator that STE
 
 The command prints one line of JSON: `chosen`, and after a refusal `code`, `reason` and, when it is known, `wait`, the seconds after which to try again. The exit code is 1 after a refusal. Each change goes into `actions.jsonl` in the state folder of STEER-IT, with the time and the name of the session and no text of a conversation. At 1 MB the oldest lines go.
 
-The command sends its message only to a cockpit that a person opened in a terminal. When an agent started the cockpit, open one yourself with `steer` in a terminal of your own. A program of the same user that pretends to be a cockpit at a terminal of its own can still get that message, with the name of a session in it.
+`steer cockpit choose` sends its message only to a cockpit that a person opened in a terminal. When an agent started the cockpit, open one yourself with `steer` in a terminal of your own. A program of the same user that pretends to be a cockpit at a terminal of its own can still get that message, with the name of a session in it.
+
+### The cockpit without a person
+
+An agent can use the tabs of STEER-IT with these commands, without keys and without a picture of the screen:
+
+| Command | What it does |
+| --- | --- |
+| `steer cockpit open` | Starts the cockpit with its tabs, without a terminal. When a cockpit runs already, nothing changes. |
+| `steer cockpit open NAME` | Opens a running background session of Claude Code in a tab, behind the page that shows. |
+| `steer cockpit read NAME` | Gives the lines that the tab shows now. `input_free` says if the input is empty and no question stands there. |
+| `steer cockpit send NAME TEXT` | Types one line into the tab and presses Enter. |
+| `steer cockpit close NAME` | Closes the tab. The session runs on. |
+| `steer cockpit close` | Ends a cockpit that an agent opened. |
+
+Each prints one line of JSON: `version`, `action`, `name`, `done`, and after a refusal `code` and `reason`. `open` also gives `changed`, and `read` gives `lines`, `input_free` and `input_missing`. The exit code is 1 after a refusal.
+
+You can run them in a terminal of your own, and so can the Orchestrator that STEER-IT started. The Overseer that STEER-IT started can only `read`. Every other session is refused, and Codex and Copilot too.
+
+- **You go first.** `send` and `close NAME` are refused while you have that tab in front.
+- **Questions stay with you.** `send` is refused at a question, a permission prompt or a menu, while the input holds text or a stashed draft, and while the session works or waits. Nothing presses Enter when the session stops being idle after the text was typed. The answer then says `typed`, and the text stands in the input.
+- **The text says who wrote it.** A text of the Orchestrator begins with the words that it is not from you. A text is one line of at most 2000 characters. It cannot begin with `/`, `!`, `#`, `@` or `&`, so it starts no command of the session.
+- **No text is lost.** `close NAME` is refused while the input holds text or a stashed draft.
+- **Your cockpit stays yours.** `close` without a name is refused for a cockpit that you opened, while a terminal shows it, and while a tab is open.
+
+`read` shows what stands on the screen of the session, also a text in its input. Text that looks like a secret is hidden.
+
+A cockpit that an agent opened does not count as yours, so `steer cockpit choose` and your approvals do not work in it. When you run `steer` and no tab is open in it, STEER-IT ends it and starts your own. When tabs are open, STEER-IT names them and says what to do.
 
 ### Open a session
 

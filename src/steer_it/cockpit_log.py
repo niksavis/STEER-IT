@@ -12,6 +12,7 @@ from steer_it.session import state_folder
 FILE = "actions.jsonl"
 LARGEST = 1_000_000
 LAST = 20
+ACTIONS = ("choose", "open", "send", "close")
 LONGEST_NAME = 40
 TAIL = 16_384
 AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
@@ -67,11 +68,11 @@ def _known(line: bytes) -> dict | None:
         found = json.loads(line)
     except (ValueError, RecursionError):
         return None
-    if not isinstance(found, dict) or found.get("action") != "choose" or not AT.fullmatch(str(found.get("at"))):
+    if not isinstance(found, dict) or found.get("action") not in ACTIONS or not AT.fullmatch(str(found.get("at"))):
         return None
-    base = {"at": found["at"], "action": "choose"}
+    base = {"at": found["at"], "action": found["action"]}
     if isinstance(name := found.get("name"), str):
         return {**base, "name": seen.clean(name, LONGEST_NAME)}
     if found.get("tool") in ("codex", "copilot") and type(found.get("number")) is int:
         return {**base, "tool": found["tool"], "number": found["number"]}
-    return None
+    return base if found["action"] in ("open", "close") else None

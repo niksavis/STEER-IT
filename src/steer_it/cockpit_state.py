@@ -12,7 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from steer_it import beside, caller, cockpit, cockpit_log, cockpit_reach, cockpit_words, engine, needs, privacy, role_holder
+from steer_it import beside, caller, cockpit, cockpit_log, cockpit_reach, cockpit_tab, cockpit_words, engine, needs, privacy, role_holder, up_tab
 from steer_it.cockpit_peer import Peer
 from steer_it.cockpit_rules import Asked, HandOver, Limits, Refusal
 from steer_it.session import Session, SourceError
@@ -39,7 +39,7 @@ def run() -> int:
         if caller.find().codex_or_copilot:
             raise SourceError(cockpit_words.WORDS[cockpit_words.CODEX])
         screen, missing = _asked()
-    except SourceError as error:
+    except (SourceError, *up_tab.FAILED) as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
     listed, code = needs.as_json()
@@ -50,7 +50,7 @@ def run() -> int:
 def _asked() -> tuple[dict | None, str | None]:
     reply = cockpit_reach.ask(MESSAGE, ANSWER_WITHIN)
     if screen := cockpit_reach.screen(reply.get("screen")):
-        return {**screen, "actions": cockpit_log.last()}, None
+        return {**screen, "actions": cockpit_log.last(), "tabs": cockpit_tab.tabs()}, None
     code = cockpit_reach.code(reply)
     if code in cockpit_words.REFUSED:
         raise SourceError(cockpit_words.WORDS[code])

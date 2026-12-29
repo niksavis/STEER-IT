@@ -807,6 +807,12 @@ class TmuxEngine:
     def type_command(self, pane: str, words: list[str]) -> None:
         self._must("send-keys", "-l", "-t", pane, "--", _one_word(shlex.join(words)), ";", "send-keys", "-t", pane, "Enter")
 
+    def type_text(self, pane: str, text: str) -> None:
+        self._must("send-keys", "-l", "-t", pane, "--", _one_word(text))
+
+    def press_enter(self, pane: str) -> None:
+        self._must("send-keys", "-t", pane, "Enter")
+
     def _own_folder(self) -> None:
         for place in beside.steps(self.folder.parent):
             _private(place)
