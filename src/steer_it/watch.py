@@ -1119,7 +1119,7 @@ class Starter:
     def taken(self) -> set[str]:
         live = {session.name for session in self.sessions if session.name and session.group is not Group.STOPPED}
         windows = self.opener.windows.values() if self.opener is not None and self.opener.hosting is not None else []
-        codex_roles = {window.name for window in windows if not window.key and window.name in start_panel.FIXED_NAMES.values() and not window.ended}
+        codex_roles = {window.name for window in windows if opening.names_codex(window) and window.name in start_panel.FIXED_NAMES.values() and not window.ended}
         return live | codex_roles | {window.key.partition(":name:")[2] for window in windows if ":name:" in window.key and not window.ended}
 
     def _open(self, near: str) -> None:

@@ -436,6 +436,12 @@ class TmuxEngine:
         own = [f"{name}={os.environ[name]}" for name in privacy.MULTIPLEXER_VARIABLES if name in os.environ and name not in privacy.OF_THE_ENGINE]
         return bool(own) and not set(own) <= set(self._must("show-environment", "-g").splitlines())
 
+    def given(self, name: str) -> str:
+        said = self.tmux("show-environment", "-g", name)
+        if said.returncode != 0 and "unknown variable" not in said.stderr:
+            raise EngineError(f"tmux show-environment failed: {said.stderr.strip()}")
+        return said.stdout.removesuffix("\n").removeprefix(f"{name}=") if said.returncode == 0 else ""
+
     def _seen_outside_only(self) -> bool:
         said = self._must("display-message", "-p", "-t", f"={SESSION}:", f"inside #{{{INSIDE}}}", ";", "list-clients", "-F", "#{client_pid}")
         inside, *clients = said.splitlines()

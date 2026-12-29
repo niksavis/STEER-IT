@@ -33,6 +33,7 @@ HOSTED_BACK = "press F12"
 GONE_FOR = 60.0
 WIDE, HIGH = 200, 200
 ASKS = "a question or a permission prompt, in its tab"
+CODEX_ENTRY = "codex:entry:"
 
 
 @dataclass(frozen=True, repr=False)
@@ -154,7 +155,7 @@ class Opener:
 
     def link_codex(self, sessions: list[Session]) -> list[Session]:
         self.codex_tabs.clear()
-        panes = {window.pane_pid: window for window in self.windows.values() if not window.key and window.pane_pid and not window.ended}
+        panes = {window.pane_pid: window for window in self.windows.values() if names_codex(window) and window.pane_pid and not window.ended}
         if not panes:
             return sessions
         matches = {}
@@ -634,6 +635,10 @@ def _key(session: Session) -> str:
     if session.tool == "codex" and engine.WINDOW_ID.fullmatch(session.tab):
         return session.tab
     return f"{session.tool}:{session.attach_id or session.id}"
+
+
+def names_codex(window: engine.Window) -> bool:
+    return not window.key or window.key.startswith(CODEX_ENTRY)
 
 
 def _tool_in(window: engine.Window) -> str:
