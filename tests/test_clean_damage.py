@@ -8,7 +8,8 @@ from unittest import mock
 from steer_it import clean, clean_git
 from tests.test_clean import Workspace, git
 
-SEED, SAMPLE = 20261229, 60
+SEED, SAMPLE = 20261229, 80
+ONLY_HERE = "2 commits"
 MERGED = {(clean.WORKTREE, "landed"), (clean.BRANCH, "done")}
 
 
@@ -46,7 +47,27 @@ def a_loose_link(path):
     path.symlink_to("nowhere")
 
 
+def moved_away(path):
+    path.rename(path.with_name(f"{path.name}.away"))
+
+
+def a_file(path):
+    moved_away(path)
+    path.write_text("a file")
+
+
+def a_link_to_nowhere(path):
+    moved_away(path)
+    path.symlink_to("nowhere")
+
+
+def a_link_to_itself(path):
+    moved_away(path)
+    path.symlink_to(f"{path.name}.away")
+
+
 HARM = (emptied, cut, garbled, longer, taken_away, closed, a_folder, a_loose_link)
+FOLDER_HARM = (closed, a_file, a_link_to_nowhere, a_link_to_itself)
 
 
 class Damaged(Workspace):
@@ -60,6 +81,19 @@ class Damaged(Workspace):
         for name in ("done", "alone"):
             git(self.main, "worktree", "remove", str(self.top / "lanes" / name))
         (self.top / "lanes" / "lane" / "unsaved").write_text("work")
+        place = self.top / "lanes" / "landed"
+        tip = git(place, "rev-parse", "HEAD")
+        self.dropped = [git(place, "commit-tree", "-p", tip, "-m", text, f"{tip}^{{tree}}") for text in ("idea", "undone")]
+        git(place, "update-ref", "refs/worktree/idea", self.dropped[0])
+        for commit in (self.dropped[1], tip):
+            git(place, "update-ref", "-m", "commit: try", "refs/heads/landed", commit)
+
+    def folders(self):
+        home = self.main / ".git"
+        return [path for path in sorted(home.rglob("*")) if path.is_dir() and "objects" not in path.parts and "hooks" not in path.parts]
+
+    def commits(self):
+        return [self.main / ".git" / "objects" / name[:2] / name[2:] for name in self.dropped]
 
     def parts(self):
         home = self.main / ".git"
@@ -67,7 +101,10 @@ class Damaged(Workspace):
         return [path for path in sorted(home.rglob("*")) if path.is_file() and "objects" not in path.parts and "hooks" not in path.parts] + lanes
 
     def harmed(self, path, harm):
+        if harm in FOLDER_HARM and path.is_dir():
+            return self.folder_harmed(path, harm)
         before, facts = path.read_bytes(), path.stat()
+        path.chmod(0o600)
         harm(path)
         try:
             return clean.listed(self.main)
@@ -82,21 +119,68 @@ class Damaged(Workspace):
             path.chmod(facts.st_mode & 0o777)
             os.utime(path, ns=(facts.st_atime_ns, facts.st_mtime_ns))
 
+    def folder_harmed(self, path, harm):
+        away, mode = path.with_name(f"{path.name}.away"), path.stat().st_mode & 0o777
+        harm(path)
+        try:
+            return clean.listed(self.main)
+        except clean_git.SourceError as error:
+            return [], [str(error)]
+        finally:
+            if away.exists():
+                path.unlink()
+                away.rename(path)
+            path.chmod(mode)
+
     def check(self, cases):
         for path, harm in cases:
             with self.subTest(part=str(path.relative_to(self.top)), harm=harm.__name__):
                 items, problems = self.harmed(path, harm)
                 gone = {(item.kind, item.name) for item in items if item.action == clean.REMOVE}
                 self.assertLessEqual(gone, MERGED, [(item.name, item.reason) for item in items])
+                self.assertEqual([item.saves for item in items if item.action == clean.REMOVE and item.name == "landed" and not item.saves.startswith(ONLY_HERE) and (path.name, harm) not in (("idea", taken_away), ("idea", a_folder))], [])
                 named = {item.name for item in items if item.kind == clean.WORKTREE}
                 self.assertTrue(problems or {"landed", "lane", "open"} <= named or any("nothing is removed here" in item.reason for item in items), (named, problems))
 
     def test_no_damage_to_one_part_removes_unsaved_work_or_hides_a_worktree(self):
-        cases = [(path, harm) for path in self.parts() for harm in HARM]
+        cases = [(path, harm) for path in self.parts() for harm in HARM] + [(path, harm) for path in self.folders() for harm in FOLDER_HARM]
         self.check(random.Random(SEED).sample(cases, SAMPLE))
+
+    def test_a_commit_that_cannot_be_read_keeps_the_worktree(self):
+        cases = [(path, harm) for path in self.commits() for harm in (emptied, garbled, taken_away, closed)]
+        self.check(cases)
+        for path, harm in cases:
+            with self.subTest(harm=harm.__name__):
+                landed = next(item for item in self.harmed(path, harm)[0] if item.name == "landed")
+                self.assertEqual(landed.action, clean.KEEP)
+                self.assertRegex(landed.reason, "cannot read the commit|refs/worktree/idea lies in its Git folder")
+
+    def test_a_folder_of_git_that_cannot_be_read_hides_no_work(self):
+        home = self.main / ".git" / "worktrees"
+        self.check([(path, harm) for path in (home, home / "landed" / "refs", home / "landed" / "refs" / "worktree", home / "landed" / "logs") for harm in FOLDER_HARM])
+
+    def test_a_branch_that_is_another_name_keeps_everything(self):
+        git(self.main, "symbolic-ref", "refs/heads/alias", "refs/heads/done")
+        items = clean.listed(self.main)[0]
+        self.assertEqual({item.action for item in items}, {clean.KEEP})
+        self.assertIn("only another name for a branch", items[0].reason)
+
+    def test_the_list_starts_no_hook_of_the_repository(self):
+        ran = self.top / "ran"
+        for name in ("post-index-change", "reference-transaction", "post-checkout"):
+            hook = self.main / ".git" / "hooks" / name
+            hook.parent.mkdir(exist_ok=True)
+            hook.write_text(f"#!/bin/sh\necho {name} >> '{ran}'\n")
+            hook.chmod(0o755)
+        git(self.main, "update-index", "--force-write-index")
+        self.assertEqual(ran.read_text(), "post-index-change\n")
+        ran.unlink()
+        clean.listed(self.main)
+        self.assertFalse(ran.exists())
 
     def test_without_damage_only_the_merged_work_goes(self):
         items, problems = clean.listed(self.main)
+        self.assertEqual([item.saves for item in items if item.name == "landed"], ["2 commits that trunk does not have"])
         self.assertEqual(({(item.kind, item.name) for item in items if item.action == clean.REMOVE}, problems), (MERGED, []))
 
     def test_a_broken_entry_of_a_worktree_keeps_everything_and_is_named(self):
@@ -119,7 +203,8 @@ class Damaged(Workspace):
         steps.mkdir()
         tip = git(self.main, "rev-parse", "done").strip()
         (steps / "update-refs").write_text(f"refs/heads/done\n{tip}\n{tip}\n")
-        self.assertNotIn((clean.BRANCH, "done"), {(item.kind, item.name) for item in clean.listed(self.main)[0]})
+        done = {(item.kind, item.name): item for item in clean.listed(self.main)[0]}[clean.BRANCH, "done"]
+        self.assertEqual((done.action, done.reason), (clean.KEEP, clean.OPEN))
 
 
 class Hidden(Workspace):
@@ -154,6 +239,27 @@ class Hidden(Workspace):
         action, reason = self.reason()
         self.assertEqual(action, clean.KEEP)
         self.assertIn("refs/worktree/draft", reason)
+
+    def test_each_kind_of_edit_of_a_saved_file_shows_in_the_comparison(self):
+        (self.place / "tool").write_text("run\n")
+        (self.place / "tool").chmod(0o755)
+        (self.place / "link").symlink_to("text")
+        self.commit(self.place, "more kinds")
+        self.assertEqual(clean_git.compared(self.place), [])
+        for name, edit in (
+            ("tool", lambda path: path.chmod(0o644)),
+            ("text", lambda path: path.chmod(0o755)),
+            ("text", lambda path: path.write_text("other")),
+            ("text", lambda path: path.unlink()),
+            ("link", lambda path: (path.unlink(), path.symlink_to("tool"))),
+            ("link", lambda path: (path.unlink(), path.write_text("text"))),
+            ("tool", lambda path: (path.unlink(), path.symlink_to("text"))),
+        ):
+            with self.subTest(name=name):
+                edit(self.place / name)
+                self.assertEqual(clean_git.compared(self.place), [name])
+                git(self.place, "checkout", "HEAD", "--", name)
+        self.assertEqual(clean_git.compared(self.place), [])
 
     def test_a_note_between_the_logs_of_the_worktree_stays(self):
         logs = Path(git(self.place, "rev-parse", "--absolute-git-dir").strip()) / "logs"
