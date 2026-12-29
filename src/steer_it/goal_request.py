@@ -147,6 +147,8 @@ def _write(store: str, record: dict, last: str = FOLDER) -> None:
         try:
             with os.fdopen(handle, "w", encoding="utf-8") as file:
                 json.dump(record, file, sort_keys=True)
+                file.flush()
+                os.fsync(file.fileno())
             os.replace(part, f"{record['digest']}.json", src_dir_fd=folder, dst_dir_fd=folder)
         except BaseException:
             with contextlib.suppress(OSError):

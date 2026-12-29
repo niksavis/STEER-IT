@@ -21,6 +21,7 @@ NAME = re.compile(r"[0-9a-f]{64}\.json")
 TEXTS = ("root", "note", "session", "at", "state", "digest")
 DOES = {goals.STARTS: "proposes a new goal", goals.CHANGES: "proposes to change the goal", goals.REACHES: "proposes that this goal is reached", goals.STOPS: "proposes to stop the goal"}
 KEPT = f"A person answers this proposal in the cockpit of STEER-IT, with the key {KEY}. No goal is changed until then."
+COCKPIT, NOT_NAMED = "cockpit", "a coding agent"
 BY_A_PERSON = "only a coding agent proposes a goal. You set one yourself: press b in the cockpit of STEER-IT, then a, c or x"
 
 
@@ -43,11 +44,16 @@ class Proposal:
         event = self.event
         return (event.project, event.parent, event.title.casefold()) if event.action == goals.STARTS else (event.goal,)
 
-    def by(self, names: dict[str, str]) -> str:
-        if not self.session:
-            return "a coding agent"
-        named = seen.clean(names.get(self.session, ""), 60) or seen.clean(self.session, 8) or "unknown"
-        return f"the {state.STORES[self.store].capitalize()} session {named}"[: goals.LONGEST["proposed_by"]]
+    @property
+    def moment(self) -> datetime:
+        return datetime.fromisoformat(self.at)
+
+    def askers(self, name: str = "") -> list[str]:
+        found = (seen.clean(name, 60), seen.clean(self.session, 8))
+        return [*(f"the {state.STORES[self.store].capitalize()} session {one}"[: goals.LONGEST["proposed_by"]] for one in found if one), NOT_NAMED]
+
+    def stored(self, asker: str) -> Event:
+        return replace(self.event, id=self.yes, by=COCKPIT, proposed_by=asker, at="", writer="", waits="", settles=())
 
 
 def propose(goal_text: str, title: str | None, text: str | None, following: str | None, records: str | None, since: str, project: str, part_of: str, ended: str, reason: str) -> int:
@@ -56,12 +62,13 @@ def propose(goal_text: str, title: str | None, text: str | None, following: str 
             raise SourceError(BY_A_PERSON)
         root = resolver.workspace(Path.cwd())
         history = goals.read(root, [event for kept in goal_yes.waiting(root) for event in kept.shown()])
-        given = {"title": title, "text": text, "next": following, "since": _day(since)}
-        fields: dict[str, object] = {name: value.strip() for name, value in given.items() if value is not None}
+        texts = {"title": title, "text": text, "next": following, "since": _day(since)}
+        fields: dict[str, object] = {name: value.strip() for name, value in texts.items() if value is not None}
         fields |= {"records": tuple(dict.fromkeys(one for one in re.split(r"[,\s]+", records) if one))} if records is not None else {}
         event = _of_a_goal(history, goal_text, fields, project or part_of, ended, reason.strip()) if goal_text else _new(root, history, fields, project, part_of, ended, reason.strip())
-        goal_yes.fits([event], bundle.secret_scan())
-        _keep(root, event)
+        given = _given(root, event)
+        goal_yes.fits([given.stored(given.askers()[0])], bundle.secret_scan())
+        _keep(root, given, history)
     except goal_set.UNREADABLE as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
@@ -129,25 +136,41 @@ def _digest(root: str, event: Event) -> str:
     return hashlib.sha256(whole.encode("utf-8")).hexdigest()
 
 
-def _keep(root: Path, event: Event) -> None:
+def _given(root: Path, event: Event) -> Proposal:
     store, session = goal_request.asker()
-    given = Proposal(store, session, datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"), event, _digest(str(root.resolve()), event), WAITS, str(root.resolve()))
-    mine = [one for one in _of(store) if one.root == given.root]
-    if any(one.digest == given.digest and one.state == REFUSED for one in mine):
+    whole = str(root.resolve())
+    return Proposal(store, session, datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z"), event, _digest(whole, event), WAITS, whole)
+
+
+def _keep(root: Path, given: Proposal, history: History) -> None:
+    every = _every(root)
+    if given.digest in _refused(every):
         raise SourceError("a person refused this proposal. Propose something else, or ask why")
-    older = [one for one in mine if one.state == WAITS and one.target == given.target and one.digest != given.digest]
-    if len([one for one in mine if one.state == WAITS and one not in older and one.digest != given.digest]) >= MOST_WAITING:
+    if sum(one.target != given.target for one in waiting(root, history)) >= MOST_WAITING:
         raise SourceError(f"{MOST_WAITING} proposals wait for an answer already. Wait until a person answers them")
-    _write(store, given)
-    for one in older:
-        drop(one)
+    _write(given.store, given)
+    _drop_older(given, [one for one in every if one.store == given.store])
+
+
+def _every(root: Path) -> list[Proposal]:
+    return [one for store in state.STORES for one in _of(store) if one.root == str(root.resolve())]
+
+
+def _refused(every: list[Proposal]) -> set[str]:
+    return {one.digest for one in every if one.state == REFUSED}
+
+
+def _drop_older(than: Proposal, every: list[Proposal]) -> None:
+    for one in every:
+        if one.state == WAITS and one.target == than.target and one.digest != than.digest and one.moment <= than.moment:
+            drop(one)
 
 
 def waiting(root: Path, history: History) -> list[Proposal]:
-    every = [one for store in state.STORES for one in _of(store) if one.root == str(root.resolve())]
-    refused = {one.digest for one in every if one.store == goal_request.OF_THE_OWNER and one.state == REFUSED}
-    found = [one for one in every if one.state == WAITS and one.digest not in refused and stands(one, history)]
-    return sorted({one.digest: one for one in found}.values(), key=lambda one: (one.at, one.digest))
+    every = _every(root)
+    refused = _refused([one for one in every if one.store == goal_request.OF_THE_OWNER])
+    newest = {one.target: one for one in sorted(every, key=lambda one: (one.moment, one.digest))}
+    return [one for one in newest.values() if one.digest not in refused and stands(one, history)]
 
 
 def stands(proposal: Proposal, history: History) -> bool:
@@ -159,12 +182,17 @@ def stands(proposal: Proposal, history: History) -> bool:
             return False
         return history.find(event.goal) is None
     now = history.find(event.goal)
-    return now is not None and not now.is_split and not now.now.waits and now.now.id == event.previous
+    if now is None or now.is_split or now.now.waits or now.now.id != event.previous:
+        return False
+    if (event.project, event.parent) != (now.now.project, now.now.parent):
+        return False
+    return event.action == goals.CHANGES or (now.state == goals.RUNNING and not goals.differences(now.now, event))
 
 
 def refuse(proposal: Proposal) -> None:
     for store in dict.fromkeys((goal_request.OF_THE_OWNER, proposal.store)):
         _write(store, replace(proposal, state=REFUSED))
+    _drop_older(proposal, _every(Path(proposal.root)))
 
 
 def drop(proposal: Proposal) -> None:
@@ -176,9 +204,9 @@ def drop(proposal: Proposal) -> None:
 
 
 def tidy(root: Path, history: History) -> None:
-    oldest = (datetime.now(UTC) - OLD).isoformat()
-    for one in (one for store in state.STORES for one in _of(store) if one.root == str(root.resolve())):
-        if one.at < oldest and (one.state == REFUSED or not stands(one, history)):
+    oldest = datetime.now(UTC) - OLD
+    for one in _every(root):
+        if one.moment < oldest and (one.state == REFUSED or not stands(one, history)):
             drop(one)
 
 
@@ -202,7 +230,11 @@ def _read(store: str, folder: int, name: str) -> Proposal | None:
         return None
     if not isinstance(said, dict) or said.get("v") != FORMAT or not all(isinstance(said.get(text), str) for text in TEXTS):
         return None
-    event = goals.parse({"text": said["note"]})
+    try:
+        "".join(said[text] for text in TEXTS).encode("utf-8")
+        event = goals.parse({"text": said["note"]})
+    except (ValueError, RecursionError):
+        return None
     if event is None or said["digest"] != name.removesuffix(".json") or _digest(said["root"], event) != said["digest"] or not _is_time(said["at"]):
         return None
     return Proposal(store, said["session"], said["at"], event, said["digest"], said["state"], said["root"])
@@ -220,6 +252,7 @@ class Notice:
     waits: list[Proposal] = field(default_factory=list)
     checked_at: float | None = None
     is_tidy: bool = False
+    later: dict[str, int] = field(default_factory=dict)
 
     def refresh(self, every: float, root: Path | None, history: History | None) -> None:
         if self.checked_at is not None and time.monotonic() - self.checked_at < every:
@@ -236,7 +269,10 @@ class Notice:
     def shown(self, fits: Callable[[str], bool]) -> tuple[str, Proposal | None]:
         if not self.waits:
             return "", None
-        first, more = self.waits[0], len(self.waits) - 1
+        first, more = min(self.waits, key=lambda one: self.later.get(one.digest, 0)), len(self.waits) - 1
         text = f"! An agent {DOES[first.event.action]}: {first.event.title}"
         full = f"{text}. {more} more {'waits' if more == 1 else 'wait'}" if more else text
         return full if fits(full) else text, first
+
+    def put_off(self, proposal: Proposal) -> None:
+        self.later[proposal.digest] = max(self.later.values(), default=0) + 1

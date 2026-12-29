@@ -985,6 +985,7 @@ class Starter:
         try:
             self.form, self.goals, self.proposals = goal_form.proposed(proposal, history, self.workspace, names), shown, waiting
         except (SourceError, OSError) as error:
+            waiting.put_off(proposal)
             self.told = str(error)
 
     def _fill(self, form: goal_form.Form, key: str) -> None:
@@ -997,6 +998,8 @@ class Starter:
         if done in goal_form.AGAIN and (not form.is_shown or self.seen_at is None or time.monotonic() - self.seen_at < SEEN_FOR):
             form.said = goal_form.AGAIN[done]
         elif done == goal_form.CLOSE:
+            if form.proposal and self.proposals is not None:
+                self.proposals.put_off(form.proposal)
             self.form = None
         elif (done == goal_form.YES and form.store()) or (done == goal_form.NO and form.refuse()):
             self.form, self.told = None, goal_form.TOLD[form.kind] if done == goal_form.YES else goal_form.REFUSED

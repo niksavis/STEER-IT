@@ -42,6 +42,7 @@ BRANCHES = {
     ("goal_form.Field.press", "not (self.choices) / key in (*cockpit.HOME, *cockpit.END)"): "goal-caret",
     ("goal_form.Field.press", "not (self.choices) / key in (*cockpit.HOME, *cockpit.END) / key in cockpit.HOME"): "goal-caret",
     ("goal_form.Form._answered", "key == 'y'"): "goal-yes",
+    ("goal_form.Form._answered", "key == 'y' and self.blocked"): "goal-yes",
     ("goal_form.Form._answered", "key == 'y' and self.proposal is not None and (not self.is_read)"): "goal-yes",
     ("goal_form.Form._answered", "key == 'n' and self.proposal is not None"): "proposal-no",
     ("goal_form.Form._answered", "key in (ESCAPE, 'n')"): "goal-no",

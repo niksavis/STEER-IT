@@ -18,7 +18,7 @@ ADD, CHANGE, END, CHOOSE, DISCARD = "add", "change", "end", "choose", "discard"
 KEYS = {"a": ADD, "c": CHANGE, "x": END}
 CLOSE, YES, NO = "close", "yes", "no"
 BELONGS, TITLE, TEXT, NEXT, TASKS, SINCE, STATE, VERSION, REASON = "Belongs to", "Title", "Goal", "Next milestone", "Named tasks", "Runs since", "It is", "Version", "Reason"
-COCKPIT = "cockpit"
+COCKPIT = goal_propose.COCKPIT
 LABEL = 17
 LEAST, ASKS_LEAST = 14, 4
 MOST_TASKS = 1000
@@ -172,14 +172,22 @@ def proposed(proposal: goal_propose.Proposal, history: History | None, workspace
         raise SourceError(f"{READING}. Try again in a moment")
     if not goal_propose.stands(proposal, history):
         raise SourceError(GONE)
-    asked, by = proposal.event, proposal.by(names)
-    given = replace(asked, id=proposal.yes, by=COCKPIT, proposed_by=by, at="", writer="", waits="", settles=())
+    asked = proposal.event
     kind = {goals.STARTS: ADD, goals.CHANGES: CHANGE}.get(asked.action, END)
     parent = history.find(asked.parent) if asked.parent else None
     where = f"the project {visible(asked.project)}" if asked.project else f"a part of {visible(parent.now.title)}" if parent else f"the workspace {visible(workspace.name) if workspace else ''}"
-    form = Form(kind, Path(proposal.root), history, [Field(BELONGS, choices=((where, (asked.project, asked.parent)),))], history.find(asked.goal), scan=scan, proposal=proposal, event=given)
+    form = Form(kind, Path(proposal.root), history, [Field(BELONGS, choices=((where, (asked.project, asked.parent)),))], history.find(asked.goal), scan=scan, proposal=proposal)
     ledger_write(form.root)
-    goal_yes.fits([given], form.scan())
+    looks = form.scan()
+    for asker in proposal.askers(names.get(proposal.session, "")):
+        form.event = proposal.stored(asker)
+        try:
+            goal_yes.fits([form.event], looks)
+        except SourceError as error:
+            form.said = form.blocked = f"This proposal cannot be stored. Press n to refuse it. The reason: {error}"
+            continue
+        form.said = form.blocked = ""
+        break
     form.asks = True
     return form
 
@@ -233,6 +241,7 @@ class Form:
     is_read: bool = False
     event: Event | None = None
     said: str = ""
+    blocked: str = ""
     warned: bool = False
     width: int = 60
     page: int = 1
@@ -285,6 +294,9 @@ class Form:
 
     def _answered(self, key: str) -> str:
         steps = {**dict.fromkeys(cockpit.UP, -1), **dict.fromkeys(cockpit.DOWN, 1), cockpit.PAGE_UP: -self.page, cockpit.PAGE_DOWN: self.page}
+        if key == "y" and self.blocked:
+            self.said = self.blocked
+            return ""
         if key == "y" and self.proposal is not None and not self.is_read:
             self.said = READ_FIRST
             return ""
@@ -396,7 +408,7 @@ class Form:
 
     def bar(self) -> Bar:
         if self.proposal is not None:
-            return [("y", "yes, store it"), ("n", "no, refuse it"), ("Esc", "answer later"), *([("↑↓", "read on")] if self.last else [])]
+            return [*([] if self.blocked else [("y", "yes, store it")]), ("n", "no, refuse it"), ("Esc", "answer later"), *([("↑↓", "read on")] if self.last else [])]
         if self.asks:
             return [("y", "yes, discard it" if self.kind == DISCARD else "yes, store it"), ("Esc", "no, keep it" if self.kind == DISCARD else "back to the form"), *([("↑↓", "read on")] if self.last else [])]
         chooses = [("←→", "choose")] if self.fields[self.focus].choices else []
@@ -474,7 +486,7 @@ class Form:
     def _told(self, width: int) -> list[Line]:
         if self.kept is not None:
             many = f"{len(self.kept.events)} changes were confirmed with one yes, and all that are not in the task store yet are discarded:" if len(self.kept.events) > 1 else "This change is not in the task store yet:"
-            return [*_flowing(many, width), *(line for event in self.kept.events for line in [Line(""), Line(clip(visible(event.title), width), BOLD), *_flowing(event.text, width)])]
+            return [*_flowing(many, width), *(line for event in self.kept.events for line in [Line(""), *_flowing(event.title, width, BOLD), *_flowing(event.text, width)])]
         event = self.event
         if event is None:
             return []
@@ -486,7 +498,7 @@ class Form:
         reason = [Line(""), *_flowing(f"{REASON}: {event.reason}", width)] if event.reason else []
         if self.kind == ADD:
             facts = [(NEXT, event.next), (TASKS, ", ".join(event.records)), (SINCE, event.since)]
-            return [Line(clip(f"New goal. It belongs to: {self._of(BELONGS).shown}", width), GREY), Line(clip(visible(event.title), width), BOLD), *_flowing(event.text, width), Line(""), *(line for name, text in facts if text for line in _flowing(f"{name}: {text}", width)), *reason]
+            return [*_flowing(f"New goal. It belongs to: {self._of(BELONGS).shown}", width, GREY), *_flowing(event.title, width, BOLD), *_flowing(event.text, width), Line(""), *(line for name, text in facts if text for line in _flowing(f"{name}: {text}", width)), *reason]
         if self.kind == CHANGE and self.goal:
             state = [("State", self.goal.state, goals.RUNNING)] if self.goal.state != goals.RUNNING else []
             changes = [*state, *goals.differences(self.goal.now, event)]
@@ -495,12 +507,12 @@ class Form:
             parts = sum(one.state == goals.RUNNING for one in self.history.below(self.goal.id))
             many = "1 part of it still runs. The page goes on showing it, and you end it by itself." if parts == 1 else f"{parts} parts of it still run. The page goes on showing them, and you end each one by itself."
             stay = [Line(""), *_flowing(many, width)] if parts else []
-            return [Line(clip(visible(event.title), width), BOLD), *_flowing(f"State before: {goals.RUNNING}", width, GREY), *_flowing(f"State after: {goals.STATES[event.action]}", width), *reason, *stay, Line(""), *_flowing(event.text, width, GREY)]
-        return [*_flowing("This version stays, and the other one can still be read in the list of changes:", width, GREY), Line(clip(visible(event.title), width), BOLD), Line(f"State: {goals.STATES[event.action]}", GREY), *_flowing(event.text, width), *reason]
+            return [*_flowing(event.title, width, BOLD), *_flowing(f"State before: {goals.RUNNING}", width, GREY), *_flowing(f"State after: {goals.STATES[event.action]}", width), *reason, *stay, Line(""), *_flowing(event.text, width, GREY)]
+        return [*_flowing("This version stays, and the other one can still be read in the list of changes:", width, GREY), *_flowing(event.title, width, BOLD), Line(f"State: {goals.STATES[event.action]}", GREY), *_flowing(event.text, width), *reason]
 
 
 def _flowing(text: str, width: int, style: str = "") -> list[Line]:
-    return [Line(line.text.strip(), style) for part in text.split("\n") for line in team.wrapped(visible(part), width, 60) or [Line("")]]
+    return [Line(line.text.strip(), style) for part in text.split("\n") for line in team.wrapped(visible(part), width, len(part) + 1) or [Line("")]]
 
 
 def _when(event: Event) -> str:

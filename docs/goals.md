@@ -73,13 +73,13 @@ steer goal propose --goal "Open the shop" --reached --reason "The first order wa
 
 `--project` or `--part-of` says where a new goal belongs. Without them, it belongs to the workspace. `--next`, `--records` and `--since` are optional, and `--stopped` proposes to stop the goal.
 
-The last lines of the cockpit then name the proposal. Press `v` to read it. The question shows which session proposed it, its reason, and for a change the old and the new text.
+The last lines of the cockpit then name the proposal. Press `v` to read it. The question shows which session proposed it, its reason, and for a change the old and the new text. It cuts no text: every line can be read with `↓`.
 
 - `y` stores it. It counts only after the last line was on the screen, so press `↓` when the text is longer than the box.
-- `n` refuses it. The same proposal cannot come back.
-- `Esc` closes the question, and the proposal waits. It does not end with the day.
+- `n` refuses it. For 90 days, STEER-IT does not ask you about the same text again.
+- `Esc` closes the question, and the proposal waits. It does not end with the day. When more proposals wait, the next one is named first.
 
-A newer proposal for the same goal takes the place of the older one. When the goal is changed in the meantime, STEER-IT no longer offers the proposal. At most 20 proposals wait at a time. They stay on this computer, and only a yes writes to the task store. The name of the session comes from the session itself. A program of your user account that sets out to look like you or like another session can still get around this.
+A newer proposal for the same goal takes the place of the older one. When the goal is changed in the meantime, STEER-IT no longer offers the proposal. A proposal that the task store cannot take can only be refused. While 20 proposals wait, STEER-IT takes one more only for a goal that has one already. A Codex or Copilot session that STEER-IT starts cannot see the proposals of Claude Code, so it counts only those of Codex and Copilot. They stay on this computer, and only a yes writes to the task store. The name of the session comes from the session itself. A program of your user account that sets out to look like you or like another session can still get around this.
 
 ## Goals of today
 

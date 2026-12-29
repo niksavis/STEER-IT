@@ -11,6 +11,7 @@ from tests.test_goal_form import FARM, HISTORY, SHOP, START, WATER, Cockpit
 
 AGENT = {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "0f0f0f0f-aaaa-4bbb-8ccc-000000000001"}
 SESSION = AGENT["CLAUDE_CODE_SESSION_ID"]
+CODEX = {"CODEX_THREAD_ID": "0e0e0e0e-aaaa-4bbb-8ccc-000000000002"}
 NAMES = {SESSION: "W1"}
 
 
@@ -52,12 +53,25 @@ class Proposing(Cockpit):
             self.press(cockpit.PAGE_DOWN)
         self.yes()
 
-    def asks(self):
+    def asks(self, names=NAMES):
         self.notice.refresh(0, self.root, self.found.history)
         text, proposal = self.notice.shown(lambda _: True)
         if proposal:
-            self.starter.answer(proposal, self.notice, self.goals, self.found.history, NAMES)
+            self.starter.answer(proposal, self.notice, self.goals, self.found.history, names)
         return text
+
+    def no(self):
+        self.picture()
+        self.starter.seen()
+        self.clock += 1
+        self.press("n")
+
+    def read(self, *size):
+        pages = [self.said(*size)]
+        while self.form.scroll < self.form.last:
+            self.press(cockpit.DOWN[0])
+            pages.append(self.said(*size))
+        return " ".join(pages)
 
 
 class ByAnAgent(Proposing):
@@ -109,6 +123,96 @@ class ByAnAgent(Proposing):
             self.proposed("--title", f"Goal {number}", "--text", "x")
         self.assertIn("20 proposals wait for an answer already", self.refused("--title", "One more", "--text", "x"))
         self.proposed("--title", "Goal 3", "--text", "another text")
+
+
+class ByTwoTools(Proposing):
+    def test_the_newer_proposal_takes_the_place_of_the_older_one_of_another_tool(self):
+        self.proposed("--goal", START.title, "--text", "Feed two towns")
+        self.proposed("--goal", START.title, "--text", "Feed ten towns", agent=CODEX)
+        self.assertEqual([one.event.text for one in self.waits()], ["Feed ten towns"])
+        self.assertIn("Feed ten towns", (self.asks(), self.read())[1])
+        self.no()
+        self.assertEqual(self.waits(), [])
+        self.assertEqual([one.state for store in goal_propose.state.STORES for one in goal_propose._of(store)], [goal_propose.REFUSED] * 2)
+
+    def test_the_limit_counts_the_proposals_of_both(self):
+        for number in range(goal_propose.MOST_WAITING):
+            self.proposed("--title", f"Goal {number}", "--text", "x", agent=CODEX if number % 2 else AGENT)
+        for agent in (AGENT, CODEX):
+            self.assertIn("20 proposals wait for an answer already", self.refused("--title", "One more", "--text", "x", agent=agent))
+        self.proposed("--title", "Goal 3", "--text", "another text")
+
+    def test_a_refused_text_is_refused_for_the_other_tool_too(self):
+        for first, second in ((AGENT, CODEX), (CODEX, AGENT)):
+            with self.subTest(first=first), mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root.parent / next(iter(first)))}):
+                self.proposed("--title", "The mill grinds", "--text", "Flour for a year", agent=first)
+                self.asks()
+                self.no()
+                self.assertIn("a person refused this proposal", self.refused("--title", "The mill grinds", "--text", "Flour for a year", agent=second))
+
+    def test_a_proposal_that_does_not_fit_any_more_does_not_count_for_the_limit(self):
+        for number in range(goal_propose.MOST_WAITING):
+            self.proposed("--title", f"Goal {number}", "--text", "x")
+        self.looks(goals.History((*self.found.history.goals, *(goals.Goal(f"{number:012x}", (made := replace(START, id=goals.new_yes(), goal=f"{number:012x}", title=f"Goal {number}", text="x"),), (made,)) for number in range(3)))))
+        self.proposed("--title", "One more", "--text", "x")
+
+
+class AtTheLimit(Proposing):
+    def longest(self):
+        low, high = 1, goals.LONGEST["text"]
+        while low < high:
+            middle = (low + high + 1) // 2
+            with mock.patch.object(goal_propose, "_keep"):
+                low, high = (middle, high) if self.propose("--title", "The mill grinds", "--text", "\u6c34" * middle)[0] == 0 else (low, middle - 1)
+        return "\u6c34" * low
+
+    def test_every_text_that_is_taken_can_be_stored_whatever_the_name_of_the_session_is(self):
+        text = self.longest()
+        self.assertLess(len(text), goals.LONGEST["text"])
+        for name, asker in (("W1", "the Claude session"), ("\u6c34" * 60, "the Claude session 0f0f0f0f"), ("fix /home/somebody/farm", "the Claude session 0f0f0f0f")):
+            with self.subTest(name=name), mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root.parent / name[:3].strip())}):
+                self.proposed("--title", "The mill grinds", "--text", text)
+                self.asks({SESSION: name})
+                self.agrees()
+                (new,) = self.stored()
+                self.assertEqual(new.text, text)
+                self.assertTrue(new.proposed_by.startswith(asker), new.proposed_by)
+
+    def test_a_proposal_that_cannot_be_stored_is_read_and_refused_and_blocks_no_other(self):
+        self.proposed("--title", "The mill grinds", "--text", "Flour for a year")
+        self.proposed("--title", "The well", "--text", "Water")
+        with mock.patch.object(goal_form.goal_yes, "fits", side_effect=goal_propose.SourceError("too long")):
+            self.assertIn("The mill grinds", self.asks())
+            self.assertRegex(self.said(), "Flour for a year.*cannot be stored. Press n to refuse it. The reason: too long")
+            self.yes()
+        self.assertEqual(self.stored(), [])
+        self.assertNotIn("yes, store it", str(self.form.bar()))
+        self.press("\x1b")
+        self.assertIn("The well", self.asks())
+        self.press("\x1b")
+        self.assertIn("The mill grinds", self.asks())
+        self.no()
+        self.assertEqual([one.event.title for one in self.waits()], ["The well"])
+
+    def test_a_question_that_does_not_open_lets_the_next_one_go_first(self):
+        for title in ("The mill grinds", "The well"):
+            self.proposed("--title", title, "--text", "x")
+        with mock.patch.object(goal_form, "ledger_write", side_effect=goal_propose.SourceError("no task store")):
+            self.asks()
+        self.assertEqual((self.form, self.starter.told), (None, "no task store"))
+        self.assertIn("The well", self.asks())
+
+    def test_the_last_line_comes_after_every_word(self):
+        wide = "\u6c34" * goals.LONGEST["title"]
+        for text in (f"\u6c34 {' '.join(f'word{number:03}' for number in range(220))}", " ".join(f"{number:02}{'x' * 28}" for number in range(64))):
+            for size in ((80, 24), (62, 20), (160, 48)):
+                with self.subTest(text=text[:20], size=size), mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root.parent / f"{text[:3]}{size[0]}")}):
+                    self.proposed("--title", wide, "--text", text)
+                    self.asks()
+                    shown = self.read(*size)
+                    self.assertEqual([word for word in text.split() if word not in shown.replace(" ", "") and word not in shown], [])
+                    self.assertGreaterEqual(shown.count("\u6c34"), len(wide))
+                    self.assertNotIn("\u2026", "\n".join(line.text for line in self.form._shown(size[0] - 8)))
 
 
 class ByThePerson(Proposing):
@@ -214,13 +318,26 @@ class Kept(Proposing):
         self.proposed("--title", "The mill grinds", "--text", "Flour for a year")
         (place,) = self.folder().iterdir()
         good = place.read_text()
-        for bad in (good.replace("Flour", "Stone"), "no json", "[]", good.replace('"v": 1', '"v": 2')):
+        for bad in (good.replace("Flour", "Stone"), good.replace('"root": "', '"root": "\\ud800'), good.replace('"at": "', '"at": "\\ud800'), good.replace("Flour", "\\\\ud800"), "no json", "[]", good.replace('"v": 1', '"v": 2')):
             with self.subTest(bad=bad[:20]):
                 self.assertNotEqual(bad, good)
                 place.write_text(bad)
                 self.assertEqual(self.waits(), [])
         place.write_text(good)
         self.assertEqual(len(self.waits()), 1)
+
+    def test_a_file_that_changes_more_than_the_question_shows_is_not_offered(self):
+        history = self.found.history
+        now = history.find(FARM)
+        store, whole = goal_propose.goal_request.OF_THE_OWNER, str(self.root.resolve())
+        for action, hidden in ((goals.STOPS, {"next": "Sell the farm"}), (goals.REACHES, {"since": "2020-01-01"}), (goals.CHANGES, {"text": "x", "project": "shop"}), (goals.CHANGES, {"text": "x", "parent": SHOP})):
+            with self.subTest(action=action, hidden=hidden):
+                for fields, waits in (({"text": "x"} if action == goals.CHANGES else {}, 1), (hidden, 0)):
+                    event = replace(goals.changed(now, action, "r", ""), **fields)
+                    one = goal_propose.Proposal(store, SESSION, "2026-12-10T10:00:00Z", event, goal_propose._digest(whole, event), goal_propose.WAITS, whole)
+                    goal_propose._write(store, one)
+                    self.assertEqual(len(self.waits()), waits)
+                    goal_propose.drop(one)
 
     def test_a_proposal_of_another_workspace_is_not_offered(self):
         self.proposed("--title", "The mill grinds", "--text", "Flour for a year")
