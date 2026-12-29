@@ -307,6 +307,15 @@ class Screens(unittest.TestCase):
                     self.assertEqual(first == 1 if key == cockpit.HOME[0] else last == whole, True)
         self.assertNotIn("goals 1 to", self.shown(page_of()))
 
+    def test_the_selected_goal_is_seen_when_the_reason_of_a_failure_leaves_two_lines(self):
+        many = goals.History((goal(START), *(goal(event(f"part-{number}", f"Part {number}", parent="farm")) for number in range(30))))
+        failed = page_of(many, why="the store of the farm does not answer, " * 8)
+        for room in range(5, 10):
+            for place in (0, 1, 5, 31, 32):
+                with self.subTest(room=room, place=place):
+                    shown, _ = goal_page.listed(failed, place, 77, room, date(2026, 12, 29))
+                    self.assertTrue(any("►" in line.text for line in shown), shown)
+
     def test_the_page_of_goals_gets_more_lines_than_the_sessions_in_a_small_window(self):
         view = crowds.view_of(crowds.crowd(6))
         many = goals.History((goal(START), *(goal(event(f"part-{number}", f"Part {number}", parent="farm")) for number in range(30))))
