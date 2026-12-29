@@ -62,7 +62,7 @@ def _kept(root: Path, events: list[goals.Event]) -> int:
     except goal_set.UNREADABLE as error:
         left = goal_yes.Kept(kept.name, kept.at, kept.events, str(error) or type(error).__name__)
     if left:
-        print(f"Your yes is kept on this computer. It is not in the task store yet: {left.why or goal_yes.NOT_YET}. The cockpit of STEER-IT tries again each minute.")
+        print(f"Your yes is kept on this computer. It is not in the task store yet: {left.why or goal_yes.NOT_YET}. The cockpit of STEER-IT tries again about every 30 seconds.")
     else:
         print("Started. Press b in the cockpit of STEER-IT to see the goals.")
     return 0
