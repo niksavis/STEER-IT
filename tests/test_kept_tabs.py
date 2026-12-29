@@ -167,6 +167,55 @@ class Back(Kept):
         self.assertEqual(opener.came_back(), "3 tabs of the last time are open again; Codex is read-only in: orchard. To let it change files, type /permissions there")
         self.assertEqual(opener.came_back(), "")
 
+    def _works(self, *groups: Group) -> subprocess.Popen:
+        opener = self._opener()
+        self._claude(opener)
+        process = subprocess.Popen(["/bin/sleep", "600"])
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        for group in groups:
+            opener.know([Session(group, "claude", "plum", "workspace", "", None, id="plum42-long", pid=process.pid, attach_id="plum42")])
+        opener.know([])
+        return process
+
+    def test_the_cockpit_names_the_session_whose_work_the_stop_ended(self):
+        for groups, named in (((Group.WORKING,), True), ((Group.WAITING,), True), ((Group.WORKING, Group.IDLE), False), ((Group.IDLE,), False)):
+            with self.subTest(groups=groups):
+                process = self._works(*groups)
+                process.kill()
+                process.wait()
+                self._crash()
+                self.assertEqual("; at work when STEER-IT last saw them: plum. A command that ran at the stop is lost." in self._opener().came_back(), named)
+                self._crash()
+                self.assertEqual(self._opener().came_back(), "1 tab of the last time is open again")
+                self._crash(starts=False)
+                kept_tabs.forget()
+                self._cockpit()
+
+    def test_a_session_that_ran_on_while_the_engine_stopped_lost_nothing(self):
+        self._works(Group.WORKING)
+        self._crash()
+        self.assertEqual(self._opener().came_back(), "1 tab of the last time is open again")
+
+    def test_a_restart_of_the_computer_ended_the_work_also_when_another_process_has_its_number(self):
+        self._works(Group.WORKING)
+        self._crash()
+        with mock.patch.object(kept_tabs, "_boot", return_value="another-start"):
+            self.assertIn("at work when STEER-IT last saw them: plum.", self._opener().came_back())
+
+    def test_a_note_on_work_that_cannot_be_read_costs_no_tab(self):
+        for damage in ("x", ["plum42"], {"plum42": 7}, {"plum42": "x"}):
+            with self.subTest(damage=damage):
+                self._works(Group.WORKING)
+                self._crash(starts=False)
+                self.file.write_text(json.dumps({**json.loads(self.file.read_text()), "turns": damage}))
+                self._cockpit()
+                self.assertIn("1 tab of the last time is open again", self._opener().came_back())
+                self.assertEqual(self._names(), ["plum"])
+                self._crash(starts=False)
+                kept_tabs.forget()
+                self._cockpit()
+
     def test_a_started_codex_tab_says_who_approves_and_how_to_change_it(self):
         opener = self._opener()
         for tool, name, more in (("codex", "orchard", []), ("codex", "plum", ["--full-access"]), ("copilot", "pear", [])):
@@ -936,10 +985,10 @@ class Back(Kept):
             did.append(("name", Path(new).name))
             rename(old, new)
 
-        kept_tabs._write("x 2 3", [kept_tabs.Tab("claude", "plum")])
+        kept_tabs._write("x 2 3", [kept_tabs.Tab("claude", "plum")], {})
         first = self.file.read_text()
         with mock.patch.object(os, "fsync", flushed), mock.patch.object(os, "replace", renamed):
-            kept_tabs._write("x 2 3", [kept_tabs.Tab("claude", "pear")])
+            kept_tabs._write("x 2 3", [kept_tabs.Tab("claude", "pear")], {})
         folder = ("folder", self.file.parent.name)
         self.assertEqual(did, [("file", self.file.read_text()), ("name", "tabs-before.json"), ("name", "tabs.json"), folder])
         self.assertEqual(self.file.with_name("tabs-before.json").read_text(), first)
@@ -1107,7 +1156,7 @@ class Back(Kept):
     def test_a_damaged_list_does_not_replace_the_version_before(self):
         before, older, _ = self._two_versions()
         self.file.write_text("{")
-        kept_tabs._write("x 2 3", [kept_tabs.Tab("claude", "plum")])
+        kept_tabs._write("x 2 3", [kept_tabs.Tab("claude", "plum")], {})
         self.assertEqual(before.read_text(), older)
         self.assertEqual([tab.name for tab in kept_tabs.read()[1]], ["plum"])
 
