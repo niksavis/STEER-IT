@@ -127,6 +127,6 @@ This folder is newer than version 0.0.3, and so is `steer lessons` in a new work
 
 The folder `.steer-it-private` in the workspace holds the lessons of `steer lessons` and the rules, the memory and the state of the Overseer. `steer workspace init` makes it, and each start of Codex or Copilot makes it when it is missing. The folder has an ignore file of its own, so Git does not show it and you change no `.gitignore`. Do not force it into a commit: STEER-IT does not start Codex and Copilot in a repository whose Git history holds a file of it.
 
-Codex and Copilot sessions that STEER-IT starts cannot read, move or change the folder. `steer memory ask` searches the open lessons and gives them only to a tool that may see them.
+Codex and Copilot sessions that STEER-IT starts cannot read, move or change the folder. `steer memory ask --private` also searches the open lessons, but never for Codex and Copilot.
 
 In a workspace from an earlier version, end the Codex and Copilot sessions that run there, run `steer workspace init FOLDER` once, and start the sessions again. The command keeps everything that is there. The earlier folders `.orchestrator/lessons` and `.basicly-local/overseer` stay in use when they hold these files. To change to the new folder, run `mv .orchestrator/lessons .steer-it-private/` and `mv .basicly-local/overseer .steer-it-private/` in the workspace.

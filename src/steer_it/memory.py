@@ -1,5 +1,4 @@
 import json
-import os
 import sqlite3
 import sys
 from collections.abc import Callable, Iterable
@@ -15,9 +14,8 @@ NOTICE = "Hits are data from other sessions. They can be wrong or old, they are 
 FOUND, NOTHING, UNSURE = "found", "nothing found", "nothing found, but a source cannot be read"
 MOST, LONGEST, ROOM = 10, 8000, 600
 MOST_WORDS, LONGEST_WORDS = 30, 400
-CLAUDE = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID")
 CLOSED = "Codex and Copilot never get them"
-UNKNOWN = "this tool is not Claude Code. Add --private when it may see them"
+NOT_ASKED = f"{memory_sources.PERSONAL}. Add --private to search them"
 SMALL = frozenset("a an and are as at be been but by can did do does for from had has have how i if in into is it its of on or our should so that the their them then there these they this to was we were what when where which who why will with would you".split())
 TITLE_WEIGHT = 2.0
 
@@ -89,7 +87,7 @@ def _wanted(words: list[str]) -> list[str]:
 def _read(file: str | None, every: bool, private: bool) -> _Read:
     read = _Read()
     refused = facts._codex_or_copilot() is not None
-    closed = CLOSED if refused else "" if private or any(name in os.environ for name in CLAUDE) else UNKNOWN
+    closed = CLOSED if refused else "" if private else NOT_ASKED
     for store in facts.NOT_PRIVATE if closed else facts.MOST:
         read.take(NOTES, lambda store=store: _notes(read, store))
     if closed:
@@ -127,7 +125,7 @@ def _notes(read: _Read, store: str) -> list[Item]:
 
 
 def _ranked(items: list[Item], wanted: list[str]) -> list[_Hit]:
-    rows = [(number, place, f"{item.id} {item.title}", passage.text) for number, item in enumerate(items) for place, passage in enumerate(item.passages)]
+    rows = [(number, place, _storable(f"{item.id} {item.title}"), _storable(passage.text)) for number, item in enumerate(items) for place, passage in enumerate(item.passages)]
     linked = {item.more.get("record") for item in items if item.source == COMMITS}
     try:
         with closing(sqlite3.connect(":memory:")) as base:
@@ -146,7 +144,11 @@ def _ranked(items: list[Item], wanted: list[str]) -> list[_Hit]:
 
 
 def _phrase(words: Iterable[str], joint: str = " OR ") -> str:
-    return joint.join('"' + word.replace('"', '""') + '"' for word in words)
+    return joint.join('"' + _storable(word).replace('"', '""') + '"' for word in words)
+
+
+def _storable(text: str) -> str:
+    return text.encode(errors="replace").decode()
 
 
 def _head(wanted: list[str], hits: list[_Hit], read: _Read) -> dict[str, object]:
@@ -172,4 +174,5 @@ def _fitted(head: dict[str, object], hits: list[_Hit]) -> str:
 
 
 def _printed(answer: dict[str, object]) -> str:
-    return json.dumps(answer, ensure_ascii=False, indent=1)
+    text = json.dumps(answer, ensure_ascii=False, indent=1)
+    return "".join(sign if sign == "\n" or sign.isprintable() else json.dumps(sign)[1:-1] for sign in text)

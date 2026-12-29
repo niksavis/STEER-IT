@@ -15,7 +15,7 @@ from steer_it.memory_sources import COMMITS, GOALS, LESSONS, NOTES, RECORDS, Ite
 from steer_it.session import SourceError
 
 ROOT = Path(__file__).resolve().parent.parent
-TOOLS = (*memory.CLAUDE, *facts.CODEX_OR_COPILOT)
+TOOLS = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", *facts.CODEX_OR_COPILOT)
 LESSON = {"event": "add", "id": "0a1b2c3d", "time": "2026-12-01T10:00:00+00:00", "member": "plum", "what": "prune the orchard late", "requirement": "wait for frost", "enforcement": "a calendar", "record": "pear-1", "scope": "local"}
 
 
@@ -41,10 +41,10 @@ class Asked(unittest.TestCase):
         self.addCleanup(patch.stop)
         return patch.start()
 
-    def ask(self, *words, code=0, tool="CLAUDECODE", **options):
+    def ask(self, *words, code=0, tool="CLAUDECODE", private=True, **options):
         printed = io.StringIO()
         with mock.patch.dict(os.environ, {tool: "1"} if tool else {}), contextlib.redirect_stdout(printed):
-            self.assertEqual(memory.ask(list(words), **options), code)
+            self.assertEqual(memory.ask(list(words), private=private, **options), code)
         self.assertLessEqual(len(printed.getvalue().rstrip("\n")), memory.LONGEST)
         return json.loads(printed.getvalue())
 
@@ -78,6 +78,16 @@ class WhatComesBack(Asked):
         found = {hit["id"]: hit for hit in self.ask("frost")["hits"] if hit["source"] == RECORDS}
         self.assertEqual((found["plum-1"]["state"], found["plum-2"]["state"], found["plum-2"]["result"]), ("in progress", "completed", "all picked"))
 
+    def test_a_hidden_sign_is_printed_as_its_number_and_the_text_stays_the_same(self):
+        text = "frost \x1b[2J \x9b2J \u202e \ud800 ü"
+        self.entries = [self.entry("plum-1", text)]
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            memory.ask(["2J", "\udce4"])
+        self.assertTrue(all(sign == "\n" or sign.isprintable() for sign in printed.getvalue()))
+        self.assertIn("ü", printed.getvalue())
+        self.assertEqual(json.loads(printed.getvalue())["hits"][0]["text"], text)
+
     def test_without_a_file_no_commit_is_searched(self):
         with mock.patch.object(memory_sources, "commits", side_effect=AssertionError("asked Git")):
             self.assertNotIn(COMMITS, self.ask("orchard")["searched"])
@@ -110,22 +120,26 @@ class WhoMaySee(Asked):
         for tool in facts.CODEX_OR_COPILOT:
             for more in ({}, {"CLAUDECODE": "1"}):
                 with self.subTest(tool, more=more), mock.patch.dict(os.environ, more):
-                    answer = self.ask("orchard", tool=tool, private=True, all_projects=True)
+                    answer = self.ask("orchard", tool=tool, all_projects=True)
                     self.assertEqual(self.seen(answer), ["an open orchard"])
                     self.assertEqual(set(answer["left_out"]), {"private notes", LESSONS, GOALS, "records of other projects"})
                     self.assertNotIn(GOALS, answer["searched"])
                     self.assertFalse(self.read.call_args.args[1])
 
-    def test_an_unknown_tool_gets_private_text_only_when_it_says_so(self):
-        answer = self.ask("orchard", tool=None)
-        self.assertEqual(self.seen(answer), ["an open orchard"])
-        self.assertIn("--private", answer["left_out"][LESSONS])
-        self.assertIn("a private orchard", self.seen(self.ask("orchard", tool=None, private=True)))
+    def test_every_other_tool_gets_private_text_only_when_it_says_so(self):
+        for tool in (None, "CLAUDECODE", "CLAUDE_CODE_SESSION_ID"):
+            with self.subTest(tool):
+                answer = self.ask("orchard", tool=tool, private=False)
+                self.assertEqual(self.seen(answer), ["an open orchard"])
+                self.assertEqual(set(answer["left_out"]), {"private notes", LESSONS})
+                self.assertIn("--private", answer["left_out"][LESSONS])
+                answer = self.ask("orchard", tool=tool)
+                self.assertEqual(len(self.seen(answer)), 3)
+                self.assertNotIn("left_out", answer)
 
-    def test_claude_code_gets_private_text(self):
-        answer = self.ask("orchard")
-        self.assertEqual(len(self.seen(answer)), 3)
-        self.assertNotIn("left_out", answer)
+    def test_each_private_hit_says_that_it_is_no_project_memory(self):
+        marks = {hit["text"]: hit.get("private") for hit in self.ask("orchard")["hits"]}
+        self.assertEqual({text for text, mark in marks.items() if mark == memory_sources.PERSONAL}, {"a private orchard", next(text for text in marks if text.startswith("what: prune"))})
 
 
 class WhatCannotBeRead(Asked):
@@ -142,8 +156,10 @@ class WhatCannotBeRead(Asked):
         self.assertEqual((answer["answer"], answer["not_there"]), (memory.NOTHING, {RECORDS: "no tracker"}))
 
     def test_a_damaged_lessons_file_is_named(self):
-        (self.base / lessons.LOG).write_text("{half")
-        self.assertEqual([each["source"] for each in self.ask("zeppelin", code=1)["unreadable"]], [LESSONS])
+        for damaged in ("{half", '{"event": "add"}', "[1]"):
+            with self.subTest(damaged):
+                (self.base / lessons.LOG).write_text(damaged)
+                self.assertEqual([each["source"] for each in self.ask("zeppelin", code=1)["unreadable"]], [LESSONS])
 
     def test_words_without_a_letter_are_refused(self):
         said = io.StringIO()

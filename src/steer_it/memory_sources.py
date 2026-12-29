@@ -10,6 +10,7 @@ from steer_it import bundle, facts, goals, lessons, reach, resolver
 from steer_it.session import SourceError
 
 NOTES, LESSONS, GOALS, RECORDS, COMMITS = "notes", "lessons", "goals", "records", "commits"
+PERSONAL = "personal, not project memory"
 NO_GOAL = "no goal is stored in this workspace"
 PASSAGE = 600
 GIT_SECONDS = 20
@@ -44,33 +45,32 @@ class Item:
 
 
 def notes(store: str) -> list[Item]:
-    return [_note(identity, note) for identity, note in facts._facts([store]).items()]
+    return [_note(identity, note, store == facts.PRIVATE) for identity, note in facts._facts([store]).items()]
 
 
 def removed_notes(store: str) -> int:
     return sum(bool(note.get("removed")) for note in facts._read(store).values())
 
 
-def _note(identity: str, note: dict) -> Item:
+def _note(identity: str, note: dict, private: bool) -> Item:
     day, doubt = facts._review(note), facts._held(note)
     state = "doubtful" if doubt else "past its review date" if facts._stale(note) else "in date" if day else "no review date"
-    more = {"state": state, "review": day, "doubt": doubt, "from": note["source"]}
+    more = {"state": state, "review": day, "doubt": doubt, "from": note["source"], "private": private and PERSONAL}
     return Item(NOTES, identity, (Passage(note.get("kind", facts.KINDS[0]), note["date"], facts._writer(note.get("by")), note["text"]),), more=_filled(more))
 
 
 def open_lessons() -> list[Item]:
     try:
-        found = lessons._open_lessons(lessons._root(Path.cwd()), [])
+        return [_lesson(lesson) for lesson in lessons._open_lessons(lessons._root(Path.cwd()), [])]
     except (lessons.NoLessons, resolver.NoWorkspace) as error:
         raise NotThere(str(error)) from None
-    except ValueError:
+    except (ValueError, KeyError, AttributeError, TypeError):
         raise SourceError("a line of the lessons file is damaged") from None
-    return [_lesson(lesson) for lesson in found]
 
 
 def _lesson(lesson: dict) -> Item:
     text = "\n".join(f"{name}: {lesson[name]}" for name in lessons.FIELDS[:3] if lesson.get(name))
-    more = _filled({"state": "open", "record": lesson.get("record"), "scope": lesson.get("scope")})
+    more = _filled({"state": "open", "private": PERSONAL, "record": lesson.get("record"), "scope": lesson.get("scope")})
     return Item(LESSONS, str(lesson["id"]), (Passage("lesson", str(lesson.get("time", "")), str(lesson.get("member", "")), text),), more=more)
 
 

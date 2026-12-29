@@ -332,7 +332,7 @@ steer memory ask pear tree --all-projects --most 3
 
 It searches these sources:
 
-- the notes of `steer facts` and the open lessons of `steer lessons`
+- the notes of `steer facts` that are not private, and with `--private` also the private notes and the open lessons of `steer lessons`
 - the goals of the workspace
 - the records of this project with their comments, or with `--all-projects` the records of each project that shares the tracker
 - with `--file PATH`, the newest 500 commits of this file
@@ -343,7 +343,7 @@ The answer holds at most 10 hits and 8,000 characters. `--most N` lowers the num
 
 The field `answer` says `found`, `nothing found`, or `nothing found, but a source cannot be read`. In the last case the command ends with exit code 1. `unreadable` names each source that failed and why. `not_there` names each source that does not exist here. `left_out` names what this tool may not see. `removed_notes` counts the removed notes and never shows their text.
 
-Codex and Copilot sessions get only the notes that they may read and the records of their own project. No option changes that. A tool that is not Claude Code gets private notes and lessons only with `--private`.
+Private notes and the lessons of the workspace are personal and not project memory. No tool gets them without `--private`, and each such hit has the field `private`. Codex and Copilot sessions never get them. They get only the notes that they may read and the records of their own project, and no option changes that.
 
 The command only reads. It writes no file, uses no network and leaves no program behind. It reads the copy of the shared tracker on this computer, and `tracker_read_seconds_ago` tells how old that copy is.
 
