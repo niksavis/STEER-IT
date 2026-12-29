@@ -12,6 +12,7 @@ MODULE = "steer_it"
 WITH_A_VALUE = ("-X", "-W")
 TERMINALS = ("/dev/pts/", "/dev/tty")
 FIRST = 1
+OVER_MCP = ["mcp"]
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,8 @@ def find() -> Caller:
         pid = tools[0][0]
         began = seat.started(pid)
         return Caller(process=(pid, began)) if began is not None else Caller()
+    if any(_command(_typed(pid)) == OVER_MCP for pid in above):
+        return Caller()
     if any(variable in os.environ for variable in tracker.AGENTS) or not above or above[-1] > FIRST:
         return Caller()
     return Caller(person=_at_a_terminal(above) or any(is_cockpit(pid) for pid in above))
@@ -69,11 +72,17 @@ def _leader_at_a_terminal(pid: int) -> int | None:
 
 def is_cockpit(pid: int) -> bool:
     try:
-        words = [os.fsdecode(word) for word in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[:-1]]
         stdin = os.readlink(f"/proc/{pid}/fd/0")
     except OSError:
         return False
-    return stdin.startswith(TERMINALS) and _command(words) in COCKPITS
+    return stdin.startswith(TERMINALS) and _command(_typed(pid)) in COCKPITS
+
+
+def _typed(pid: int) -> list[str]:
+    try:
+        return [os.fsdecode(word) for word in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[:-1]]
+    except OSError:
+        return []
 
 
 def _command(words: list[str]) -> list[str] | None:

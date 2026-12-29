@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, clean, cockpit_choose, cockpit_state, cockpit_tab, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_propose, goal_set, goal_start, goals, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, mail_command, memory, migration, move, needs, note_command, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
+from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, clean, cockpit_choose, cockpit_state, cockpit_tab, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_propose, goal_set, goal_start, goals, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, mail_command, mcp_server, memory, migration, move, needs, note_command, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -76,6 +76,8 @@ def main() -> int:
     command = of_cockpit.add_parser("keys", help="print each key and action of the cockpit, with the state in which it is true and with its command; missing: no command does it yet; it only reads")
     command.set_defaults(run=controls.run)
     command.add_argument("--json", dest="as_json", action="store_true", help="print the table as JSON for another program")
+    command = commands.add_parser("mcp", help="offer the commands of steer cockpit as tools to a program that speaks the Model Context Protocol, over standard input and output; the program starts it. The rights are those of the session that starts it, and it never counts as the person")
+    command.set_defaults(run=lambda: mcp_server.run("cockpit", of_cockpit))
     command = commands.add_parser("activity", help="on: let STEER-IT read the session files of the agents on this machine to show what each does; all: also show its last answer, its last calls and the command that waits; off: stop it")
     command.set_defaults(run=consent.run)
     command.add_argument("state", choices=("on", "all", "off"), help="on, all or off")
