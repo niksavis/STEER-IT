@@ -12,6 +12,7 @@ from steer_it.session import SourceError, visible
 
 JSON_VERSION = 1
 QUIET_SECONDS = 300
+UNKNOWN = "it has a form that STEER-IT does not know"
 UNUSED_SECONDS = 86400
 REMOVE, KEEP = "remove", "keep"
 WORKTREE, BRANCH = "worktree", "branch"
@@ -65,9 +66,9 @@ def run(dry_run: bool = False, as_json: bool = False) -> int:
 
 def listed(start: Path) -> tuple[list[Item], list[str]]:
     items: list[Item] = []
-    problems: list[str] = []
+    places, problems = _places(start)
     users = clean_use.users()
-    for name, place in _places(start):
+    for name, place in places:
         try:
             items += _in(name, place, users)
         except (SourceError, OSError) as error:
@@ -75,7 +76,7 @@ def listed(start: Path) -> tuple[list[Item], list[str]]:
     return items, problems
 
 
-def _places(start: Path) -> list[tuple[str, Path]]:
+def _places(start: Path) -> tuple[list[tuple[str, Path]], list[str]]:
     try:
         root = resolver.workspace(start)
         folders = [(root.name, root), *((path, root / path) for path in resolver.projects(root))]
@@ -86,10 +87,14 @@ def _places(start: Path) -> list[tuple[str, Path]]:
             raise SourceError(NOWHERE) from None
         folders = [(top.name, top)]
     found: dict[Path, tuple[str, Path]] = {}
+    problems = []
     for name, folder in folders:
-        if (folder / ".git").exists():
-            found.setdefault(clean_git.common(folder), (name, folder))
-    return list(found.values())
+        try:
+            if (folder / ".git").exists():
+                found.setdefault(clean_git.common(folder), (name, folder))
+        except (SourceError, OSError) as error:
+            problems.append(f"{visible(name)}: Git cannot read this repository ({visible(str(error))})")
+    return list(found.values()), problems
 
 
 def _in(name: str, place: Path, users: clean_use.Users) -> list[Item]:
@@ -141,7 +146,9 @@ def _size(item: Item, place: Path, known: str) -> int | None:
 
 def _worktree(repository: Repository, tree: Tree, users: clean_use.Users) -> tuple[int, str, str]:
     if tree.gone:
-        raise Unproved("its folder is gone; to clear the entry, run: git worktree prune")
+        raise Unproved("its folder is gone from this place")
+    if tree.lost or not tree.head.strip("0"):
+        raise Unproved(f"{UNKNOWN}: {'the link between Git and its folder is broken' if tree.lost else 'its branch has no commit'}")
     if not tree.branch:
         raise Unproved("it is on no branch, so nothing names its commits")
     if tree.branch == repository.origin.default:
@@ -155,6 +162,8 @@ def _worktree(repository: Repository, tree: Tree, users: clean_use.Users) -> tup
         raise Unproved("another worktree entry has its folder too, so Git does not know whose work is in it")
     if step := clean_git.open_step(admin):
         raise Unproved(f"a merge, rebase or bisect is open in it ({step})")
+    if other := clean_git.unknown(admin):
+        raise Unproved(f"{UNKNOWN}: {visible(other)} lies in its Git folder")
     clean_use.check_lock(tree)
     users.check(tree.path)
     moment = clean_git.last_touch(admin)
