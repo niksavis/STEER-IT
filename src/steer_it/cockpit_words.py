@@ -9,13 +9,14 @@ BUSY, TYPED, TEXT = "busy-session", "typed", "text"
 SEEN, OF_A_PERSON, HAS_TABS, STILL_RUNS = "seen", "of-a-person", "has-tabs", "still-runs"
 UNSURE = rules.UNSURE
 REFUSED = (OTHER_USER, NOT_KNOWN, LEFT, CODEX)
+STEP = "A person makes a running session the Orchestrator once, in a terminal: steer move NAME --role orchestrator"
 WORDS = {
     OTHER_USER: "the cockpit answers only its own user",
     NOT_KNOWN: "the cockpit does not know this message. Close it and open it again with steer, so that both have the same version",
     LEFT: "the program that asked is gone",
     CODEX: "The cockpit is private: steer cockpit does not run in a Codex or Copilot session. To see the sessions, run: steer needs --json",
-    ONLY: "only a person in a terminal and the Orchestrator or the Overseer that STEER-IT started see the cockpit, and STEER-IT does not know this caller as one of them",
-    ONLY_LEAD: "only a person in a terminal and the Orchestrator that STEER-IT started act on the cockpit, and STEER-IT does not know this caller as one of them",
+    ONLY: "only a person in a terminal and the Orchestrator or the Overseer that STEER-IT knows see the cockpit, and STEER-IT does not know this caller as one of them. " + STEP,
+    ONLY_LEAD: "only a person in a terminal and the Orchestrator that STEER-IT knows act on the cockpit, and STEER-IT does not know this caller as one of them. " + STEP,
     STILL: "the cockpit drew nothing in the last 5 seconds: a session has the whole window, or the cockpit is busy",
     NOT_LISTED: "the cockpit does not list your session yet, so it cannot check it. Ask again in some seconds",
     NOT_CHECKED: "the cockpit could not check who asks. A state file of STEER-IT can be damaged",

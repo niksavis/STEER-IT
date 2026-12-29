@@ -169,7 +169,7 @@ class TakeOver(OwnTab):
 
     def test_only_the_orchestrator_that_steer_it_started_takes_over_a_session(self):
         self.pid = self.window_in_tab()
-        only = "only a person in a terminal, or the Orchestrator that STEER-IT started with its role, can take over a session"
+        only = "only a person in a terminal, or the Orchestrator that STEER-IT knows, can take over a session"
         self.patched(caller, "find", return_value=caller.Caller(process=(os.getpid(), seat.started(os.getpid()))))
         self.assertIn(only, self.take(person=False)[2])
         self.as_agent("worker")
@@ -183,17 +183,92 @@ class TakeOver(OwnTab):
         self.assertTrue(move._began(self.pid))
         self.assertIsNone(entries.read("plum"))
 
-    def test_nobody_gives_a_running_session_a_lead_role_and_the_output_names_the_way(self):
+    def test_nobody_makes_a_running_session_the_overseer_and_the_output_names_the_way(self):
         self.pid = self.window_in_tab()
         for who in ("a person", "orchestrator", "overseer"):
             if who != "a person":
                 self.as_agent(who)
-            for lead in ("orchestrator", "overseer", "Orchestrator"):
+            for lead in ("overseer", "Orchestrator"):
                 code, out, err = self.take("y", role=lead, person=who == "a person")
                 with self.subTest(who=who, lead=lead):
                     self.assertEqual((code, out, entries.read("plum"), self.tab_calls()), (1, "", None, []))
-                    self.assertIn(f"nothing changed. A session that runs already can only get the role worker. For the role {lead}, end this session and start a new one: steer start plum --role {lead}", err)
+                    self.assertIn(f"nothing changed. A session that runs already can only get the role worker or orchestrator. For the role {lead}, end this session and start a new one: steer start plum --role {lead}", err)
                     self.assertEqual(entries.now(entries.process(self.pid)), entries.RUNS)
+
+    def leads(self):
+        return role_holder.leads((self.pid, seat.started(self.pid)), claude._entries())
+
+    def appoint(self, *answers, **how):
+        return self.take(*answers, role="orchestrator", **how)
+
+    def test_a_person_makes_a_running_session_the_orchestrator_and_nothing_ends_or_opens(self):
+        self.pid = self.window_in_tab()
+        self.assertFalse(self.leads())
+        code, out, err = self.appoint("y")
+        self.assertEqual((code, err, self.tab_calls()), (0, "", []))
+        self.assertIn("plum is the Orchestrator now.", out)
+        self.assertTrue(self.leads())
+        self.assertEqual(entries.now(entries.process(self.pid)), entries.RUNS)
+        code, out, err = self.appoint()
+        self.assertEqual((code, out, err), (0, "plum is the Orchestrator already. Nothing changed.\n", ""))
+
+    def test_the_role_stays_with_the_conversation_when_its_process_ended_and_a_new_one_runs(self):
+        self.pid = self.window_in_tab()
+        self.assertEqual(self.appoint("y")[0], 0)
+        os.kill(self.pid, signal.SIGTERM)
+        self.pid = self.window_in_tab()
+        self.assertTrue(self.leads())
+
+    def test_a_person_who_says_no_changes_nothing(self):
+        self.pid = self.window_in_tab()
+        code, out, err = self.appoint("n")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Nothing changed.", out)
+        self.assertFalse((state_folder() / role_holder.FILE).exists())
+
+    def test_no_agent_and_no_script_makes_a_session_the_orchestrator(self):
+        self.pid = self.window_in_tab()
+        for who in ("no terminal", "worker", "overseer", "orchestrator"):
+            if who != "no terminal":
+                self.as_agent(who)
+            before = (state_folder() / role_holder.FILE).read_text() if who == "orchestrator" else None
+            for person in (False, True) if who != "no terminal" else (False,):
+                code, out, err = self.appoint("y", person=person)
+                with self.subTest(who=who, terminal=person):
+                    self.assertEqual((code, out), (1, ""))
+                    self.assertIn("Only a person in a terminal gives the role orchestrator. Run it in a terminal yourself: steer move plum --role orchestrator", err)
+            self.assertEqual((state_folder() / role_holder.FILE).read_text() if before else None, before)
+        self.assertFalse(self.leads())
+
+    def test_a_second_orchestrator_is_refused(self):
+        self.pid = self.window_in_tab()
+        self.older(role_holder.FILE, {"id": "another", "process": [os.getpid(), seat.started(os.getpid())]})
+        code, out, err = self.appoint("y")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("The process of the last Orchestrator still runs", err)
+        self.older(role_holder.FILE, {"id": "another", "process": [self.pid, 1]})
+        with mock.patch.object(role, "_live", return_value=[Session(Group.IDLE, "claude", "Orchestrator", "orchard", "text", 1, id="another")]):
+            code, out, err = self.appoint("y")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("Another session is the Orchestrator: Orchestrator. One runs at a time. End that one first: steer stop Orchestrator", err)
+        self.assertFalse(self.leads())
+
+    def test_a_session_that_changed_while_the_question_was_open_does_not_get_the_role(self):
+        self.pid = self.window_in_tab()
+        with mock.patch.object(move, "_proven", side_effect=[move._began(self.pid), "1"]):
+            code, _, err = self.appoint("y")
+        self.assertEqual(code, 1)
+        self.assertIn("plum is another session now than before the question", err)
+        self.assertFalse(self.leads())
+
+    def test_a_session_with_another_role_or_another_state_folder_does_not_get_the_role(self):
+        self.pid = self.window_in_tab()
+        with mock.patch.object(entries, "used_by", return_value=False):
+            self.assertIn("uses another STEER-IT state folder", self.appoint("y")[2])
+        with mock.patch.object(role_holder, "known_roles", return_value={"overseer": "overseers.json"}):
+            self.assertIn("overseers.json knows plum as overseer, and a session keeps its role", self.appoint("y")[2])
+        self.assertIn("0 running Claude Code sessions have the name pear", self.appoint("y", name="pear")[2])
+        self.assertFalse(self.leads())
 
     def test_the_command_line_names_the_way_to_a_lead_role(self):
         err = io.StringIO()
@@ -536,6 +611,7 @@ class TakeOver(OwnTab):
         self.assertEqual(entries.now(first["process"]), entries.RUNS)
 
     def test_a_list_in_another_state_folder_stops_no_session(self):
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True, env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")})
         first = self.taken()["process"]
         self.as_agent("orchestrator")
         self.patched(restart.claude, "_background", return_value={"sessionId": IDENTITY, "pid": first["pid"], "cwd": str(self.root), "status": "idle", "name": "plum"})

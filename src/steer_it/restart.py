@@ -12,11 +12,11 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from steer_it import asked, boxes, caller, claude, delivery, entries, half_way, host_tab, idle, lifecycle, move, other_list, own_tab, processes, ready, resolver, role, role_holder, seat, seen, start_values, take_over, turn_end
+from steer_it import appoint, asked, boxes, caller, claude, delivery, entries, half_way, host_tab, idle, job_count, lifecycle, move, other_list, own_tab, processes, readers, ready, resolver, role, role_holder, seat, seen, start_values, take_over, turn_end
 from steer_it.session import Group, Session, SourceError, environment, state_folder, tokens
 
 FOLDER = half_way.FOLDER
-WORKER = role.WORKER
+WORKER, LEAD = role.WORKER, role.ORCHESTRATOR
 UNSENT = "text that was typed and not sent"
 BY_AGENTS = "restarted.json"
 AGAIN_AFTER = 1800
@@ -39,13 +39,14 @@ DETACHES_WITHIN = 5.0
 NO_TAB = "STEER-IT does not find its tab any more"
 LOOK_FIRST = "Look at its tab first: Claude Code can wait there with a question. Use the command only when it does not, because two windows would write one conversation. "
 NOT_COUNTED = "background tasks, subagents and timers"
+NOT_SHOWN = "no tab shows its input line. Open one and run this command again: steer cockpit open; steer cockpit open {name}"
 NO_COUNT = f"{NOT_COUNTED}, because steer hook --state kept no count of them at the end of a turn"
 OTHER_LIST = "this command reads another STEER-IT state folder than that session, or cannot see which one that session uses, so its list proves no role"
 USED_UP = "\nsteer: the answer of {name} counted for this one attempt. The next steer restart asks it again."
 DUE_WITHIN = 120
 NO_PROCESS = (0, 0)
 DEAD = frozenset({"Z", "X"})
-NOT_KNOWN = "STEER-IT does not know this session as one of them: it knows both by a start with --role orchestrator or --role overseer, and the Overseer also by its seat, but not by a name, a variable or a seat alone"
+NOT_KNOWN = "STEER-IT does not know this session as one of them: it knows both by a start with --role orchestrator or --role overseer, the Orchestrator also by the word of a person, and the Overseer also by its seat, but not by a name, a variable or a seat alone"
 
 
 @dataclass(frozen=True, order=True)
@@ -134,8 +135,13 @@ def take(name: str | None, choice: str | None = None, role: str | None = None, a
     if not name or not role or choice:
         print(f"steer: STEER-IT takes over a session with: steer move NAME --role {WORKER} [--autocompact SIZE]", file=sys.stderr)
         return 1
+    if role == LEAD:
+        if autocompact is None:
+            return appoint.run(name)
+        print(f"steer: nothing changed. The role {LEAD} changes no size. Run: {role_holder.step(name)}", file=sys.stderr)
+        return 1
     if role != WORKER:
-        print(f"steer: nothing changed. A session that runs already can only get the role {WORKER}. For the role {seen.clean(role, 64)}, end this session and start a new one: steer start {shlex.quote(name)} --role {shlex.quote(role)}", file=sys.stderr)
+        print(f"steer: nothing changed. A session that runs already can only get the role {WORKER} or {LEAD}. For the role {seen.clean(role, 64)}, end this session and start a new one: steer start {shlex.quote(name)} --role {shlex.quote(role)}", file=sys.stderr)
         return 1
     return run(name, autocompact, role=role)
 
@@ -173,8 +179,9 @@ def _asked(offer: Offer) -> str:
 def _caller(name: str, who: caller.Caller, verb: str = "restart") -> None:
     if who.codex_or_copilot:
         raise SourceError(f"steer {verb} does not run in a Codex or Copilot session")
-    if who.process is None or not role_holder.holds(who.process, claude._entries(move.QUICK_SECONDS)):
-        raise SourceError(f"only a person in a terminal, the Orchestrator or the Overseer can {verb} a session, and {NOT_KNOWN}. Run it in a terminal yourself: steer {verb} {name}")
+    listed = claude._entries(move.QUICK_SECONDS) if who.process else []
+    if who.process is None or not role_holder.holds(who.process, listed):
+        raise SourceError(f"only a person in a terminal, the Orchestrator or the Overseer can {verb} a session, and {NOT_KNOWN}. Run it in a terminal yourself: steer {verb} {name}{role_holder.way(who.process, listed)}")
 
 
 def _ready(offer: Offer, answer: dict) -> bool:
@@ -245,13 +252,62 @@ def may_stop(name: str, tool: str, who: caller.Caller) -> None:
         raise SourceError(f"{name} did not stop: STEER-IT cannot prove which process it is. A person can decide it in a terminal: steer stop {name}")
     if not entries.used_by(pid):
         raise SourceError(f"{name} did not stop: {OTHER_LIST}. A person can decide it in a terminal: steer stop {name}")
+    folder = str(entry.get("cwd") or "")
+    _allowed(name, folder, (), (), "stop")
+    unsaved = _unsaved(Path(folder))
+    unseen = _line_unseen(name, session_id, str(entry.get("id") or ""), pid)
+    entry = claude._background(name)
+    if (entry.get("sessionId"), entry.get("pid")) != (session_id, pid):
+        raise SourceError(f"{name} did not stop: another session has the name now. Run: claude agents")
+    known = processes.every()
+    below = processes.tree(pid, known)[1:]
     commands, stamp = _commands(pid, began, below, known), _stamp(session_id, pid, began)
     tasks, timers, _ = _background(stamp.get("background"))
-    ends, unknown = _open_work(session_id, entry, commands, tasks, bool(_screen(name, session_id)[1]))
+    counted = job_count.read(str(entry.get("id") or ""), session_id, pid, began)
+    ends, unknown = _open_work(session_id, entry, commands, tasks if counted is None or (tasks and not counted) else 0, not unseen)
+    ends += counted or []
     if timers:
         ends.append(f"{timers} {'timer' if timers == 1 else 'timers'}")
     ends += lifecycle.stop_would_end(tool, name, session_id)
-    _allowed(name, str(entry.get("cwd") or ""), ends, unknown, "stop")
+    _allowed(name, folder, ends, unknown, "stop", doubt=unseen)
+    if unsaved:
+        raise SourceError(f"{name} did not stop: {unsaved}. Let the session save them first. A person can decide it in a terminal: steer stop {name}")
+
+
+def _line_unseen(name: str, session_id: str, attach_id: str, pid: int) -> str:
+    listed = [entry for entry in claude._entries(move.QUICK_SECONDS) if entry.get("pid")]
+    empty = _screen(name, session_id)[1]
+    try:
+        tab = host_tab.of(session_id, attach_id, name, pid, lambda: listed)
+        shown = host_tab.read(tab, name) if tab else None
+        typed = host_tab.holds(tab, shown.typed) if tab and shown and shown.typed else host_tab.unsent(session_id, attach_id, name, pid, listed)
+    except SourceError as error:
+        return str(error)
+    is_shown = bool(tab and shown and not shown.doubt and not tab.unclear)
+    left, is_proven = host_tab.unsent_in_herdr(session_id, attach_id, name, pid, listed, is_shown, empty)
+    if typed or left:
+        raise SourceError(f"{name} did not stop: {typed or left}. A person can decide it in a terminal: steer stop {name}")
+    if tab and shown and shown.doubt:
+        return shown.doubt
+    if is_proven or (not attach_id and not tab and empty):
+        return ""
+    return tab.unclear if tab else NOT_SHOWN.format(name=shlex.quote(name))
+
+
+def _unsaved(folder: Path) -> str:
+    if not folder.is_dir() or not any((each / ".git").exists() for each in resolver.above(folder)):
+        return ""
+    places = (readers.git(folder, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir") or "").splitlines()
+    changes = readers.git(folder, "status", "--porcelain", "--untracked-files=all")
+    if len(places) != 2 or changes is None:
+        return f"git does not tell if {folder} holds changes that are not committed"
+    count = len(changes.splitlines())
+    if not count:
+        return ""
+    if Path(places[0]).resolve() != Path(places[1]).resolve():
+        return f"its worktree {folder} holds {count} changed {'file' if count == 1 else 'files'} that no commit has"
+    print(f"steer: {folder} is a main checkout with {count} changed {'file' if count == 1 else 'files'} that no commit has. The files stay, and STEER-IT cannot tell which session changed them", file=sys.stderr)
+    return ""
 
 
 def _is_own(session_id: str, below: list[processes.Process]) -> bool:

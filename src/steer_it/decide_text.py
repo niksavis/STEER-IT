@@ -56,7 +56,7 @@ EXAMPLE_HEAD = (
 FACTS = "Facts it rests on:"
 ORCHESTRATOR = "Orchestrator"
 HARNESS_ENV = "CLAUDE_CODE_SESSION_ID"
-PROVE = f"When this session has to be the {ORCHESTRATOR}, a person ends it and starts a new one in the workspace folder: steer start {ORCHESTRATOR} --role orchestrator"
+PROVE = "When this session has to be the Orchestrator, a person gives it the role once, in a terminal, and it goes on: "
 SESSION_LINE = "Session: Orchestrator ({short})"
 PULL_REQUEST = re.compile(r"\b(?:pull request|PR)\s*#?(\d+)", re.IGNORECASE)
 HEADS = "refs/heads/"
@@ -135,7 +135,7 @@ def session_line(environ: dict[str, str] | None = None, entries=None, command: s
     if not session or asks.process is None or role_holder.lead(asks.process, listed) != session:
         name = next((entry.get("name") for entry in listed if session and entry.get("sessionId") == session), None)
         who = f"the session named {name!r}" if name else "an unregistered session"
-        raise SourceError(f"{command} runs only in the session that STEER-IT proves as {ORCHESTRATOR}; this is {who}. Send the request to the Orchestrator. {PROVE}")
+        raise SourceError(f"{command} runs only in the session that STEER-IT proves as {ORCHESTRATOR}; this is {who}. Send the request to the Orchestrator. {PROVE}{role_holder.step(str(name or ''))}")
     return SESSION_LINE.format(short=session[:8])
 
 

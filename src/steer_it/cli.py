@@ -334,7 +334,9 @@ def main() -> int:
                 action="store_true",
                 help="for Claude Code; steer stop then ends the trun runs of this linked worktree and removes it",
             )
-        if name != "stop":
+        if name == "stop":
+            command.add_argument("--reason", metavar="TEXT", help="why the session ends, in one line; the log and steer status show it. An agent has to give it")
+        else:
             access = command.add_mutually_exclusive_group()
             access.add_argument("--sandbox", choices=control.SANDBOXES, help=f"for Codex; {'read-only' if name == 'attach' else 'workspace-write'} when not given")
             access.add_argument(
@@ -365,7 +367,7 @@ def main() -> int:
     command = commands.add_parser("move", help="bring a Claude Code session that runs in another window into STEER-IT; it ends there first")
     command.set_defaults(run=restart.take)
     command.add_argument("name", type=_name, nargs="?", help="the name of the session")
-    command.add_argument("--role", help="worker: open the session again in its own tab as a worker, so that STEER-IT knows it from then on and can restart it; a session that runs already gets no other role")
+    command.add_argument("--role", help="worker: open the session again in its own tab as a worker, so that STEER-IT knows it from then on and can restart it; orchestrator: make this session the Orchestrator where it is, only for a person; a session that runs already gets no other role")
     command.add_argument("--autocompact", metavar="SIZE", help="with --role: the autocompact size after it, such as 200k")
     command.add_argument("--setting", dest="choice", choices=(move.ASK, move.ALWAYS), help="always: move without a question when nothing that STEER-IT can see would be lost; ask is the default")
     command = commands.add_parser("up", help="start each session of a file that does not run yet")

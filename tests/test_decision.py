@@ -22,7 +22,7 @@ ACTION = f"gh pr merge 7 --repo made-up/orchard --merge --match-head-commit {HEA
 OPEN = json.dumps({"state": "OPEN", "isDraft": False, "headRefOid": HEAD, "statusCheckRollup": [{"name": "gates", "status": "COMPLETED", "conclusion": "SUCCESS"}]})
 
 
-NOT_PROVEN = "steer decide runs only in the session that STEER-IT proves as Orchestrator; this is {who}. Send the request to the Orchestrator. When this session has to be the Orchestrator, a person ends it and starts a new one in the workspace folder: steer start Orchestrator --role orchestrator"
+NOT_PROVEN = "steer decide runs only in the session that STEER-IT proves as Orchestrator; this is {who}. Send the request to the Orchestrator. When this session has to be the Orchestrator, a person gives it the role once, in a terminal, and it goes on: steer move {step} --role orchestrator"
 
 
 def own_process():
@@ -239,7 +239,7 @@ class DecideText(DecideAndVoid):
         self.assertEqual(self.written, [])
 
     def test_the_name_alone_does_not_decide(self):
-        named = NOT_PROVEN.format(who="the session named 'Orchestrator'")
+        named = NOT_PROVEN.format(who="the session named 'Orchestrator'", step="Orchestrator")
         other = subprocess.Popen(["sleep", "60"])
         self.addCleanup(other.wait)
         self.addCleanup(other.kill)
@@ -265,13 +265,13 @@ class DecideText(DecideAndVoid):
                 self.assertIn("\nSession: Orchestrator (0rch-mad)\n", said)
 
     def test_the_process_and_the_session_of_the_command_both_have_to_be_the_orchestrator(self):
-        self.refused(NOT_PROVEN.format(who="an unregistered session"), environ={})
-        self.refused(NOT_PROVEN.format(who="an unregistered session"), environ={"CLAUDE_CODE_SESSION_ID": "0ther"})
-        self.refused(NOT_PROVEN.format(who="the session named 'Orchestrator'"), entries=self.listed(pid=1))
+        self.refused(NOT_PROVEN.format(who="an unregistered session", step="NAME"), environ={})
+        self.refused(NOT_PROVEN.format(who="an unregistered session", step="NAME"), environ={"CLAUDE_CODE_SESSION_ID": "0ther"})
+        self.refused(NOT_PROVEN.format(who="the session named 'Orchestrator'", step="Orchestrator"), entries=self.listed(pid=1))
         for who in (caller.Caller(), caller.Caller(person=True), caller.Caller(process=(1, seat.started(1)))):
             with self.subTest(who=who):
                 self.who = who
-                self.refused(NOT_PROVEN.format(who="the session named 'Orchestrator'"))
+                self.refused(NOT_PROVEN.format(who="the session named 'Orchestrator'", step="Orchestrator"))
         self.who = caller.Caller(codex_or_copilot=True)
         self.refused("steer decide does not run in a Codex or Copilot session")
 
