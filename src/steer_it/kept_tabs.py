@@ -91,6 +91,10 @@ def before() -> Path:
     return state_folder() / BEFORE
 
 
+def can_keep() -> bool:
+    return entries.BOOT.exists()
+
+
 def identity(hosting: engine.Engine) -> str:
     pid = hosting.server()
     return f"{_boot()} {pid} {seat.started(pid)}"
@@ -110,6 +114,18 @@ def _boot() -> str:
 def read() -> tuple[str, list[Tab]]:
     kept = _best(_load(place()), _load(before()))
     return kept.running, kept.tabs
+
+
+def due(running: str) -> list[Tab]:
+    known, tabs = read()
+    if known != running and lives(known):
+        return []
+    return [tab for tab in tabs if tab.id and (known != running or not tab.handle)]
+
+
+def opened(running: str) -> list[Tab]:
+    known, tabs = read()
+    return [tab for tab in tabs if known == running and tab.id and tab.handle and not tab.stuck]
 
 
 def _best(*versions: Kept | None) -> Kept:
