@@ -43,7 +43,7 @@ def read() -> Room | None:
         room = Room(**found)
         whole = all(type(each) is int for each in (room.most, room.used)) and all(isinstance(each, str) for each in (room.holder, room.line))
         times = all(type(each) in (int, float) and math.isfinite(each) for each in (room.given, room.until))
-    except TypeError:
+    except (TypeError, OverflowError):
         return None
     sound = whole and times and room.holder and 0 <= room.used and 0 < room.most <= MOST_MESSAGES and room.until - room.given <= MOST_HOURS * HOUR
     return room if sound else None
@@ -130,9 +130,15 @@ def end(name: str) -> bool:
     return ended
 
 
-def stopped(name: str) -> None:
+def stopped(name: str, conversation: str) -> None:
+    def stops(room: Room | None) -> Room | None:
+        if room is None:
+            return None
+        entry = entries.read(room.holder)
+        return replace(room, line="") if room.holder == name or (entry and entry["conversation"] == conversation) else room
+
     with contextlib.suppress(SourceError, OSError, ValueError):
-        _change(lambda room: replace(room, line="") if room and room.holder == name else room)
+        _change(stops)
 
 
 def put_away(over: Room) -> None:

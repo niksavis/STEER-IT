@@ -42,7 +42,7 @@ def add(name: str, *, tool: str, folder: str, instead: str | None = None, **give
         values = {**dict.fromkeys(GIVEN), **given, "tool": tool, "folder": folder}
         if not _goes_on(old, values, instead):
             boxes.refusal(name)
-        line = line_of(old) if _same(old, values, instead) else secrets.token_hex(8)
+        line = line_of(old) if _same(old, values, None) else secrets.token_hex(8)
         return _begin({**old, **values, "name": name, "number": old.get("number", 0) + 1, "line": line})
 
 

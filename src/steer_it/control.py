@@ -438,7 +438,6 @@ def _stop(name: str, tool: str) -> None:
     if not (who := caller.find()).person:
         restart.may_stop(name, tool, who)
     tab, session = herdr.find(name, tool, codex.tabs() if tool == "codex" else {}) or (None, "")
-    listed = name
     chosen = _codex_record(codex.process(session or name)) if tool == "codex" else None
     if tool == "codex" and tab:
         herdr.close(tab)
@@ -447,7 +446,7 @@ def _stop(name: str, tool: str) -> None:
     with _event_log() as log:
         ended = end(name)
         _write(log, "stop", tool, ended)
-    room.stopped(listed)
+    room.stopped(name, ended)
     if tool == "claude":
         half_way.forget(ended)
         background_list.end(name)

@@ -156,18 +156,39 @@ class File(Held):
             self.listed("CHIEF", "ash")
         self.assertEqual((entries.read("CHIEF")["number"], room.left("W3", "CHIEF")), (1, 0))
 
-    def test_steer_stop_ends_the_room_of_each_tool_also_when_the_same_conversation_comes_back(self) -> None:
-        for tool in ("claude", "copilot"):
-            with self.subTest(tool):
+    def test_steer_stop_ends_the_room_by_name_by_id_and_by_a_new_name(self) -> None:
+        for tool, typed in (("claude", "CHIEF"), ("copilot", "CHIEF"), ("copilot", "oak"), ("claude", "BOSS")):
+            with self.subTest(tool=tool, typed=typed):
                 room.give("CHIEF", 8, 200)
-                with (
-                    mock.patch.object(control.caller, "find", return_value=mock.Mock(person=True)),
-                    mock.patch.object(control, "_action", return_value=lambda _name: "oak"),
-                    mock.patch.object(control.herdr, "find", return_value=None),
-                    mock.patch.object(control, "_end_record"),
-                ):
-                    control._stop("CHIEF", tool)
+                self.stop(typed, tool, "oak")
                 self.assertEqual((room.left("W3", "CHIEF"), room.why_over(room.read(), time.time())), (0, room.CLOSED))
+
+    def test_the_stop_of_another_session_leaves_the_room(self) -> None:
+        room.give("CHIEF", 8, 200)
+        self.stop("W3", "claude", "elm")
+        self.assertEqual(room.left("W3", "CHIEF"), 200)
+
+    def stop(self, typed: str, tool: str, conversation: str) -> None:
+        with (
+            mock.patch.object(control.caller, "find", return_value=mock.Mock(person=True)),
+            mock.patch.object(control, "_action", return_value=lambda _name: conversation),
+            mock.patch.object(control.herdr, "find", return_value=None),
+            mock.patch.object(control, "_end_record"),
+        ):
+            control._stop(typed, tool)
+
+    def test_a_start_that_takes_the_place_of_an_unused_conversation_gets_no_room(self) -> None:
+        room.give("CHIEF", 8, 200)
+        with mock.patch.object(entries, "busy", return_value=""), mock.patch.object(entries, "process", return_value={"pid": 9100, "began": 1, "boot": "b"}):
+            entries.close("CHIEF", 1)
+            entries.enter(*entries.add("CHIEF", tool="claude", folder="/", instead="oak", conversation="ash"))
+        self.assertEqual(room.left("W3", "CHIEF"), 0)
+
+    def test_a_number_that_no_clock_has_is_no_room(self) -> None:
+        room.give("CHIEF", 8, 200)
+        kept = json.loads(room.place().read_text())
+        room.place().write_text(json.dumps(kept | {"given": 10**400}))
+        self.assertIsNone(room.read())
 
     def test_the_file_lies_beside_the_list_and_only_the_person_reads_it(self) -> None:
         room.give("CHIEF", 8, 200)
