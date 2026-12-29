@@ -685,7 +685,8 @@ def _goal_bar(way_out: str, entered: bool, offered: cockpit.Bar, columns: int) -
     first, last = (OPENED_KEYS, OPENED_KEYS_LAST) if entered else (BOARD_KEYS, BOARD_KEYS_LAST)
     if columns >= (80 if len(offered) < 2 else GOAL_BAR_WIDE):
         return [("Esc", way_out), *first, *offered, *last]
-    return [("Esc", way_out), *first[entered or columns < 80 :], *offered]
+    short = [("Esc", way_out), *first[entered or columns < 80 :], *offered]
+    return short if sum(len(f" [{key}] {word} ") for key, word in short) <= columns else [("Esc", way_out), *offered]
 
 
 def _fits(columns: int, text: str) -> bool:
