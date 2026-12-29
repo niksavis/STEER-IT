@@ -306,6 +306,61 @@ class Merged(Workspace):
         git(self.main, "config", "merge.default", "union")
         self.stays("a merge rule of Git")
 
+    def renamed(self):
+        lines = [f"{number}\n" for number in range(30)]
+        (self.main / "a.txt").write_text("".join(lines))
+        self.commit(self.main, "long")
+        git(self.main, "push", "--quiet")
+        self.lane(files=(("a.txt", "".join(["work\n", *lines[1:]])),))
+        self.ask()
+        git(self.main, "mv", "a.txt", "a.gen")
+        (self.main / "a.gen").write_text("".join([*lines[:-1], "other\n"]))
+        self.commit(self.main, "renamed")
+        git(self.main, "push", "--quiet")
+
+    def test_a_merge_program_of_the_repository_is_not_started_and_proves_nothing(self):
+        started = self.top / "started"
+        git(self.main, "config", "merge.own.driver", f"touch '{started}'")
+        info = clean_git.common(self.main) / "info" / "attributes"
+        info.parent.mkdir(exist_ok=True)
+        wide = self.top / "wide"
+        git(self.main, "config", "core.attributesFile", str(wide))
+        self.renamed()
+        for place in (self.main / ".gitattributes", info, wide):
+            with self.subTest(place.name):
+                place.write_text("*.gen merge=own\n")
+                before = everything(self.top)
+                self.stays("1 of its commits is not on trunk")
+                self.assertEqual(changed(before, everything(self.top)), [])
+                git(self.main, "merge-tree", "trunk", "lane")
+                self.assertTrue(started.exists())
+                started.unlink()
+                place.unlink()
+
+    def test_a_union_rule_for_a_new_name_of_a_file_is_no_proof(self):
+        (self.main / ".gitattributes").write_text("*.gen merge=union\n")
+        lines = [f"{number}\n" for number in range(30)]
+        (self.main / "a.txt").write_text("".join(lines))
+        self.commit(self.main, "long")
+        git(self.main, "push", "--quiet")
+        self.lane(files=(("a.txt", "".join(lines[1:])),))
+        self.ask()
+        git(self.main, "mv", "a.txt", "a.gen")
+        (self.main / "a.gen").write_text("".join(["other\n", *lines[1:]]))
+        self.commit(self.main, "renamed")
+        git(self.main, "push", "--quiet")
+        self.stays("1 of its commits is not on trunk")
+
+    def test_a_union_rule_for_another_file_does_not_stop_the_proof(self):
+        (self.main / ".gitattributes").write_text("list merge=union\n")
+        (self.main / "list").write_text("a\n")
+        self.commit(self.main, "union")
+        git(self.main, "push", "--quiet")
+        self.lane()
+        (self.main / "list").write_text("a\nb\n")
+        self.squash()
+        self.goes("by a squash or a rebase")
+
     def test_a_repository_without_origin_keeps_everything(self):
         self.lane()
         self.land()

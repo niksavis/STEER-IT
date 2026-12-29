@@ -239,6 +239,9 @@ def merged(place: Path, tip: str, default: str, origin: Origin) -> Proof:
 def _special(place: Path, paths: bytes, *commits: str) -> bool:
     if run(place, "config", "--get", "merge.default", good=(0, 1)).stdout:
         return True
+    own = common(place) / "info" / "attributes"
+    if not absent(own) and b"merge" in own.read_bytes():
+        return True
     return any(attribute(place, "merge", paths, *source) for source in ((), *((f"--source={commit}",) for commit in commits)))
 
 
@@ -269,8 +272,9 @@ def _changes(place: Path, commits: list[str]) -> dict[str, set[bytes]]:
 def _adds_nothing(place: Path, tip: str, steps: list[Step]) -> bool:
     if not steps:
         return False
+    no_rules = f"--attr-source={os.fsdecode(run(place, 'hash-object', '-t', 'tree', '--stdin', given=b'').stdout).strip()}"
     with _objects_aside(place) as aside:
-        out = run(place, "-c", "merge.renormalize=false", "merge-tree", "--stdin", "--no-messages", given="".join(f"{each.commit} {tip}\n" for each in steps).encode(), extra=aside).stdout
+        out = run(place, no_rules, "-c", f"core.attributesFile={os.devnull}", "-c", "merge.renormalize=false", "merge-tree", "--stdin", "--no-messages", given="".join(f"{each.commit} {tip}\n" for each in steps).encode(), extra=aside | {"GIT_ATTR_NOSYSTEM": "1"}).stdout
     found = [tree.decode() if clean == b"1" else "" for clean, tree in JOINED.findall(out)]
     if len(found) != len(steps) or JOINED.sub(b"", out):
         raise GitError("git merge-tree gave an answer that STEER-IT cannot read")
