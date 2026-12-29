@@ -12,6 +12,7 @@ from steer_it.clean_saved import Move
 from steer_it.session import SourceError, visible
 
 ASIDE = ".steer-clean-"
+MOVED = "it has a new commit"
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,8 @@ def worktree(repository: Repository, tree: Tree, look: Callable[[], clean_use.Us
 def branch(repository: Repository, name: str, tip: str) -> Done:
     key = secrets.token_hex(8)
     try:
+        if clean_git.branches(repository.place).get(name, tip) != tip:
+            raise Unproved(MOVED)
         verdict = clean_judge.branch(repository, name, tip)
         until = clean_saved.save(key, repository, None, name, tip, name, verdict)
         if left := _drop_branch(repository.place, name, tip):
@@ -137,7 +140,7 @@ def _drop_branch(place: Path, name: str, tip: str) -> str:
     if name not in tips:
         return ""
     if tips[name] != tip:
-        return "it has a new commit"
+        return MOVED
     if name in {tree.branch for tree in clean_git.trees(place)} | clean_git.named_by_a_step(place):
         return "a worktree uses it"
     clean_git.run(place, "update-ref", "-d", clean_git.HEADS + name, tip)

@@ -253,6 +253,22 @@ class NotLost(Removal):
         self.assertIn("loose", self.branches())
         self.assertEqual(self.kept(), [])
 
+    def test_a_branch_that_moves_while_its_commits_are_saved_stays(self):
+        repository = clean._repository("app", self.main, clean_git.trees(self.main))
+        git(self.main, "branch", "loose", "lane")
+        tip, save = clean_git.text(self.main, "rev-parse", "loose"), clean_saved.save
+
+        def late(*given):
+            until = save(*given)
+            git(self.main, "update-ref", "refs/heads/loose", git(self.main, "commit-tree", "loose^{tree}", "-p", "loose", "-m", "late"))
+            return until
+
+        with mock.patch.object(clean_judge, "UNUSED_SECONDS", 0), mock.patch.object(clean_saved, "save", late), clean_saved.alone():
+            done = clean_remove.branch(repository, "loose", tip)
+        self.assertEqual((done.removed, done.text), (False, "it has a new commit"))
+        self.assertIn("loose", self.branches())
+        self.assertEqual(self.kept(), [])
+
     def test_a_lock_comes_back_with_its_words(self):
         git(self.main, "worktree", "lock", "--reason", "basicly lane: app-1", str(self.place))
         with mock.patch.object(clean_use, "_check_record"):

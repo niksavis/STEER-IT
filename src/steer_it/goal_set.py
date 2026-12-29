@@ -29,8 +29,6 @@ SECTION = "## Repository goals"
 ANCHOR = re.compile(r"\(anchor: (" + register.RECORD_ID.pattern + r")\)")
 NAMED = re.compile(r"(?<![\w.-])" + register.RECORD_ID.pattern + r"(?![\w-])")
 USAGE = "steer goal set --repo NAME --goal TEXT --proof COMMAND [--replace] [--by-orchestrator]"
-BY_ORCHESTRATOR = "Orchestrator ("
-OWNER = "the owner in a terminal"
 YES, NO = ("yes", "y"), ("no", "n")
 UNREADABLE = (SourceError, OSError, ValueError, subprocess.SubprocessError)
 
@@ -205,7 +203,7 @@ def _asked(ready: Ready, action: str, scan: goal.Scan, asked_by: str = "") -> tu
     if said not in YES:
         raise Pending(f"that was not yes or no, so the goal for {ready.repo} still waits; no goal was written")
     _unchanged(ready, action)
-    return OWNER, _now().isoformat(timespec="seconds"), said
+    return goal.OWNER, _now().isoformat(timespec="seconds"), said
 
 
 def _shows(text: str) -> bool:
@@ -369,10 +367,10 @@ def _field(data: dict, key: str) -> str:
 
 def _by_orchestrator(ready: Ready) -> tuple[str, str, str]:
     words = _required(ready, "set --by-orchestrator")
-    if ready.replaces and not ready.replaced.get("Confirmed", "").startswith(BY_ORCHESTRATOR):
+    if ready.replaces and not ready.replaced.get("Confirmed", "").startswith(goal.BY_ORCHESTRATOR):
         raise SourceError(f"steer goal set --by-orchestrator does not replace {ready.replaces}, a goal the owner confirmed. The owner replaces it: {goal.SET_GOAL.format(repo=ready.repo)} --replace")
     session = os.environ.get(decide_text.HARNESS_ENV, "")[:8]
-    return f"{BY_ORCHESTRATOR}{session})", _now().isoformat(timespec="seconds"), words[:TEXT_MAX]
+    return f"{goal.BY_ORCHESTRATOR}{session})", _now().isoformat(timespec="seconds"), words[:TEXT_MAX]
 
 
 def _required(ready: Ready, action: str) -> str:

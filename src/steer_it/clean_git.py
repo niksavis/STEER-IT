@@ -71,7 +71,7 @@ class Proof:
     how: str
 
 
-def run(place: Path, *words: str, given: bytes | None = None, good: tuple[int, ...] = (0,), online: bool = False, extra: dict[str, str] | None = None, silent: bool = False, seconds: int = SECONDS) -> subprocess.CompletedProcess[bytes]:
+def run(place: Path, *words: str, given: bytes | None = None, good: tuple[int, ...] = (0,), online: bool = False, extra: dict[str, str] | None = None, seconds: int = SECONDS) -> subprocess.CompletedProcess[bytes]:
     kept = {name: value for name, value in os.environ.items() if not name.startswith("GIT_") and name != "SSH_ASKPASS"}
     source = {"input": given} if given is not None else {"stdin": subprocess.DEVNULL}
     try:
@@ -83,8 +83,9 @@ def run(place: Path, *words: str, given: bytes | None = None, good: tuple[int, .
     verb = next(word for word in words if word[0] != "-" and "=" not in word)
     if done.returncode not in good:
         raise GitError(f"git {verb} failed")
-    if silent and done.stderr:
-        raise GitError(f"git {verb} could not read everything ({visible(os.fsdecode(done.stderr.splitlines()[0]))}), so nothing is removed here")
+    said = [row for row in rows(done.stderr) if not row.startswith("hint:")]
+    if not online and not done.returncode and said:
+        raise GitError(f"git {verb} could not read everything ({visible(said[0])}), so nothing is removed here")
     return done
 
 
@@ -117,7 +118,7 @@ def stands_on(place: Path) -> tuple[str, str]:
 
 def trees(place: Path) -> list[Tree]:
     found = []
-    for block in os.fsdecode(run(place, "worktree", "list", "--porcelain", "-z", silent=True).stdout).split("\0\0"):
+    for block in os.fsdecode(run(place, "worktree", "list", "--porcelain", "-z").stdout).split("\0\0"):
         facts = dict(part.partition(" ")[::2] for part in block.strip("\0").split("\0") if part)
         if "worktree" in facts:
             path = Path(facts["worktree"])
@@ -141,9 +142,16 @@ def _entries(home: Path) -> list[str]:
     return [] if absent(home / "worktrees") else sorted(os.listdir(home / "worktrees"))
 
 
+def check_health(place: Path) -> None:
+    found = run(place, "fsck", "--connectivity-only", "--no-dangling", "--no-progress", good=tuple(range(256)))
+    said = [row for row in rows(found.stderr) + rows(found.stdout) if not row.startswith("hint:")]
+    if said or found.returncode:
+        raise GitError(f"git fsck reports damage ({visible(said[0]) if said else f'exit code {found.returncode}'}), so nothing is removed here")
+
+
 def check_entries(place: Path, trees: list[Tree]) -> None:
     home = common(place)
-    if any(rows(run(place, "for-each-ref", "--format=%(symref)", HEADS, silent=True).stdout)):
+    if any(rows(run(place, "for-each-ref", "--format=%(symref)", HEADS).stdout)):
         raise GitError("one of its branches is only another name for a branch, so nothing is removed here")
     listed = Counter((tree.path.resolve(), tree.branch or tree.head) for tree in trees[1:])
     for name in _entries(home):
@@ -166,8 +174,19 @@ def _named(home: Path, admin: Path) -> tuple[Path, str] | None:
 
 
 def branches(place: Path) -> dict[str, str]:
-    lines = rows(run(place, "for-each-ref", "--format=%(objectname) %(refname)", HEADS, silent=True).stdout)
-    return {name.removeprefix(HEADS): tip for tip, _, name in (line.partition(" ") for line in lines)}
+    lines = rows(run(place, "for-each-ref", "--format=%(objectname) %(refname)", HEADS).stdout)
+    listed = {name.removeprefix(HEADS): tip for tip, _, name in (line.partition(" ") for line in lines)}
+    home = common(place) / HEADS
+    if not stat.S_ISDIR(home.lstat().st_mode):
+        raise GitError("the folder of its branches is a link or a file, so nothing is removed here")
+    for path in _files(home):
+        name = str(path.relative_to(home))
+        if name.endswith(".lock"):
+            continue
+        said = "" if path.is_symlink() else os.fsdecode(path.read_bytes()).strip()
+        if name not in listed or said != listed[name] and not said.startswith("ref: "):
+            raise GitError(f"the file of its branch {visible(name)} does not say what Git lists, so nothing is removed here")
+    return listed
 
 
 def fetch(place: Path) -> None:
@@ -340,7 +359,12 @@ def commits_in(place: Path, ref: str) -> list[str]:
 def commits_of(admin: Path) -> list[str]:
     found = []
     for path in (admin / "ORIG_HEAD", admin / "FETCH_HEAD", admin / "REBASE_HEAD", *_files(admin / "refs")):
-        found += [line.split()[0] for line in rows(content(path)) if COMMIT.match(line)]
+        lines = rows(content(path))
+        if not all(COMMIT.match(line) for line in lines) or not lines and path.name != "FETCH_HEAD" and not absent(path):
+            raise GitError(f"{path.name} in its Git folder cannot be read")
+        found += [line.split()[0] for line in lines]
+    if not _both(admin / "logs" / "HEAD"):
+        raise GitError("Git kept no history of its folder, so STEER-IT cannot see if work was dropped there")
     return found + [commit for path in _files(admin / "logs") for commit in _both(path)]
 
 
@@ -364,14 +388,21 @@ def _log(path: Path) -> list[tuple[str, float, str]]:
 
 
 def _both(path: Path) -> list[str]:
-    return [word for line in rows(content(path)) for word in line.split()[:2] if COMMIT.fullmatch(word)]
+    return [word for line in rows(content(path)) for word in _pair(line)]
+
+
+def _pair(line: str) -> list[str]:
+    words = line.split()[:2]
+    if len(words) != 2 or not all(COMMIT.fullmatch(word) for word in words):
+        raise GitError("the history of a branch in the Git folder cannot be read")
+    return words
 
 
 def _entry(line: str) -> tuple[str, float, str]:
     head, _, message = line.partition("\t")
     words = head.split()
     try:
-        return words[1], float(words[-2]), message
+        return _pair(line)[1], float(words[-2]), message
     except (IndexError, ValueError):
         raise GitError("the history of a branch in the Git folder cannot be read") from None
 

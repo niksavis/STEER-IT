@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TextIO
 
-from steer_it import caller, claude, codex, copilot, copilot_list, engine, half_way, herdr, lifecycle, resolver, restart, role, role_choice, role_holder, start_values, still_runs, tracker, wall
+from steer_it import caller, claude, codex, copilot, copilot_list, engine, half_way, herdr, lifecycle, resolver, restart, role, role_choice, role_holder, start_values, still_runs, tracker, up_tab, wall
 from steer_it.session import FULL_ACCESS, NAMES, SourceError, check_state_folder, private, prompt_text, state_folder
 
 DRIVERS = {"claude": claude, "codex": codex, "copilot": copilot}
@@ -21,6 +21,8 @@ FULL_ACCESS_SAID = "{tool} gets full access: it runs every tool and command with
 SAVE_FOR_A_PERSON = "only a person saves the choices for a role. Start the session without --save, or ask the person to run the command"
 SAVE_NEEDS_A_ROLE = "--save is for --role orchestrator and --role overseer"
 FULL_ACCESS_FOR_A_PERSON = "only a person gives full access. An agent session cannot. Start the session without --full-access, or ask the person to start it"
+OPENS = "opens in a tab of STEER-IT."
+HAS_A_TAB = "has a tab of STEER-IT already."
 FIRST_MESSAGES = "first-messages"
 FIRST_MESSAGE_KEPT = 3600
 CODEX_DROPS = "Codex drops the first message if you go back at its question about folder trust."
@@ -29,7 +31,7 @@ TRACKER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 def start(
     name: str | None, tool: str | None, sandbox: str | None, here: bool = False, ends_worktree: bool = False, effort: str | None = None, save: bool = False,
-    unsaved: bool = False, **task: str | None,
+    unsaved: bool = False, tabs: up_tab.Tabs | None = None, **task: str | None,
 ) -> int:
     hosted, in_cockpit = engine.leave_hosted(), engine.leave_cockpit()
     kept = began = None
@@ -62,6 +64,8 @@ def start(
         print(f"steer: {error}", file=sys.stderr)
         return 1
     try:
+        if tabs is not None:
+            return _refusable(_start_in_own_tab, tabs, str(name), tool, sandbox, task)
         if herdr.inside() and not here and not hosted:
             return _refusable(_start_in_tab, name, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began)
         own = None if given is None and tool == "codex" else name
@@ -164,19 +168,30 @@ def reap() -> None:
         print(f"steer: could not end the sessions of stopped parents: {error}", file=sys.stderr)
 
 
-def open_again(name: str, tool: str, sandbox: str | None = None) -> int:
-    return _refusable(_tab_for, name, tool, sandbox)
+def open_again(name: str, tool: str, sandbox: str | None = None, tabs: up_tab.Tabs | None = None) -> int:
+    return _refusable(_tab_for, name, tool, sandbox, tabs)
 
 
-def show(name: str, tool: str) -> int:
+def show(name: str, tool: str, tabs: up_tab.Tabs | None = None) -> int:
+    if tabs is not None:
+        return _refusable(_show_in_own_tab, tabs, name)
     return _refusable(lambda: None if not herdr.inside() or herdr.find(name, tool, {}) else _tab_for(name, tool))
 
 
-def _tab_for(name: str, tool: str, sandbox: str | None = None) -> None:
+def _show_in_own_tab(tabs: up_tab.Tabs, name: str) -> None:
+    if tabs.show(name):
+        print(f"{name} {OPENS}")
+
+
+def _tab_for(name: str, tool: str, sandbox: str | None = None, tabs: up_tab.Tabs | None = None) -> None:
     _full_access(tool, sandbox)
     if tool != "claude":
         wall.refuse_linked_start()
-    herdr.open_tab(name, tool, _program(), "attach", name, "--tool", tool, *_access_options(sandbox))
+    argv = [_program(), "attach", name, "--tool", tool, *_access_options(sandbox)]
+    if tabs is None:
+        herdr.open_tab(name, tool, *argv)
+    elif tabs.attach(name, tool, argv):
+        print(f"{name} {OPENS}")
 
 
 def _access_options(sandbox: str | None) -> list[str]:
@@ -340,23 +355,49 @@ def _start_in_tab(
         except SourceError as error:
             print(f"steer: {name} runs, but its Herdr tab did not open: {error}", file=sys.stderr)
         return
-    DRIVERS[tool].check(name, sandbox, **{option: value for option, value in task.items() if option != "role"})
+    given, argv = _for_a_tab(name, tool, sandbox, task, "--here")
+    argv += [*(["--ends-worktree"] if folder else []), *(["--save"] if began else _unsaved(given))]
+    mark = ["env", f"{engine.FROM_COCKPIT}=1"] if in_cockpit else []
+    try:
+        herdr.open_tab(name or tool, tool, *mark, *argv)
+    except BaseException:
+        _end_kept(given.get("prompt"))
+        raise
+    print(" ".join([f"{name or tool} opens in a new Herdr tab.", *(["It saves the choices when the session begins."] if began else []), *_hints(tool, given)]))
+
+
+def _start_in_own_tab(tabs: up_tab.Tabs, name: str, tool: str, sandbox: str | None, task: dict[str, str | None]) -> None:
+    given, argv = _for_a_tab(name, tool, sandbox, task)
+    opened = False
+    try:
+        opened = tabs.start(name, tool, [*argv, *_unsaved(given)], approves=tool == "codex" and sandbox != FULL_ACCESS)
+    finally:
+        if not opened:
+            _end_kept(given.get("prompt"))
+    print(" ".join([f"{name} {OPENS}", *_hints(tool, given)]) if opened else f"{name} {HAS_A_TAB}")
+
+
+def _for_a_tab(name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], *where: str) -> tuple[dict[str, str | None], list[str]]:
+    if tool in NEED_WINDOW:
+        DRIVERS[tool].check(name, sandbox, **{option: value for option, value in task.items() if option != "role"})
     if tool == "copilot" and name:
         copilot_list.check(name)
     given = dict(task)
     if given.get("prompt"):
         given["prompt"] = _keep_for_the_tab(str(given["prompt"]))
     options = [f"--{option}={value}" for option, value in given.items() if value]
-    options += [*_access_options(sandbox), *(["--ends-worktree"] if folder else []), *(["--save"] if began else ["--unsaved"] if str(given.get("role")).casefold() in role_choice.KINDS else [])]
     named = [name] if name and tool != "codex" else []
-    mark = ["env", f"{engine.FROM_COCKPIT}=1"] if in_cockpit else []
-    try:
-        herdr.open_tab(name or tool, tool, *mark, _program(), "start", *named, "--tool", tool, "--here", *options)
-    except BaseException:
-        _end_kept(given.get("prompt"))
-        raise
-    hints = [CODEX_DROPS] if tool == "codex" and given.get("prompt") else [copilot.DEFAULT_MODEL] if tool == "copilot" and not given.get("model") else []
-    print(" ".join([f"{name or tool} opens in a new Herdr tab.", *(["It saves the choices when the session begins."] if began else []), *hints]))
+    return given, [_program(), "start", *named, "--tool", tool, *where, *options, *_access_options(sandbox)]
+
+
+def _unsaved(given: dict[str, str | None]) -> list[str]:
+    return ["--unsaved"] if str(given.get("role")).casefold() in role_choice.KINDS else []
+
+
+def _hints(tool: str, given: dict[str, str | None]) -> list[str]:
+    if tool == "codex" and given.get("prompt"):
+        return [CODEX_DROPS]
+    return [copilot.DEFAULT_MODEL] if tool == "copilot" and not given.get("model") else []
 
 
 def _keep_for_the_tab(prompt: str) -> str:

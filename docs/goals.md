@@ -1,8 +1,54 @@
-# Goals of today
+# Goals
+
+STEER-IT has two kinds of goals:
+
+- A **goal that runs** says where the workspace or a project is going. It runs until you end it or confirm that it is reached. The page of goals in the cockpit shows it, with the running sessions that took a task of it.
+- A **goal of today** says what a project delivers today. It ends with the day. The check of orders uses it. The page of goals calls it "Order goal of today" and names who confirmed it: you, the Orchestrator, or, in quotation marks, the name that your own [`confirm` program](#settings-that-you-can-add) gives. When an agent wrote the goal of today down for you, the page says "you, says an agent".
+
+## Start goals that run
+
+1. Write the goals in a file, for example `goals.toml`. A goal without `project` belongs to the workspace and can have parts.
+
+   ```toml
+   [[goal]]
+   title = "Open the shop"
+   goal = "A customer can order and pay on the start page."
+   since = 2026-01-31
+   next = "The first paid order"
+
+   [[goal.part]]
+   title = "Payment"
+   goal = "A customer can pay with a card."
+   records = ["shop-12", "shop-15"]
+
+   [[goal]]
+   project = "launch"
+   title = "Start page"
+   goal = "The start page is online."
+   ```
+
+2. Run this in a terminal in the workspace:
+
+   ```sh
+   steer goal start --file goals.toml
+   ```
+
+3. STEER-IT shows each goal and asks once. Only `yes` or `y` starts them. With any other answer, no goal starts.
+4. Press `b` in the cockpit to see them.
+
+`title` and `goal` are needed. `since` is the day from which the goal counts; without it, that is today. `records` names the tasks that belong to the goal, and the page counts the tasks below each of them. It counts a named task itself only when no task is below it. `next`, `reason` and `proposed_by` are texts that the page shows.
+
+The goals are stored in the task store of the workspace, in a task with the title "Goals of this workspace". Who can read the task store can read the goals. When you share or publish the task store, you share the goals with it. STEER-IT writes your yes to its own folder on this computer first. When the task store cannot be reached, the yes stays there, and the cockpit tries again each minute. The page then says "not stored yet" and why.
+
+`steer goal start` refuses a goal with the same title that runs already, a text with a path or a secret that the task store would hide, and every start inside a coding agent. The task store does not know each form of a path or a password, so read the text before you answer yes. An agent can write to the task store itself, but the page does not count a goal that an agent wrote there. A program of your user account that sets out to look like you can still get around this.
+
+There is no command yet that changes, reaches or stops a goal.
+
+## Goals of today
 
 A goal says what a project delivers today and how you see that it is done. `steer send --order` needs a goal of today for the project of the order.
 
-## Set a goal yourself
+### Set a goal yourself
 
 Run this in a terminal in the workspace. STEER-IT shows the goal and asks yes or no. Only yes writes it.
 
@@ -12,7 +58,7 @@ steer goal set --repo launch --goal "Put the start page online" --proof "git -C 
 
 The proof is one `gh`, `git` or `basicly` command that names the project. A project has one goal for each UTC day. To change it, add `--replace`.
 
-## Confirm a goal that the Orchestrator asks for
+### Confirm a goal that the Orchestrator asks for
 
 The Orchestrator runs the same command. Then no question shows in its session. STEER-IT keeps the request, and `steer status` says that a goal waits. Read and answer it in a terminal in the workspace:
 
@@ -28,7 +74,7 @@ This works for an Orchestrator in Claude Code, Codex and Copilot. `steer goal co
 
 A request holds the goal, the proof and a digest of both. When one of them changes before you answer, STEER-IT refuses the request and writes nothing. It does the same when the project gets another goal while the question is open, and when the text holds characters that a terminal does not show. A request ends with its UTC day, or when you set a goal for the project yourself.
 
-## Settings that you can add
+### Settings that you can add
 
 Without settings, you alone decide about each goal. The section `[goal]` of `.steer-it/workspace.toml` can add two things:
 

@@ -358,7 +358,7 @@ class Kept(Workspace):
         admin = clean_git.own(self.place)
         for name in clean_git.OPEN_STEPS:
             with self.subTest(name):
-                (admin / name).write_text("x")
+                (admin / name).write_text(git(self.place, "rev-parse", "HEAD") + "\n" if name.endswith("_HEAD") else "x")
                 self.stays("a merge, rebase or bisect is open in it")
                 (admin / name).unlink()
 

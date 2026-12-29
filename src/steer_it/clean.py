@@ -127,6 +127,7 @@ def _in(name: str, place: Path, users: clean_use.Users, prepare: Callable[[Path]
     taken, busy = {tree.branch for tree in trees}, clean_git.named_by_a_step(place)
     try:
         clean_git.check_entries(place, trees)
+        clean_git.check_health(place)
         prepare(place)
         repository = _repository(name, place, trees)
     except GitError as error:
@@ -139,7 +140,10 @@ def _in(name: str, place: Path, users: clean_use.Users, prepare: Callable[[Path]
         if branch in busy - taken:
             item = _item(name, BRANCH, branch, branch, tip, "", OPEN)
             found.append(Candidate(replace(item, size=_size(item, place, repository.known))))
-        elif branch not in taken and branch != repository.origin.default:
+        elif branch == repository.origin.default and branch not in taken:
+            if not clean_git.is_ancestor(place, tip, repository.known):
+                found.append(Candidate(_item(name, BRANCH, branch, branch, tip, "", f"it is the default branch, and {clean_git.ORIGIN} does not have all of its commits")))
+        elif branch not in taken:
             found.append(_judged(Candidate(_item(name, BRANCH, branch, branch, tip, ""), repository), lambda branch=branch, tip=tip: clean_judge.branch(repository, branch, tip)))
     return found
 

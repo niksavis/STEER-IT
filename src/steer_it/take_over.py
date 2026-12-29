@@ -2,7 +2,7 @@ import json
 import shlex
 from pathlib import Path
 
-from steer_it import caller, claude, move, role, role_holder
+from steer_it import bring, caller, claude, move, role, role_holder
 from steer_it.session import SourceError
 
 
@@ -14,22 +14,23 @@ def allowed(name: str, kind: str, who: caller.Caller) -> None:
 def options(given: list[str], kind: str, folder: str, agent: str = "") -> list[str]:
     task = role.task("claude", {"role": kind}, Path(folder))
     hooks = json.loads(task["hooks"]) if task.get("hooks") else role.state_hooks()
+    hooks = role.with_messages(hooks)
     pairs = _pairs(given)
     if agent and agent != task.get("agent") and not any(option == "--agent" for option, _ in pairs):
         pairs.append(("--agent", agent))
     own = any(option == "--agent" and value != claude.NO_AGENT for option, value in pairs)
     chosen = {} if own else {f"--{option}": task[option] for option in ("agent", "agents") if task.get(option)}
-    kept, text, settings = [], task.get("system") or "", {}
+    kept, texts, settings = [], [text for text in (task.get("system"), bring.TOLD) if text], {}
     for option, value in pairs:
         if option == "--settings":
             settings = _object(value)
-        elif option == "--append-system-prompt" and text:
-            text = value if text in value else f"{value}\n{text}"
+        elif option == "--append-system-prompt" and value is not None:
+            texts = [value, *(text for text in texts if text not in value)]
         elif option not in chosen:
             kept += [option] if value is None else [option, value]
     before = settings.get("hooks") if isinstance(settings.get("hooks"), dict) else {}
-    settings["hooks"] = before | {event: [*(old := before.get(event) or []), *(each for each in added if each not in old)] for event, added in hooks.items()}
-    return ["--settings", json.dumps(settings), *(word for pair in chosen.items() for word in pair), *(["--append-system-prompt", text] if text else []), *kept]
+    settings["hooks"] = role.joined(before, hooks)
+    return ["--settings", json.dumps(settings), *(word for pair in chosen.items() for word in pair), "--append-system-prompt", "\n".join(texts), *kept]
 
 
 def _pairs(given: list[str]) -> list[tuple[str, str | None]]:

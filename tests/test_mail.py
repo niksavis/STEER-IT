@@ -11,10 +11,11 @@ import unittest
 from collections import Counter
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cli, entries, mail, mail_command
+from steer_it import bring, bring_kept, cli, entries, mail, mail_command
 from steer_it.session import SourceError, state_folder
 from tests import mail_kill
 
@@ -1062,6 +1063,19 @@ class Command(Boxes):
     def session(self, name: str) -> Iterator[None]:
         with mock.patch.object(mail_command, "me", return_value=(name, 1)), mock.patch.object(mail_command, "RULES", self.rules):
             yield
+
+    def test_send_says_at_once_that_a_message_waits_because_the_receiver_got_twenty(self) -> None:
+        entry = (entries.read("W1") or {}) | {"process": {"pid": 4242, "began": 7, "boot": "b"}}
+        place = bring_kept.place((4242, 7, "claude"))
+        place.parent.mkdir(parents=True, exist_ok=True)
+        most = bring.MOST_FROM_ONE
+        with mock.patch.object(entries, "read", side_effect=lambda name: entry if name == "W1" else None):
+            for sent, waits in (({}, False), ({"O1": most - 1}, False), ({"O2": most}, False), ({"O1": most}, True)):
+                with self.subTest(sent):
+                    place.write_text(json.dumps(asdict(bring.Kept(sent=sent))))
+                    code, said = self.said("O1", "send", "W1", f"rain {sent}", "--allow-vendor", "github")
+                    short = said.split()[1]
+                    self.assertEqual((code, said), (0, f"Stored: {short}\n" + (f"{short}: stored ({bring_kept.holds('W1', 'O1')})\n" if waits else "")))
 
     def test_a_question_goes_there_and_the_answer_comes_back(self) -> None:
         code, said = self.said("O1", "send", "W1", "which tree?", "--question")

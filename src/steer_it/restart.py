@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from steer_it import asked, boxes, caller, claude, delivery, entries, half_way, host_tab, idle, lifecycle, move, own_tab, processes, ready, resolver, role, role_holder, seat, seen, start_values, take_over, turn_end
+from steer_it import asked, boxes, caller, claude, delivery, entries, half_way, host_tab, idle, lifecycle, move, other_list, own_tab, processes, ready, resolver, role, role_holder, seat, seen, start_values, take_over, turn_end
 from steer_it.session import Group, Session, SourceError, environment, state_folder, tokens
 
 FOLDER = half_way.FOLDER
@@ -777,7 +777,7 @@ def _detached(session: move.Offer, then: str) -> None:
 
 def _window(session: move.Offer) -> int | None:
     found = processes.every().values()
-    return next((each.pid for each in found if host_tab.can_open(host_tab._words(each.pid), session.id, session.name, _others, each.state in processes.STOPPED)), None)
+    return next((each.pid for each in found if host_tab.can_open(host_tab._words(each.pid), session.id, session.name, _others, each.state in processes.STOPPED) and not other_list.proven(each.pid, session.id)), None)
 
 
 def _others() -> list[dict]:
@@ -1025,7 +1025,8 @@ def _open_left(place: Path, note: dict) -> list[str]:
         try:
             host = host_tab.of(session_id, left.attach_id, name, listed=_others)
         except SourceError as error:
-            raise SourceError(f"STEER-IT did not open {name} again: {error}. {then}") from None
+            unsaved = " Unsent text in a tab is not saved." if isinstance(error, host_tab.SeveralTabs) else ""
+            raise SourceError(f"STEER-IT did not open {name} again: {error}.{unsaved} {then}") from None
         if not Path(folder).is_dir():
             raise SourceError(f"STEER-IT did not open {name} again: its folder {shlex.quote(folder)} is gone. The conversation is saved. Put the folder back and try again ({again}), or forget it: delete {shlex.quote(str(place))}")
         session = move.Offer(session_id, name, folder, left.pid, left.began, _saved_options(left.attach_id), left.opens_in, left.opens_in != UNKNOWN, "", keeps=True)

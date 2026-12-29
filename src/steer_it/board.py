@@ -286,7 +286,7 @@ def _project(canvas: Canvas, top: int, high: int, grid: Grid, name: str, rows: l
     at += 2 if count or today else 0
     goal = visible(str(view.goals.get(root) or ""))
     if not goal:
-        canvas.put(at if at < end else end, 2, "no goal for today" if at < end else "", SOFT)
+        canvas.put(at if at < end else end, 2, view.no_goal if at < end else "", SOFT)
         at += 2
     lines = [f"goal: {text}" for text in wrap(goal, room - 6, 1)] if end - at == 1 else wrap(f"goal: {goal}", room, end - at)
     for text in lines if goal and end > at else []:

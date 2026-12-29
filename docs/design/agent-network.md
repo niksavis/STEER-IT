@@ -1,6 +1,6 @@
 # A network of agents that works on goals
 
-Record: steerly-lnxrvm.94825. The message store and `steer mail` are built. Everything else on this page is a plan for version 0.1.0. How each part works is in [the details](agent-network-details.md).
+Record: steerly-lnxrvm.94825. The message store, `steer mail` and the hooks that bring messages to a Claude Code session in a terminal tab of STEER-IT are built. Everything else on this page is a plan for version 0.1.0. How each part works is in [the details](agent-network-details.md).
 
 ## What it does
 

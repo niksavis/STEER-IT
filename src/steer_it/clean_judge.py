@@ -74,6 +74,8 @@ def _merged(repository: Repository, branch: str, tip: str) -> str:
     log = clean_git.log_of(repository.place, clean_git.HEADS + branch)
     if not log:
         raise Unproved("Git kept no history of its branch, so STEER-IT cannot see if work began on it")
+    if log[-1][0] != tip:
+        raise Unproved("the history of its branch does not end at its last commit, so a part of it is missing")
     since = time.time() - log[-1][1]
     if since < QUIET_SECONDS:
         raise Unproved(f"its branch changed {clean_git.ago(log[-1][1])} ago; it stays for {QUIET_SECONDS // 60} min after that")

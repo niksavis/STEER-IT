@@ -9,6 +9,9 @@ from steer_it.start_steps import RECORD_PREFIX
 
 DAILY = 3
 DEFERRED_SECONDS = 10
+BY_ORCHESTRATOR = "Orchestrator ("
+OWNER = "the owner in a terminal"
+AGENT = "agent:"
 ACTIVE = ("open", "in_progress")
 UNCLOSED = ("open", "in_progress", "blocked", "deferred")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")

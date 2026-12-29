@@ -173,8 +173,9 @@ class RunTests(unittest.TestCase):
         return done.returncode, done.stdout, done.stderr
 
     def test_the_jobs_together_run_each_test_once(self):
+        self.enterContext(mock.patch.dict(run_tests.SHARES, dict.fromkeys(self.names, 2)))
         whole = Counter(run_tests.expected(self.folder, [run_tests.ALL])[run_tests.ALL])
-        for total in (1, 2, 3, 4):
+        for total in (1, 2, 3, 4, 5, 6):
             with self.subTest(total=total):
                 ran = Counter()
                 for index in range(total):
