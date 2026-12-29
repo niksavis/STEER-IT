@@ -326,6 +326,48 @@ class Again(Waits):
         self.assertEqual(self.event("SessionStart", source="clear"), (0, ""))
         self.assertIn("20 messages from O1", self.state(key)[1])
 
+    def lost(self) -> str:
+        key = self.send("O1", "W1", mail.QUESTION, "which tree?")
+        self.assertEqual(self.event("SessionStart", source="startup")[0], bring.WAKES)
+        return key
+
+    def test_a_message_whose_wake_was_lost_says_why_it_waits(self) -> None:
+        key, why = self.lost(), ("stored", bring_wait.NO_TURN.format(name="W1"))
+        self.assertEqual(self.state(key), ("stored", ""))
+        self.assertEqual((self.event("Stop"), self.state(key)), ((0, ""), why))
+        self.assertEqual((self.event("UserPromptSubmit", prompt="hello"), self.state(key)), ((0, ""), why))
+        self.assertEqual(self.event("Stop")[0], bring.WAKES)
+        self.assertEqual((self.event("Stop"), self.state(key)), ((0, ""), why))
+
+    def test_each_waiting_message_has_the_reason_of_the_last_look(self) -> None:
+        old = self.lost()
+        self.event("UserPromptSubmit", prompt="hello")
+        new = self.send("O2", "W1", mail.NOTE, "rain")
+        self.screens = [host_tab.Screen("❯ half", typed="half")]
+        self.assertEqual(self.event("Stop"), (0, ""))
+        for key in (old, new):
+            self.assertEqual(self.state(key), ("stored", bring_wait.TYPED.format(name="W1")))
+        self.screens = [CLEAR]
+        code, said = self.event("UserPromptSubmit", prompt="half")
+        self.assertEqual((code, "> rain" in said, self.state(new)), (bring.WAKES, True, ("stored", "")))
+        self.assertEqual(self.state(old), ("stored", bring_wait.NO_TURN.format(name="W1")))
+
+    def test_a_reason_changes_when_the_person_sends_the_typed_text(self) -> None:
+        for screen, sent, reason in ((host_tab.Screen("❯ half", typed="half"), {}, "text that was not sent"), (CLEAR, {"O1": (1000.0,) * bring.MOST_FROM_ONE}, "20 messages from O1")):
+            with self.subTest(reason), self.process((4242, 300 + len(sent), "claude")):
+                key = self.lost()
+                self.event("UserPromptSubmit", prompt="hello")
+                bring_wait._change(OWNER, lambda kept, sent=sent: replace(kept, sent={each: (self.now,) * len(times) for each, times in sent.items()}))
+                self.screens = [screen]
+                self.assertEqual(self.event("Stop"), (0, ""))
+                self.assertIn(reason, self.state(key)[1])
+                self.screens = [CLEAR]
+                self.assertEqual(self.event("UserPromptSubmit", prompt="half"), (0, ""))
+                self.assertEqual(self.state(key), ("stored", bring_wait.NO_TURN.format(name="W1")))
+                self.assertEqual(self.event("Stop")[0], bring.WAKES)
+                mail.withdraw("O1", mail.code(key), self.rules)
+                self.take("W1")
+
     def test_a_message_that_was_read_before_a_restart_waits_and_the_sender_reads_why(self) -> None:
         cases = (("O1", "y\n" * 4090, CLEAR, "steer mail read"), ("O2", "plant", host_tab.Screen("❯ half", typed="half"), "text that was not sent"))
         for number, (sender, text, screen, reason) in enumerate(cases, 2):
