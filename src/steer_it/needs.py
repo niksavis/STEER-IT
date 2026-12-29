@@ -141,17 +141,27 @@ def _holder(entry: dict) -> str | None:
 
 
 def keeps_its_own(folder: Path) -> bool:
-    return (folder / VAULT).is_file() or (folder / LEDGER).is_dir()
+    if (folder / VAULT).is_file():
+        return True
+    try:
+        return any((folder / LEDGER).iterdir())
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
 
 
 def blocks(root: Path, aims: dict[str, str], records: list[dict], unread: Collection[str] = ()) -> list[tuple[str, str | None, list[dict] | None, list[dict]]]:
     found = []
-    for name, folder in [(root.name, root), *((path, root / path) for path in projects_of(root))]:
+    places = [(root.name, root), *((path, root / path) for path in projects_of(root))]
+    listed, is_named = {prefix_of(folder) for _, folder in places}, (root / VAULT).is_file()
+    beyond = [entry for entry in records if entry.get("project") not in listed and (_holder(entry) or not is_named)]
+    for name, folder in places:
         if vault_of(folder if keeps_its_own(folder) else root) in unread:
             found.append((name, aims.get(name), None, []))
             continue
         prefix = prefix_of(folder)
-        mine = [entry for entry in records if entry.get("project") == prefix]
+        mine = [*(entry for entry in records if entry.get("project") == prefix), *(beyond if folder == root else [])]
         held = [entry for entry in mine if _holder(entry) and entry.get("status") in goal.ACTIVE]
         ready = [entry for entry in mine if not _holder(entry) and entry.get("ready") is True and entry.get("status") == "open"]
         found.append((name, aims.get(name), held, ready))
