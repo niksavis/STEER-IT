@@ -221,7 +221,7 @@ STEER-IT itself makes no network call. Some programs that it starts can:
 - `steer up` runs `codex login status` to check that Codex is ready.
 - `steer decide` runs `gh pr view` and `git ls-remote` to check a merge or a push.
 - `steer goal set` runs the confirmation program of your workspace when you name one.
-- `steer clean --dry-run` runs `git ls-remote` for each repository to read the branches and pull requests of origin, and `gh pr view` for a pull request whose last commit is the last commit of a local branch that is not merged.
+- `steer clean` runs `git fetch` and `git ls-remote` for each repository to read the branches and pull requests of origin, and `gh pr view` for a pull request whose last commit is the last commit of a local branch that is not merged. With `--dry-run` it does not run `git fetch`.
 
 ### Remove all STEER-IT data
 
