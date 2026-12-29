@@ -170,6 +170,8 @@ These reads happen with or without your yes:
 | your Git settings with the files that they include, and the settings of uv, Go and Cargo | at the start of a Codex or Copilot session, to make a [cleaned copy](session-view.md#your-home-folder) for it without passwords and tokens |
 | a certificate file that a variable such as `SSL_CERT_FILE` or your Git settings name | at the start of such a session, a copy for it, when the file holds no key |
 | the event that the Claude Code hook receives | the session id, folder and title; for a permission request, the tool and its input |
+| the event that the message hooks of a Claude Code session in the list receive | the session id; the text of each prompt, only to see if it is a message that STEER-IT brought, a text of another program or your own; and if the command `echo STEER-IT receipt` ran. STEER-IT saves no word of the prompt |
+| the tabs of STEER-IT, while a message waits for a Claude Code session, and before STEER-IT restarts or moves one | the visible screen, to find the session and to see if its input line is empty |
 | the Claude Code settings files | the hook commands and `disableAllHooks`, only for `steer doctor` |
 | `~/.local/state/basicly/usage-snapshots/` | the Claude Code usage percent and reset time that the basicly status line writes |
 | the Herdr pane of a Claude Code session | the visible screen, for `steer send --deliver`, to check that the input box is empty |

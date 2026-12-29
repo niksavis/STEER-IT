@@ -1,6 +1,6 @@
 # The network of agents: details
 
-[The network of agents](agent-network.md) says what the network does, who may do what, and what is not covered. This page says how the parts work. Built are the message store, its states, "no answer yet", the limit of one read and `steer mail` (steerly-lnxrvm.32255, steerly-lnxrvm.89377). Still a plan are the adapters that write "delivered" and "read", the watcher with its bell, "waits for the person", the successor of a session, and each section from "What STEER-IT knows by itself" on. The plan of the work is in the tracker, below steerly-lnxrvm.94825.
+[The network of agents](agent-network.md) says what the network does, who may do what, and what is not covered. This page says how the parts work. Built are the message store, its states, "no answer yet", the limit of one read and `steer mail` (steerly-lnxrvm.32255, steerly-lnxrvm.89377). For a Claude Code session in a terminal tab of STEER-IT, the hooks that bring a message and write "delivered" and "read" are built too (steerly-0oe8lo). [How to use STEER-IT](../usage.md) says what they do. Still a plan are the adapters of the other tools, the watcher with its bell, "waits for the person", the successor of a session, and each section from "What STEER-IT knows by itself" on. The plan of the work is in the tracker, below steerly-lnxrvm.94825.
 
 ## The message store
 
