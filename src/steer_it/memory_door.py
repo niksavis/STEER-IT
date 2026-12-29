@@ -1,0 +1,355 @@
+import functools
+import importlib.util
+import os
+import pwd
+import re
+import socket
+import subprocess
+import tomllib
+import unicodedata
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+from steer_it import bundle, facts, masking, resolver
+from steer_it.masking import masked
+from steer_it.session import SourceError
+
+SECRET, MAIL, NETWORK = "a secret", "a mail address", "a network address"
+PATH, HOST = "an absolute path or a path in a home folder", "a host that the project does not name"
+COMPUTER, AUTHOR = "the user name or the name of this computer", "the name of an author of the project"
+MONEY_OR_PLAN, DENIED = "a word about an account, a plan or a company", "a word of the denied list"
+PERSON, UNSEEN = "an unknown name beside a word for a person or a client", "a sign that cannot be printed"
+NAMES, TELEPHONE, AMOUNT = "two unknown names side by side", "a number that can be a telephone number", "an amount of money"
+LINK, RANDOM = "a web address that the project does not hold", "a long random word"
+MAYBE_SECRET, MAYBE_PERSON = "a word that can be a secret", "a word that can be the name of a person or an account"
+LOCAL = "basicly.local.toml"
+GIT_SECONDS = 20
+OFFLINE = {"GIT_NO_LAZY_FETCH": "1", "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C.UTF-8"}
+NOT_TESTS = ("--", ".", ":(exclude,icase)*test*")
+PRAGMAS = re.compile(r"pragma:\s*allow\w*(?:\s+\w+)?", re.IGNORECASE)
+COMMON_USERS = frozenset("root user users admin administrator ubuntu debian runner vscode node dev home test guest docker localhost".split())
+MACHINES = frozenset("noreply no-reply bot actions github dependabot renovate".split())
+NO_HOSTS = frozenset(("localhost", "::1", "::", ":::", "0.0.0.0", "example.com", "example.org", "example.net"))
+EXAMPLES = ("127.", "192.0.2.", "198.51.100.", "203.0.113.", "2001:db8:")
+TOP = "home|root|Users|Volumes|mnt|media|srv|data|opt|var|etc|usr|tmp|private|proc|dev|run|boot|bin|sbin|lib|workspace|workspaces|app"
+PLACES = re.compile(
+    rf"(?<![\w.~/)\]}}>*$-])/(?:[\w.@+-]+/[\w.@+*{{<$-]|(?:{TOP})(?![\w-]))"
+    r"|(?<![\w/])~[\w-]*/|\$\{?HOME\b|%(?:USERPROFILE|APPDATA|HOMEPATH)%|\bfile:/|(?<![\w])[A-Za-z]:(?:\\|/(?!/))|\\\\[\w.$-]+\\[\w$]"
+)
+COMMIT = re.compile(r"\b[0-9a-f]{40}\b")
+URL = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s\"'<>`)\]}]+", re.IGNORECASE)
+URL_HOST = re.compile(r"://(?:[^/@\s]*@)?(\[[^\]\s]*\]|[^/:?#\s]+)")
+ENDINGS = (
+    "ai|app|at|au|be|biz|br|ca|ch|cloud|cn|co|com|cz|de|dev|dk|edu|es|eu|fi|fr|gov|hr|ie|in|info|int|io|it|jp|kr|ly|me|mil|net|nl|no|nz|online|org|pl|pt|ro|ru|se|si|site"
+    "|sk|store|tech|to|top|tr|tv|ua|uk|us|xyz|za|corp|home|intern|internal|intra|intranet|lan|local|localdomain|prod|staging|vpn"
+)
+DOTTED = re.compile(rf"(?<![\w@./-])(?:[\w-]+\.)+(?:{ENDINGS})(?![\w(=-]|\.\w)", re.IGNORECASE)
+WITH_A_PORT = re.compile(rf"(?<![\w./:-])(?![\w.-]+\.(?:{facts.FILES}):)([a-z][\w-]*(?:\.[\w-]+)*):\d{{2,5}}(?![\w:.])", re.IGNORECASE)
+REACHED = re.compile(r"\b(?:ssh|scp|sftp|mosh|telnet|ping|rdp|vnc)\s+(?:-\w+\s+)*(?:to\s+|into\s+)?[`\"']?(\w[\w@.-]*)", re.IGNORECASE)
+COMPUTERS = r"(?:hosts?|hostname|servers?|machine|laptop|desktop|workstation|vm|nas|box|cluster|bastion|raspberry|computer)"
+NAMED_COMPUTER = (
+    re.compile(rf"\b(?i:{COMPUTERS})\s+(?i:(?:is\s+)?(?:named|called|is)\s+)?[`\"'(]?([\w.-]+)"),
+    re.compile(rf"(?<![\w.-])([\w.-]+)[`\"']?\s+(?i:{COMPUTERS})\b"),
+)
+MAIL_ADDRESS = re.compile(r"(?<![\w/@])([\w.+%-]+)@((?:[\w-]+\.)+[a-z]{2,})(?![\w-])", re.IGNORECASE)
+SPOKEN_MAIL = re.compile(r"[\w.+-]+\s*(?:\(at\)|\[at\]|\{at\}|<at>|\bat\b)\s*[\w-]+\s*(?:\(dot\)|\[dot\]|\{dot\}|<dot>|\bdot\b)\s*[a-z]{2,}\b|[\w.+-]+\s*(?:\(at\)|\[at\]|\{at\})\s*[\w-]+\.[a-z]{2,}", re.IGNORECASE)
+AT_A_WORD = re.compile(r"(?<![\w/@])([a-z][\w.-]*)@([a-z][\w-]*)(?![\w./-])", re.IGNORECASE)
+ADDRESSES = re.compile(rf"(?<![\w.])(?!127\.|0\.0\.0\.0)(?:{facts.OCTET}\.){{3}}{facts.OCTET}(?![\w]|\.\d)|{facts.COLONS}|(?<![\w:-])(?:[0-9a-f]{{2}}[:-]){{5}}[0-9a-f]{{2}}(?![\w:-])", re.IGNORECASE)
+PINS = re.compile(r"\b(?:pin|passcode|pass\s?code|unlock code|door code)\b(?:\s+code)?\s*(?:is|was|:|=)?\s*[`\"']?\d{4,8}\b|\b(?:pw|pwd|passwort|lozinka)\b\s*(?:is|was|:|=)\s*\S+", re.IGNORECASE)
+PLANS = "max|pro|plus|teams?|enterprise|business|free|paid|premium|starter|student|individual|personal|corporate|company|trial|annual|yearly|monthly"
+OWNERS = r"my|our|his|her|their|your|whose|employer'?s?|company'?s?|client'?s?|customer'?s?"
+WORDING = re.compile(
+    rf"\b(?:{PLANS})[\s-]+(?:\d+x?\s+)?(?:plan|tier|subscriptions?|(?<!free )(?<!trial )seats?|licen[cs]es?|accounts?|memberships?|quota)\b"
+    r"|\b(?:plan|tier|subscription)\s+(?:is|was)\s+(?:the\s+)?(?:max|pro|plus|team|enterprise|business)\b"
+    rf"|\b(?:{OWNERS})\s+(?:[\w-]+\s+){{0,2}}(?:subscriptions?|accounts?|tenant|billing|invoices?|credit card|payroll|salary|employer|contract)\b"
+    r"|\b(?:my|our|his|her|their)\s+(?:[\w-]+\s+)?(?:company|client|customer|boss|manager|colleague|coworker|wife|husband)\b"
+    r"|\b(?:we|i|they|he|she|company|client|employer)\s+(?:only\s+)?(?:pays?|paid|are billed|is billed|subscribed?)\s+(?:for|to)\b|\bbilled\s+to\b|\bpaid\s+by\b|\bsubscribed\s+to\s+(?:the\s+)?\w+\s+(?:max|pro|plus|team|enterprise|business)\b"
+    r"|\b(?:logged|signed)\s+in\s+(?:as|with)\s+(?!an?\b|the\b)\S+",
+    re.IGNORECASE,
+)
+ACCOUNTS = re.compile(r"\b(?:account|tenant|username|user name|user id|login|organi[sz]ation id|org id|customer id|subscription id)\b(?:\s+(?:name|id|number|no\.?))?\s*(?:is|was|:|=|#|named|called)?\s*([`\"']?)([\w.@-]+)", re.IGNORECASE)
+COMPANY = re.compile(r"\b[A-ZÀ-Þ][\w&'.-]*(?:\s+[A-ZÀ-Þ&][\w&'.-]*)*,?\s+(?:Inc|Ltd|LLC|LLP|GmbH|AG|AB|Corp|Corporation|BV|B\.V|NV|N\.V|PLC|plc|KG|Oy|ApS|A/S|S\.A|SRL|S\.r\.l|Pty|d\.o\.o|d\.d|j\.d\.o\.o|Limited|Holdings?|Consulting|Bank|Insurance)\b")
+PEOPLE = frozenset(
+    "colleague colleagues coworker coworkers co-worker teammate teammates manager boss chief ceo cto cfo coo cio director supervisor intern contractor consultant freelancer employee employees"
+    " employer client clients customer customers company firm agency contact friend friends wife husband brother sister son daughter partner mr mrs ms miss dr prof professor herr frau"
+    " mentor recruiter accountant lawyer landlord neighbour neighbor stakeholder sponsor vendor supplier"
+    " asked told emailed mailed phoned texted met thanked hired fired complained insisted suggested agreed approved wants wanted prefers said says thinks reported promised thanks thank"
+    " he she him his her hers".split()
+)
+WHO = frozenset("called named is was from for by with the our a an and at to".split())
+BEFORE_A_NAME = frozenset("colleague coworker teammate manager boss client customer employer contractor friend wife husband brother sister mr mrs ms dr asked told emailed phoned texted met thanked thanks ping cc".split())
+WORD = re.compile(r"[^\W\d_](?:[\w'’&-]*\w)?")
+CODE = re.compile(r"`[^`\n]*`")
+SENTENCE = re.compile(r"(?<=[.!?:;])\s+|\n+")
+HANDLE = re.compile(r"(?<![\w/@`.])@([a-z][\w-]+)(?![\w/(])", re.IGNORECASE)
+LINKING = frozenset("van von de der den di da del la le bin al ben af av".split())
+SUFFIXES = ("'s", "’s", "s", "es", "ed", "d", "ing", "ly", "er", "r", "n't", "'ll", "'re", "'ve", "'d")
+STEMS = {"ing": "e", "ies": "y", "ied": "y"}
+DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?\b|\b\d{1,2}[./]\d{1,2}[./]\d{4}\b")
+TELEPHONES = re.compile(r"(?<![\w.+-])(?:\+|00)\(?\d[\d ()./-]{6,18}\d(?![\w-])|(?<![\w.+/-])\(?0\d{1,4}\)?[ /-]\d{2,4}(?:[ -]?\d{2,4}){1,3}(?![\w-])|(?<![\w.+-])\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?![\w-])|\b(?:phone|tel|mobile|whatsapp|cell)\b[^\n\d]{0,20}\d[\d ()-]{5,}\d", re.IGNORECASE)
+CURRENCY = r"USD|EUR|GBP|SEK|NOK|DKK|CHF|HRK|PLN|JPY|INR|AUD|CAD|dollars?|euros?|pounds?|kronor|kroner|kr|bucks|quid|francs?"
+SUMS = re.compile(rf"[€£¥]\s?\d|\d\s?[€£¥]|\$\s?\d+(?:[.,]\d|\s?[km]\b|\d)|\$\d+\s*(?:per|an?|/|each)\b|\b\d[\d.,]*\s?k?\s?(?:{CURRENCY})\b|\b(?:{CURRENCY})\s?\d|\b\d[\d.,]*\s?k\s+(?:per|an?|/)\s*(?:month|year|quarter)\b|\b\d[\d.,]*\s*(?:per|an?|/)\s*(?:month|mo|year|seat)\b", re.IGNORECASE)
+SECRET_WORD = re.compile(rf"(?:{masking.NAMES}|pass|pwd|pat|auth|bearer|basic)[\w-]*[\"'`]*$", re.IGNORECASE)
+MARKS = "\"'`*_.,;:!?()[]{}<>"
+
+
+@dataclass(frozen=True)
+class Known:
+    words: frozenset[str] = frozenset()
+    hosts: frozenset[str] = frozenset()
+    links: tuple[str, ...] = ()
+    commits: frozenset[str] = frozenset()
+    computer: frozenset[str] = frozenset()
+    authors: frozenset[str] = frozenset()
+    denied: tuple[tuple[str, re.Pattern[str]], ...] = ()
+
+    def word(self, given: str) -> bool:
+        low = given.lower().strip(MARKS)
+        return all(self._part(part) for part in re.split(r"[-/_&]+", low) if part)
+
+    def _part(self, low: str) -> bool:
+        if low in self.words or not re.search(r"[^\W\d_]", low):
+            return True
+        stems = [low.removesuffix(end) for end in SUFFIXES if low.endswith(end)]
+        stems += [low.removesuffix(end) + instead for end, instead in STEMS.items() if low.endswith(end)]
+        return any(len(stem) > 2 and stem in self.words for stem in stems)
+
+    def host(self, given: str) -> bool:
+        low = given.lower().strip("[].")
+        return low in self.hosts or low in NO_HOSTS or low.startswith(EXAMPLES)
+
+    def link(self, given: str) -> bool:
+        return any(link == given or link.startswith((given + "/", given + "#", given + "?")) for link in self.links)
+
+
+@dataclass(frozen=True)
+class Verdict:
+    refused: tuple[str, ...] = ()
+    doubts: tuple[str, ...] = ()
+
+
+def judge(text: str, known: Known) -> Verdict:
+    plain = unicodedata.normalize("NFKC", text)
+    if any(sign not in "\n\t" and unicodedata.category(sign)[0] == "C" for sign in plain):
+        return Verdict((UNSEEN,))
+    plain = COMMIT.sub(lambda found: "commit" if found[0] in known.commits else found[0], PRAGMAS.sub(" ", plain))
+    secret, maybe = _secrets(plain, known)
+    bare = URL.sub(" ", plain)
+    refuses = {
+        SECRET: lambda: secret or PINS.search(plain),
+        MAIL: lambda: _mail(plain),
+        NETWORK: lambda: any(not known.host(found[0]) for found in ADDRESSES.finditer(plain)),
+        PATH: lambda: PLACES.search(bare) or re.search(r"\bfile:/", plain),
+        HOST: lambda: _host(plain, bare, known),
+        COMPUTER: lambda: _own(plain, known.computer, known),
+        AUTHOR: lambda: _own(plain, known.authors, known),
+        MONEY_OR_PLAN: lambda: _privacy().hit(plain, _privacy().rules()) or WORDING.search(plain) or COMPANY.search(plain) or _account(plain, known),
+        PERSON: lambda: _person(bare, known),
+        DENIED: lambda: denied_in(plain, known),
+    }
+    doubts = {
+        MAYBE_SECRET: lambda: maybe == MAYBE_SECRET,
+        RANDOM: lambda: maybe == RANDOM,
+        NAMES: lambda: _pair(CODE.sub(" . ", bare), known),
+        TELEPHONE: lambda: TELEPHONES.search(DATE.sub(" ", bare)),
+        AMOUNT: lambda: SUMS.search(plain),
+        LINK: lambda: any(not known.link(found[0].rstrip(MARKS + "/")) for found in URL.finditer(plain)),
+        MAYBE_PERSON: lambda: _maybe_person(bare, known),
+    }
+    return Verdict(_hits(refuses), _hits(doubts))
+
+
+def denied_in(text: str, known: Known) -> bool:
+    return bool(_privacy().hit(PRAGMAS.sub(" ", text), list(known.denied)))
+
+
+def _hits(rules: dict[str, Callable[[], object]]) -> tuple[str, ...]:
+    return tuple(name for name, holds in rules.items() if holds())
+
+
+def _secrets(text: str, known: Known) -> tuple[bool, str]:
+    if _scan()(text):
+        return True, ""
+    shown = set(masked(text).split())
+    words, maybe = text.split(), ""
+    for number, word in enumerate(words):
+        if word in shown or word in ("=", ":"):
+            continue
+        before = words[number - 1] if number else ""
+        value = re.split(r"[=:]", word.rstrip(MARKS))[-1].strip(MARKS)
+        named = SECRET_WORD.search(before.rstrip(":=")) or SECRET_WORD.search(word.partition("=")[0].partition(":")[0])
+        assigned = bool(re.search(r"[=:]\S", word)) or before.endswith(("=", ":")) or before.lower() in ("is", "are", "was", "were")
+        letters = bool(re.fullmatch(r"[^\W\d_]+(?:[-/'’][^\W\d_]+)*", value))
+        if letters and known.word(value):
+            maybe = maybe or (MAYBE_SECRET if assigned else "")
+        elif not named and masking.LONG_WORD.search(word):
+            maybe = RANDOM
+        elif letters and value.islower() and not assigned:
+            maybe = maybe or MAYBE_SECRET
+        elif re.search(r"\w", value):
+            return True, ""
+    return False, maybe
+
+
+def _mail(text: str) -> bool:
+    return any(found[0].lower() != "git@github.com" for found in MAIL_ADDRESS.finditer(text)) or bool(SPOKEN_MAIL.search(text))
+
+
+def _host(text: str, bare: str, known: Known) -> bool:
+    hosts = [host[1] for url in URL.finditer(text) if (host := URL_HOST.search(url[0]))]
+    hosts += [found[0] for found in DOTTED.finditer(bare)] + [found[1] for found in WITH_A_PORT.finditer(bare) if not known.word(found[1])]
+    if any(not known.host(host) for host in hosts):
+        return True
+    named = [found[1].rpartition("@")[2] for found in REACHED.finditer(bare)]
+    named += [name for pattern in NAMED_COMPUTER for name in pattern.findall(bare) if len(name) > 1 and re.search(r"[A-Z\d]|\w-\w", name) and re.search(r"[^\W\d_]", name)]
+    return any(not known.host(name) and not _is_known_name(name, known) for name in named if name)
+
+
+def _is_known_name(name: str, known: Known) -> bool:
+    parts = [part for part in re.split(r"[^\w]+", name) if part]
+    return all(part.lower() in known.words or known.word(part) for part in parts) and (not re.search(r"\d", name) or name.lower() in known.hosts or name.lower() in known.words)
+
+
+def _own(text: str, names: Iterable[str], known: Known) -> bool:
+    for name in names:
+        common = name.lower() in known.words and " " not in name and not re.search(r"\d", name)
+        for found in re.finditer(rf"(?<![\w]){re.escape(name)}(?![\w])", text, re.IGNORECASE):
+            if not common or found[0][0].isupper():
+                return True
+    return False
+
+
+def _account(text: str, known: Known) -> bool:
+    return any((re.search(r"\d", found[2]) or found[1] or not found[2].islower()) and not known.word(found[2]) or re.search(r"\d{6,}|@", found[2]) for found in ACCOUNTS.finditer(text))
+
+
+def _named(word: str, known: Known) -> bool:
+    return len(word) > 1 and word[0].isupper() and not re.search(r"\d", word) and not known.word(word)
+
+
+def _person(text: str, known: Known) -> bool:
+    for sentence in SENTENCE.split(text):
+        words = [found[0] for found in WORD.finditer(sentence)]
+        for number, word in enumerate(words):
+            if word.lower().removesuffix("'s").removesuffix("’s") in PEOPLE and any(_named(other, known) for other in _beside(words, number)):
+                return True
+    return False
+
+
+def _beside(words: list[str], number: int) -> Iterator[str]:
+    for step in (1, -1):
+        place = number + step
+        for _ in range(4):
+            if not 0 <= place < len(words):
+                break
+            yield words[place]
+            if words[place].lower() not in WHO:
+                break
+            place += step
+
+
+def _maybe_person(text: str, known: Known) -> bool:
+    if any(not known.word(found[1]) for found in HANDLE.finditer(text)):
+        return True
+    if any(not (known.word(found[1]) or found[2].lower() in ("latest", "main", "master", "lts", "next", "stable")) for found in AT_A_WORD.finditer(text)):
+        return True
+    words = [found[0] for found in WORD.finditer(text)]
+    return any(word.lower() in BEFORE_A_NAME and other.islower() and not known.word(other) for word, other in zip(words, words[1:]))
+
+
+def _pair(text: str, known: Known) -> bool:
+    for sentence in SENTENCE.split(text):
+        beside = False
+        for word in re.split(r"[\s/]+", sentence):
+            bare = word.strip(MARKS)
+            if beside and (bare.lower() in LINKING or re.fullmatch(r"[A-Z]\.?|&|and", bare)):
+                continue
+            name = bool(re.fullmatch(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*", bare)) and not bare.isupper() and _named(bare, known)
+            if name and beside:
+                return True
+            beside = name and not word.endswith((",", ";", ":", ")"))
+    return False
+
+
+@functools.cache
+def _scan() -> Callable[[str], str | None]:
+    return bundle.secret_scan()
+
+
+@functools.cache
+def _privacy():
+    path = bundle.part("tracker") / "privacy.py"
+    spec = importlib.util.spec_from_file_location("steer_it_privacy", path)
+    if not path.is_file() or spec is None or spec.loader is None:
+        raise SourceError("this copy of STEER-IT holds no list of private words, so it cannot check the text. Install STEER-IT again")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def known(top: Path) -> Known:
+    if not git(top, "rev-parse", "--verify", "--quiet", "HEAD", empty=True):
+        raise SourceError("the check needs a Git repository with a commit, because it takes the known words from there")
+    words = git(top, "grep", "-ohIE", "[[:alpha:]][[:alpha:]'’]+", "HEAD", *NOT_TESTS, empty=True)
+    dotted = git(top, "grep", "-ohIE", r"[[:alnum:]_-]+(\.[[:alnum:]_-]+)+", "HEAD", *NOT_TESTS, empty=True)
+    links = git(top, "grep", "-ohIE", r"[a-z]+://[^][:space:]\"'<>`)}]+", "HEAD", *NOT_TESTS, empty=True)
+    return Known(
+        words=frozenset(word.lower() for word in set(words)),
+        hosts=frozenset(name.lower() for name in set(dotted)),
+        links=tuple({link.rstrip(MARKS + "/") for link in links}),
+        commits=frozenset(git(top, "rev-list", "--all")),
+        computer=_computer(),
+        authors=_authors(top),
+        denied=denied(top),
+    )
+
+
+def git(top: Path, *words: str, empty: bool = False) -> list[str]:
+    clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    try:
+        done = subprocess.run(["git", *words], cwd=top, capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=GIT_SECONDS, env=clean | OFFLINE)
+    except subprocess.TimeoutExpired:
+        raise SourceError(f"Git gave no answer in {GIT_SECONDS} seconds, so the text cannot be checked") from None
+    except OSError:
+        raise SourceError("Git does not run here, so the text cannot be checked") from None
+    if done.returncode and not (empty and done.returncode == 1):
+        raise SourceError("Git cannot read this project, so the text cannot be checked")
+    return done.stdout.splitlines()
+
+
+def _computer() -> frozenset[str]:
+    names = {socket.gethostname(), socket.gethostname().partition(".")[0], Path.home().name}
+    try:
+        entry = pwd.getpwuid(os.getuid())
+        full = entry.pw_gecos.partition(",")[0].strip()
+        names |= {entry.pw_name, full, *(part for part in full.split() if len(part) > 2)}
+    except KeyError:
+        pass
+    return frozenset(name for name in names if len(name) > 2 and name.lower() not in COMMON_USERS)
+
+
+def _authors(top: Path) -> frozenset[str]:
+    lines = set(git(top, "log", "--all", "--format=%an%x1f%ae"))
+    lines.add("\x1f".join(" ".join(git(top, "config", "--get", name, empty=True)) for name in ("user.name", "user.email")))
+    found = set()
+    for line in lines:
+        name, _, mail = line.partition("\x1f")
+        local = mail.partition("@")[0].rpartition("+")[2]
+        if MACHINES & set(re.split(r"[\W_]+", name.lower())) or local.lower() in MACHINES:
+            continue
+        found |= {name, mail, *(part for part in re.split(r"[\s.]+", name) if len(part) > 2), *([local] if len(local) > 3 else [])}
+    return frozenset(name for name in found if len(name) > 2 and name.lower() not in COMMON_USERS)
+
+
+def denied(top: Path) -> tuple[tuple[str, re.Pattern[str]], ...]:
+    found = []
+    for folder in dict.fromkeys([top, resolver.checkout(top), *resolver.workspaces(top)]):
+        try:
+            data = tomllib.loads((folder / LOCAL).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            raise SourceError(f"STEER-IT cannot read {LOCAL}, which holds the denied words, so the text cannot be checked") from None
+        found += _privacy().local_rules(data)
+    return tuple(found)

@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from steer_it import facts, goals, lessons, memory, memory_sources
+from steer_it.memory_entries import ENTRIES
 from steer_it.memory_sources import COMMITS, GOALS, LESSONS, NOTES, RECORDS, Item, NotThere, Passage
 from steer_it.session import SourceError
 
@@ -418,8 +419,8 @@ class RealTracker(unittest.TestCase):
             with self.subTest(locked.name):
                 answer = json.loads(self.steer("memory", "ask", "frost"))
                 self.assertEqual(sorted(hit["title"] for hit in answer["hits"]), ["Count the frost in acme", "Count the frost in plum"])
-                [failed] = answer["unreadable"]
-                self.assertEqual((failed["source"], failed["why"].partition(": ")[0]), (RECORDS, "kiwi"))
+                failed = {each["source"]: each["why"].partition(": ")[0] for each in answer["unreadable"]}
+                self.assertEqual(failed, {RECORDS: "kiwi", **({ENTRIES: "kiwi"} if locked.name == "kiwi" else {})})
                 inside = json.loads(self.steer("memory", "ask", "frost", cwd=self.place / "plum"))
                 self.assertEqual(([hit["title"] for hit in inside["hits"]], inside.get("unreadable")), (["Count the frost in plum"], None))
             locked.chmod(0o700)

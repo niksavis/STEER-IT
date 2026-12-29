@@ -2,10 +2,12 @@ import json
 import sqlite3
 import sys
 from collections.abc import Callable, Iterable
-from contextlib import closing
+from contextlib import closing, suppress
 from dataclasses import dataclass, field
+from pathlib import Path
 
-from steer_it import facts, memory_sources
+from steer_it import facts, memory_door, memory_entries, memory_place, memory_sources, resolver
+from steer_it.memory_entries import ENTRIES
 from steer_it.memory_sources import COMMITS, GOALS, LESSONS, NOTES, RECORDS, Item, NotThere, Passage
 from steer_it.session import SourceError
 
@@ -15,7 +17,7 @@ FOUND, NOTHING, UNSURE = "found", "nothing found", "nothing found, but a source 
 MOST, LONGEST, ROOM = 10, 8000, 600
 MOST_WORDS, LONGEST_WORDS = 30, 400
 CLOSED = "Codex and Copilot never get them"
-NOT_ASKED = f"{memory_sources.PERSONAL}. Add --private to search them"
+NOT_ASKED = f"{memory_sources.PERSONAL}. When the person asks for them, add --private"
 SMALL = frozenset("a an and are as at be been but by can did do does for from had has have how i if in into is it its of on or our should so that the their them then there these they this to was we were what when where which who why will with would you".split())
 TITLE_WEIGHT = 2.0
 
@@ -100,6 +102,7 @@ def _read(file: str | None, every: bool, private: bool) -> _Read:
     if refused:
         read.left_out |= {GOALS: CLOSED} | {"records of other projects": CLOSED}
     wide = not refused and read.reached(RECORDS, memory_sources.in_workspace_folder)
+    _entries(read, refused, not refused and bool(wide or every))
     asked = read.reached(RECORDS, memory_sources.of_workspace if wide else memory_sources.of_folder) or []
     if every and asked and not refused and not wide and (others := memory_sources.with_another_tracker(asked)):
         read.left_out["records of projects with another tracker"] = f"{', '.join(others)}. Ask in the folder of the workspace to search them"
@@ -130,6 +133,38 @@ def _read(file: str | None, every: bool, private: bool) -> _Read:
     if file is not None:
         read.take(COMMITS, lambda: memory_sources.commits(file))
     return read
+
+
+def _entries(read: _Read, refused: bool, every: bool) -> None:
+    folders = [Path.cwd()]
+    if every:
+        with suppress(resolver.NoWorkspace, resolver.OldWorkspace):
+            folders = [folder for folder in memory_sources._workspace_folders() if folder.is_dir()]
+    waiting, seen = 0, set()
+
+    def entries(folder: Path) -> list[Item]:
+        nonlocal waiting
+        try:
+            project = memory_place.of(folder)
+        except NotThere:
+            if every:
+                return []
+            raise
+        if project.key in seen:
+            return []
+        seen.add(project.key)
+        held = memory_entries.held(project, refused)
+        waiting += held.waiting
+        if held.damaged:
+            read.fail(ENTRIES, f"{project.name}: damaged lines, left out: {held.damaged}")
+        if held.failing:
+            read.fail(ENTRIES, f"{project.name}: {', '.join(held.failing)} left out, because the text holds {memory_door.DENIED}. steer memory check takes it out of the project memory")
+        return held.items
+
+    for folder in folders:
+        read.take(ENTRIES, lambda folder=folder: entries(folder), f"{folder.name}: " if every else "")
+    if waiting:
+        read.left_out["waiting notes"] = f"{waiting}. Only the person can read them, with steer memory release"
 
 
 def _notes(read: _Read, store: str) -> list[Item]:

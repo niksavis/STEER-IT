@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, codex, copilot, engine, facts, herdr, home_view, migration, passkeys, resolver, wall
+from steer_it import asked, codex, copilot, engine, facts, herdr, home_view, memory_place, migration, passkeys, resolver, wall
 from steer_it.session import SourceError, state_folder
 from tests.test_engine import stop_and_wait
 
@@ -746,6 +746,25 @@ class OtherData(Workspace):
         for name, command in self.commands():
             with self.subTest(name):
                 self.assertEqual(self.reads(command, private, *left, shared), [str(shared)])
+
+    def test_a_worker_reads_the_memory_of_its_own_project_and_writes_none(self):
+        self.assertIsNone(memory_place.opened())
+        identity = ["-c", "user.name=kiwi", "-c", "user.email=kiwi@orchard.se"]
+        clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+        for words in (["init", "-q"], [*identity, "commit", "-q", "--allow-empty", "-m", "plant"]):
+            subprocess.run(["git", *words], env=clean, check=True, capture_output=True)
+        project = memory_place.of(Path.cwd())
+        own, waiting = (facts.path(store) for store in (project.entries, project.waiting))
+        other = own.parent.with_name("other-0a1b2c3d") / own.name
+        for path in (own, waiting, other):
+            path.parent.mkdir(parents=True)
+            path.write_text("entry")
+        script = 'echo planted >> "$1"; mv "$1" "$1-moved"; echo planted > "$(dirname "$1")/new"; true'
+        for name, command in self.commands():
+            with self.subTest(name):
+                self.assertEqual(self.reads(command, own, waiting, other), [str(own)])
+                subprocess.run([*command, "sh", "-c", script, "sh", str(own)], capture_output=True)
+                self.assertEqual((own.read_text(), [each.name for each in own.parent.iterdir()]), ("entry", [own.name]))
 
     def test_a_second_mount_of_the_same_disk_shows_no_hidden_data(self):
         copy = self.root.with_name(f"{self.root.name}-copy")
