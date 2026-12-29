@@ -105,6 +105,11 @@ def _places(start: Path) -> tuple[list[tuple[str, Path]], list[str]]:
 
 def _in(name: str, place: Path, users: clean_use.Users) -> list[Item]:
     trees = clean_git.trees(place)
+    items, known = _items(name, place, trees, users)
+    return [item if item.size is not None else replace(item, size=_size(item, place, known)) for item in items]
+
+
+def _items(name: str, place: Path, trees: list[Tree], users: clean_use.Users) -> tuple[list[Item], str]:
     branches = clean_git.branches(place)
     taken, busy = {tree.branch for tree in trees}, clean_git.named_by_a_step(place)
     try:
@@ -112,19 +117,17 @@ def _in(name: str, place: Path, users: clean_use.Users) -> list[Item]:
         clean_git.check_health(place)
         repository = _repository(name, place, trees)
     except GitError as error:
-        items = [_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path), _why(error)) for tree in trees[1:]] + [_item(name, BRANCH, branch, branch, tip, "", _why(error)) for branch, tip in branches.items() if branch not in taken]
-        return [replace(item, size=_size(item, place, trees[0].head)) for item in items]
-    found = [_judged(_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path)), repository, lambda tree=tree: _worktree(repository, tree, users, busy)) for tree in trees[1:]]
+        return [_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path), _why(error)) for tree in trees[1:]] + [_item(name, BRANCH, branch, branch, tip, "", _why(error)) for branch, tip in branches.items() if branch not in taken], trees[0].head
+    found = [_judged(_item(name, WORKTREE, tree.path.name, tree.branch, tree.head, str(tree.path)), lambda tree=tree: _worktree(repository, tree, users, busy)) for tree in trees[1:]]
     for branch, tip in branches.items():
         if branch in busy - taken:
-            item = _item(name, BRANCH, branch, branch, tip, "", OPEN)
-            found.append(replace(item, size=_size(item, place, repository.known)))
+            found.append(_item(name, BRANCH, branch, branch, tip, "", OPEN))
         elif branch == repository.origin.default and branch not in taken:
             if not clean_git.is_ancestor(place, tip, repository.known):
                 found.append(_item(name, BRANCH, branch, branch, tip, "", f"it is the default branch, and {clean_git.ORIGIN} does not have all of its commits"))
         elif branch not in taken:
-            found.append(_judged(_item(name, BRANCH, branch, branch, tip, ""), repository, lambda branch=branch, tip=tip: _branch(repository, branch, tip)))
-    return found
+            found.append(_judged(_item(name, BRANCH, branch, branch, tip, ""), lambda branch=branch, tip=tip: _branch(repository, branch, tip)))
+    return found, repository.known
 
 
 def _repository(name: str, place: Path, trees: list[Tree]) -> Repository:
@@ -147,11 +150,11 @@ def _why(error: Exception) -> str:
     return f"{error.filename or 'a file'} cannot be read: {error.strerror or type(error).__name__}"
 
 
-def _judged(item: Item, repository: Repository, judge: Callable[[], tuple[int | None, str, str]]) -> Item:
+def _judged(item: Item, judge: Callable[[], tuple[int | None, str, str]]) -> Item:
     try:
         size, reason, saves = judge()
     except (Unproved, SourceError, OSError) as error:
-        return replace(item, reason=_why(error), size=_size(item, repository.place, repository.known))
+        return replace(item, reason=_why(error))
     return replace(item, size=size, action=REMOVE, reason=reason, saves=saves)
 
 
@@ -260,9 +263,9 @@ def report(items: list[Item]) -> str:
 
 
 def _line(item: Item) -> str:
-    size = f", {shown_size(item.size)}" if item.size is not None else ""
+    size = "size unknown" if item.size is None else shown_size(item.size)
     saves = f"; saves first {item.saves}" if item.saves else ""
-    return f"  {item.action:<6}  {item.kind} {visible(item.name)}{size}: {visible(item.reason)}{saves}"
+    return f"  {item.action:<6}  {item.kind} {visible(item.name)}, {size}: {visible(item.reason)}{saves}"
 
 
 def shown_size(size: int) -> str:

@@ -799,6 +799,119 @@ class Branches(Workspace):
             self.stays("only another name for a branch", name, clean.BRANCH)
 
 
+class EveryKind(Workspace):
+    def setUp(self):
+        super().setUp()
+        remove, keep, tree, branch = clean.REMOVE, clean.KEEP, clean.WORKTREE, clean.BRANCH
+        merged = {name: self.lane(name, files=((name, "x" * 9000), *((f"{name}-{number}", "x\n") for number in range(3)))) for name in ("merged", "cached", "ignored", "dropped", "locked", "session", "program", "unsaved", "secret", "hidden", "gone", "stepper", "bare-branch", "on-origin")}
+        (merged["dropped"] / "more").write_text("x\n")
+        self.commit(merged["dropped"], "more")
+        git(merged["dropped"], "reset", "--quiet", "--hard", "HEAD~1")
+        for name in merged:
+            self.land(name)
+        self.lane("other-tool", files=(("other-tool", "x\n"),))
+        self.lane("open", files=(("open", "x\n"),))
+        self.lane("squashed", files=(("squashed", "x\n"),))
+        self.squash("squashed")
+        inside = self.main / ".tool" / "worktrees" / "agent-1"
+        git(self.main, "worktree", "add", "--quiet", "-b", "tool/agent-1", str(inside))
+        (inside / "tool").write_text("x\n")
+        self.commit(inside, "tool")
+        self.land("tool/agent-1")
+        for path in (merged["cached"] / ".venv" / "lib", merged["ignored"] / "run.log", merged["secret"] / ".env"):
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("x" * 9000)
+        (merged["unsaved"] / "new").write_text("x\n")
+        git(merged["hidden"], "update-index", "--assume-unchanged", "text")
+        git(self.main, "worktree", "lock", str(merged["locked"]))
+        self.entries.return_value = [{"name": "worker", "cwd": str(merged["session"]), "state": "busy"}]
+        self.workers.return_value = ([clean_use.Worker(7, "vim", (str(merged["program"]),))], [])
+        for name in ("bare-branch", "on-origin"):
+            git(self.main, "worktree", "remove", str(merged[name]))
+        git(self.main, "push", "--quiet", "origin", "on-origin", "trunk:only-on-origin")
+        git(self.main, "branch", "open-branch", "open")
+        git(merged["stepper"], "bisect", "start", "stepper", "stepper~3")
+        git(self.main, "worktree", "add", "--quiet", "--detach", str(self.top / "lanes" / "detached"), "open")
+        git(self.main, "branch", "fresh")
+        git(self.main, "checkout", "--quiet", "-b", "home")
+        git(self.main, "worktree", "add", "--quiet", str(self.top / "lanes" / "default"), "trunk")
+        merged["gone"].rename(self.top / "away")
+        (self.top / "lanes" / "scratch").mkdir()
+        self.kinds = {
+            (tree, "merged"): (remove, "merged into trunk", ""),
+            (tree, "cached"): (remove, "merged into trunk", ""),
+            (tree, "ignored"): (remove, "merged into trunk", "1 ignored file, 9 kB"),
+            (tree, "dropped"): (remove, "merged into trunk", "1 commit that trunk does not have"),
+            (tree, "squashed"): (remove, "pull request 7 was merged into trunk", "1 commit that trunk does not have"),
+            (tree, "agent-1"): (remove, "merged into trunk", ""),
+            (tree, "open"): (keep, "1 of its commits is not on trunk", ""),
+            (tree, "other-tool"): (keep, "1 of its commits is not on trunk", ""),
+            (tree, "locked"): (keep, "locked", ""),
+            (tree, "session"): (keep, "worker", ""),
+            (tree, "program"): (keep, "vim (process 7) works in it", ""),
+            (tree, "unsaved"): (keep, "new", ""),
+            (tree, "secret"): (keep, ".env", ""),
+            (tree, "hidden"): (keep, "not to look at 1 of its files", ""),
+            (tree, "gone"): (keep, "its folder is gone", ""),
+            (tree, "stepper"): (keep, "it is on no branch", ""),
+            (tree, "detached"): (keep, "it is on no branch", ""),
+            (tree, "default"): (keep, "the default branch", ""),
+            (branch, "bare-branch"): (remove, "merged into trunk", ""),
+            (branch, "on-origin"): (keep, "origin still has a branch of this name", ""),
+            (branch, "open-branch"): (keep, "1 of its commits is not on trunk", ""),
+            (branch, "stepper"): (keep, clean.OPEN, ""),
+            (branch, "fresh"): (keep, "it has no commit of its own yet", ""),
+        }
+
+    def told(self, items):
+        lines = clean.report(list(items.values())).splitlines()
+        for (kind, name), item in items.items():
+            with self.subTest(kind=kind, name=name):
+                shown = "size unknown" if name == "gone" and kind == clean.WORKTREE else clean.shown_size(item.size)
+                saves = f"; saves first {item.saves}" if item.saves else ""
+                self.assertEqual(lines.count(f"  {item.action:<6}  {kind} {name}, {shown}: {item.reason}{saves}"), 1)
+                self.assertTrue(item.reason)
+                self.assertIn(item.action, (clean.REMOVE, clean.KEEP))
+                self.assertEqual(bool(item.path), kind == clean.WORKTREE)
+                self.assertTrue(item.tip)
+
+    def test_each_kind_of_item_has_an_action_a_size_a_reason_and_what_is_saved(self):
+        items = self.listed()
+        self.assertEqual(sorted(items), sorted(self.kinds))
+        for key, (action, reason, saves) in self.kinds.items():
+            with self.subTest(key):
+                self.assertEqual((items[key].action, items[key].saves), (action, saves), items[key].reason)
+                self.assertIn(reason, items[key].reason)
+        self.told(items)
+        self.assertGreater(items[clean.WORKTREE, "cached"].size, items[clean.WORKTREE, "merged"].size)
+
+    def test_a_default_branch_that_origin_does_not_have_whole_has_all_of_it_too(self):
+        git(self.main, "worktree", "remove", str(self.top / "lanes" / "default"))
+        self.assertEqual(sorted(self.kinds.keys() - self.listed().keys()), [(clean.WORKTREE, "default")])
+        git(self.main, "update-ref", "-m", "commit: more", "refs/heads/trunk", git(self.main, "rev-parse", "open"))
+        items = self.listed()
+        item = items[clean.BRANCH, "trunk"]
+        self.assertEqual((item.action, item.saves), (clean.KEEP, ""))
+        self.assertIn("origin does not have all of its commits", item.reason)
+        self.assertGreater(item.size, 0)
+        self.told(items)
+
+    def test_each_kind_has_all_of_it_when_nothing_can_be_proved(self):
+        def away():
+            self.origin.rename(self.top / "away.git")
+
+        def broken():
+            (self.main / ".git" / "worktrees" / "odd").mkdir()
+
+        for name, harm in {"no origin": away, "an unknown entry": broken}.items():
+            with self.subTest(name):
+                harm()
+                items = self.listed()
+                self.assertEqual(sorted(items), sorted(self.kinds))
+                self.assertEqual({item.action for item in items.values()}, {clean.KEEP})
+                self.told(items)
+
+
 class Command(Workspace):
     def ran(self, *words):
         out, err = io.StringIO(), io.StringIO()
