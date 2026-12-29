@@ -223,7 +223,7 @@ def main() -> int:
     command.set_defaults(run=memory.ask)
     command.add_argument("words", nargs="+", help="what you look for; hits with all words come first")
     command.add_argument("--file", metavar="PATH", help="search the commits of this file too, and put the records that they name first")
-    command.add_argument("--all-projects", action="store_true", help="search the records of every project that shares this tracker")
+    command.add_argument("--all-projects", action="store_true", help="search the records of every project that shares this tracker; the folder of a workspace searches all its projects without it")
     command.add_argument("--private", action="store_true", help="also search private notes and the lessons of the workspace, which are personal and not project memory; Codex and Copilot never get them")
     command.add_argument("--most", type=int, choices=range(1, memory.MOST + 1), default=memory.MOST, metavar="N", help=f"at most this number of hits, 1 to {memory.MOST}")
     command = commands.add_parser("report", help="write a report on a record in the tracker")

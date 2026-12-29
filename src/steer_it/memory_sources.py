@@ -2,6 +2,7 @@ import os
 import re
 import subprocess
 import textwrap
+import tomllib
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -44,6 +45,18 @@ class Item:
     more: dict[str, object] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class Tracker:
+    key: str
+    root: Path
+    names: tuple[str, ...]
+    prefix: str
+    prefixes: frozenset[str]
+
+    def listed(self, entries: Iterable[dict]) -> list[dict]:
+        return [entry for entry in entries if not self.prefixes or project(entry) in self.prefixes]
+
+
 def notes(store: str) -> tuple[list[Item], int]:
     try:
         lines = facts._text(facts.path(store)).splitlines()
@@ -84,6 +97,54 @@ def tracker() -> Path:
     if not reach.holds(root):
         raise NotThere("this folder has no tracker")
     return root
+
+
+def trackers(alone: bool = False) -> tuple[list[Tracker], list[Tracker]]:
+    folders = [] if alone else _workspace_folders()
+    if folders and _asks_for_all(folders) and (found := _grouped(filter(reach.holds, folders))):
+        return found, []
+    [own] = _grouped([tracker()])
+    return [own], [each for each in _grouped(filter(reach.holds, folders)) if each.key != own.key]
+
+
+def in_workspace_folder() -> bool:
+    folders = _workspace_folders()
+    return bool(folders) and _asks_for_all(folders)
+
+
+def _workspace_folders() -> list[Path]:
+    try:
+        root = resolver.workspace(Path.cwd())
+        return [root.resolve(), *((root / path).resolve() for path in resolver.projects(root))]
+    except SourceError:
+        return []
+
+
+def _asks_for_all(folders: list[Path]) -> bool:
+    here, (root, *projects) = Path.cwd().resolve(), folders
+    if any(here.is_relative_to(folder) for folder in projects):
+        return False
+    return here == root or resolver.repository(bundle.home(here)) == resolver.repository(root)
+
+
+def _grouped(folders: Iterable[Path]) -> list[Tracker]:
+    held: dict[str, list[tuple[Path, str]]] = {}
+    for folder in folders:
+        vault, prefix = _vault(folder)
+        held.setdefault(vault or str(folder), []).append((folder, prefix))
+    return [Tracker(key, group[0][0], tuple(folder.name for folder, _ in group), group[0][1], frozenset(prefix for _, prefix in group if prefix)) for key, group in held.items()]
+
+
+def _vault(folder: Path) -> tuple[str, str]:
+    try:
+        named = tomllib.loads((folder / bundle.CONFIG).read_text(encoding="utf-8"))
+        return named["vault"].rstrip("/").removesuffix(".git"), named["prefix"]
+    except (OSError, ValueError, KeyError, AttributeError):
+        return "", ""
+
+
+def project(entry: dict) -> str:
+    return entry["id"].partition("-")[0]
 
 
 def read_tracker(root: Path, every: bool = False) -> dict:

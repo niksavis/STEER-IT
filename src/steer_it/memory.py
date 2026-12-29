@@ -29,19 +29,21 @@ class _Read:
     left_out: dict[str, str] = field(default_factory=dict)
     removed: int = 0
     age: float | None = None
+    projects: set[str] = field(default_factory=set)
 
-    def take(self, source: str, read: Callable[[], list[Item]]) -> list[Item]:
+    def take(self, source: str, read: Callable[[], list[Item]], whose: str = "") -> None:
+        if (found := self.reached(source, read, whose)) is not None:
+            self.items += found
+            self.searched[source] = self.searched.get(source, 0) + len(found)
+
+    def reached[T](self, source: str, read: Callable[[], T], whose: str = "") -> T | None:
         try:
-            found = read()
+            return read()
         except NotThere as error:
             self.not_there[source] = str(error)
         except (SourceError, OSError) as error:
-            self.fail(source, str(error) if isinstance(error, SourceError) else error.strerror or type(error).__name__)
-        else:
-            self.items += found
-            self.searched[source] = self.searched.get(source, 0) + len(found)
-            return found
-        return []
+            self.fail(source, whose + (str(error) if isinstance(error, SourceError) else error.strerror or type(error).__name__))
+        return None
 
     def fail(self, source: str, why: str) -> None:
         self.unreadable.append({"source": source, "why": why})
@@ -96,15 +98,22 @@ def _read(file: str | None, every: bool, private: bool) -> _Read:
         read.take(LESSONS, memory_sources.open_lessons)
     held = {}
     if refused:
-        read.left_out |= {GOALS: CLOSED} | ({"records of other projects": CLOSED} if every else {})
+        read.left_out |= {GOALS: CLOSED} | ({"records of other projects": CLOSED} if every or memory_sources.in_workspace_folder() else {})
+    asked, others = read.reached(RECORDS, lambda: memory_sources.trackers(alone=refused)) or ([], [])
+    if every and others:
+        read.left_out["records of projects with another tracker"] = f"{', '.join(name for each in others for name in each.names)}. Ask in the folder of the workspace to search them"
 
-    def records() -> list[Item]:
-        root = memory_sources.tracker()
-        found = memory_sources.read_tracker(root, every and not refused)
-        held[root], read.age = found, found["age"]
+    def records(one: memory_sources.Tracker, whose: str) -> list[Item]:
+        found = memory_sources.read_tracker(one.root, not refused and (every or len(one.names) > 1))
+        own = [entry for entry in found["records"] if memory_sources.project(entry) == one.prefix] if one.prefix else found["records"]
+        held[one.root] = {**found, "records": own}
+        if found["age"] is not None:
+            read.age = max(read.age or 0, found["age"])
         if damaged := found["damaged"]:
-            read.fail(RECORDS, f"damaged lines of the tracker, left out: {damaged}")
-        return memory_sources.records(found["records"])
+            read.fail(RECORDS, f"{whose}damaged lines of the tracker, left out: {damaged}")
+        entries = found["records"] if every else one.listed(found["records"])
+        read.projects |= {memory_sources.project(entry) for entry in entries}
+        return memory_sources.records(entries)
 
     def goals() -> list[Item]:
         found, unreadable = memory_sources.workspace_goals(held)
@@ -112,7 +121,9 @@ def _read(file: str | None, every: bool, private: bool) -> _Read:
             read.fail(GOALS, f"damaged lines of the goals or of their tracker, left out: {unreadable}")
         return found
 
-    read.take(RECORDS, records)
+    for one in asked:
+        whose = f"{', '.join(one.names)}: " if len(asked) > 1 else ""
+        read.take(RECORDS, lambda one=one, whose=whose: records(one, whose), whose)
     if not refused:
         read.take(GOALS, goals)
     if file is not None:
@@ -162,6 +173,7 @@ def _head(wanted: list[str], hits: list[_Hit], read: _Read) -> dict[str, object]
         "words": wanted,
         "matches": len(hits),
         "searched": read.searched,
+        **({"projects": sorted(read.projects)} if read.projects else {}),
         **({"tracker_read_seconds_ago": round(read.age)} if read.age is not None else {}),
         **{name: found for name, found in (("unreadable", read.unreadable), ("not_there", read.not_there), ("left_out", read.left_out), ("removed_notes", read.removed)) if found},
     }
