@@ -211,6 +211,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             listed, notes = privacy.hide(sessions + others)
             is_hidden = not opener.cockpit_shown()
             acting.away(docking or is_hidden)
+            if is_hidden:
+                tasks.covered()
             seen_last = opener.seen_last([row.session for row in view.rows] if is_hidden else [])
             in_front = next((row.key for row in view.rows if row.session is seen_last), None)
             collected_at = time.monotonic()
@@ -396,7 +398,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         above.say(above_page.CLOSE_FIRST)
                         break
                     if key == cockpit.FOR_YOU:
-                        asked_now = above.leave()
+                        asked_now = above.to_the_page()
                         if starter.popup:
                             _box_closed(starter, opener, key)
                         goals.open = docking = False
@@ -521,7 +523,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         opener.undock()
                         size, collected_at = None, None
                     goals.open = docking = False
-                    tasks.turn(view, above.just_answered())
+                    tasks.turn(view, above.to_the_page())
                     break
                 if key == ESCAPE and level == "goals" and goals.leave():
                     continue

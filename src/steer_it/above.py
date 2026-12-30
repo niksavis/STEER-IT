@@ -1,3 +1,4 @@
+import contextlib
 import subprocess
 import time
 from collections.abc import Callable
@@ -53,7 +54,7 @@ class Above:
             self._settle(hosting, place, asked, view, columns)
             self.place = hosting.place() if asked or self.raised else None
         except FAILED:
-            self._stop()
+            self._shows(None)
             return False
         return (before or place) != (self.place or place) or place != (self.place or place) or task != self.task
 
@@ -73,52 +74,54 @@ class Above:
         stands = task is not None and tall - 1 >= LEAST_SESSION + LEAST_QUESTION
         turned_away = self.raised is not None and not place.above and place.shown != self.raised
         if turned_away or (place.shown and self.raised and not stands):
-            hosting.undock()
-            self.raised = None
+            self._goes(hosting.undock)
             if place.shown is None:
-                return self._stop()
+                return
         if here is None or task is None or not stands or not (place.shown or place.typing or place.above):
-            if self.raised:
-                hosting.lower()
-                self.raised = None
-            elif place.above:
-                hosting.not_above()
-            return self._stop()
-        self.tasks.stand(task)
+            return self._goes(hosting.lower if self.raised else hosting.not_above if place.above else None)
+        fits, was_away = self.share if self.on else 0, bool(place.shown) or not place.above
+        self._shows(task, again=was_away)
         share = tall - 1 - min(self.tasks.wants(view, columns), tall - 1 - LEAST_SESSION)
         if place.shown:
             if not hosting.stand_above(here, share):
-                return self._stop()
+                return self._shows(None)
             self.raised = here
         elif not place.above or not (place.typing or self.key_waits()):
             hosting.stand_above(here, share, coming=False)
-        if place.shown or share != self.share or self.task is None:
+        if place.shown or share != fits:
             hosting.fit(share)
-        self.share, self.room, self.task = share, tall - 1 - share, task
-        return None
+        self.share, self.room = share, tall - 1 - share
 
-    def _stop(self) -> None:
-        if self.on:
+    def _shows(self, task: Task | None, again: bool = False) -> None:
+        if task is not None:
+            self.tasks.stand(task, again)
+        elif self.on:
             self.tasks.leave()
             self.opener.tall = self.share = 0
-        self.task = None
+        self.task = task
+
+    def _goes(self, way: Callable[[], None] | None) -> None:
+        if way is not None:
+            way()
+            self.raised = None
+        self._shows(None)
 
     def leave(self) -> Task | None:
         task = self.task
-        self.opener.undock()
-        self.raised = None
-        self._stop()
+        self._goes(self.opener.undock)
+        return task
+
+    def to_the_page(self) -> Task | None:
+        task = self.leave() or self.just_answered()
+        if self.opener.hosting is not None:
+            with contextlib.suppress(*FAILED):
+                self.opener.hosting.free_keys()
         return task
 
     def back(self) -> None:
-        if self.opener.hosting is None or not self.raised:
-            return
-        try:
-            self.opener.hosting.lower()
-        except FAILED:
-            return
-        self.raised = None
-        self._stop()
+        if self.opener.hosting is not None and self.raised:
+            with contextlib.suppress(*FAILED):
+                self._goes(self.opener.hosting.lower)
 
     def press(self, key: str, view: cockpit.View) -> None:
         if key == WHOLE:
@@ -150,14 +153,10 @@ class Above:
         return answered[0] if answered and time.monotonic() - answered[1] < SHOWS_FOR else None
 
     def _whole(self) -> None:
-        if self.opener.hosting is None or self.place is None:
-            return
-        try:
-            self.opener.hosting.lower()
-        except FAILED:
-            return
-        self.rested, self.raised = self.place.docked, None
-        self._stop()
+        if self.opener.hosting is not None and self.place is not None:
+            with contextlib.suppress(*FAILED):
+                self._goes(self.opener.hosting.lower)
+                self.rested = self.place.docked
 
     def screen(self, view: cockpit.View, now: float, columns: int, rows: int) -> cockpit.Screen:
         return cockpit.Screen(self.tasks.above(view, now, columns, min(rows, self.room)), [], page="docked")

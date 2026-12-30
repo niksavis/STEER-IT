@@ -17,6 +17,7 @@ KEY = "f"
 TITLE, SENT = "For you", "SENT"
 CHOICES = ("1", "2", "3", "4")
 PICK = "pick "
+NOWHERE, LIST, PAGE, ABOVE = "nowhere", "list", "page", "above"
 SEEN_FOR, HELD_FOR = 0.5, 1.0
 NARROWEST = 21
 MOST_SENT, SENT_FOR = 5, 24 * 60 * 60
@@ -123,6 +124,10 @@ class Tasks:
         return next((task for task in self.rows if _id(task) == self.chosen), None)
 
     @property
+    def _stands(self) -> str:
+        return (PAGE if self.entered else LIST) if self.open else ABOVE if self.entered else NOWHERE
+
+    @property
     def rescued(self) -> Field | None:
         return self.lost[0] if self.lost and not (self.entered or self.typing) else None
 
@@ -154,19 +159,18 @@ class Tasks:
 
     def turn(self, view: View, task: Task | None = None) -> None:
         self.leave()
-        self.open = True
         self.refresh()
         current = view.selected()
         mine = next((task for task in self.asked if current and (row := self.asker(task, view).row) and row.key == current.key), None)
         first = task or mine or next(iter(self.rows), None)
-        self._choose(_id(first) if first else None)
-        self._forget_reading()
-        self.entered = task is not None and self.task is not None
+        wanted = _id(first) if first else None
+        self._show(PAGE if task and wanted in map(_id, self.rows) else LIST, wanted)
 
-    def stand(self, task: Task) -> None:
-        self.open = self.typing = False
-        self._choose(_id(task))
-        self.entered = True
+    def stand(self, task: Task, again: bool = False) -> None:
+        self._show(ABOVE, _id(task), again=again)
+
+    def covered(self) -> None:
+        self._read_at = "", 0.0
 
     def wants(self, view: View, width: int) -> int:
         return len(self._question(view, width)) + 2
@@ -204,7 +208,7 @@ class Tasks:
         return [*([(f"Alt+1-{len(task.options)}", "answer")] if task.options else []), ("F8", "own words" if task.options else "write the answer"), ("Alt+0", "hide it")]
 
     def leave(self) -> None:
-        self.open = self.entered = self.typing = False
+        self._show(NOWHERE, self.chosen)
         self.told = ""
 
     def back(self) -> None:
@@ -214,8 +218,7 @@ class Tasks:
         elif self.typing:
             self.typing = False
         elif self.entered:
-            self.entered, self.scroll = False, 0
-            self._forget_reading()
+            self._show(LIST, self.chosen)
         else:
             self.leave()
 
@@ -224,7 +227,7 @@ class Tasks:
 
     def press(self, key: str, clicked: bool = False) -> bool:
         if key == cockpit.FOR_YOU:
-            self.entered = self.typing = False
+            self._show(LIST, self.chosen)
             return True
         if self.typing:
             return self._type(key, clicked)
@@ -289,8 +292,8 @@ class Tasks:
         elif self.entered and self._enter_at - before < HELD_FOR:
             self.told = AGAIN
         elif not self.entered:
-            self.entered, self.scroll, self.told, self.changed = True, 0 if task.is_open else BOTTOM, "", False
-            self._forget_reading()
+            self._show(PAGE, self.chosen)
+            self.scroll, self.told, self.changed = 0 if task.is_open else BOTTOM, "", False
         elif not task.is_open:
             self._to_the_session(task)
         elif task.kind == ANSWER:
@@ -310,7 +313,8 @@ class Tasks:
         if (task := self.task) and self.shows_task and self._takes_answer(task):
             self.drafts.setdefault(_id(task), Field("Your answer", longest=person_give.LONGEST_WORDS))
             self.changed = self._meant.setdefault(_id(task), _digest(task)) != _digest(task)
-            self.typing = self.entered = self.follows = True
+            self._show(PAGE, self.chosen, stays=True)
+            self.typing = self.follows = True
             self.told = ""
 
     def _send(self, how: str, option: int | None = None, text: str = "") -> None:
@@ -328,7 +332,8 @@ class Tasks:
         except (SourceError, OSError) as error:
             self.told = _said(error)
             return
-        self.told, self.typing, self.entered, self.scroll = "", False, True, BOTTOM
+        self._show(ABOVE if self._stands == ABOVE else PAGE, self.chosen, stays=True)
+        self.told, self.scroll = "", BOTTOM
         self._drop(_id(task))
         self._again()
 
@@ -406,9 +411,8 @@ class Tasks:
                 self.told, self.changed = CHANGED, True
             self._shows = _digest(task)
             return
-        self._choose(None)
+        self._show(LIST if self.open else self._stands, None)
         if self.open:
-            self.entered = self.typing = False
             self.told = GONE
 
     def _keep_drafts(self) -> None:
@@ -416,7 +420,7 @@ class Tasks:
             if (field := self._drop(one)) and field.text.strip():
                 self.lost.append(field)
             if one == self.chosen:
-                self.entered = self.typing = False
+                self._show(LIST if self.open else self._stands, self.chosen, again=True)
 
     def _to_the_list(self) -> None:
         self.told, self.scroll = "", 0
@@ -425,7 +429,7 @@ class Tasks:
 
     def _pick(self, key: str) -> None:
         wanted = key.removeprefix(PICK)
-        self._choose(next((_id(task) for task in self.rows if _named(task) == wanted), self.chosen))
+        self._show(self._stands, next((_id(task) for task in self.rows if _named(task) == wanted), self.chosen))
 
     def _step(self, step: int) -> None:
         rows = self.rows
@@ -433,12 +437,18 @@ class Tasks:
             at = next((place for place, task in enumerate(rows) if _id(task) == self.chosen), None)
             if at is None:
                 at, step = 0, 0
-            self._choose(_id(rows[min(max(at + step, 0), len(rows) - 1)]))
+            self._show(self._stands, _id(rows[min(max(at + step, 0), len(rows) - 1)]))
 
-    def _choose(self, wanted: Id | None) -> None:
+    def _show(self, place: str, wanted: Id | None, again: bool = False, stays: bool = False) -> None:
+        self.typing = False
+        if (place, wanted) == (self._stands, self.chosen) and not again:
+            return
+        self.open, self.entered = place in (LIST, PAGE), place in (PAGE, ABOVE)
         if wanted != self.chosen:
-            self.chosen, self.scroll, self.told, self.changed = wanted, 0, "", False
+            self.chosen, self.told, self.changed = wanted, "", False
             self._shows = _digest(task) if (task := self.task) else ""
+        if not stays:
+            self.scroll = 0
             self._forget_reading()
 
     def _move(self, step: int) -> None:
@@ -498,6 +508,8 @@ class Tasks:
         entered = task is not None and self.entered
 
         def fill(width: int, room: int) -> list[Line]:
+            if self._stands == LIST and self.beside != (width >= BESIDE):
+                self._show(LIST, self.chosen, again=True)
             self.beside = width >= BESIDE
             told = self._told(width)
             return [*self._filled(task, asker, view, now, width, room - len(told)), *told][:room]

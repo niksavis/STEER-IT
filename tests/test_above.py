@@ -281,3 +281,123 @@ class Stands(Hosting):
         self.assertIn("option 1 | To take it over", shown)
         self.tasks.leave()
         self.assertIsNone(self.above.just_answered())
+
+    def goes(self, *names: str) -> None:
+        for name in names:
+            self.hosting.show(self.tabs[name])
+            self.look()
+
+    def low(self, rows: int) -> None:
+        self.assertEqual(self._outer("resize-window", "-t", "outer", "-x", "100", "-y", str(rows)).returncode, 0)
+        wait_until(lambda: abs(self.hosting.height() - rows) < 2, f"the window to be {rows} rows high")
+        self.look()
+
+    def round_the_tabs(self) -> None:
+        self._released()
+        for key, wanted in (("F10", "birch"), ("F9", "atlas")):
+            self._press(key)
+            wait_until(lambda wanted=wanted: self.hosting.shown() == self.tabs[wanted], f"the tab {wanted}")
+        self.look()
+
+    def over_the_page(self) -> None:
+        self.above.leave()
+        self.tasks.turn(self.view, None)
+        self.tasks.opened(self.view, time.time()).fill(110, 40)
+        self.tasks.leave()
+        self.goes("atlas")
+
+    def without_an_engine(self) -> None:
+        with mock.patch.object(self.hosting, "place", side_effect=engine.EngineError("gone")):
+            self.look()
+        self.assertFalse(self.above.on)
+        self.look()
+
+    def below_the_list(self) -> None:
+        self.above.back()
+        self.hosting.dock(self.tabs["atlas"])
+        self.look()
+        self.assertTrue(self.above.on)
+        self.drawn()
+        time.sleep(person_page.SEEN_FOR)
+        self.hosting.undock()
+        self.look()
+        self.assertFalse(self.above.on)
+        self.hosting.dock(self.tabs["atlas"])
+        self.look()
+
+    def test_a_question_that_was_away_is_read_again_before_a_key_answers_it(self):
+        ways = {
+            "another tab": lambda: self.goes("birch", "atlas"),
+            "F10 and F9 before the cockpit looks": self.round_the_tabs,
+            "F12": lambda: (self.above.leave(), self.look(), self.goes("atlas")),
+            "F6": lambda: (self.above.back(), self.goes("birch", "atlas")),
+            "Alt+0": lambda: (self.above.press(engine.alt(0), self.view), self.look(), self.goes("birch", "atlas")),
+            "F8 and Esc": self.over_the_page,
+            "a low window": lambda: (self.low(9), self.low(30)),
+            "a failure of the engine": self.without_an_engine,
+            "the session below the list": self.below_the_list,
+        }
+        for name, away in ways.items():
+            with self.subTest(way=name):
+                task, self.above.held_at = self.asks(), None
+                self.goes("birch", "atlas")
+                self.assertTrue(self.above.on)
+                self.drawn()
+                time.sleep(person_page.SEEN_FOR)
+                away()
+                self.assertTrue(self.above.on)
+                self.assertIn("[Alt+1-3] answer", self.drawn())
+                self.above.press(engine.alt(1), self.view)
+                self.assertIsNone(person_answer.of(task))
+                self.assertIn(person_page.AGAIN, self.drawn())
+                time.sleep(person_page.SEEN_FOR)
+                self.above.press(engine.alt(1), self.view)
+                self.assertEqual(person_answer.of(task).option, 1)
+
+    def test_enter_at_once_on_the_page_of_f8_answers_nothing(self):
+        task = self.asks()
+        self.goes("atlas")
+        self.drawn()
+        time.sleep(person_page.SEEN_FOR)
+        self.tasks.turn(self.view, self.above.leave())
+        for sent in (False, True):
+            with self.subTest(sent=sent):
+                self.assertIn("ATLAS ASKS YOU", self.tasks.opened(self.view, time.time()).title.upper())
+                self.tasks.opened(self.view, time.time()).fill(110, 40)
+                self.tasks.press("\r")
+                self.assertEqual(person_answer.of(task) is not None, sent)
+                time.sleep(max(person_page.SEEN_FOR, person_page.HELD_FOR))
+
+    def test_a_page_that_another_tab_covered_is_read_again(self):
+        task = self.asks()
+        self.look()
+        self.tasks.turn(self.view, self.tasks.asked[0])
+        fill = self.tasks.opened(self.view, time.time()).fill
+        fill(110, 40)
+        time.sleep(person_page.SEEN_FOR)
+        self.tasks.covered()
+        fill(110, 40)
+        self.tasks.press("1")
+        self.assertIsNone(person_answer.of(task))
+        time.sleep(person_page.SEEN_FOR)
+        self.tasks.press("1")
+        self.assertEqual(person_answer.of(task).option, 1)
+
+    def test_a_key_right_after_f8_reaches_the_page_although_the_answer_took_the_question_away(self):
+        keys = self.root / "keys"
+        self._engine("respawn-pane", "-k", "-t", f"{self.cockpit}.0", "--", "sh", "-c", 'stty raw -echo; cat -v > "$0"', str(keys))
+        self.asks()
+        self.goes("atlas")
+        self._released()
+        self.drawn()
+        time.sleep(person_page.SEEN_FOR)
+        self.above.answer(1, self.view)
+        wait_until(keys.exists, "the cockpit to read")
+        self._press("F8")
+        wait_until(lambda: keys.read_text().endswith("~"), "F8 in the cockpit")
+        self.look()
+        self.tasks.turn(self.view, self.above.to_the_page())
+        self._press("u")
+        wait_until(lambda: keys.read_text().endswith("~u"), "the next key in the cockpit")
+        time.sleep(engine.ALL_KEYS_FOR + 0.2)
+        self.assertEqual(self._engine("list-clients", "-F", "#{client_key_table}"), "root")

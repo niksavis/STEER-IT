@@ -286,6 +286,7 @@ class Engine(Protocol):
     def stand_above(self, handle: Handle, share: int, coming: bool = True) -> bool: ...
     def not_above(self) -> None: ...
     def lower(self) -> None: ...
+    def free_keys(self) -> None: ...
     def tell(self, words: str) -> None: ...
     def docked(self) -> Handle | None: ...
     def typing(self) -> bool: ...
@@ -395,6 +396,7 @@ class TmuxEngine:
         self._run = run
         self._seen = 0
         self.holds = 0
+        self.turning = threading.Lock()
         self.shows = False
 
     def tmux(self, *args: str, attached: bool = False, outside: bool = False) -> subprocess.CompletedProcess[str]:
@@ -619,6 +621,11 @@ class TmuxEngine:
     def _leave_scrolling(self, pane: str) -> None:
         self.tmux("if-shell", "-F", "-t", pane, "#{pane_in_mode}", f"send-keys -X -t {pane} cancel")
 
+    def free_keys(self) -> None:
+        self.holds += 1
+        for table in (OPENED, SAME):
+            self._turn_keys(table, ROOT)
+
     def _hold_keys(self) -> None:
         self.holds += 1
         self._turn_keys(ROOT, OPENED)
@@ -626,7 +633,7 @@ class TmuxEngine:
 
     def _release_keys(self, hold: int) -> None:
         time.sleep(ALL_KEYS_FOR)
-        steps = iter((lambda: self._turn_keys(OPENED, SAME), self._wait_for_the_release, lambda: self._turn_keys(SAME, ROOT), lambda: self._turn_keys(OPENED, ROOT)))
+        steps = iter((lambda: self._turn_keys(OPENED, SAME, hold), self._wait_for_the_release, lambda: self._turn_keys(SAME, ROOT, hold), lambda: self._turn_keys(OPENED, ROOT, hold)))
         step, tries = next(steps), 0
         while hold == self.holds and tries < TRIES:
             try:
@@ -644,11 +651,14 @@ class TmuxEngine:
             pressed = now
             time.sleep(RELEASED_AFTER)
 
-    def _turn_keys(self, before: str, after: str) -> None:
-        for line in self._must("list-clients", "-F", "#{client_key_table}\t#{client_name}").splitlines():
-            table, _, client = line.partition("\t")
-            if table == before or after == OPENED:
-                self.tmux(*(("set", "-gu", LEFT, ";") if after == OPENED else ()), "switch-client", "-c", client, "-T", after)
+    def _turn_keys(self, before: str, after: str, hold: int = 0) -> None:
+        with self.turning:
+            if hold not in (0, self.holds):
+                return
+            for line in self._must("list-clients", "-F", "#{client_key_table}\t#{client_name}").splitlines():
+                table, _, client = line.partition("\t")
+                if table == before or after == OPENED:
+                    self.tmux(*(("set", "-gu", LEFT, ";") if after == OPENED else ()), "switch-client", "-c", client, "-T", after)
 
     def dock(self, handle: Handle, typing: bool = True, share: int = 0) -> None:
         if not WINDOW_ID.fullmatch(handle):

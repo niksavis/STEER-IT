@@ -68,7 +68,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.hosting = engine.TmuxEngine(engine.folder())
         self.outer = self.root / "outer"
 
-    def begins(self, columns, rows):
+    def begins(self, columns, rows, told="is taken. Stop that program"):
         here = os.getcwd()
         os.chdir(self.root)
         self.addCleanup(os.chdir, here)
@@ -77,10 +77,9 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.addCleanup(self.on_the_outer, "kill-server")
         client = ["env", "-u", "TMUX", "-u", "TMUX_PANE", "TERM=xterm-256color", "tmux", "-S", str(self.hosting.socket), "-f", str(self.hosting.config), "attach-session", "-t", "=steer-it"]
         self.assertEqual(self.on_the_outer("new-session", "-d", "-s", "outer", "-x", str(columns), "-y", str(rows), "--", *client).returncode, 0)
-        note = self.sees("atlas", "is taken. Stop that program")
+        self.sees("atlas", told)
         self.press("Escape")
-        self.sees("atlas", "[Enter] open", without=("is taken. Stop that program",))
-        return note
+        self.sees("atlas", "[Enter] open", without=(told,))
 
     def ends(self):
         ran = self.hosting.tmux("list-panes", "-a", "-F", "#{pane_pid}").stdout.split() if self.hosting.running() else []
@@ -215,10 +214,10 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
     def test_f12_goes_back_and_an_open_question_outlives_a_restart_of_the_cockpit(self):
         self.in_the_tab()
         self.press("F12")
-        self.sees("atlas waits, 1 task for you", without=("atlas is at work",))
+        self.sees("atlas asks you, 1 task for you", without=("atlas is at work",))
         self.ends()
         self.on_the_outer("kill-server")
-        self.assertIn("1 tab of the last time is open again", self.begins(100, 30))
+        self.begins(100, 30, told="1 tab of the last time is open again")
         self.sees("Which names do we use?", "[Enter] open  [Tab]")
         self.press("Enter")
         self.sees(*OPTIONS, "atlas is at work")
