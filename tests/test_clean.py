@@ -61,6 +61,8 @@ class Workspace(unittest.TestCase):
         self.main = self.top / "app"
         git(self.top, "init", "--quiet", "--bare", "--initial-branch=trunk", str(self.origin))
         git(self.top, "init", "--quiet", "--initial-branch=trunk", str(self.main))
+        for repository in (self.origin, self.main):
+            git(repository, "config", "maintenance.auto", "false")
         git(self.main, "remote", "add", "origin", str(self.origin))
         (self.main / ".gitignore").write_text("*.log\n.venv/\nbuild/\n.env*\ncache/\n")
         (self.main / "text").write_text("one\n\n\ntwo\n\n\nthree\n")
