@@ -111,6 +111,7 @@ def run(told: str = "", hosting: engine.Engine | None = None, seen: tuple[int, .
         tty.setcbreak(sys.stdin)
         sys.stdout.write(ENTER)
         while (carried := _show_until_quit(before, feed, strips, told, hosting, seen, carried, load is not None)) is not None and load is not None:
+            own_view = privacy.own_view()
             privacy.show_in_own_view(False)
             opening.Opener(hosting).text_gone()
             feed.lanes.save(strips, time.time())
@@ -119,6 +120,7 @@ def run(told: str = "", hosting: engine.Engine | None = None, seen: tuple[int, .
             if not (told := load(carried)):
                 sys.exit(0)
             saves = True
+            privacy.show_in_own_view(own_view)
             _forget_keys()
     except KeyboardInterrupt:
         pass
@@ -187,6 +189,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     tasks = person_page.Tasks(lambda: opener.hosting is not None and opening.of_an_agent(opener.hosting), opener.on_screen, opener.has_tab)
     reading = cockpit_load.restore(carried, view, tasks, mice) if carried else False
     sought = str(carried["chosen"]) if carried else ""
+    seen_before = dict(carried["looked"]) if carried else {}
+    hidden_rounds = 0
     sys.stdout.write(mice.mode() + PASTE_ON)
     aim, digits = Aim(), Digits()
     marked: set[str] = set()
@@ -283,6 +287,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         view.titles = {str(entry["id"]): str(entry.get("title") or "").removeprefix(RECORD_PREFIX).strip() for entry in known.claims.records or []}
         if sought and (known_again := cockpit_load.find(sought, keys)):
             view.wanted, sought = known_again, ""
+        if seen_before:
+            view.looked |= cockpit_load.seen_again(seen_before, zip(keys, listing), lambda one: known.about(one, found))
         looks_at = _in_view(is_hidden, beside if docking else view.chosen if reading else None, in_front)
         if looks_at != looked_at:
             for viewed in looked_at | looks_at:
@@ -365,9 +371,6 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         lines, seen, named = screen.lines, screen.shown, view.call()
         drawn = _paint(lines, columns, rows, colour, drawn)
         front = screen.page if opened is None else front
-        if carried and opener.hosting:
-            cockpit_load.shows(carried, opener.hosting)
-            carried = None
         if not privacy.own_view():
             opener.text_gone()
         listener.publish(shows := cockpit_state.picture(view, _page(tasks.open, goals.open, typing, docking, reading, front), _box(starter, asks, digits.typed), mice.on, columns, rows, cockpit_turn.part(view, goals), len(tasks.asked)), sessions)
@@ -379,6 +382,12 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         prompts.shown_now(seen, marked)
         watching = reading and not (starter.mode or starter.popup or tasks.open or goals.open)
         wait = min(collected_at + CHECK_EVERY - time.monotonic(), digits.left(time.monotonic()))
+        if carried and opener.hosting:
+            hidden_rounds += 1
+            wait, collected_at = min(wait, cockpit_load.LOOK_EVERY), None
+            if hidden_rounds >= cockpit_load.ROUNDS:
+                cockpit_load.shows(carried, opener.hosting)
+                carried, seen_before = None, {}
         until = time.monotonic() + (min(wait, DOCK_REST) if docking and rest.moving else wait)
         while True:
             left = max(until - time.monotonic(), 0)

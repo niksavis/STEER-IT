@@ -7,11 +7,13 @@ import sys
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
 from steer_it import cockpit, cockpit_load, engine, home, mouse, person_box, person_page, version, version_notice
 from steer_it.person_box import ANSWER, Task
+from steer_it.session import Group, Session
 from tests.test_engine import COCKPIT_LINE, wait_until
 from tests.test_host_start import Started
 
@@ -24,11 +26,20 @@ exec {python} -B -P -c 'import sys
 from steer_it import home, version, version_notice
 version_notice.Notice.refresh.__defaults__ = (1,)
 version.number = lambda: "{version}"
+{breaks}
 home._start_server = lambda: ""
 from steer_it import cli
 sys.argv[0] = "steer"
 sys.exit(cli.main())' "$@"
 """
+BREAKS = """from steer_it import cockpit_state
+real, rounds = cockpit_state.Listener.publish, []
+def breaks(*given):
+    rounds.append(1)
+    if len(rounds) == {at}:
+        raise RuntimeError("pear")
+    return real(*given)
+cockpit_state.Listener.publish = breaks"""
 SIGNS = 'rm -f "$STEER_IT_LOADS"; '
 KEY = ("lime", "orchard", "claude", 0)
 
@@ -45,6 +56,7 @@ class Carried(unittest.TestCase):
         self.view, self.tasks, self.mice = cockpit.View(), person_page.Tasks(), mouse.Mouse()
         self.view.chosen = KEY
         self.view.details, self.view.usage = True, False
+        self.view.looked = {KEY: ("Which tree gets water?", 7.5)}
         self.mice.on = False
         self.tasks.chosen = ("claude-plum", 2)
         self.tasks.drafts = {("claude-plum", 2): draft("water the ü trees", 5)}
@@ -69,6 +81,15 @@ class Carried(unittest.TestCase):
         self.assertEqual([(field.text, field.at) for field in [*tasks.drafts.values(), *tasks.lost]], [("water the ü trees", 5), ("an older answer", 2)])
         self.assertEqual(found["chosen"], cockpit_load.digest(KEY))
         self.assertNotIn("orchard", json.dumps(self.carried))
+        self.assertNotIn("Which tree", json.dumps(self.carried))
+
+    def test_a_seen_question_stays_seen_and_a_new_one_does_not(self):
+        asks = Session(Group.IDLE, "claude", "lime", "orchard", "Which tree gets water?", 7.0, id="id-lime", question_at=7.5)
+        for name, session, again in (("the same", asks, {KEY: ("Which tree gets water?", 7.5)}), ("other words", replace(asks, text="Which bush gets water?"), {}), ("asked again", replace(asks, question_at=9.0), {})):
+            with self.subTest(name):
+                before = json.loads(json.dumps(self.carried))["looked"]
+                self.assertEqual(cockpit_load.seen_again(before, [(KEY, session)], lambda _: {}), again)
+                self.assertEqual(bool(before), not again)
 
     def test_a_damaged_or_an_unknown_file_stops_the_new_cockpit(self):
         drafts = {**self.carried["tasks"], "drafts": [["claude-plum", 2, "short", 99, ""]]}
@@ -78,6 +99,7 @@ class Carried(unittest.TestCase):
             ("a cursor behind the text", json.dumps({**self.carried, "tasks": drafts})),
             ("no text", json.dumps({**self.carried, "tasks": {**drafts, "drafts": [["claude-plum", 2, ["a"], 1, ""]]}})),
             ("no list of drafts", json.dumps({**self.carried, "tasks": {"chosen": None, "lost": []}})),
+            ("no table of what was seen", json.dumps({**self.carried, "looked": []})),
             ("a list", "[]"),
         ):
             with self.subTest(name), self.assertRaises(ValueError):
@@ -112,7 +134,7 @@ class Loads(Started):
     def nothing_is_left(self) -> None:
         self.assertFalse((self.hosting.folder / cockpit_load.NAME).exists())
         self.assertEqual(self._engine("list-sessions", "-F", "#{session_name}"), engine.SESSION)
-        self.assertEqual(self._engine("show-options", "-gqv", engine.LOADS), "")
+        self.assertEqual([self._engine("show-options", "-gqv", name) for name in (engine.LOADS, engine.PROVES)], ["", ""])
 
     def test_the_new_cockpit_takes_the_place_after_its_sign_and_the_old_one_ends(self):
         tab = self.pid_of_tab()
@@ -154,11 +176,35 @@ class Loads(Started):
                 return None
             return found
 
+        self._attach_client()
         with mock.patch.object(engine.TmuxEngine, "cockpit", ends_first):
             said = self.load(f"{SIGNS} exec sleep 600")
         self.assertIn(cockpit_load.NOT_SWAPPED, said)
         self.assertEqual(self.hosting.cockpit(), self.old)
+        self.assertTrue(self.hosting.attached())
         self.nothing_is_left()
+
+    def test_the_terminal_stays_when_the_new_cockpit_fails_after_it_took_the_place(self):
+        self._attach_client()
+        for program, why in (("sleep 0.5; echo 'ValueError: late'; exit 1", "ValueError: late"), ("sleep 0.5; kill -9 $$", cockpit_load.ENDED_SOON)):
+            with self.subTest(why):
+                self.assertIn(why, self.load(f"{SIGNS} {program}"))
+                self.assertEqual(self.hosting.cockpit(), self.old)
+                self.assertTrue(self.hosting.attached())
+                self.nothing_is_left()
+
+    def test_a_person_who_ends_the_new_cockpit_gets_the_terminal_back(self):
+        self._attach_client()
+        self.assertEqual(self.load(f"{SIGNS} sleep 0.5; exit 0"), "")
+        wait_until(lambda: not self.hosting.attached(), "the terminal to be free")
+        self.assertIsNone(self.hosting.cockpit())
+
+    def test_a_later_end_of_the_new_cockpit_gives_the_terminal_back(self):
+        self._attach_client()
+        self.assertEqual(self.load(f"{SIGNS} exec sleep 600"), "")
+        self.assertTrue(self.hosting.attached())
+        os.kill(self.hosting.cockpit().pid, 9)
+        wait_until(lambda: not self.hosting.attached(), "the terminal to be free")
 
     def test_nothing_changes_when_the_installed_version_is_no_longer_newer(self):
         self.found = None
@@ -173,15 +219,15 @@ class Loads(Started):
 
 
 class InTheCockpit(Started):
-    def build(self, number: str, then: str = "") -> str:
+    def build(self, number: str, then: str = "", breaks: str = "") -> str:
         place = self.root / f"python-{number}"
-        place.write_text(RUNS.format(first="", then=then, version=number, python=shlex.quote(sys.executable)))
+        place.write_text(RUNS.format(first="", then=then, breaks=breaks, version=number, python=shlex.quote(sys.executable)))
         place.chmod(0o755)
         return str(place)
 
-    def install(self, number: str, then: str = "") -> None:
+    def install(self, number: str, then: str = "", breaks: str = "") -> None:
         script = self.bin / "steer.new"
-        script.write_text(f"#!{self.build(number, then)}\n")
+        script.write_text(f"#!{self.build(number, then, breaks)}\n")
         script.chmod(0o755)
         script.replace(self.bin / "steer")
 
@@ -254,10 +300,24 @@ class InTheCockpit(Started):
     def test_the_old_version_is_back_with_the_typed_answer_when_the_new_one_does_not_start(self):
         old = self.begins()
         self.install("0.0.25", "echo 'ImportError: no such part'; exit 1")
-        self.sees("STEER-IT 0.0.25 is installed")
+        self.comes_back(old, "ImportError: no such")
+
+    def test_the_old_version_is_back_when_the_new_one_fails_in_its_first_or_a_later_round(self):
+        old = self.begins()
+        for number, at in ((25, 1), (26, 4)):
+            with self.subTest(at):
+                self.install(f"0.0.{number}", breaks=BREAKS.format(at=at))
+                self.comes_back(old, "RuntimeError: pear", f"0.0.{number}")
+                for _ in range(2):
+                    self._press("Escape")
+                    time.sleep(0.5)
+
+    def comes_back(self, old: engine.Cockpit, why: str, number: str = "0.0.25") -> None:
+        self.sees(f"STEER-IT {number} is installed", "[c] load it")
         self._press("c")
-        self.sees("still runs 0.0.24", "ImportError: no such", "lime")
+        self.sees("still runs 0.0.24", why, "lime")
         self.assertEqual(self.hosting.cockpit(), old)
+        self.assertTrue(self.hosting.attached())
         self._press("Escape")
         self.sees("[c] load it", "[?] all keys")
         self._press("f")
