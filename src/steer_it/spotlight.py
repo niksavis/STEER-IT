@@ -957,6 +957,23 @@ def _name(name: str, room: int) -> list[str]:
     return [name[: places[-1]].rstrip(), middle(name[places[-1] :], room)] if places else [middle(name, room)]
 
 
+def _asks(text: str, room: int, most: int) -> tuple[list[str], bool]:
+    lines = question(text, room, max(most, 1))
+    if "".join(lines).replace(" ", "") == text.replace(" ", ""):
+        return lines, True
+    return lines if lines[-1].endswith("…") else [*lines[:-1], cut(f"{lines[-1]} …", room)], False
+
+
+def _read_all(canvas: Canvas, line: int, at: int, end: int, row: Row, stage: Stage) -> int:
+    chosen = _is_chosen(stage, row)
+    keys = "[d]" if chosen else f"[{number(row)}] [d]"
+    words = lower.READ_ALL if at + width_of(f"{keys} {lower.READ_ALL}") <= end else ""
+    start = end - width_of(f"{keys} {words}".rstrip())
+    place = start if chosen else canvas.cap(line, start, str(number(row))) + 1
+    canvas.cap(line, place, "d", words, SOFT, "d" if chosen else "")
+    return start
+
+
 def _card(canvas: Canvas, at: int, top: int, room: int, bottom: int, row: Row, tint: tuple[str, str], stage: Stage) -> None:
     mark, word, tone = sign(row)
     for line in range(top, top + 4):
@@ -969,13 +986,19 @@ def _card(canvas: Canvas, at: int, top: int, room: int, bottom: int, row: Row, t
     end = canvas.put(top + 3, at, ago, strong(tone) if row.waits else TEXT)
     _right(canvas, top + 3, at + room, tool if end + 1 + width_of(tool) <= at + room else "", SOFT)
     also = works_on(row)
-    canvas.put(top + 4, at, "● works on" if also else "", NOW)
-    head_at = top + 5 + also
+    works = "● works on" if also else ""
+    is_tight = also and bottom - top < 8 and width_of(f"{mark} {word} {works}") <= room
+    if is_tight:
+        _right(canvas, top + 2, at + room, works, NOW)
+    else:
+        canvas.put(top + 4, at, works, NOW)
+    head_at = top + 5 + (also and not is_tight) - (bool(asked(row)) and bottom - top < 7)
     most = 3 if bottom - top < 20 else 4
-    calls = question(asked(row), room, most) if asked(row) else []
+    free = bottom - head_at + 1
+    calls, is_whole = _asks(asked(row), room, min(most, free - 2)) if asked(row) else ([], True)
     done = next((words for words in _finishes(stage, row) if width_of(words) <= room - 2), "")
     task, style = board._task(stage, row)
-    lines = wrap(task, room, max(bottom - head_at + 1 - (len(calls) + 2 if calls else 0), 1))
+    lines = wrap(task, room, max(free - (len(calls) + 2 if calls else 0), 1))[: max(free - len(calls) - 1, 0) if calls else None]
     line = head_at
     for text in lines:
         canvas.put(line, at, text, style)
@@ -984,8 +1007,10 @@ def _card(canvas: Canvas, at: int, top: int, room: int, bottom: int, row: Row, t
     if not calls and left > 0:
         calls = short(_call(stage, row), room, min(most, left))
     if calls:
-        line += 1
+        line += line + len(calls) < bottom
         canvas.put(line, at, "asks" if asked(row) else "last step", ASKED if asked(row) else SOFT)
+        if not is_whole:
+            _read_all(canvas, line, at + 5, at + room, row, stage)
         for text in calls:
             line += 1
             canvas.put(line, at, text, WHITE if asked(row) else TEXT)
@@ -1026,15 +1051,19 @@ def _low_card(canvas: Canvas, at: int, top: int, room: int, bottom: int, row: Ro
     canvas.put(top, beside, middle(team.called(row), at + room - beside), strong(HOT if row.waits else tint[0]))
     ago = lasts(stage.lasted(row))
     word, brief = word if row.waits else word.lower(), span(stage.lasted(row))
-    said = next((text for text in (f"{mark} {word} {ago}", f"{mark} {word} {brief}", f"{mark} {word} {brief.partition(' ')[0]}", f"{mark} {word}", f"{mark} {ago}") if width_of(text) <= width), mark)
-    canvas.put(top + 1, at, said, strong(tone) if row.waits else tone)
-    end = canvas.put(top + 2, at, tool_of(row, width), SOFT)
-    canvas.put(top + 2, end + 1, "● works" if works_on(row) and end + 8 <= at + width else "", NOW)
     task, style = board._task(stage, row)
     free = max(bottom - top - 3, 1)
-    lines = wrap(task, room, free)
-    calls = question(asked(row), room, 3) if asked(row) else short(_call(stage, row), room, 3)
+    calls, is_whole = _asks(asked(row), room, min(free - 1, 3)) if asked(row) else (short(_call(stage, row), room, 3), True)
+    works = "● works" if works_on(row) else ""
+    beside_state = "" if is_whole else works
+    said = next((text for text in (f"{mark} {word} {ago}", f"{mark} {word} {brief}", f"{mark} {word} {brief.partition(' ')[0]}", f"{mark} {word}", f"{mark} {ago}") if width_of(text) <= width - (width_of(beside_state) + 1 if beside_state else 0)), mark)
+    canvas.put(top + 1, at, said, strong(tone) if row.waits else tone)
+    _right(canvas, top + 1, at + width, beside_state, NOW)
+    lines = wrap(task, room, max(free - len(calls), 1))[: free - len(calls)] if asked(row) else wrap(task, room, free)
     calls = calls if len(lines) + len(calls) <= free else []
+    edge = at + width if is_whole else _read_all(canvas, top + 2, at + width_of(tool_of(row, width)) + 1, at + width, row, stage) - 1
+    end = canvas.put(top + 2, at, tool_of(row, width) if at + width_of(tool_of(row, width)) <= edge else "", SOFT)
+    canvas.put(top + 2, end + 1, works if not beside_state and end + 8 <= edge else "", NOW)
     line = top + 3 + (len(lines) + len(calls) + 1 + bool(calls) <= free)
     for words in lines:
         canvas.put(line, at, words, style)
