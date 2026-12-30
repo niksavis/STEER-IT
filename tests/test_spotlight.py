@@ -125,7 +125,7 @@ class Spotlight(unittest.TestCase):
                 if not card:
                     continue
                 left, right = card[-1][1:]
-                inside = ["".join(" " if glyph is None else glyph for glyph in canvas.glyphs[line][left:right]).strip() for line, start, _ in card if start == left]
+                inside = ["".join(" " if glyph is None else glyph for glyph in canvas.glyphs[line][left:right]).strip(" ▌┃█━") for line, start, _ in card if start == left]
                 text = " ".join(inside)
                 below = "".join(glyph or " " for glyph in canvas.glyphs[card[-1][0] + 1][left:right])
                 self.assertNotRegex(below, r"\w")

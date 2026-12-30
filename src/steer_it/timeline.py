@@ -3,8 +3,8 @@ import time
 from dataclasses import dataclass
 
 from steer_it.cells import coloured, width_of
-from steer_it.cockpit import Row
-from steer_it.frames import HALF, HOT, IDLE, NOW, PAST, PICK, RULE, SOFT, TEXT, WHITE, Canvas, strong
+from steer_it.cockpit import ASKED, Row, asked
+from steer_it.frames import HALF, HOT, IDLE, PAST, PICK, RULE, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.frames import HOUR as FULL
 from steer_it.lanes import IDLES
 from steer_it.progress import Finished
@@ -17,13 +17,13 @@ SMALL_WIDTH = 22
 SIX_HOURS, THREE_HOURS, TWO_HOURS = 100, 60, 45
 WINDOWS = ((1, (600, 1800), 0), (1.5, (1800,), 600), (2, (1800,), 900), (2.5, (1800,), 900), (3, (1800,), 900), (3.5, (3600,), 1800), (4, (3600,), 1800), (4.5, (3600,), 1800), (5, (3600,), 1800), (5.5, (3600,), 1800), (6, (3600,), 1800))
 LABELLED, FAINT = 8, 8
-WORK, WAIT, NEEDS, DARK, STILL, REST, MARK = "work", "wait", "needs", "dark", "still", "rest", "mark"
+WORK, WAIT, NEEDS, ASKS, DARK, STILL, REST, MARK = "work", "wait", "needs", "asks", "dark", "still", "rest", "mark"
 DONE, FRESH = "✓", 1200
-PLAIN_WAIT = "!"
+PLAIN_WAIT, PLAIN_ASKS = "!", "?"
 KINDS = {Group.WORKING: WORK, "waits": WAIT, Group.UNKNOWN: DARK, "away": DARK}
 
-WORDS = {WORK: "worked", WAIT: "waited", NEEDS: "waiting", MARK: "finished", REST: "idle", STILL: "quiet", DARK: "no signal"}
-SHORT = {WORK: "worked", WAIT: "waited", NEEDS: "needs", MARK: "done", REST: "idle", STILL: "quiet", DARK: "?"}
+WORDS = {WORK: "worked", WAIT: "waited", NEEDS: "waits", ASKS: "asks", MARK: "finished", REST: "idle", STILL: "quiet", DARK: "no signal"}
+SHORT = {WORK: "worked", WAIT: "waited", NEEDS: "waits", ASKS: "asks", MARK: "done", REST: "idle", STILL: "quiet", DARK: "?"}
 
 Part = tuple[str, float, float]
 Entry = tuple[list[tuple[str, str]], str]
@@ -129,6 +129,10 @@ def _explain(canvas: Canvas, line: int, at: int, entries: list[Entry]) -> None:
         at = canvas.put(line, at, f" {words} ", SOFT)
 
 
+def block(kind: str) -> str:
+    return "██" if coloured() else PLAIN_ASKS if kind == ASKS else PLAIN_WAIT
+
+
 def kinds(plot: Plot, rows: list[Row], stage: Stage) -> dict[str, list[Row]]:
     found: dict[str, list[Row]] = {}
     for row in rows:
@@ -143,12 +147,13 @@ def samples(glyph: str, rows: list[Row], shade: int, stage: Stage) -> list[tuple
 
 
 def _entries(plot: Plot, rows: list[Row], room: int, stage: Stage) -> list[Entry]:
-    seen, block = kinds(plot, rows, stage), "██" if coloured() else PLAIN_WAIT
+    seen = kinds(plot, rows, stage)
     ended = any(done.at >= plot.start for row in rows for done in finished(stage, row))
     marks: tuple[tuple[str, list[tuple[str, str]]], ...] = (
         (WORK, samples("▄", seen.get(WORK, []), 0, stage)),
-        (WAIT, [(block, PAST)] if WAIT in seen else []),
-        (NEEDS, [(block, HOT)] if NEEDS in seen else []),
+        (WAIT, [(block(WAIT), PAST)] if WAIT in seen else []),
+        (NEEDS, [(block(NEEDS), HOT)] if NEEDS in seen else []),
+        (ASKS, [(block(ASKS), ASKED)] if ASKS in seen else []),
         (MARK, [(DONE, strong(WHITE))] if ended else []),
         (REST, [("──", HALF)] if rows else []),
         (STILL, samples("━", seen.get(STILL, []), 1, stage)),
@@ -187,7 +192,7 @@ def _parts(plot: Plot, row: Row, stage: Stage) -> list[Part]:
     found: list[Part] = []
     quiet, changes = stage.still(row), lane.settled(stage.now, IDLES)
     for (at, state), (until, _) in zip(changes, [*changes[1:], (stage.now, None)], strict=False):
-        kind = KINDS.get(state) if state is not None else None
+        kind = ASKS if state is Group.IDLE and until >= stage.now and asked(row) else KINDS.get(state) if state is not None else None
         start, end = max(at, plot.start), min(until, plot.end)
         if kind is None or end <= start:
             continue
@@ -216,6 +221,8 @@ def lane(canvas: Canvas, line: int, left: int, width: int, row: Row, stage: Stag
     for cell, kind in cells.items():
         if kind == WORK:
             canvas.put(line, plot.left + cell, "▄", bright)
+        elif kind == ASKS:
+            canvas.put(line, plot.left + cell, PLAIN_ASKS if not coloured() else "█" if solid else "▆", ASKED)
         elif kind in (WAIT, NEEDS):
             canvas.put(line, plot.left + cell, PLAIN_WAIT if not coloured() else "█" if solid else "▆", HOT if kind == NEEDS else PAST)
         elif kind == STILL:

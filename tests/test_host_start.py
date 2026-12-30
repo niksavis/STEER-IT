@@ -438,7 +438,7 @@ class EnterStarts(Started):
         wait_until(lambda: self.hosting.windows()[0].ended, "the end of the start")
         self.assertTrue(self._shows(hosted, reason))
         back()
-        wait_until(lambda: self._shows(cockpit, "WAITING") and self._shows(cockpit, "did not start"), "the row of the failed start")
+        wait_until(lambda: self._shows(cockpit, "WAITS") and self._shows(cockpit, "did not start"), "the row of the failed start")
         self.assertFalse(self._shows(cockpit, reason))
         self._press("l")
         wait_until(lambda: self._shows(cockpit, reason), "l to show the reason beside the list")
@@ -860,9 +860,9 @@ class OwnView(Started):
         answered = self.root / "answered"
         program = 'cat "$1"; until test -e "$2"; do sleep 0.1; done; clear; while :; do sleep 600; done'
         hosted = self.hosting.open("kiwi", ["sh", "-c", program, "codex", str(QUESTIONS / "codex-approval.txt"), str(answered)], {})
-        wait_until(lambda: self._shows(cockpit, "kiwi asks"), "the waiting row")
+        wait_until(lambda: self._shows(cockpit, "kiwi waits"), "the waiting row")
         answered.touch()
-        wait_until(lambda: not self._shows(cockpit, "kiwi asks"), "the end of the question")
+        wait_until(lambda: not self._shows(cockpit, "kiwi waits"), "the end of the question")
         self.assertIn(hosted, [window.handle for window in self.hosting.windows() if not window.ended])
         self.assertFalse(self._shows(cockpit, "1 ended"))
 
