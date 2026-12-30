@@ -62,7 +62,7 @@ HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP; exec tail -f /dev/null")
 PANE_FIELDS = "#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
 WINDOW_FIELDS = f"#{{window_id}}\t{PANE_FIELDS}\t#{{{KEY_OPTION}}}\t#{{pane_pid}}\t#{{window_name}}"
 PANES = f"#{{pane_id}}\t#{{window_id}}\t#{{{RESTARTS}}}\t#{{pane_dead}}\t#{{pane_pid}}"
-WAITING_STYLE = "fg=colour209,bold"
+WAITING_STYLE, WAITING_PLAIN = "fg=colour209,bold", "bold"
 WAITS_HERE, WAITS, SAYS = "@waits_here", "@waits", "@says"
 CONFIG = """\
 set -s escape-time 0
@@ -87,7 +87,8 @@ set-hook -g pane-died 'set -agF @ended " #{hook_pane}:#{pane_dead_status}:#{pane
 """
 TABS = """\
 set -g renumber-windows on
-set -g status-style default
+set -g @colours "#{m/r:256|RGB|direct|kitty|alacritty|ghostty|foot,#{client_termname} #{client_termfeatures}}"
+set -g status-style "#{?#{E:@colours},fg=colour252#,bg=colour238,reverse}"
 set -g pane-border-style fg=colour238
 set -g pane-active-border-style fg=colour238
 set -g status-left ""
@@ -98,15 +99,15 @@ set -g @tight "#{&&:#{&&:#{!=:#{E:@told},},#{E:@next}},#{e|<:#{client_width},110
 set -g @scroll "#{?#{&&:#{&&:#{!=:#{window_id},#{@cockpit}},#{!=:#{alternate_on},1}},#{&&:#{&&:#{==:#{E:@told},},#{!=:#{E:@next},1}},#{e|>=:#{client_width},110}}}, F7: scroll back ,}"
 set -g @back "#{?#{E:@tight}, Esc: back , Space: mark  Enter: copy  Esc: back }"
 set -g status-right "#{?#{!=:#{E:@told},}, #{E:@told} ,}#{?#{E:@next}, F6: next waiting ,}#{?#{pane_in_mode},#{E:@back},#{?#{E:@tight}, F12: cockpit ,#{@steer}#{E:@scroll}}}"
-set -g status-right-style dim
+set -g status-right-style default
 set -g @steer " F9 F10: tabs  F12: cockpit "
 set -g status-right-length 110
 set -g window-status-separator ""
 set -g window-status-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#{?#{@waits_here},! ,}#W} "
 set -g window-status-current-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#{?#{@waits_here},! ,}#W} "
-set -g window-status-current-style fg=colour221,bold
+set -g window-status-current-style "#{?#{E:@colours},fg=colour235#,bg=colour252#,bold,noreverse#,bold}"
 set -g window-status-bell-style underscore
-set -g message-style fg=colour221,bold
+set -g message-style "#{?#{E:@colours},fg=colour221#,bg=colour238#,bold,reverse#,bold}"
 set -g assume-paste-time 0
 set -g @again 0
 set -g mode-keys vi
@@ -115,6 +116,7 @@ set -g history-limit 10000
 set -s set-clipboard external
 set -s terminal-features[90] "*:clipboard"
 """
+NO_COLOURS = "set -g @colours 0\n"
 KEY_TABLES = """\
 bind {table} F10 {{ if -F '#{{!=:#{{session_windows}},1}}' next-window {stay} }}
 bind {table} F9 {{ if -F '#{{!=:#{{session_windows}},1}}' previous-window {stay} }}
@@ -806,7 +808,7 @@ class TmuxEngine:
 
     def mark_waiting(self, handle: Handle, waiting: bool) -> None:
         if waiting:
-            self._must("set", "-w", "-t", handle, "window-status-style", WAITING_STYLE)
+            self._must("set", "-w", "-t", handle, "window-status-style", WAITING_STYLE if cells.coloured() else WAITING_PLAIN)
             self._must("set", "-w", "-t", handle, WAITS_HERE, "1")
         else:
             self._must("set", "-uw", "-t", handle, "window-status-style")
@@ -969,7 +971,7 @@ class TmuxEngine:
 
     def _toggle(self, cockpit: Handle) -> None:
         tabs = self.folder / "tabs.conf"
-        self._write(tabs, TABS + (LINE.format(line=self.line) if self.line else "") + HELD_KEYS + "".join(KEY_TABLES.format(table=table, stay=stay, own=OWN) for table, stay in TABLES.items()) + "".join(SCROLL_KEYS.format(table=table, stay=stay, passes=PASSES, wheel=WHEEL) for table, stay in TABLES.items() if table != "-T opened") + COPY_KEYS)
+        self._write(tabs, TABS + ("" if cells.coloured() else NO_COLOURS) + (LINE.format(line=self.line) if self.line else "") + HELD_KEYS + "".join(KEY_TABLES.format(table=table, stay=stay, own=OWN) for table, stay in TABLES.items()) + "".join(SCROLL_KEYS.format(table=table, stay=stay, passes=PASSES, wheel=WHEEL) for table, stay in TABLES.items() if table != "-T opened") + COPY_KEYS)
         self._must("source-file", str(tabs))
         place = self.folder / "toggle.conf"
         self._write(place, MARKED.format(cockpit=cockpit, session=SESSION) + "".join(TOGGLE.format(cockpit=cockpit, left=LEFT, table=table, stay=stay) for table, stay in TABLES.items()))

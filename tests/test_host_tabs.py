@@ -1,6 +1,8 @@
 import json
 import os
+import pty
 import re
+import select
 import shlex
 import subprocess
 import sys
@@ -19,7 +21,8 @@ from tests.test_host_start import ORCHESTRATOR_PRESSED, SESSION_ID, STATE_LIMIT,
 BAR_LIMIT = 1.0
 COCKPIT_TICK = watch.CHECK_EVERY
 SGR = re.compile(r"\x1b\[([0-9;]*)m")
-SHOWN = {"1", "38;5;221"}
+BAR = "48;5;238"
+SHOWN = {"1", "38;5;235", "48;5;252"}
 WAITING = "38;5;209"
 CODE = re.compile(r"[34]8;5;\d+|\d+")
 ENDS = {"22": {"1", "2"}, "24": {"4"}, "27": {"7"}, "39": {str(code) for code in range(30, 39)}, "49": {str(code) for code in range(40, 49)}}
@@ -41,6 +44,7 @@ def styled(line: str) -> tuple[str, list[frozenset[str]]]:
             elif code in ENDS:
                 active -= {one for one in active if one.partition(";")[0] in ENDS[code]}
             else:
+                active -= {one for one in active if ";" in code and one.partition(";")[0] == code.partition(";")[0]}
                 active.add(code)
         place = found.end()
     for letter in line[place:]:
@@ -115,6 +119,61 @@ class Keys(Tabs):
 
 
 class Bar(Tabs):
+    def _grounds(self) -> list[set[str]]:
+        _, styles = styled(self._outer("capture-pane", "-e", "-N", "-p", "-t", "outer").stdout.split("\n")[29])
+        return [{code for code in style if filled(frozenset({code}))} for style in styles]
+
+    def test_the_whole_width_has_one_background_in_the_cockpit_and_in_a_session_and_the_keys_are_not_dim(self):
+        self._cockpit()
+        alpha, _ = self._tabs()
+        for show, name in ((self.hosting.show_cockpit, " STEER-IT! "), (lambda: self.hosting.show(alpha), " alpha ")):
+            with self.subTest(shown=name):
+                show()
+                wait_within(BAR_LIMIT, lambda: SHOWN <= (self._style(name) or set()), "the bar to mark the shown tab")
+                at, grounds = self._bar_text().index(name), self._grounds()
+                self.assertEqual(len(grounds), 100)
+                self.assertEqual(grounds[at : at + len(name)], [{"48;5;252"}] * len(name))
+                self.assertEqual(grounds[:at] + grounds[at + len(name) :], [{BAR}] * (100 - len(name)))
+                self.assertNotIn("2", self._style("F12: cockpit") or {"2"})
+
+    def test_a_message_stands_on_the_same_background_over_the_whole_width(self):
+        self._cockpit()
+        self._tabs()
+        self._engine("display-message", "-d", "5000", "-c", self._engine("list-clients", "-F", "#{client_name}"), "a word for you")
+        wait_within(BAR_LIMIT, lambda: "a word for you" in self._bar_text(), "the message")
+        self.assertEqual(self._grounds(), [{BAR}] * 100)
+
+    def test_without_colours_the_bar_is_reversed_and_the_open_tab_and_a_waiting_one_still_differ(self):
+        with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
+            self._cockpit()
+            _, beta = self._tabs()
+            self.hosting.mark_waiting(beta, True)
+            wait_within(BAR_LIMIT, lambda: " ! beta " in self._bar_text(), "beta to be marked as waiting")
+        found = {name: self._style(name) for name in (" STEER-IT! ", " alpha ", " ! beta ", "F12: cockpit")}
+        self.assertEqual(found, {" STEER-IT! ": {"1"}, " alpha ": {"7"}, " ! beta ": {"1", "7"}, "F12: cockpit": {"7"}})
+        self.assertEqual(self._grounds().count({"7"}), 100 - len(" STEER-IT! "))
+
+    def test_a_terminal_with_few_colours_gets_the_reversed_bar_beside_one_with_all_colours(self):
+        self._cockpit()
+        self._tabs()
+        near, far = pty.openpty()
+        self.addCleanup(os.close, near)
+        said = bytearray()
+        environment = {name: value for name, value in os.environ.items() if name not in ("TMUX", "TMUX_PANE", "COLORTERM")} | {"TERM": "vt100"}
+        client = subprocess.Popen(["tmux", "-S", str(self.hosting.socket), "attach-session", "-t", "=steer-it"], stdin=far, stdout=far, stderr=far, env=environment, start_new_session=True)
+        os.close(far)
+        self.addCleanup(client.wait)
+        self.addCleanup(client.terminate)
+
+        def shows() -> bool:
+            if select.select([near], [], [], 0.05)[0]:
+                said.extend(os.read(near, 65536))
+            return re.search(rb"\x1b\[7m[^\x1b]*alpha", said) is not None
+
+        wait_until(shows, "the reversed bar in the second terminal")
+        self.assertNotIn(b"48;5;", said)
+        self.assertIn(BAR, self._style(" alpha ") or set())
+
     def test_the_bar_lists_the_cockpit_first_and_every_session_in_order_and_marks_the_shown_one(self):
         self._cockpit()
         alpha, _ = self._tabs()
@@ -132,7 +191,7 @@ class Bar(Tabs):
         _, beta = self._tabs()
         self.hosting.mark_waiting(beta, True)
         wait_within(BAR_LIMIT, lambda: WAITING in (self._style(" beta ") or set()) and " ! beta " in self._bar_text(), "beta to be marked as waiting")
-        self.assertFalse(filled(self._style(" beta ")))
+        self.assertIn(BAR, self._style(" beta ") or set())
         self.assertNotIn("! alpha", self._bar_text())
         self.assertNotIn(WAITING, self._style(" alpha ") or set())
         self.hosting.mark_waiting(beta, False)
@@ -152,12 +211,12 @@ class Bar(Tabs):
         self.hosting.mark_waiting(beta, True)
         self.hosting.show(beta)
         wait_within(BAR_LIMIT, lambda: SHOWN <= (self._style(" beta ") or set()), "the bar to mark beta as shown")
-        self.assertFalse(filled(self._style(" beta ")))
+        self.assertIn(" ! beta ", self._bar_text())
         self.assertNotIn(WAITING, self._style(" beta ") or set())
         self.hosting.show_cockpit()
         wait_within(BAR_LIMIT, lambda: WAITING in (self._style(" beta ") or set()), "beta to be marked as waiting again when another tab is shown")
 
-    def test_a_tab_that_rings_the_bell_is_underlined_and_keeps_its_colour_without_a_fill(self):
+    def test_a_tab_that_rings_the_bell_is_underlined_and_keeps_its_colour_on_the_bar(self):
         self._cockpit()
         self._tabs()
         ring = self._hosted("ring", f'until [ -e "{self.root}/now" ]; do sleep 0.05; done; printf "\\a"; exec sleep 600')
@@ -167,7 +226,7 @@ class Bar(Tabs):
         (self.root / "now").touch()
         wait_within(BAR_LIMIT, lambda: "4" in (self._style(" ring ") or set()), "the bell to underline the tab")
         self.assertIn(WAITING, self._style(" ring ") or set())
-        self.assertFalse(filled(self._style(" ring ")))
+        self.assertIn(BAR, self._style(" ring ") or set())
 
     def test_the_bar_changes_within_one_second_when_a_session_starts_or_ends(self):
         self._cockpit()
@@ -365,6 +424,8 @@ class Engine(Tabs):
     def test_a_second_start_brings_the_tab_bar_and_keys_to_an_engine_that_ran_before(self):
         self._cockpit()
         self._engine("set", "-g", "window-status-format", "#I:#W")
+        for name, value in (("status-style", "default"), ("status-right-style", "dim"), ("window-status-current-style", "fg=colour221,bold")):
+            self._engine("set", "-g", name, value)
         self._engine("unbind", "-n", "F10")
         self._engine("set", "-gu", "remain-on-exit-format")
         self.hosting.count_waiting(2)
@@ -373,6 +434,9 @@ class Engine(Tabs):
         self.assertEqual(self._engine("show-options", "-gqv", engine.WAITS), "2")
         self.assertIn("STEER-IT", self._engine("show-options", "-gv", "window-status-format"))
         self.assertIn("F10", self._engine("list-keys", "-T", "root"))
+        self._attach_client()
+        wait_until(lambda: SHOWN <= (self._style(" STEER-IT! ") or set()), "the open tab to be a filled block")
+        self.assertIn(BAR, self._style("F12: cockpit") or set())
 
     def test_a_tab_shows_the_words_of_the_front_page_while_the_cockpit_runs(self):
         stop = self.root / "stop"
