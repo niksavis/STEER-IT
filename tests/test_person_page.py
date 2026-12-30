@@ -737,6 +737,7 @@ class InTheCockpit(InAWorkspace):
         running = Cockpit(self, 24, 80)
         given = lambda: [json.loads(path.read_text()) for path in self.box().glob("claude-fig-1/given/*.json")]
         self.until(lambda: b"FOR YOU 1" in running.shown, "no row for the task")
+        self.until(lambda: b"answer 1 question" in running.shown, "the bottom line does not name the question")
         running.press(F8)
         self.seen_by_a_person(lambda screen: screen["page"] == "tasks")
         running.press(ENTER)

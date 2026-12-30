@@ -87,9 +87,9 @@ def groups(view: View, activity: str, mouse: str, width: int) -> list[tuple[str,
     space = "the board, or the same as l" if width >= spotlight.LEAST_COLUMNS and not (view.lists or view.changes) else "the same as l"
     return [
         ("Move", [("1 to 99", "choose by its number"), ("↑ ↓", "session before, next"), ("PgUp PgDn", "a page up, down"), ("F6", "next one waiting")]),
-        ("Open and write", [("l", "look at its screen, below"), *([("Tab", "write to it"), ("F12", "back to the lanes")] if tabs else []), ("Enter", "full screen, or its window"), *([("F9 F10", "tab before, tab after"), ("F7", "scroll back in a tab")] if tabs else [])]),
-        ("Sessions", [("s", "start a new one"), ("Del", "stop it, asks first"), ("e", "show or hide ended ones"), ("h", "show or hide idle helpers"), ("i", "show or fold idle ones"), ("r", "room for more messages")]),
-        ("View", [("Space", space), ("b", cockpit.GOALS), ("f F8", "tasks for you"), ("u", "show or hide the usage"), ("d", "details of each session"), ("t", "last changes, in words"), ("a", f"last commands: {activity}"), ("m", mouse)]),
+        ("Open and write", [("l", "look at its screen, below"), *([("Tab", "write to it"), ("F12", "back to the lanes")] if tabs else []), ("Enter", "full screen, or its window"), ("f" if tabs else "f F8", "answer questions and tasks"), *([("F8", "the same as f, from a tab")] if tabs else []), *([("F9 F10", "tab before, tab after"), ("F7", "scroll back in a tab")] if tabs else [])]),
+        ("Sessions", [("s", "start a new one"), ("Del", "stop it, asks first"), ("e", "show or hide ended ones"), ("h", "show or hide idle helpers"), ("r", "room for more messages")]),
+        ("View", [("Space", space), ("b", cockpit.GOALS), ("u", "show or hide the usage"), ("d", "details of each session"), ("i", "show or fold idle sessions"), ("t", "last changes, in words"), ("a", f"last commands: {activity}"), ("m", mouse)]),
         (SIGNS, [("!", "it asks you, it waits"), ("?", "it may ask, a guess"), ("●", "it works"), ("○", "it is idle"), ("▲", "it stopped with an error"), (team.LEAD, "it leads the others"), ("+4", "holds 4 more tasks")]),
         ("Leave", [("Esc", "close, then the front page"), ("q", "quit; sessions run on" if tabs else "quit")]),
     ]

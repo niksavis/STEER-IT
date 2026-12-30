@@ -69,7 +69,7 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `F12` | From a session you type into, back to the list. Otherwise, switch between the cockpit and the last session shown |
 | `F6` | Go to the session that has waited longest, except the one you look at. It works from the list and from a tab. Pressed again, it goes on to the next one that waits. The key line names it only while another session waits |
 | `F9` `F10` | The previous or next tab. These keys do not reach the session: in a Codex tab, `F9` does not mute the voice |
-| `f` `F8` | Open the list of [the tasks that sessions have for you](#tasks-for-you). `F8` works from a tab too, so it does not reach the session: in a Codex tab, it does not turn the voice on or off |
+| `f` `F8` | Answer [the questions and tasks that sessions have for you](#tasks-for-you): open their list. The bottom line of the cockpit names `f` with their number. `F8` works from a tab too, so it does not reach the session: in a Codex tab, it does not turn the voice on or off |
 | `F7` or the wheel | In a tab: show the earlier output. See [Scroll back and copy](#scroll-back-and-copy) |
 | `h` | Show or hide idle Codex helpers. A helper that has work or a question stays visible |
 | `w` | The same as `F6` in the list |
