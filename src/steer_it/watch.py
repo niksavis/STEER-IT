@@ -398,13 +398,13 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         continue
                     key = mouse.arrow(int(value)) if kind == "wheel" else "\r" if kind == "open" else str(value)
                 if tasks.open:
-                    key = DOCK_KEY if tasks.leads(key) else key
-                    if tasks.press(key, clicked):
+                    in_handily = tasks.opens_its_session(key)
+                    if not in_handily and tasks.press(key, clicked):
                         continue
-                    if key == DOCK_KEY:
+                    if in_handily or key == DOCK_KEY:
                         if not _to_the_asker(tasks, view):
                             continue
-                        goals.open = False
+                        goals.open, key = False, DOCK_KEY
                     elif key not in (mouse.KEY, team.ALL_KEYS, "q"):
                         continue
                 if starter.swallows(key):

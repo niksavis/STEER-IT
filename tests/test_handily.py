@@ -101,9 +101,9 @@ class Answers(Files):
     def test_enter_leads_to_the_session_once_the_task_is_shown(self):
         self.board("plum-1", ASKS)
         self.opens(80, 24)
-        self.assertFalse(self.page.leads(ENTER))
+        self.assertFalse(self.page.opens_its_session(ENTER))
         self.press(ENTER, size=(80, 24))
-        self.assertTrue(self.page.leads(ENTER))
+        self.assertTrue(self.page.opens_its_session(ENTER))
         self.view.tabs, chosen = True, []
         with mock.patch.object(self.view, "choose", side_effect=lambda number: chosen.append(number) or True):
             self.assertTrue(watch._to_the_asker(self.page, self.view))
@@ -113,7 +113,7 @@ class Answers(Files):
         self.add(PLUM, SIGN_IN)
         self.opens(110, 40)
         self.press(ENTER)
-        self.assertFalse(self.page.leads(ENTER))
+        self.assertFalse(self.page.opens_its_session(ENTER))
 
 
 class Refuses(Files):

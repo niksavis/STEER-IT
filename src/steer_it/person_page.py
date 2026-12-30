@@ -144,7 +144,7 @@ class Tasks:
     def wheel(self, step: int) -> None:
         self._move(step) if self.shows_task else self._step(step)
 
-    def leads(self, key: str) -> bool:
+    def opens_its_session(self, key: str) -> bool:
         return key in ENTER and self.shows_task and not self.typing and self.task is not None and handily.is_from(self.task)
 
     def press(self, key: str, clicked: bool = False) -> bool:
