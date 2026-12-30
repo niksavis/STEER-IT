@@ -15,7 +15,7 @@ from itertools import islice
 from pathlib import Path
 from typing import NamedTuple
 
-from steer_it.session import TOOLS, SourceError, checked_name, private, state_folder
+from steer_it.session import TOOLS, SourceError, WrongUse, checked_name, private, state_folder
 
 NOTE, QUESTION, ORDER, ANSWER, NOTICE = "note", "question", "order", "answer", "notice"
 KINDS = (NOTE, QUESTION, ORDER, ANSWER)
@@ -493,7 +493,7 @@ def find(reader: str, short: str) -> dict:
 def _key(short: str) -> str:
     parts = CODE.fullmatch(short)
     if not parts:
-        raise SourceError("a CODE is a number and a name, for example 1-W1")
+        raise WrongUse("a CODE is a number and a name, for example 1-W1")
     return f"{int(parts[1]):08d}-{parts[2]}"
 
 

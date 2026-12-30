@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TextIO
 
 from steer_it import caller, claude, codex, copilot, copilot_list, engine, half_way, herdr, json_answer, lifecycle, resolver, restart, role, role_choice, role_holder, seen, start_values, still_runs, tracker, up_tab, wall
-from steer_it.session import FULL_ACCESS, NAMES, OnlyPerson, SourceError, check_state_folder, private, prompt_text, state_folder
+from steer_it.session import FULL_ACCESS, LOOK, NAMES, OnlyPerson, SourceError, WrongUse, check_state_folder, private, prompt_text, state_folder
 
 DRIVERS = {"claude": claude, "codex": codex, "copilot": copilot}
 SANDBOXES = ("read-only", "workspace-write")
@@ -51,7 +51,7 @@ def start(
             kept = None if task.get("prompt") == asked else task.get("prompt")
         if effort is not None:
             if tool == "claude" and effort not in claude.EFFORTS:
-                raise json_answer.WrongUse(f"Invalid --effort for claude. Choose from {', '.join(claude.EFFORTS)}.", next_step="steer start --help")
+                raise json_answer.WrongUse(f"Invalid --effort for claude. Choose from {', '.join(claude.EFFORTS)}.")
             task["effort"] = effort
         _full_access(tool, sandbox)
         _check_tracker_session()
@@ -88,7 +88,7 @@ def filled(tool: str | None, given: dict[str, str | None]) -> tuple[str, dict[st
 
 def _to_save(tool: str, given: dict[str, str | None]) -> Callable[[], None]:
     if str(given.get("role") or "").casefold() not in role_choice.KINDS:
-        raise SourceError(SAVE_NEEDS_A_ROLE)
+        raise WrongUse(SAVE_NEEDS_A_ROLE)
     if any(variable in os.environ for variable in tracker.AGENTS):
         raise OnlyPerson(SAVE_FOR_A_PERSON)
     message = prompt_text(str(given["prompt"])) if given.get("prompt") else ""
@@ -114,7 +114,7 @@ def _full_access(tool: str, sandbox: str | None) -> None:
     if sandbox != FULL_ACCESS:
         return
     if tool == "claude":
-        raise SourceError("--full-access is for Codex and Copilot. Claude Code uses its own permission settings.")
+        raise WrongUse("--full-access is for Codex and Copilot. Claude Code uses its own permission settings.")
     if any(variable in os.environ for variable in tracker.AGENTS):
         raise OnlyPerson(FULL_ACCESS_FOR_A_PERSON)
     print(f"steer: {FULL_ACCESS_SAID.format(tool=tool)}", file=sys.stderr)
@@ -132,7 +132,7 @@ def _check_tracker_session() -> None:
 
 def _ending_worktree(tool: str) -> str:
     if tool not in ("claude", "codex"):
-        raise SourceError("--ends-worktree is for Claude Code and Codex. Start Copilot without it.")
+        raise WrongUse("--ends-worktree is for Claude Code and Codex. Start Copilot without it.")
     return str(lifecycle.linked_worktree(os.getcwd()))
 
 
@@ -303,13 +303,13 @@ def _clear(tool: str, name: str) -> None:
         if record is None or record["state"] == "ended":
             return
         if claude.pid(name) is not None:
-            raise SourceError(f"{name} is {record['state']}. Stop it first: {lifecycle.stop_command(session)}", next_step=lifecycle.stop_command(session))
+            raise SourceError(f"{name} is {record['state']}. Stop it first: {lifecycle.stop_command(session)}", next_step=LOOK)
         here = _worktree_here() if any(effect["kind"] == "worktree" for effect in record["effects"]) else None
         stays = ""
         with still_runs.by_conversation() as now:
             try:
                 if runs := now(record):
-                    raise SourceError(f"{name} is {record['state']}, and its conversation runs in process {runs['pid']}. End it first: claude agents")
+                    raise SourceError(f"{name} is {record['state']}, and its conversation runs in process {runs['pid']}. End it first: claude agents", next_step=LOOK)
             except still_runs.Unsure as error:
                 stays = f" {error}"
             kept = {**lifecycle.UNDO, "worktree": lambda target: None if target == here or stays else lifecycle.end_worktree(target)}

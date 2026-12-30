@@ -9,7 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from steer_it import ask_box, consent, facts, herdr, json_answer, mail, seen, wall
-from steer_it.session import EVENTS, FULL_ACCESS, ROLES, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, state_folder
+from steer_it.session import EVENTS, FULL_ACCESS, LOOK, ROLES, Group, Kind, Session, SourceError, WrongUse, on_terminal, process_folder, prompt_text, run_as_itself, state_folder
 from steer_it.transcript import newest_records, part, shown_line, time_of
 
 NO_AUTOCOMPACT = (
@@ -108,14 +108,14 @@ def check(
     if not name:
         raise json_answer.WrongUse("give the session a name. Run: steer start NAME --tool copilot", next_step="steer start NAME --tool copilot")
     if agent:
-        raise SourceError("--agent is for Claude Code. Start Copilot without it.")
+        raise WrongUse("--agent is for Claude Code. Start Copilot without it.")
     if autocompact:
-        raise SourceError(NO_AUTOCOMPACT)
+        raise WrongUse(NO_AUTOCOMPACT)
     if effort is not None and effort not in EFFORTS:
-        raise SourceError(f"Invalid --effort for copilot. Choose from {', '.join(EFFORTS)}.")
+        raise WrongUse(f"Invalid --effort for copilot. Choose from {', '.join(EFFORTS)}.")
     _refuse_sandbox(sandbox)
     if _saved(name):
-        raise SourceError(f"a Copilot session has the name {name}. Choose another name, or run: steer attach {name} --tool copilot")
+        raise SourceError(f"a Copilot session has the name {name}. Choose another name, or run: steer attach {name} --tool copilot", next_step=LOOK)
     if prompt:
         prompt_text(prompt)
     _hidden_from_copilot()
@@ -188,7 +188,7 @@ def stop(name: str) -> str:
 
 def _refuse_sandbox(sandbox: str | None) -> None:
     if sandbox and sandbox != FULL_ACCESS:
-        raise SourceError("--sandbox is for Codex. Start Copilot without it.")
+        raise WrongUse("--sandbox is for Codex. Start Copilot without it.")
     if sandbox and _own_starter():
         raise SourceError("this repository starts Copilot with its own script .scripts/copilot, so STEER-IT cannot give it full access. Start Copilot without --full-access.")
 

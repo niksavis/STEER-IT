@@ -754,18 +754,18 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
             left = _clear(offer, late) if hard else _left(offer, late)
             if left and hard:
                 saves(left)
-                raise SourceError(f"{name} ended, and STEER-IT opened nothing, because this still runs: {_listed(map(_shown, left))}. End it yourself: kill {' '.join(str(program.pid) for program in left)}. {then}")
+                raise json_answer.Unsure(f"{name} ended, and STEER-IT opened nothing, because this still runs: {_listed(map(_shown, left))}. End it yourself: kill {' '.join(str(program.pid) for program in left)}. {then}")
             tab = now.tab if now.tab == offer.tab else None
             why = _in_its_tab(tab, session, then, lambda: marks(tab=True), ticket) if tab and not offer.attach_id else NO_TAB
             if why and ticket:
-                raise SourceError(f"{name} ended, and STEER-IT opened nothing: {why}. {then}")
+                raise json_answer.Unsure(f"{name} ended, and STEER-IT opened nothing: {why}. {then}")
             if offer.attach_id:
                 _detached(session, then)
             if why:
                 _still_ended(session, then)
             before = move._ids() if why else None
             if offer.attach_id and (wakes := _opens_in(offer.attach_id, session.folder)) != offer.opens_in:
-                raise SourceError(f"{name} ended, and STEER-IT opened nothing, because the mode in which Claude Code would open it changed during the end, from {offer.opens_in} mode to {wakes} mode. {then}")
+                raise json_answer.Unsure(f"{name} ended, and STEER-IT opened nothing, because the mode in which Claude Code would open it changed during the end, from {offer.opens_in} mode to {wakes} mode. {then}")
             if offer.attach_id:
                 _given(lambda: marks(given=_clock()), name, then)
             opened = move._go_on(session, before, "" if person else then, then) if why else ""
@@ -825,7 +825,7 @@ def _detached(session: move.Offer, then: str) -> None:
     until = time.monotonic() + DETACHES_WITHIN
     while pid := _window(session):
         if time.monotonic() > until:
-            raise SourceError(f"{session.name} ended, and STEER-IT opened nothing, because the process {pid} can still show it and could start it again. Close its window. {then}")
+            raise json_answer.Unsure(f"{session.name} ended, and STEER-IT opened nothing, because the process {pid} can still show it and could start it again. Close its window. {then}")
         time.sleep(LOOKS_EACH)
 
 
@@ -915,7 +915,7 @@ def _in_its_tab(tab: own_tab.Tab, session: move.Offer, then: str, goes_to_tab: C
 def _start_in_tab(tab: own_tab.Tab, name: str, conversation: str, folder: str, words: list[str], ticket: entries.Ticket, then: str) -> None:
     if why := own_tab.hand_over(tab, conversation, folder, words, ticket):
         entries.give_up(ticket)
-        raise SourceError(f"{name} ended, and STEER-IT opened nothing: {why}. {then}")
+        raise json_answer.Unsure(f"{name} ended, and STEER-IT opened nothing: {why}. {then}")
     try:
         _seen_there(name, lambda: _opened_it(ticket, conversation), then)
         entries.saw(ticket)
@@ -959,7 +959,7 @@ def _seen_there(name: str, runs: Callable[[], bool], then: str) -> str:
 
 def _still_ended(session: move.Offer, then: str) -> None:
     if _runs_again(session, then):
-        raise SourceError(f"{session.name} ended, and another program opened it again, so STEER-IT opened nothing. Look at it: steer attach {shlex.quote(session.name)}")
+        raise json_answer.Unsure(f"{session.name} ended, and another program opened it again, so STEER-IT opened nothing. Look at it: steer attach {shlex.quote(session.name)}")
 
 
 def _by_person(name: str) -> str:
@@ -970,7 +970,7 @@ def _runs_again(session: move.Offer, then: str) -> bool:
     try:
         return own_tab.runs(session.id)
     except (SourceError, OSError) as error:
-        raise SourceError(f"{session.name} ended, and STEER-IT opened nothing, because it cannot see if the session runs again: {error} {then}") from None
+        raise json_answer.Unsure(f"{session.name} ended, and STEER-IT opened nothing, because it cannot see if the session runs again: {error} {then}") from None
 
 
 @contextlib.contextmanager
@@ -978,7 +978,7 @@ def _process(session: move.Offer, then: str) -> Iterator[int]:
     try:
         handle = os.pidfd_open(session.pid)
     except OSError:
-        raise SourceError(f"{session.name} ended in the meantime, and STEER-IT opened nothing. {then}") from None
+        raise json_answer.Unsure(f"{session.name} ended in the meantime, and STEER-IT opened nothing. {then}") from None
     try:
         yield handle
     finally:
@@ -1029,7 +1029,7 @@ def _given(write: Callable[[], None], name: str, then: str) -> None:
     try:
         write()
     except OSError as error:
-        raise SourceError(f"{name} ended, and STEER-IT opened nothing, because it could not write its note ({error.strerror}). {then}") from None
+        raise json_answer.Unsure(f"{name} ended, and STEER-IT opened nothing, because it could not write its note ({error.strerror}). {then}") from None
 
 
 @contextlib.contextmanager
@@ -1065,17 +1065,17 @@ def _open_left(place: Path, note: dict) -> list[str]:
         if seen.read(place) != note:
             raise SourceError(f"{name} changed in the meantime. Run the command again")
         if (runs := seat.runs(left.pid, int(left.began))) == seat.UNKNOWN:
-            raise SourceError(f"STEER-IT cannot see if the old process {left.pid} of {name} ended, so STEER-IT opened nothing. The conversation is saved. {_goes_on(note)}")
+            raise json_answer.Unsure(f"STEER-IT cannot see if the old process {left.pid} of {name} ended, so STEER-IT opened nothing. The conversation is saved. {_goes_on(note)}")
         if runs != seat.ENDED:
-            raise SourceError(f"the old process {left.pid} of {name} did not end yet, so STEER-IT opened nothing. If it does not end, end it yourself: kill {left.pid}. {then}")
+            raise json_answer.Unsure(f"the old process {left.pid} of {name} did not end yet, so STEER-IT opened nothing. If it does not end, end it yourself: kill {left.pid}. {then}")
         if still := _living(Program(*each) for each in left.below):
-            raise SourceError(f"{name} ended, and STEER-IT opened nothing, because this still runs: {_listed(map(_shown, still))}. End it yourself: kill {' '.join(str(program.pid) for program in still)}. {then}")
+            raise json_answer.Unsure(f"{name} ended, and STEER-IT opened nothing, because this still runs: {_listed(map(_shown, still))}. End it yourself: kill {' '.join(str(program.pid) for program in still)}. {then}")
         if pid := _with_words(lambda words: ("stop", left.attach_id) in itertools.pairwise(words)):
-            raise SourceError(f"the process {pid} still stops {name} and could stop it again after a new start, so STEER-IT opened nothing. {then}")
+            raise json_answer.Unsure(f"the process {pid} still stops {name} and could stop it again after a new start, so STEER-IT opened nothing. {then}")
         if left.given is not None and 0 <= (since := _clock() - left.given) < LISTED_WITHIN:
             raise SourceError(f"{name} was started {int(since)} seconds ago, and Claude Code does not list it yet, so STEER-IT did not start it a second time. Try again in {int(LISTED_WITHIN - since) + 1} seconds: {again}")
         if pid := half_way.saved_pid(session_id) or _with_words(lambda words: any(word == session_id or word.endswith(f"={session_id}") for word in words)):
-            raise SourceError(f"{name} runs again or starts now in the process {pid}, and Claude Code does not list it, so STEER-IT opened nothing. The conversation is saved. Try again when that process ended ({again}). If it holds another conversation: {_goes_on(note)}")
+            raise json_answer.Unsure(f"{name} runs again or starts now in the process {pid}, and Claude Code does not list it, so STEER-IT opened nothing. The conversation is saved. Try again when that process ended ({again}). If it holds another conversation: {_goes_on(note)}")
         try:
             host = host_tab.of(session_id, left.attach_id, name, listed=_others)
         except SourceError as error:
@@ -1088,7 +1088,7 @@ def _open_left(place: Path, note: dict) -> list[str]:
         _still_ended(session, then)
         before = move._ids()
         if (wakes := _opens_in(left.attach_id, folder)) != left.opens_in:
-            raise SourceError(f"{name} ended in a restart that stopped half way, and STEER-IT opened nothing, because the mode in which Claude Code would open it changed since then, from {left.opens_in} mode to {wakes} mode. The conversation is saved. {_goes_on(note)}")
+            raise json_answer.Unsure(f"{name} ended in a restart that stopped half way, and STEER-IT opened nothing, because the mode in which Claude Code would open it changed since then, from {left.opens_in} mode to {wakes} mode. The conversation is saved. {_goes_on(note)}")
         _given(lambda: seen._replace(place, note | {"given": _clock(), "by": half_way.by_this_one()}), name, then)
         opened = move._go_on(session, before, "", by_hand)
         place.unlink(missing_ok=True)
@@ -1134,6 +1134,8 @@ def _half_way(name: str, person: bool, besides: str = "") -> list[str]:
             if pid is None:
                 open_ones.append((place, note))
             elif note.get("process") != [pid, move._began(pid)]:
+                if person and not besides:
+                    json_answer.no_question()
                 place.unlink(missing_ok=True)
     open_ones.sort(key=lambda found: found[1].get("at") or 0, reverse=True)
     nexts = [_goes_on(note) if person else _by_person(name) for _, note in open_ones]
@@ -1154,7 +1156,7 @@ def _end(offer: Offer, handle: int, hard: bool, saves: Callable[[set[Program]], 
         if _gone(offer, handle, move.ENDS_WITHIN, late, saves):
             return late
         if not hard:
-            raise SourceError(f"{session.name} did not restart: it was told to end and still runs after {move.ENDS_WITHIN:.0f} seconds. STEER-IT opened nothing. A person can end it at once in a terminal: steer restart {session.name} --hard")
+            raise json_answer.Unsure(f"{session.name} did not restart: it was told to end and still runs after {move.ENDS_WITHIN:.0f} seconds. STEER-IT opened nothing. A person can end it at once in a terminal: steer restart {session.name} --hard")
         signal.pidfd_send_signal(handle, signal.SIGKILL)
         if _gone(offer, handle, STOPS_WITHIN, late, saves):
             return late

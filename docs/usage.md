@@ -342,7 +342,7 @@ When the vendor resets the 7-day window early, a program that missed the reset c
 
 ## Control STEER-IT from a program
 
-An agent, a script or a local model can read the answer of a command without guessing from its text. Add `--json` to one of these commands: `start`, `stop`, `restart`, `ready`, `attach`, `move`, `set-aside`, `up`, `send`, `status`, `activity`, `pace`, `pace stop`, `goal start`, and each command of `mail`. It then prints exactly one line of JSON, and its exit code stays the same. For example, `steer activity on --json` from an agent:
+An agent, a script or a local model can read the answer of a command without guessing from its text. Add `--json` to one of these commands: `start`, `stop`, `restart`, `ready`, `attach`, `move`, `set-aside`, `up`, `send`, `status`, `activity`, `pace`, `pace stop`, `goal start`, and each command of `mail` except `mail wait`. It then prints exactly one line of JSON, and its exit code stays the same. For example, `steer activity on --json` from an agent:
 
 ```json
 {"version": 1, "command": "activity", "done": false, "exit": 1, "refused": "only-a-person", "next": "only a person", "said": [], "errors": ["steer: only a person in a terminal can turn this on. Run it there yourself: steer activity on, or press a in your cockpit"]}
@@ -365,8 +365,8 @@ An agent, a script or a local model can read the answer of a command without gue
 | `opens-in-this-window` | The command opens a session in the window where it runs | Run `next`, or a person runs it without `--json` |
 | `not-ready` | The session did not say yet that its work is saved | That session itself runs `next`, then try again |
 | `wrong-use` | An option or a value is wrong or missing | Read the help that `next` names |
-| `unsure` | It may have happened: an order was typed and not confirmed, or the command broke off | Look first, and do not repeat it blindly |
-| `not-possible` | Every other reason | Run `next`. It names the command that helps, or the list of the sessions |
+| `unsure` | It may have happened, or only a part of it: an order was typed and not confirmed, a session ended and did not open again, or the command broke off | Look first with `next`, read `errors`, and do not repeat it blindly |
+| `not-possible` | Every other reason | Run `next`. It names the command that helps, the list of the sessions, or the help of the command |
 
 A refusal for the first three words comes before the command changes anything. Only `up` with several entries goes on after a refused one: it has then started what `said` names, and the answer holds the first refusal. `--json` gives no more rights: who may run a command is the same with and without it. The Overseer uses `status`, `pace`, `restart` and `ready` without `--json`, because the guard of its session allows only the plain form.
 

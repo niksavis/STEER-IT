@@ -11,12 +11,13 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import TextIO
 
-from steer_it.session import OnlyPerson, SourceError
+from steer_it.session import LOOK, OnlyPerson, SourceError, WrongUse
 
 JSON_VERSION = 1
 OPTION = "--json"
 WRONG_USE = 2
 OF_A_SESSION = ("start", "restart")
+OF_THE_LIST = ("restart", "stop", "attach", "move", "set-aside", "send", "mail send")
 
 
 class Asks(OnlyPerson):
@@ -31,12 +32,9 @@ class NotReady(SourceError):
     reason = "not-ready"
 
 
-class WrongUse(SourceError):
-    reason = "wrong-use"
-
-
 class Unsure(SourceError):
     reason = "unsure"
+    next_step = LOOK
 
 
 REASONS = tuple(kind.reason for kind in (OnlyPerson, Asks, OpensHere, NotReady, WrongUse, Unsure, SourceError))
@@ -64,16 +62,18 @@ def add(command: argparse.ArgumentParser) -> None:
 
 def parsed(parser: argparse.ArgumentParser) -> argparse.Namespace:
     words = list(itertools.takewhile(lambda word: word != "--", sys.argv[1:]))
-    command = max((each for each in _commands if words[: len(each.split())] == each.split()), key=len, default="") if OPTION in words else ""
+    names = [word for word in words if word != OPTION]
+    command = max((each for each in _commands if names[: len(each.split())] == each.split()), key=len, default="") if OPTION in words else ""
     if not command:
         return parser.parse_args()
     errors = io.StringIO()
     try:
         with contextlib.redirect_stderr(errors):
-            return parser.parse_args()
+            arguments = parser.parse_args()
+        return argparse.Namespace(**vars(arguments) | ({"answers": command} if "answers" in arguments else {}))
     except SystemExit as end:
         if end.code == WRONG_USE:
-            _print(command, WRONG_USE, [], errors.getvalue().splitlines(), _Kept(WrongUse(next_step=f"steer {command} --help")))
+            _print(command, WRONG_USE, [], errors.getvalue().splitlines(), _Kept(WrongUse()))
         else:
             sys.stderr.write(errors.getvalue())
         raise
@@ -102,6 +102,10 @@ def tell(error: Exception, more: str = "", before: str = "") -> int:
 def found(name: str | None, session: str | None) -> None:
     if _kept is not None:
         _kept.name, _kept.id = name, session
+
+
+def asked() -> bool:
+    return _kept is not None
 
 
 def no_question() -> None:
@@ -152,11 +156,15 @@ def _lines(kept: TextIO) -> list[str]:
     return kept.read().splitlines()
 
 
+def _next(command: str, why: SourceError) -> str:
+    return why.next_step or (LOOK if command in OF_THE_LIST and not isinstance(why, WrongUse) else f"steer {command} --help")
+
+
 def _print(command: str, code: int, said: list[str], errors: list[str], kept: _Kept) -> None:
     why = (kept.refused or SourceError()) if code else None
     answer = {
         "version": JSON_VERSION, "command": command, "done": code == 0, "exit": code,
-        "refused": why.reason if why else None, "next": why.next_step if why else None,
+        "refused": why.reason if why else None, "next": _next(command, why) if why else None,
         **({"name": kept.name, "id": kept.id} if command in OF_A_SESSION else {}),
         "said": said, "errors": errors,
     }

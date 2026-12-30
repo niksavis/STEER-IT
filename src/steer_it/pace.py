@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from steer_it import json_answer, weekly_reset
-from steer_it.session import SourceError, private, state_folder
+from steer_it.session import OnlyPerson, SourceError, private, state_folder
 
 FORMAT = "basicly.usage-snapshot"
 VERSION = 1
@@ -67,7 +67,8 @@ def report(moment: int) -> str:
         raise SourceError(
             f"no usage snapshot in {where} has a 5-hour reading under {FRESH_S // 60} minutes old. "
             "STEER-IT does not write these snapshots: the status line of Claude Code must save them there. "
-            "Without them, the cockpit shows this usage as unknown and everything else works."
+            "Without them, the cockpit shows this usage as unknown and everything else works.",
+            next_step=OnlyPerson.next_step,
         )
     burn, advice = _burn(found["five_hour"], moment)
     lines, advices = [_line("5-hour", found["five_hour"]) + burn], [advice]
@@ -87,9 +88,9 @@ def set_stop(percent: float, source: str, day: str | None) -> int:
         if datetime.strptime(day, "%Y-%m-%d").date().isoformat() != day:
             raise ValueError
     except ValueError:
-        return json_answer.tell(json_answer.WrongUse(f"--day {day!r} is not a UTC day YYYY-MM-DD. Run: steer pace stop --percent 97 --source 'owner 18:00 UTC' --day 2026-12-10", next_step="steer pace stop --help"))
+        return json_answer.tell(json_answer.WrongUse(f"--day {day!r} is not a UTC day YYYY-MM-DD. Run: steer pace stop --percent 97 --source 'owner 18:00 UTC' --day 2026-12-10"))
     if not _number(percent) or not 0 < percent <= 100 or not source.strip():
-        return json_answer.tell(json_answer.WrongUse("steer pace stop needs --percent above 0 and at most 100 and a --source that names who set it. Run: steer pace stop --percent 97 --source 'owner 18:00 UTC'", next_step="steer pace stop --help"))
+        return json_answer.tell(json_answer.WrongUse("steer pace stop needs --percent above 0 and at most 100 and a --source that names who set it. Run: steer pace stop --percent 97 --source 'owner 18:00 UTC'"))
     try:
         settings = _settings()
         stops = settings.setdefault("stops", {})

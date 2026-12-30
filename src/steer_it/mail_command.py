@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 from steer_it import bring_kept, caller, copilot_list, entries, json_answer, mail, mail_inside, role_holder, seen
 from steer_it.masking import masked
-from steer_it.session import SourceError
+from steer_it.session import SourceError, WrongUse
 
 ENDED_SHOWN = 20
 BOXES_NAMED = 3
@@ -98,7 +98,7 @@ def me() -> tuple[str, int]:
         return entry["name"], entry["number"]
     if wrong := entries.every()[1]:
         raise SourceError(f"no box is opened, because the list of sessions cannot be read completely: {len(wrong)} not readable")
-    raise SourceError("this session is not in the list of sessions of STEER-IT, so it has no box")
+    raise SourceError("this session is not in the list of sessions of STEER-IT, so it has no box", next_step="steer start NAME")
 
 
 def _run(work: Callable[[Box], None]) -> int:
@@ -182,14 +182,14 @@ def _reply(box: Box, code: str, result: str, text: str, work: str, allowed: str 
     asked = mail.find(box.name, code)
     if result not in mail.RESULTS.get(asked["kind"], ()):
         fits = {mail.ORDER: "accept, done or decline", mail.QUESTION: "answer or decline"}.get(asked["kind"], "no reply")
-        raise SourceError(f"message {code} is a {asked['kind']} and takes {fits}")
+        raise WrongUse(f"message {code} is a {asked['kind']} and takes {fits}")
     _store(box, asked["from"], mail.ANSWER, text, _permission([work], asked["from"], code, text, allowed), of=asked["id"], result=result)
 
 
 def _accept(box: Box, code: str) -> None:
     asked = mail.find(box.name, code)
     if asked["kind"] not in mail.RESULTS:
-        raise SourceError(f"message {code} is a {asked['kind']} and needs no answer")
+        raise WrongUse(f"message {code} is a {asked['kind']} and needs no answer")
     mail.tell(box.name, asked["id"], mail.ACCEPTED)
     print(f"Accepted: {code}", flush=True)
     _carry(box)

@@ -16,14 +16,14 @@ COMES_BACK = "{name} is not started: its tab {tab} comes back in STEER-IT with i
 def run(file: str) -> int:
     try:
         check_state_folder()
-        control.reap()
         path = Path(file).absolute()
+        if json_answer.asked():
+            _no_window(path)
+        control.reap()
         entries = _read(path)
         if any(entry["tool"] in control.NEED_WINDOW for entry in entries):
             wall.refuse_linked_start(path)
         running = claude.names() if any(entry["tool"] == "claude" for entry in entries) else set()
-        if any("here" in entry and entry["name"] not in running for entry in entries):
-            json_answer.opens_here()
         tabs, why_not = up_tab.of_steer_it()
         due = up_tab.due(tabs) if tabs or not (why_not or herdr.inside()) else []
     except SourceError as error:
@@ -41,6 +41,12 @@ def run(file: str) -> int:
             json_answer.tell(error, before=f"{entry['name']} was not started. ")
             failed = True
     return int(failed)
+
+
+def _no_window(path: Path) -> None:
+    here = {entry["name"] for entry in _read(path) if "here" in entry}
+    if here and here - claude.names():
+        json_answer.opens_here()
 
 
 def _open(entry: dict[str, str], running: set[str], tabs: up_tab.Tabs | None = None, why_not: str = "") -> bool:
@@ -113,7 +119,7 @@ def _read(path: Path) -> list[dict[str, str]]:
     try:
         entries = tomllib.loads(path.read_text()).get("session")
     except FileNotFoundError:
-        raise SourceError(f"steer up finds no file {path}. Write it with one [[session]] entry and a name for each session, or name another file: steer up FILE") from None
+        raise SourceError(f"steer up finds no file {path}. Write it with one [[session]] entry and a name for each session, or name another file: steer up FILE", next_step="steer up FILE") from None
     except (OSError, ValueError) as error:
         raise SourceError(f"cannot read {path.name}: {error}") from None
     if not isinstance(entries, list) or not entries or not all(isinstance(entry, dict) for entry in entries):

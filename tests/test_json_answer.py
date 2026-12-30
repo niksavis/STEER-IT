@@ -12,8 +12,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import caller, claude, cli, control, controls, copilot, delivery, herdr, json_answer, mail_command, move, ready, send, start_steps
-from steer_it.session import OnlyPerson, SourceError
+from steer_it import caller, claude, cli, control, controls, copilot, delivery, half_way, herdr, json_answer, mail_command, move, ready, resolver, restart, seen, send, start_steps
+from steer_it.session import OnlyPerson, SourceError, state_folder
 from tests import test_mail, test_pace
 from tests.test_move import IDENTITY
 from tests.test_restart import Restarting
@@ -103,12 +103,46 @@ class EachCommand(Alone):
         self.assertEqual((answer["exit"], answer["refused"], answer["next"], answer["command"]), (2, "wrong-use", "steer restart --help", "restart"))
         self.assertIn("the following arguments are required: name", answer["errors"][-1])
         self.assertEqual(answered("pace", "stop", "--percent", "many")["command"], "pace stop")
+        self.assertEqual(ran("pace", "--json", "stop", "--percent", "many")[1], ran("pace", "stop", "--percent", "many", "--json")[1])
         code, out, err = ran("restart")
         self.assertEqual((code, out, err.splitlines()), (2, "", answer["errors"]))
         code, out, _ = ran("restart", "--help", "--json")
         self.assertEqual(code, 0)
         self.assertTrue(out.startswith("usage: steer restart"))
         self.assertIn("unrecognized arguments: --json", ran("activity", "off", "--", "--json")[2])
+
+    def test_a_command_is_named_whole_wherever_the_option_stands(self):
+        answer = json.loads(ran("pace", "--json", "stop", "--percent", "60", "--source", "owner")[1])
+        self.assertEqual((answer["done"], answer["command"]), (True, "pace stop"))
+
+    def test_the_next_step_of_a_refusal_helps(self):
+        old = self.root / "old"
+        (old / ".steer-it").mkdir(parents=True)
+        (old / resolver.OLD_FILE).parent.mkdir(exist_ok=True)
+        (old / resolver.OLD_FILE).write_text("")
+        for words, why, helps in (
+            (("start", "plum"), "not-possible", "steer workspace init FOLDER"),
+            (("pace",), "not-possible", "only a person"),
+            (("up", "missing.toml"), "not-possible", "steer up FILE"),
+            (("mail", "read"), "not-possible", "steer start NAME"),
+            (("stop", "plum"), "not-possible", "steer needs --json"),
+        ):
+            with self.subTest(words):
+                answer = answered(*words, person=True)
+                self.assertEqual((answer["refused"], answer["next"]), (why, helps), answer)
+        os.chdir(old)
+        self.assertEqual(answered("start", "plum")["next"], f"steer workspace init {old}")
+        os.chdir(self.root / "work")
+        self.workspace()
+        for words, helps in (
+            (("start", "plum", "--autocompact", "5"), "steer start --help"), (("restart", "plum", "--autocompact", "5"), "steer restart --help"),
+            (("start", "plum", "--role", "a b"), "steer start --help"), (("start", "plum", "--role", "x", "--agent", "y"), "steer start NAME --role ROLE"),
+            (("start", "plum", "--effort", "bad"), "steer start --help"), (("start", "plum", "--sandbox", "read-only"), "steer start --help"),
+            (("pace", "stop", "--percent", "0", "--source", "owner"), "steer pace stop --help"),
+        ):
+            with self.subTest(words), mock.patch.object(claude, "_named", return_value=[]):
+                answer = answered(*words, person=True)
+                self.assertEqual((answer["refused"], answer["next"]), ("wrong-use", helps), answer)
 
     def test_the_text_without_the_option_is_the_text_in_the_answer(self):
         for words in (("activity", "on"), ("activity", "off"), ("move", "plum"), ("set-aside", "plum"), ("pace",), ("status",), ("stop", "plum"), ("ready", "x"), ("mail", "read"), ("restart", "plum", "--hard"), ("start", "plum")):
@@ -188,7 +222,12 @@ class Started(Alone):
         with mock.patch.object(claude, "_named", return_value=[{"sessionId": IDENTITY}]), mock.patch.object(claude, "pid", return_value=None), mock.patch.object(claude, "run_tool") as tool:
             answer = answered("start", "plum")
         tool.assert_not_called()
-        self.assertEqual((answer["refused"], answer["name"], answer["id"]), ("not-possible", None, None))
+        self.assertEqual((answer["refused"], answer["next"], answer["name"], answer["id"]), ("not-possible", "steer needs --json", None, None))
+
+    def test_a_start_that_nobody_sees_afterwards_is_unsure(self):
+        with mock.patch.object(claude, "_named", return_value=[]), mock.patch.object(claude, "run_tool"), mock.patch.object(claude, "pid", return_value=None), mock.patch.object(claude, "LISTED_WITHIN", 0):
+            answer = answered("start", "plum")
+        self.assertEqual((answer["refused"], answer["next"]), ("unsure", "steer needs --json"))
 
 
 class Restarted(Restarting):
@@ -199,6 +238,17 @@ class Restarted(Restarting):
         self.assertEqual((answer["refused"], answer["next"], answer["id"]), ("asks-a-question", "only a person", None))
         self.assertIsNone(window.poll())
         self.assertEqual((self.calls(), self.notes()), ([], []))
+
+    def test_an_old_note_stays_when_the_question_is_refused(self):
+        window = self.session()
+        self.turn(window)
+        note = state_folder() / restart.FOLDER / f"{IDENTITY}.json"
+        note.parent.mkdir(parents=True, exist_ok=True)
+        seen._replace(note, half_way.note(IDENTITY, self.name, str(self.root), [window.pid, "1"]))
+        answer = answered("restart", self.name, person=True)
+        self.assertEqual((answer["refused"], self.notes()), ("asks-a-question", [note]))
+        self.assertEqual((self.run_it("n")[0], self.notes()), (0, []))
+        self.assertIsNone(window.poll())
 
     def test_a_restart_by_an_agent_names_the_session_and_its_id(self):
         self.by_agent()
@@ -242,13 +292,13 @@ class Done(Alone):
                     self.assertEqual((answer["done"], answer["refused"], answer["next"], answer["errors"]), (True, None, None, []), answer)
                     self.assertIn(said, " ".join(answer["said"]))
 
-
     def test_an_entry_that_opens_in_the_window_refuses_before_another_one_starts(self):
         self.workspace()
         (self.root / "work" / "up.toml").write_text('[[session]]\nname = "plum"\n[[session]]\nname = "fig"\nhere = true\n')
-        with mock.patch.object(control, "start") as begins, mock.patch.object(control, "reap"), mock.patch.object(claude, "names", return_value=set()):
+        with mock.patch.object(control, "start") as begins, mock.patch.object(control, "reap") as reaps, mock.patch.object(claude, "names", return_value=set()):
             answer = answered("up", "up.toml", person=True)
         begins.assert_not_called()
+        reaps.assert_not_called()
         self.assertEqual((answer["refused"], answer["said"]), ("opens-in-this-window", []))
 
 
@@ -286,7 +336,7 @@ class Given(unittest.TestCase):
 
                 answer = given(work)
                 self.assertEqual((answer["exit"], answer["done"], answer["said"], answer["errors"]), (code, code == 0, ["one", "two"], ["three"]))
-                self.assertEqual((answer["refused"], answer["next"]), (None, None) if code == 0 else ("not-possible", "steer needs --json"))
+                self.assertEqual((answer["refused"], answer["next"]), (None, None) if code == 0 else ("not-possible", "steer pace --help"))
 
     def test_the_first_refusal_is_the_reason(self):
         answer = given(lambda: json_answer.tell(OnlyPerson("one")) and json_answer.tell(SourceError("two"), more=" more", before="and "))
