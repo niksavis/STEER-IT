@@ -12,8 +12,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import caller, claude, cli, control, controls, copilot, delivery, herdr, json_answer, move, send, start_steps
+from steer_it import caller, claude, cli, control, controls, copilot, delivery, herdr, json_answer, mail_command, move, ready, send, start_steps
 from steer_it.session import OnlyPerson, SourceError
+from tests import test_mail, test_pace
 from tests.test_move import IDENTITY
 from tests.test_restart import Restarting
 
@@ -220,6 +221,57 @@ class Restarted(Restarting):
         self.assertRegex(answer["next"], r"^steer ready \S+$")
         self.assertIn(answer["next"], answer["errors"][0])
         self.assertIsNone(window.poll())
+
+
+class Done(Alone):
+    def test_a_success_of_the_commands_that_read_or_end(self):
+        self.workspace()
+        os.environ["BASICLY_USAGE_SNAPSHOT_DIR"] = str(self.root / "state")
+        now = int(time.time())
+        windows = {"five_hour": test_pace.window(41.0, now + 3600, now - 60)}
+        (self.root / "state" / "line.json").write_text(json.dumps({"format": "basicly.usage-snapshot", "version": 1, "writer": "line", "windows": windows}))
+        (self.root / "work" / "up.toml").write_text('[[session]]\nname = "plum"\n')
+        code = ready.ask("plum", IDENTITY, (7, 7))
+        with (
+            mock.patch.object(control, "_stop"), mock.patch.object(control, "start", return_value=0), mock.patch.object(control, "reap"),
+            mock.patch.object(claude, "names", side_effect=[{"plum"}, set()]), mock.patch.object(ready.caller, "find", return_value=caller.Caller(process=(7, 7))),
+        ):
+            for words, said in ((("up", "up.toml"), "plum runs already."), (("up", "up.toml"), ""), (("ready", code), "End your turn now"), (("pace",), "41"), (("pace", "stop", "--percent", "60", "--source", "owner"), "60"), (("activity", "off"), "activity off"), (("stop", "plum"), "")):
+                with self.subTest(words):
+                    answer = answered(*words, person=True)
+                    self.assertEqual((answer["done"], answer["refused"], answer["next"], answer["errors"]), (True, None, None, []), answer)
+                    self.assertIn(said, " ".join(answer["said"]))
+
+
+    def test_an_entry_that_opens_in_the_window_refuses_before_another_one_starts(self):
+        self.workspace()
+        (self.root / "work" / "up.toml").write_text('[[session]]\nname = "plum"\n[[session]]\nname = "fig"\nhere = true\n')
+        with mock.patch.object(control, "start") as begins, mock.patch.object(control, "reap"), mock.patch.object(claude, "names", return_value=set()):
+            answer = answered("up", "up.toml", person=True)
+        begins.assert_not_called()
+        self.assertEqual((answer["refused"], answer["said"]), ("opens-in-this-window", []))
+
+
+class Mail(test_mail.Boxes):
+    def answer(self, name: str, *words: str) -> dict:
+        with mock.patch.object(mail_command, "me", return_value=(name, 1)), mock.patch.object(mail_command, "RULES", self.rules):
+            return answered("mail", *words)
+
+    def test_a_question_goes_there_and_each_step_answers(self):
+        for name in ("O1", "W1"):
+            test_mail.entries.give_up(test_mail.entries.add(name, tool="claude", folder="/work"))
+        steps = (
+            ("O1", ("send", "W1", "--question", "which tree")), ("W1", ("read",)), ("W1", ("answer", "1-O1", "plum")), ("O1", ("read",)), ("O1", ("sent",)),
+            ("O1", ("send", "W1", "--order", "tree-1", "plant it")), ("W1", ("read",)), ("W1", ("accept", "2-O1")), ("W1", ("done", "2-O1", "planted")),
+            ("O1", ("send", "W1", "--order", "tree-2", "cut it")), ("W1", ("read",)), ("W1", ("decline", "3-O1", "no saw")), ("O1", ("send", "W1", "late")), ("O1", ("withdraw", "4-O1")),
+        )
+        for name, words in steps:
+            with self.subTest(words):
+                answer = self.answer(name, *words)
+                self.assertEqual((answer["done"], answer["command"], answer["refused"]), (True, f"mail {words[0]}", None), answer)
+                self.assertTrue(answer["said"])
+        answer = self.answer("W1", "answer", "9-O1", "plum")
+        self.assertEqual((answer["exit"], answer["refused"]), (1, "not-possible"))
 
 
 class Given(unittest.TestCase):

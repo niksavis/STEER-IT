@@ -22,6 +22,8 @@ def run(file: str) -> int:
         if any(entry["tool"] in control.NEED_WINDOW for entry in entries):
             wall.refuse_linked_start(path)
         running = claude.names() if any(entry["tool"] == "claude" for entry in entries) else set()
+        if any("here" in entry and entry["name"] not in running for entry in entries):
+            json_answer.opens_here()
         tabs, why_not = up_tab.of_steer_it()
         due = up_tab.due(tabs) if tabs or not (why_not or herdr.inside()) else []
     except SourceError as error:
@@ -89,7 +91,6 @@ def _open_here(entry: dict[str, str], runs: bool) -> bool:
     if runs:
         print(f"{entry['name']} runs already.")
         return False
-    json_answer.opens_here()
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise SourceError("It opens in this window. Run steer up in a terminal.")
     task = {option: entry[option] for option in TASK if option in entry}

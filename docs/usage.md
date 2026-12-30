@@ -368,7 +368,7 @@ An agent, a script or a local model can read the answer of a command without gue
 | `unsure` | It may have happened: an order was typed and not confirmed, or the command broke off | Look first, and do not repeat it blindly |
 | `not-possible` | Every other reason | Run `next`. It names the command that helps, or the list of the sessions |
 
-A refusal for the first three words comes before the command changes anything. `--json` gives no more rights: who may run a command is the same with and without it. The Overseer uses `status`, `pace`, `restart` and `ready` without `--json`, because the guard of its session allows only the plain form.
+A refusal for the first three words comes before the command changes anything. Only `up` with several entries goes on after a refused one: it has then started what `said` names, and the answer holds the first refusal. `--json` gives no more rights: who may run a command is the same with and without it. The Overseer uses `status`, `pace`, `restart` and `ready` without `--json`, because the guard of its session allows only the plain form.
 
 These commands have a JSON form of their own, also with a `version`: `needs --json`, `health --json`, `clean --json`, `cockpit keys --json`, and without an option `cockpit state` and the commands that change or read the open cockpit. `cockpit keys --json` also lists which command does the same as each key. An unknown command name prints the usual text and no JSON.
 
