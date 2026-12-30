@@ -616,10 +616,10 @@ class HowItHears(Page):
         return Session(group, tool, name, "/tmp", "", self.wall, pid=pid, **{"id": f"{name}-1", **more})
 
     def test_the_page_says_before_and_after_the_answer_how_this_session_hears_it(self):
-        ways = {name: getattr(person_page, name) for name in ("BY_ITSELF", "NO_HOOK", "LOOKS", "CLOSED_CLAUDE", "CLOSED", "UNSEEN")}
+        ways = {name: getattr(person_page, name) for name in ("HAS_HOOK", "NO_HOOK", "LOOKS", "CLOSED_CLAUDE", "CLOSED", "UNSEEN")}
         self.hooks.add(8)
         for key, row, way in (
-            (PLUM, self.row("claude", "plum", pid=8), "BY_ITSELF"),
+            (PLUM, self.row("claude", "plum", pid=8), "HAS_HOOK"),
             (PLUM, self.row("claude", "plum", Group.WAITING), "NO_HOOK"),
             (PLUM, self.row("claude", "plum", Group.STOPPED, pid=8), "CLOSED_CLAUDE"),
             (PLUM, self.row("claude", "other"), "CLOSED_CLAUDE"),
@@ -683,6 +683,16 @@ class HowItHears(Page):
         self.assertIn("option 2 | To take it over", self.text(80, 24))
         self.press("u", size=(80, 24))
         self.assertIn("Which release first?", self.text(80, 24))
+
+    def test_the_bar_names_the_scroll_only_where_the_arrows_scroll(self):
+        self.add(PLUM, replace(RELEASE, commands=tuple(f"steer up {number}" for number in range(8))))
+        self.opens(150, 24)
+        self.press(ENTER, "2", size=(150, 24))
+        self.press(*[cockpit.PAGE_DOWN] * 8, size=(150, 24))
+        self.clock += 1
+        self.press("2", size=(150, 24))
+        self.assertIn("[↑↓] scroll", self.text(150, 24))
+        self.assertNotIn("[↑↓] scroll", self.press(ESCAPE, size=(150, 24)))
 
     def test_enter_on_an_answer_that_was_read_or_while_it_is_held_goes_nowhere(self):
         self.page = person_page.Tasks(has_tab=lambda _: True)
