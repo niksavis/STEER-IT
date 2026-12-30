@@ -359,6 +359,17 @@ class Reach(Workspace):
                     text = self.shown(starter, 80, 24, THREE)
                     self.assertEqual([line for line in (start_panel.WOKEN, start_panel.ALONE, start_panel.WRITTEN_TO) if line in text], [told])
 
+    def test_the_line_below_a_field_is_a_whole_sentence_when_only_one_line_fits(self):
+        starter = self.starter()
+        self.press(starter, "s")
+        starter.panel.extra = True
+        starter.panel._take_role(start_panel.ROLES.index(start_panel.WORKER))
+        for field in starter.panel._rows():
+            with self.subTest(field):
+                starter.panel.focus = field
+                shown = self.shown(starter, 80, 24, THREE)
+                self.assertIn(start_panel.HINTS[field].partition(". ")[0].removesuffix(".") + ".", [line.strip("│ ") for line in shown.splitlines()])
+
     def test_a_page_that_starts_no_session_says_nothing_about_messages(self):
         starter = self.starter()
         self.press(starter, "s", near="gone")

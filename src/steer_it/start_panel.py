@@ -32,14 +32,14 @@ LABEL_WIDTH = 17
 BESIDE = 110
 HINTS = {
     FOLDER: "Left and right choose a project. For another folder type its path: it starts with / or ~ or a dot.",
-    TOOL: "Left and right choose the tool, or a terminal with your own shell.",
+    TOOL: "Left and right choose a tool, or a terminal. It runs your own shell.",
     SESSION_NAME: "Type a name of letters, digits, dots and dashes. Ctrl+U clears it.",
-    MESSAGE: "Type or paste the first message that the session gets. Empty is fine.",
-    ROLE: "Left and right choose. A worker does the work, the Orchestrator leads the projects, the Overseer guards them.",
+    MESSAGE: "Type or paste the first message of the session. Empty is fine.",
+    ROLE: "Left and right choose a role. A worker does the work, the Orchestrator leads the projects, the Overseer guards them.",
     RECORD: "Type the id of a tracker record. The session claims it first. Empty is fine.",
     MODEL: "Left and right choose, or type the name of a model.",
     EFFORT: "Left and right choose how long it thinks.",
-    COMPACT: "Left and right choose, or type a number of tokens such as 200k. The tool shortens its memory at this size.",
+    COMPACT: "Left and right choose, or type a size such as 200k. The tool shortens its memory at this number of tokens.",
     ACCESS: "Left and right choose. Full access runs everything without asking you.",
 }
 WOKEN = "Other sessions can send it messages, and these can start its work."
@@ -462,7 +462,7 @@ class Panel:
         said = [line.text.strip() for line in cockpit.told_lines(fitted(plan.said(), inner - 2, SAID_LINES), inner, SAID_LINES)]
         reach = [f"  {line.text.strip()}" for line in cockpit.told_lines(plan.reach(), inner, 2)] if plan.reach() else []
         hints = self._hints(columns - width - 4 if beside else columns - LABEL_WIDTH - 4)
-        below = [] if beside else hints[1:2]
+        below = [] if beside else self._told(HINTS[self.focus].partition(". ")[0].removesuffix(".") + ".", inner - LABEL_WIDTH + 2, 1)
         for field in (ACCESS, COMPACT, EFFORT, MODEL):
             if field in fields and len(fields) + len(said) + len(reach) + len(below) > rows and self._quiet(field, plan):
                 fields.remove(field)
@@ -508,7 +508,7 @@ class Panel:
         return (["default", *found[0]], found[1] or "default") if found else ([], "")
 
     def _hints(self, width: int) -> list[Line]:
-        told = [Line(line.text.strip(), PLACEHOLDER) for line in cockpit.told_lines(HINTS[self.focus], width, 2)]
+        told = self._told(HINTS[self.focus], width, 2)
         choices, chosen = self._choices()
         most = max(len(self._rows()) - len(told) - 1, 1)
         first = min(max(choices.index(chosen) - most // 2, 0), max(len(choices) - most, 0)) if chosen in choices else 0
@@ -517,6 +517,9 @@ class Panel:
             text = f"{FOCUS if choice == chosen else ' '} {choice}"
             listed.append(Line(cockpit.clip(text, width), "", ((0, len(cockpit.clip(text, width)), FOCUSED if choice == chosen else PLACEHOLDER),)))
         return [Line(self.focus, "", ((0, len(self.focus), cockpit.BOLD),)), *(Line(line.text, "", ((0, len(line.text), PLACEHOLDER),)) for line in told), *listed]
+
+    def _told(self, text: str, width: int, most: int) -> list[Line]:
+        return [Line(line.text.strip(), PLACEHOLDER) for line in cockpit.told_lines(text, width, most)]
 
     def _quiet(self, field: str, plan: Plan) -> bool:
         chosen = {MODEL: bool(plan.model), EFFORT: bool(plan.effort), COMPACT: bool(plan.autocompact), ACCESS: not self._locked(ACCESS)}
