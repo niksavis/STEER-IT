@@ -32,8 +32,8 @@ def copilot_said(*events: tuple[str, dict]) -> Session:
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "events.jsonl"
         path.write_text("".join(json.dumps({"type": kind, "timestamp": "2026-12-22T12:00:00Z", "data": data}) + "\n" for kind, data in events))
-        group, text, since, fault = copilot._state(path)
-    return session("fig", group, tool="copilot", text=text, since=since, fault=fault)
+        group, text, since, fault, question = copilot._state(path)
+    return session("fig", group, tool="copilot", text=text, since=since, fault=fault, question=question, question_read=bool(text))
 
 
 def copilot_answered(*answers: str) -> list[tuple[str, dict]]:
@@ -44,8 +44,8 @@ def codex_said(answer: str | None) -> Session:
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "rollout.jsonl"
         path.write_text(json.dumps({"type": "event_msg", "timestamp": "2026-12-22T12:00:00Z", "payload": {"type": "task_complete", "last_agent_message": answer}}) + "\n")
-        group, text, since, active = codex._state(path)
-    return session("fig", group, tool="codex", text=text, since=since, active=active)
+        group, text, since, active, question = codex._state(path)
+    return session("fig", group, tool="codex", text=text, since=since, active=active, question=question, question_read=bool(text))
 
 
 def claude_said(*answers: str) -> Session:
@@ -118,7 +118,6 @@ class Calm(unittest.TestCase):
             ("mark, claude", claude_said(unclear)),
             ("mark, codex", codex_said(unclear)),
             ("mark, copilot", copilot_said(*copilot_answered(unclear))),
-            ("mark in the middle", codex_said("Shall I delete it? The bin still holds it.")),
             ("no answer", codex_said(None)),
             ("no answer, claude", claude_said()),
             ("hidden", in_tmux(codex_said(NORTH))),
@@ -137,7 +136,8 @@ class Calm(unittest.TestCase):
         for case, one in (
             ("two records, claude", claude_said(NORTH, PLANTED)),
             ("two records, copilot", copilot_said(*copilot_answered(NORTH, PLANTED))),
-            ("text after it", codex_said(f"{NORTH}\n\nI would go north.")),
+            ("a question that is no request", codex_said("Who hid the ladder? The shed is empty.")),
+            ("a joke", copilot_said(*copilot_answered("The scarecrow is up. Who hired this guy?"))),
         ):
             with self.subTest(case=case):
                 self.assertEqual((one.group, cockpit.asked(viewed([one]).rows[0])), (Group.IDLE, ""))

@@ -14,7 +14,7 @@ from steer_it.privacy import CODEX_OR_COPILOT_TOOLS
 from steer_it.progress import Progress
 from steer_it.scrolling import Scroll
 from steer_it.session import Group, Kind, Session, in_a_trial, lives_elsewhere
-from steer_it.transcript import ends_with_a_question, is_classed
+from steer_it.transcript import is_classed, shown_question
 
 PROMPT_INDENT = 3
 TEXT_AT_LEAST = 8
@@ -473,8 +473,7 @@ def asked(row: Row) -> str:
     if row.session.question or row.session.group is Group.WORKING or (row.session.question_read and row.session.text):
         return visible(row.session.question).strip()
     now = row.told.get("now")
-    said = visible(row.session.text or (now if isinstance(now, str) else "")).strip()
-    return said if ends_with_a_question(said) else ""
+    return shown_question(visible(row.session.text or (now if isinstance(now, str) else "")).strip())
 
 
 def answer_not_read(row: Row) -> bool:

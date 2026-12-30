@@ -160,11 +160,11 @@ class Open(unittest.TestCase):
                 self.assertEqual([self.asked(), self.asked(idle=True)], ["", ""])
 
     def test_a_later_question_replaces_the_first_one(self):
-        self.add(says(ASKS, 1), NOT_THE_PERSON["another session"], says("Is the shed locked?", 9), NOT_THE_PERSON["a hook"])
-        self.assertEqual(self.open.of(self.path, False), ("Is the shed locked?", 9.0))
+        self.add(says(ASKS, 1), NOT_THE_PERSON["another session"], says("May I lock the shed?", 9), NOT_THE_PERSON["a hook"])
+        self.assertEqual(self.open.of(self.path, False), ("May I lock the shed?", 9.0))
 
     def test_a_question_before_the_next_call_of_the_same_turn_is_not_open(self):
-        self.add(prompt(origin=HUMAN), says("Is the shed locked?"), CALL, RESULT, NOT_THE_PERSON["another session"])
+        self.add(prompt(origin=HUMAN), says("May I lock the shed?"), CALL, RESULT, NOT_THE_PERSON["another session"])
         self.assertEqual([self.asked(), self.asked(idle=True)], ["", ""])
 
     def test_a_line_that_is_only_half_written_is_read_when_it_is_whole(self):
@@ -188,17 +188,73 @@ def idle_with(text: str) -> cockpit.Row:
     return cockpit.Row(("claude", "fig", "", 1), 1, Session(Group.IDLE, "claude", "fig", "/orchard", text, None), "orchard", {}, [])
 
 
+REQUESTS = {
+    "a choice with or": "The beds are dug. North or south?",
+    "a sentence behind it": "May I cut the long hedge? It is dry enough now.",
+    "a paragraph behind it": "Do you want the red gate?\n\nI keep both tins of paint.\n\nThe brush is clean.",
+    "a list of done work below a request": "Should I plant the pears next?\n- the soil is dug\n- the water runs",
+    "a list of choices": "Which one is first?\n- the hedge\n- the pond",
+    "a noun after may": "May the new gardener open the greenhouse? Say no and it stays shut.",
+    "a request behind a colon": "**One thing is open:** should the pond get six fish? Nothing dies while you think.",
+    "advice behind it": "Which seed? I recommend the oats.",
+    "yes or no behind it": "Dig it now? Yes or no.",
+    "a request behind the word that nothing is to do": "You don't need to do anything today. Would you like a bench by the pond?",
+    "a quote inside a request": 'Do you approve the sign "Who left the gate open?" for the shed?',
+}
+SILENT = {
+    "the joke of the record": "The Orchestrator runs the entire building and he does not have a MAILBOX, chat. Sir, where do we put your letters?",
+    "a joke": "The scarecrow is up. Who hired this guy?",
+    "a joke with a request word in the sentence before": "You can walk on the grass now. What is its name again?",
+    "a list of done work": "What changed?\n- the hedge is cut\n- the pond is full",
+    "an answer of its own": "**Is it safe?** Yes. I read the label of the tin.",
+    "nothing to do behind it": "Should the pond get fish? I decided no.\n\nYou have to do nothing.",
+    "a quote": 'The sign says "May I enter?" and the gate is shut.',
+    "a quote at the end": 'He wrote "Shall I go on?"',
+    "a quoted line": "I read this on the sign:\n> Shall I water the hedge?",
+    "a block of code": "This is the script:\n```\nshall I go on?\n```",
+    "a request far above": "Shall I dig?\n\n" + "\n\n".join(f"The bed {number} is dug." for number in range(12)),
+}
+OLD_RULE = {
+    "Die Hecke ist fertig. Soll ich jetzt den Teich graben?": True,
+    "Der Teich ist voll.\n\nWer hat den Zaun gestrichen?": True,
+    "Der Teich ist voll. Was soll ich als n\u00e4chstes tun?": True,
+    "De vijver is klaar. Zal ik nu de heg knippen?": True,
+    "Soll ich den Teich graben? Der Spaten steht schon bereit.": False,
+    "生け垣は終わりました。池を掘りますか？": True,
+}
+
+
 class Closing(unittest.TestCase):
+    def test_only_a_request_to_the_reader_is_a_question(self):
+        for cases, asks in ((REQUESTS, True), (SILENT, False)):
+            for name, answer in cases.items():
+                with self.subTest(name=name):
+                    self.assertEqual(bool(transcript.shown_question(answer)), asks)
+
+    def test_codex_and_copilot_answers_are_read_whole(self):
+        for name, answer in (REQUESTS | SILENT).items():
+            codex_says = [{"type": "event_msg", "timestamp": at(9), "payload": {"type": "task_complete", "last_agent_message": answer}}]
+            copilot_says = [{"type": "assistant.message", "timestamp": at(8), "data": {"content": answer}}, {"type": "assistant.turn_end", "timestamp": at(9), "data": {}}]
+            for read, records in ((codex._state, codex_says), (copilot._state, copilot_says)):
+                with self.subTest(name=name, tool=read.__module__), tempfile.TemporaryDirectory() as folder:
+                    path = Path(folder) / "tree.jsonl"
+                    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+                    self.assertEqual(bool(read(path)[-1]), name in REQUESTS)
+
+    def test_the_old_rule_decides_in_another_language(self):
+        for answer, asks in OLD_RULE.items():
+            with self.subTest(answer=answer):
+                self.assertEqual(bool(transcript.shown_question(answer)), asks)
+
     def test_the_last_words_that_ask_the_person_are_the_question(self):
         for message, question in (
             ("Shall I go on?", "Shall I go on?"),
             ("**Shall I go on?**", "Shall I go on?"),
-            ('He wrote "Shall I go on?"', 'He wrote "Shall I go on?"'),
             ("Shall I go on? (yes or no)", "Shall I go on? (yes or no)"),
             ("Shall I go on?\n\nYes or no.", "Shall I go on?"),
             ("Which hedge is first?\n- the long one behind the old shed\n- the short one beside the new gate", "Which hedge is first?"),
-            ("Shall I go on? I did not start the engine yet.", ""),
-            ("Shall I go on?\n\nI did not start the engine yet.", ""),
+            ("Shall I go on? I did not start the engine yet.", "Shall I go on? I did not start the engine yet."),
+            ("Shall I go on?\n\nI did not start the engine yet.", "Shall I go on?"),
             ("It is done.", ""),
             ("", ""),
         ):
@@ -229,10 +285,8 @@ class Closing(unittest.TestCase):
             'He wrote "ready?" and left the long garden behind the shed.',
             'The old prompt of the garden was "Shall I go on? Yes or no"',
             "The old prompt of the garden was “Shall I go on? Yes or no”",
-            "The old prompt of the garden said Shall I go on? It is gone.",
             "What did the long check of the whole garden find? Nothing.",
             "What did the long check of the whole garden find? Nothing. One or two weeds.",
-            "Shall I go on with the long hedge? Yes or no was the only text that it showed.",
             "The page of the garden is at http://localhost:8080/?yes or no.",
             "The old prompt `Continue? Yes or no` appeared.",
             "The old prompt 'Shall I go on? Yes or no' appeared.",

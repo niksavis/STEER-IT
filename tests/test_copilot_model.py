@@ -45,7 +45,7 @@ class CopilotModel(unittest.TestCase):
             "then the window closed": (ASKED, BEGAN, ENDED, failed(), ("session.shutdown", {})),
         }.items():
             with self.subTest(name):
-                group, text, since, fault = self.state(*events)
+                group, text, since, fault, _ = self.state(*events)
                 self.assertEqual(fault, text)
                 self.assertEqual((group, since), (Group.IDLE, AT.timestamp()))
                 self.assertEqual(text, f"{GONE} {copilot.OTHER_MODEL}")
@@ -118,14 +118,14 @@ class CopilotModel(unittest.TestCase):
         changed = ("session.model_change", {})
         for name, events in {"went on": (failed("Boom"), BEGAN), "changed the model": (failed("Boom"), changed, BEGAN)}.items():
             with self.subTest(name):
-                self.assertEqual(self.state(ASKED, BEGAN, of_helper(BEGAN), *events, ANSWERED, ENDED, *last), (Group.IDLE, "Pruned.", AT.timestamp(), ""))
+                self.assertEqual(self.state(ASKED, BEGAN, of_helper(BEGAN), *events, ANSWERED, ENDED, *last), (Group.IDLE, "Pruned.", AT.timestamp(), "", ""))
 
     def test_an_error_before_the_next_turn_stays_away_when_the_person_stops_the_session(self):
         stopped = ("abort", {})
         helped = (of_helper(BEGAN), stopped, of_helper(("subagent.completed", {})))
         for name, last in {"alone": (stopped,), "with a helper": helped}.items():
             with self.subTest(name):
-                self.assertEqual(self.state(ASKED, BEGAN, failed("Boom"), BEGAN, *last), (Group.IDLE, "", AT.timestamp(), ""))
+                self.assertEqual(self.state(ASKED, BEGAN, failed("Boom"), BEGAN, *last), (Group.IDLE, "", AT.timestamp(), "", ""))
 
     def test_a_helper_that_did_not_end_keeps_the_session_from_idle(self):
         runs = of_helper(("tool.execution_start", {}))
