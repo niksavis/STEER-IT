@@ -714,7 +714,7 @@ On macOS, stop your sessions and run `uv tool install --compile-bytecode --force
 
 ### Change the cockpit to a newer version
 
-When a newer version is installed, the cockpit shows one line with both versions, for example `STEER-IT 0.0.26 is installed, and this cockpit runs 0.0.25`. Press `c` in the list to load it in the same terminal. This takes a few seconds.
+When a newer version is installed, the cockpit shows one line with both versions, for example `STEER-IT 0.0.26 is installed, and this cockpit runs 0.0.25`. Press `c` in the list to load it in the same terminal. This takes a few seconds. Keys that you press in this time do nothing.
 
 - These stay: the tabs and their sessions, the selected session, the view, and each answer to a task that you typed and did not send.
 - These go: the last changes that the cockpit showed, the place in a list or a page, and a page that was open. A form takes its own keys, so finish or close it first.
