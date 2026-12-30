@@ -618,7 +618,7 @@ The session lists its open tasks and your new answers with `steer ask --list`. `
 
 You see all tasks in the cockpit and answer them there: press `f`, or `F8` in a tab. See [Tasks for you](guide.md#tasks-for-you). A question also [stands above its session](guide.md#a-question-above-its-session) when you open the tab of that session. Only a person can answer. No command stores an answer, and a cockpit that an agent started takes none.
 
-In Claude Code, `/clear` begins a new conversation, and the open tasks and answers of the session go along to it. For this, `steer hook --state` must run for the session; `steer start` sets it. After `/resume`, the tasks stay with the conversation that asked them. When a session no longer reaches its task, the task still waits for you.
+In Claude Code, `/clear` begins a new conversation, and the open tasks and answers of the session go along to it. For this, `steer hook --state` must run for the session; `steer start` sets it. The older conversation keeps them too: when you open it again with `/resume`, it shows the same tasks. When two windows hold the same conversation, they share its tasks, and only the window that used them first takes them along at `/clear`. A conversation that you open with `/resume` does not get the tasks of the one that you left. When a session no longer reaches its task, the task still waits for you.
 
 A session reads your answer with `steer ask --list` or `steer ask --wait`. The output says that the person answered the task, names the task and gives the answer. The answer counts as read when it was printed. How a session hears that an answer waits:
 
