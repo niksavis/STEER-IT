@@ -405,7 +405,7 @@ def _task(name: str, place: Path) -> Task | None:
     kind, again = found.get("kind"), found.get("again", 0)
     if kind not in (DO, ANSWER, DECIDE) or not texts["text"] or texts["record"] and not RECORD.fullmatch(texts["record"]):
         return None
-    if not isinstance(commands, list) or len(commands) > MOST_COMMANDS or not all(map(is_command, commands)) or commands and kind != DO:
+    if not isinstance(commands, list) or len(commands) > MOST_COMMANDS or not all(map(is_command, commands)) or commands and kind == ANSWER:
         return None
     if not isinstance(options, list) or not all(isinstance(one, str) and seen.clean(one, LONGEST) for one in options) or (len(options) in OPTIONS) != (kind == DECIDE) or options and kind != DECIDE:
         return None

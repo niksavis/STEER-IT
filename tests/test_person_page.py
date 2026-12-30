@@ -15,7 +15,7 @@ from tests.test_cockpit_state import Cockpit, InAWorkspace
 from tests.test_person_answer import Answers
 
 PLUM, FERN, CLOSED = "claude-plum-1", "codex-fern-1", "copilot-gone-1"
-DOWN, ENTER, ESCAPE, F8 = "\x1b[B", "\r", "\x1b", cockpit.FOR_YOU
+UP, DOWN, ENTER, ESCAPE, F8 = "\x1b[A", "\x1b[B", "\r", "\x1b", cockpit.FOR_YOU
 RELEASE = Task(DECIDE, "Which release first?", why="Only one can be tested today", options=("The small one", "The board", "Both on Thursday"), recommended=2)
 SIGN_IN = Task(DO, "Renew the sign-in", commands=("tool sign-in --for work", "tool check"))
 FOLDER = Task(ANSWER, "What is the name of the new folder?")
@@ -102,7 +102,7 @@ class Shows(Page):
         said = self.press(ENTER, size=(80, 24))
         for part in (RELEASE.text, RELEASE.why, *(f"[{number}]  {text}" for number, text in enumerate(RELEASE.options, 1))):
             self.assertIn(part, said)
-        self.assertEqual([line.split("recommended")[0].split()[0:2] for line in said.splitlines() if "The board" in line], [["│", "[2]"]])
+        self.assertEqual([line.split("recommended")[0].split()[0:3] for line in said.splitlines() if "The board" in line], [["│", ">", "[2]"]])
         said = self.press(ESCAPE, DOWN, ENTER, size=(80, 24))
         for command in SIGN_IN.commands:
             self.assertIn(f"$ {command}", said)
@@ -220,6 +220,39 @@ class TakesAnswers(Page):
         self.assertIn(person_page.GONE, self.text(80, 24))
         self.page.press("1")
         self.assertEqual((self.given(PLUM), self.given(FERN), self.page.entered), ([], [], False))
+
+    def test_the_recommended_option_is_selected_and_the_arrows_select_another(self):
+        for size in ((80, 24), (160, 45)):
+            for keys, number in (([], 2), ([UP], 1), ([UP, UP], 1), ([DOWN], 3), ([DOWN, DOWN], 3), ([UP, DOWN], 2)):
+                key = f"claude-{size[0]}-{len(keys)}-{number}"
+                with self.subTest(key):
+                    self.page = person_page.Tasks()
+                    task = self.one(key, RELEASE, size)
+                    self.press(*keys, size=size)
+                    chosen = [line for line in self.text(*size).splitlines() if re.search(r"> \[\d\]", line)]
+                    self.assertEqual(len(chosen), 1)
+                    self.assertIn(f"> [{number}]  {task.options[number - 1]}", chosen[0])
+                    self.assertEqual("recommended" in chosen[0], number == 2)
+                    self.press(ENTER, size=size)
+                    self.assertEqual(self.given(key), [(CHOSEN, number, task.options[number - 1])])
+
+    def test_the_selection_starts_again_at_the_recommended_option_when_a_task_opens(self):
+        self.one(PLUM, RELEASE)
+        self.press(UP, ESCAPE, ENTER)
+        self.assertIn("> [2]", self.text())
+
+    def test_a_decision_shows_each_command_that_it_approves(self):
+        size = (80, 24)
+        said = self.one(PLUM, Task(DECIDE, "May I merge it?", options=("Yes", "No"), recommended=1, commands=("gh pr merge 12 --merge", "git push origin v2")), size) and self.text(*size)
+        for text in (person_page.EXACTLY, "$ gh pr merge 12 --merge", "$ git push origin v2", "> [1]  Yes"):
+            self.assertIn(text, said)
+        self.assertEqual(self.given(PLUM), [])
+
+    def test_a_task_without_a_recommended_option_has_none_selected(self):
+        self.one(PLUM, Task(DECIDE, "Keep it?", options=("Yes", "No")))
+        self.assertNotRegex(self.text(), r"> \[\d\]")
+        self.press(DOWN, ENTER)
+        self.assertEqual(self.given(PLUM), [(CHOSEN, 1, "Yes")])
 
     def test_a_task_without_a_recommended_option_needs_a_number(self):
         self.one(PLUM, Task(DECIDE, "Keep it?", options=("Yes", "No")))

@@ -31,7 +31,8 @@ AGAIN = "Press it again when you have read the task"
 IS_SENT = "You answered this task already. [u] takes the answer back until the session reads it"
 NOT_SENT = "This task has no answer that you can take back"
 IS_CLOSED = "The session closed this task, so it takes no answer"
-NO_GOOD = "The session recommends no option. Press the number of your choice"
+NO_GOOD = "The session recommends no option. Press the number of your choice, or select it with ↑ ↓"
+EXACTLY = "You decide on exactly this:"
 GONE = "The session closed the task that you looked at"
 NO_WORDS = "Type an answer first"
 NOT_IN_LIST = "This session is not in the list now, so no tab opens"
@@ -74,6 +75,7 @@ class Tasks:
         self._stamp: object = None
         self._read_to: tuple[str, int, int] = ("", 0, 0)
         self._read_at: tuple[str, float] = ("", 0.0)
+        self._marked: tuple[str, int] = ("", 0)
 
     def refresh(self) -> None:
         if (stamp := person_box.stamp()) == self._stamp:
@@ -100,6 +102,19 @@ class Tasks:
     @property
     def shows_task(self) -> bool:
         return self.entered or self.beside
+
+    def marked(self, task: Task) -> int:
+        digest, number = self._marked
+        return number if digest == _digest(task) else task.recommended or 0
+
+    @property
+    def _can_mark(self) -> bool:
+        task = self.task
+        return self.entered and task is not None and task.is_open and bool(task.options) and self.last == 0
+
+    def _mark(self, step: int) -> None:
+        if task := self.task:
+            self._marked, self.told = (_digest(task), min(max(self.marked(task) + step, 1), len(task.options))), ""
 
     def asker(self, task: Task, view: View) -> Asker:
         tool = task.key.partition("-")[0]
@@ -166,6 +181,8 @@ class Tasks:
         pages = {cockpit.PAGE_UP: -self.page, cockpit.PAGE_DOWN: self.page, **dict.fromkeys(cockpit.HOME, -self.last), **dict.fromkeys(cockpit.END, self.last)}
         if key in ways and not self.entered:
             self._step(ways[key])
+        elif key in ways and self._can_mark:
+            self._mark(ways[key])
         elif key in {**ways, **pages}:
             self._move({**ways, **pages}[key])
         else:
@@ -203,10 +220,10 @@ class Tasks:
             self._write()
         elif task.kind == DO:
             self._send(DONE)
-        elif task.recommended is None:
-            self.told = NO_GOOD
+        elif number := self.marked(task):
+            self._send(CHOSEN, number)
         else:
-            self._send(CHOSEN, task.recommended)
+            self.told = NO_GOOD
 
     def _option(self, number: int) -> None:
         if (task := self.task) and self.shows_task and number <= len(task.options):
@@ -297,7 +314,7 @@ class Tasks:
         self.scroll = min(max(self.scroll + step, 0), self.last)
 
     def _forget_reading(self) -> None:
-        self._read_to, self._read_at = ("", 0, 0), ("", 0.0)
+        self._read_to, self._read_at, self._marked = ("", 0, 0), ("", 0.0), ("", 0)
 
     def _shown(self, task: Task, width: int, first: int, last: int, end: int) -> None:
         digest = _digest(task)
@@ -323,9 +340,10 @@ class Tasks:
             return [("u", "take it back"), out] if not person_answer.is_read(task) else [out]
         if self._read_at[0] != _digest(task):
             return [("↓", "read to the end, then answer"), out] if self.entered else [("Enter", "open"), out]
-        ways = {DO: "done", ANSWER: "write", DECIDE: "recommended"}
-        enter = [("Enter", ways[task.kind])] if self.entered and (task.kind != DECIDE or task.recommended) else [] if self.entered else [("Enter", "open")]
-        number = [(f"1-{len(task.options)}", "answer")] if task.options else []
+        marked = self.marked(task)
+        ways = {DO: "done", ANSWER: "write", DECIDE: f"send [{marked}]"}
+        enter = [("Enter", ways[task.kind])] if self.entered and (task.kind != DECIDE or marked) else [] if self.entered else [("Enter", "open")]
+        number = [*([("↑↓", "select")] if self._can_mark else []), *([(f"1-{len(task.options)}", "answer")] if task.options else [])]
         words = [("c", "own words")] if task.kind != ANSWER or not self.entered else []
         return [*number, *enter, *words, ("x", "remove"), ("Tab", "session"), out]
 
@@ -408,8 +426,9 @@ class Tasks:
         lines += team.wrapped(f"Why: {task.why}", width, MOST_LINES) if task.why else []
         lines += team.wrapped(f"Still open: {task.kept}", width, MOST_LINES) if task.kept else []
         lines += [Line(f"Record {visible(task.record)}", GREY)] if task.record else []
-        lines += [Line(""), *(line for command in task.commands for line in _command(command, width))] if task.commands else []
-        lines += [Line(""), *(line for number, option in enumerate(task.options, 1) for line in _choice(number, option, number == task.recommended, width))] if task.options else []
+        lines += [Line(""), *([Line(EXACTLY)] if task.kind == DECIDE else []), *(line for command in task.commands for line in _command(command, width))] if task.commands else []
+        marked = self.marked(task) if self.entered and task.is_open and not self.typing else 0
+        lines += [Line(""), *(line for number, option in enumerate(task.options, 1) for line in _choice(number, option, number == task.recommended, number == marked, width))] if task.options else []
         end = len(lines)
         if answer := self.answers.get(_id(task)) if not task.is_open else None:
             return [*lines, Line(""), *self._answered(task, answer, asker, width)], end
@@ -491,7 +510,7 @@ def _command(command: str, width: int) -> list[Line]:
     return [Line(f"  {'$' if number == 0 else ' '} {part}", BOLD) for number, part in enumerate(parts)]
 
 
-def _choice(number: int, option: str, good: bool, width: int) -> list[Line]:
+def _choice(number: int, option: str, good: bool, marked: bool, width: int) -> list[Line]:
     said = [line.text for line in team.wrapped(option, max(width - 6, 8), MOST_LINES)] or [""]
     key, extra = f"[{number}]", "   recommended" if good else ""
     if extra and width_of(said[-1]) + len(extra) > width - 6:
@@ -499,11 +518,11 @@ def _choice(number: int, option: str, good: bool, width: int) -> list[Line]:
         extra = extra.strip()
     lines = []
     for place, text in enumerate(said):
-        start = f"  {key} " if place == 0 else " " * 6
+        start = f"{'>' if marked else ' '} {key} " if place == 0 else " " * 6
         mark = extra if place == len(said) - 1 else ""
         whole = f"{start}{text}{mark}"
-        marks = ((2, 2 + len(key), BOLD),) if place == 0 else ()
-        lines.append(Line(whole, "", (*marks, *(((len(whole) - len(mark), len(whole), RUNS),) if mark else ())), keys=((2, len(whole), str(number)),)))
+        marks = () if marked else (*(((2, 2 + len(key), BOLD),) if place == 0 else ()), *(((len(whole) - len(mark), len(whole), RUNS),) if mark else ()))
+        lines.append(Line(whole, SELECTED_LINE if marked else "", marks, keys=((2, len(whole), str(number)),)))
     return lines
 
 

@@ -610,7 +610,7 @@ A session gives you a task with `steer ask`. There are three kinds:
 | --- | --- | --- |
 | do | `steer ask --do TEXT [--command LINE] [--why TEXT]` | Something that only you can do. `--command` holds one exact command line, and can be given up to 8 times. |
 | answer | `steer ask --question TEXT [--why TEXT]` | Answer in your own words. |
-| decide | `steer ask --question TEXT --options 'A\|B' [--recommend ID] [--why TEXT]` | Choose one of 2 to 4 options. |
+| decide | `steer ask --question TEXT --options 'A\|B' [--recommend ID] [--command LINE] [--why TEXT]` | Choose one of 2 to 4 options. When the session asks for an approval, `--command` holds one exact command line that you decide on, and can be given up to 8 times. |
 
 The session lists its open tasks and your new answers with `steer ask --list`. `steer ask --keep NUMBER --note TEXT` keeps a task open and says why, or opens a closed task again. `steer ask --close NUMBER --note TEXT` closes a task that is no longer needed. With `--json`, each of these commands prints its tasks in one form: `{"version": 1, "tasks": [...]}`. A session has at most 50 open tasks.
 

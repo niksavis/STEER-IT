@@ -240,7 +240,7 @@ def main() -> int:
     command.add_argument("--options", help="with --question: 2 to 4 options, such as 'A|B'; they get the ids 1, 2 and so on")
     command.add_argument("--recommend", metavar="ID", help="with --options: the option id that a plain go or yes means")
     command.add_argument("--why", metavar="TEXT", help="with --question or --do: why you ask, in one line")
-    command.add_argument("--command", dest="shell", action="append", metavar="LINE", help="with --do: one exact command line that the person runs; give it again for each line")
+    command.add_argument("--command", dest="shell", action="append", metavar="LINE", help="with --do: one exact command line that the person runs. With --question and --options: one exact command line that the person decides on. Give it again for each line")
     command.add_argument("--note", metavar="TEXT", help="with --keep or --close: the reason, in one line")
     command.add_argument("--words", help="with --resolve: the reply, word for word")
     command.add_argument("--json", dest="as_json", action="store_true", help="print the tasks as JSON")

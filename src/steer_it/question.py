@@ -27,7 +27,7 @@ LOST = "The answer of the person to task {number} cannot be read. To ask again, 
 REMOVED = "The person closed it without an answer."
 NO_BOX = "this session has no task box. STEER-IT opens one when it starts a session: steer start --tool codex, or steer start NAME --tool copilot"
 FLAGS = {
-    "--question": ("--record", "--options", "--recommend", "--why"),
+    "--question": ("--record", "--options", "--recommend", "--why", "--command"),
     "--do": ("--command", "--why"),
     "--list": (),
     "--wait": (),
@@ -56,7 +56,7 @@ def run(
     actions: dict[str, tuple[object, Callable[[Asker], tuple[str, list[Task]]]]] = {
         "--resolve": (resolve, lambda asks: _resolve(asks, resolve or "", words or "")),
         "--withdraw": (withdraw, lambda asks: _withdraw(asks, withdraw or "")),
-        "--question": (question, lambda asks: _open(asks, question or "", options, recommend, why, record)),
+        "--question": (question, lambda asks: _open(asks, question or "", options, recommend, shell or [], why, record)),
         "--do": (do, lambda asks: _do(asks, do or "", shell or [], why)),
         **{name: (value or None, lambda asks: ("", [])) for name, value in (("--list", listed), ("--wait", waits))},
         "--keep": (keep, lambda asks: _keep(asks, keep or 0, note or "")),
@@ -155,7 +155,7 @@ def _label(task: Task) -> str:
     return task.record or f"task {task.number}"
 
 
-def _open(asks: Asker, question: str, options: str | None, recommend: str | None, why: str | None, record: str | None) -> tuple[str, list[Task]]:
+def _open(asks: Asker, question: str, options: str | None, recommend: str | None, commands: list[str], why: str | None, record: str | None) -> tuple[str, list[Task]]:
     if record is not None:
         _checked(record)
     asked = person_box.line("--question", question)
@@ -164,13 +164,15 @@ def _open(asks: Asker, question: str, options: str | None, recommend: str | None
     texts = [text for part in (options or "").split("|") if (text := person_box.option(part))]
     if options is not None and len(texts) not in person_box.OPTIONS:
         raise SourceError("--options needs 2 to 4 options, such as --options 'A|B'")
+    if commands and options is None:
+        raise SourceError("--command needs --do, or --question with --options 'A|B'")
     if recommend is not None:
         if options is None:
             raise SourceError("--recommend needs --options 'A|B'")
         listed = [str(number) for number in range(1, len(texts) + 1)]
         if recommend.strip() not in listed:
             raise SourceError(f"--recommend {recommend!r} is no option id; the ids are {', '.join(listed)}")
-    task = Task(DECIDE if texts else ANSWER, asked, why=person_box.line("--why", why or ""), options=tuple(texts), recommended=int(recommend) if recommend is not None else None, record=record or "", opened_at=person_box.stamp_now())
+    task = Task(DECIDE if texts else ANSWER, asked, why=person_box.line("--why", why or ""), commands=_commands(commands), options=tuple(texts), recommended=int(recommend) if recommend is not None else None, record=record or "", opened_at=person_box.stamp_now())
     made = person_box.add(asks.box, task)
     _replace(asks, made, lambda task: task.key != made.key or task.number < made.number)
     return f"question for {record} opened" if record else f"task {made.number} for the person opened", [made]
@@ -180,10 +182,14 @@ def _do(asks: Asker, text: str, commands: list[str], why: str | None) -> tuple[s
     asked = person_box.line("--do", text)
     if not asked:
         raise SourceError("--do needs the text of what the person does")
-    if len(commands) > person_box.MOST_COMMANDS:
-        raise SourceError(f"--command can be given at most {person_box.MOST_COMMANDS} times")
-    made = person_box.add(asks.box, Task(DO, asked, why=person_box.line("--why", why or ""), commands=tuple(map(person_box.command, commands)), opened_at=person_box.stamp_now()))
+    made = person_box.add(asks.box, Task(DO, asked, why=person_box.line("--why", why or ""), commands=_commands(commands), opened_at=person_box.stamp_now()))
     return f"task {made.number} for the person opened", [made]
+
+
+def _commands(given: list[str]) -> tuple[str, ...]:
+    if len(given) > person_box.MOST_COMMANDS:
+        raise SourceError(f"--command can be given at most {person_box.MOST_COMMANDS} times")
+    return tuple(map(person_box.command, given))
 
 
 def _replace(asks: Asker, made: Task, is_older: Callable[[Task], bool]) -> None:
@@ -297,7 +303,8 @@ def _answered(task: Task) -> str:
         person_answer.DONE: "Answer: done.",
         person_answer.REMOVED: REMOVED,
     }[said["answer"]]
-    return f"The person answered your task {task.number} in STEER-IT. Task: {task.text}{f' ({task.record})' if task.record else ''} {answer}"
+    about = f" It was about exactly this: {'; '.join(f'$ {each}' for each in task.commands)}" if task.kind == DECIDE and task.commands else ""
+    return f"The person answered your task {task.number} in STEER-IT. Task: {task.text}{f' ({task.record})' if task.record else ''}{about} {answer}"
 
 
 def _told(task: Task) -> str:

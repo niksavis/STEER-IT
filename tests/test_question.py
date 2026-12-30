@@ -212,6 +212,12 @@ class Tasks(Ask):
         for text in ("1  do: Restart it", f"$ {commit}", "2  answer: Which name?", "3  decide: Which lane? (ws-1)", "2. b (recommended)"):
             self.assertIn(text, self.run_ask("--list"))
 
+    def test_a_decision_names_the_exact_command_that_the_person_approves(self):
+        (made,) = self.json("--question", "May I merge it?", "--options", "Yes|No", "--recommend", "1", "--command", "gh pr merge 12 --merge")
+        self.assertEqual((made["kind"], made["commands"]), ("decide", ["gh pr merge 12 --merge"]))
+        self.assertIn("$ gh pr merge 12 --merge", self.run_ask("--list"))
+        self.assertIn("--options", self.run_ask("--question", "Which name?", "--command", "steer", code=1))
+
     def test_a_task_is_kept_open_opened_again_and_closed_with_a_reason(self):
         self.run_ask("--do", "Restart it")
         self.assertEqual(self.run_ask("--keep", "1", "--note", "it failed"), "task 1 stays open\n")

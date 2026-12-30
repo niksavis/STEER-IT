@@ -95,15 +95,17 @@ Press `f`, or `F8` from a tab. The list has the open tasks of all sessions, also
 
 | Key | What it does |
 | --- | --- |
-| `↑` `↓` | In the list, select a task. In an open task, scroll |
+| `↑` `↓` | In the list, select a task. In an open task, select an option. When the task is longer than the window, scroll |
 | `PgUp` `PgDn` `Home` `End` | Scroll the task |
-| `Enter` | Open the selected task. In an open task: send the recommended option, say that the work is done, or start to type an answer |
+| `Enter` | Open the selected task. In an open task: send the selected option, say that the work is done, or start to type an answer |
 | `1` to `4` or a click on the option | Send this option |
 | `c` | Type an answer in your own words, for each kind of task. `Enter` sends it. `Esc` stops, and the text stays there until you send it or the cockpit closes |
 | `x` | Remove the task without an answer. The session reads that you removed it |
 | `u` | Take your answer back, until the session has read it |
 | `Tab` | Go to the session that gave you the task |
 | `Esc` | Back to the list, then back to the sessions. `f` closes both |
+
+An open task shows the whole question with all its options. The recommended option is highlighted and selected, so `Enter` sends it. When the session asks for an approval, the task shows each exact command under `You decide on exactly this:`.
 
 An answer counts only when the end of the task was on the screen for 0.4 seconds. So a key that you meant for something else answers nothing. After you answer, the task shows what was sent, and `not read yet` or the time when the session read it.
 

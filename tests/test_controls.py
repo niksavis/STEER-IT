@@ -143,7 +143,7 @@ READ_ANOTHER_WAY = {
     "start_panel._typed: text + key", "watch.Digits.key: self.typed + digit", "watch.Starter.press: key.removeprefix(start_panel.PASTED)", "watch.Starter.press: key.startswith(start_panel.PASTED)",
 }
 SCROLLS_GOALS = "goals-open-one goals-line goals-page goals-end goals-project"
-IN_TASKS, IN_TASK = "tasks-close tasks-line tasks-page tasks-open-one tasks-answer", "task-back task-close task-read task-choose task-enter task-write task-remove task-take-back"
+IN_TASKS, IN_TASK = "tasks-close tasks-line tasks-page tasks-open-one tasks-answer", "task-back task-close task-read task-mark task-choose task-enter task-write task-remove task-take-back"
 TYPES = "task-text-type"
 CHANGES_GOALS, READS_ON = "goals-add goals-change goals-finish", "goal-read"
 MOUSE = {"wheel": "choose-wheel goals-line keys-click tasks-line task-read task-text-read", "open": "open goals-click tasks-click", "key": "press-by-click goals-others tasks-others tasks-pick", "row": "choose-click goals-click tasks-click"}
