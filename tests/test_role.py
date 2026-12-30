@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
-from steer_it import codex, control, copilot, role, role_holder, session, up, workspace
+from steer_it import bring, codex, control, copilot, role, role_holder, session, up, workspace
 from steer_it.session import SourceError
 from tests.test_repository import git, put
 
@@ -900,7 +900,7 @@ class WorkspaceStart(Vendors):
             with contextlib.chdir(project):
                 self.assertEqual(control.start("kiwi", "claude", None, role="worker"), 0)
                 self.assertEqual(control.start("pear", "claude", None, role="worker"), 1)
-        self.assertEqual(calls, [("Overseer", "overseer", root.resolve()), ("kiwi", "made-up role text", project.resolve())])
+        self.assertEqual(calls, [("Overseer", "overseer", root.resolve()), ("kiwi", f"made-up role text\n{bring.TOLD}", project.resolve())])
         self.assertIn("a live worker session holds orchard (kiwi)", said.getvalue())
 
     def test_a_worker_starts_in_a_project_without_a_role_file(self):

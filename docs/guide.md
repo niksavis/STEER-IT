@@ -161,11 +161,12 @@ When you leave sessions alone for long, look at the cockpit from time to time. A
 
 An Orchestrator that leads workers for hours needs more than 20 messages from one sender. You can give it room before you leave.
 
-First prepare the sessions. A session gets messages by itself only when it is in the list of sessions of STEER-IT and open in a tab of STEER-IT, with nothing typed in it. A Herdr tab does not count. Without such a tab, messages wait until the session runs `steer mail read`.
+First prepare the sessions. A session gets messages by itself only when it is in the list of sessions of STEER-IT and open in a tab of STEER-IT, with nothing typed in it. A Herdr tab does not count. Without such a tab, messages wait until the session runs `steer mail read`. Close each `claude agents` view, also in other terminals: messages can wait while one is open, and STEER-IT cannot read text that you typed there.
 
-- **The Orchestrator:** start it new with `steer start Orchestrator --role orchestrator`. This begins a new conversation. An Orchestrator that `steer move` made, or that a version before 0.0.22 started, is not in the list. Select it in the cockpit, press `Enter` and leave the tab open. `F12` brings you back to the list.
-- **Each Claude Code worker of `steer start`:** it is not in the list and cannot send or get messages yet. Give it a first message and let it rest. Run `steer move NAME --role worker` in a terminal: it refuses and prints a command. Run that command in an empty shell tab of STEER-IT, then run `steer move NAME --role worker` again in another terminal. Leave that tab open.
-- **A worker that the Orchestrator starts while you are away** cannot write to it with `steer mail`. Its reports on the task work as before.
+- **The Orchestrator:** start it new with `steer start Orchestrator --role orchestrator`. This begins a new conversation. When one runs already, end it first: type `/exit` in its window, or run `steer stop Orchestrator`. An Orchestrator that `steer move` made, or that a version before 0.0.22 started, is not in the list. Select the new one in the cockpit, press `Enter` and leave the tab open. `F12` brings you back to the list.
+- **Each Claude Code worker:** start it with `steer start NAME --role worker`, or press `s` in the cockpit and give it a name. Then it is in the list. Select it in the cockpit, press `Enter` and leave the tab open.
+- **A Claude Code worker that is not in the list,** because a version before 0.0.24 started it, or because you started it without `--role`: give it a first message and let it rest. Run `steer move NAME --role worker` in a terminal: it refuses and prints a command. Run that command in an empty shell tab of STEER-IT. It opens the conversation without the other options of its start. Then run `steer move NAME --role worker` again in another terminal, read what can get lost and answer `y`. Leave that tab open.
+- **A Claude Code worker that the Orchestrator starts while you are away** can write to it with `steer mail`. A message to this worker is stored and does not start its work, because the worker is open in no tab: it reads the message when it runs `steer mail read`. So for a whole day alone, start the workers before you leave, and leave each one open in a tab as above.
 
 Then give the room:
 
