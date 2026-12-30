@@ -69,7 +69,7 @@ ACTIONS = (
     Action("passkeys", "sessions", ("p",), "confirm the changes of your passkeys", PERSON, "the last lines name such a change"),
     Action("let-go-on", "sessions", ("g",), "let the sessions go on whose messages wait after 20 from one sender without a word of yours", PERSON, "the last lines name such sessions"),
     Action("read-proposal", "sessions", ("v",), "read the goal that an agent proposes, with the old and the new text", PERSON, "the last lines name such a goal"),
-    Action("mouse", "sessions", ("m",), "give the mouse to the terminal to mark text, or take it back", MISSING),
+    Action("mouse", "sessions", ("m",), "give the mouse to the terminal to mark text, or take it back", PERSON),
     Action("press-by-click", "sessions", ("click on a key name",), "the same as this key", SAME),
     Action("all-keys", "sessions", ("?",), "open the box with all keys", "steer cockpit keys"),
     Action("quit", "sessions", ("q", "Ctrl+C"), "close the cockpit; Ctrl+C does it in each state in which the cockpit has the keyboard", MISSING, part=("steer cockpit close",)),
