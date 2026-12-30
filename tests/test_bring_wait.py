@@ -181,7 +181,8 @@ class Proof(Waits):
                     self.tab, self.others = tab, ({11: ["claude", "attach", "plum"]} if tab else {}) | {12: words}
                     self.refused(bring_wait.VIEW.format(view=" ".join(words[:2]), pid=12, name="{name}"))
         self.tab = TAB
-        self.others = {11: ["claude", "attach", "plum"], 12: ["claude", "agents", "--json"], 13: ["claude", "attach", "fig"]}
+        self.others = {11: ["claude", "attach", "plum"], 12: ["claude", "agents", "--json"], 13: ["claude", "attach", "fig"], 14: ["claude bg-spare"]}
+        self.saved = {14: {"sessionId": "fig"}}
         self.send("O1", "W1", mail.NOTE, "rain")
         self.assertEqual(self.event("Stop")[0], bring.WAKES)
 
@@ -199,11 +200,18 @@ class Proof(Waits):
             (["claude", "--continue"], "claude --continue"),
             (["claude"], "claude"),
             (["claude", "unknown"], "claude"),
+            (["claude", "attach", "old name"], "claude attach"),
+            (["claude", "attach", "ki"], "claude attach"),
+            (["claude", "--resume", "0b1f3c52-7d1e-4c55-9a55-1f7f3a0c9b11"], "claude --resume"),
+            (["claude", "agents", "--settings", '{"allow": ["Bash(mkdir -p *)", "Bash(gh --json *)"]}'], "claude agents"),
+            (["claude", "agents", '--settings={"allow": "Bash(mkdir -p *)"}'], "claude agents"),
+            (["claude", "attach", "W1"], "claude attach"),
         ):
             for tab in (TAB, None):
                 with self.subTest(words, tab=tab):
                     self.alone(**jobs)
-                    self.tab, self.others = tab, ({11: ["claude", "attach", "grape"]} if tab else {}) | {12: words}
+                    self.tab, self.others = tab, ({11: ["claude", "attach", "grape"]} if tab else {}) | {12: words, **dict.fromkeys((13, 14, 15), ["claude bg-spare"])}
+                    self.saved = {13: {"sessionId": "fig", "name": "Kiwi", "jobId": "date"}, 14: {"sessionId": "plum", "name": "W1", "jobId": "grape"}, 15: {"sessionId": "lime", "name": "W1"}}
                     self.refused(bring_wait.VIEW.format(view=view, pid=12, name="{name}"))
 
     def test_a_program_that_shows_no_background_session_or_another_one_stops_no_message(self) -> None:
@@ -215,7 +223,11 @@ class Proof(Waits):
             (["claude", "mcp", "serve"], {}),
             (["claude", "agents", "--json"], {}),
             (["claude", "-p", "rain"], {}),
-            (["claude", "--model", "opus", "attach", "fig"], {}),
+            (["claude", "--chrome-native-host"], {}),
+            (["claude", "--claude-in-chrome-mcp"], {}),
+            (["claude", "remote-control"], {}),
+            (["claude", "--model", "opus", "attach", "kiwi"], {}),
+            (["claude", "attach", "date"], {}),
             (["claude", "--resume", other], {}),
             (["claude", "tell me about agents"], {"sessionId": "fig"}),
             (["claude", "--continue"], {"sessionId": "fig"}),
@@ -223,8 +235,8 @@ class Proof(Waits):
             for tab in (TAB, None):
                 with self.subTest(words, tab=tab):
                     self.alone()
-                    self.tab, self.others, self.saved = tab, ({11: ["claude", "attach", "plum"]} if tab else {}) | {12: words}, {12: saved}
-                    self.send("O1", "W1", mail.NOTE, "rain")
+                    self.tab, self.others, self.saved = tab, ({11: ["claude", "attach", "plum"]} if tab else {}) | {12: words, 13: ["claude bg-spare"]}, {12: saved, 13: {"sessionId": other, "name": "Kiwi", "jobId": "date"}}
+                    self.send("O1" if tab else "O2", "W1", mail.NOTE, "rain")
                     self.assertIn("> rain", self.event("Stop")[1])
                     self.take("W1")
 

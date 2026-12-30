@@ -31,10 +31,9 @@ MOST_TEXT = 9_300
 LASTS = 30 * 86_400
 GRACE = 2.0
 CLAUDE = re.compile(r"claude|\d+\.\d+\.\d+")
-SERVICES = ("daemon", "bg-pty-host", "bg-spare", "mcp")
+SERVICES = ("daemon", "bg-pty-host", "bg-spare", "mcp", "remote-control", "--chrome-native-host", "--claude-in-chrome-mcp")
 NO_SCREEN = {"--json", "-p", "--print"}
 OPENS = ("agents", "attach", "--resume", "-r", "--continue", "-c")
-CONVERSATION = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
 def run() -> int:
@@ -267,28 +266,33 @@ def _filled(tab: host_tab.Tab, name: str) -> str:
 
 def _another_view(known: dict[int, processes.Process], own: set[int], wanted: tuple[str, str, str]) -> str:
     for pid in known.keys() - own:
-        words = [part for word in " ".join(host_tab._words(pid)).split() for part in (word.split("=", 1) if word.startswith("--") else [word])]
+        given = host_tab._words(pid)
+        words = [part for word in (*" ".join(given[:1]).split(), *given[1:]) for part in (word.split("=", 1) if word.startswith("--") else [word])]
         shown = host_tab._of_claude(words) or (words if CLAUDE.fullmatch(known[pid].name) else [])
         if not words and CLAUDE.fullmatch(known[pid].name) and known[pid].state != "Z" and pid in processes.every():
             return NO_VIEW
-        if shown and _can_show(pid, shown[1:], wanted):
+        if shown and _can_show(pid, shown[1:], wanted, known):
             return VIEW.format(view=" ".join(["claude", *[word for word in shown[1:] if word in OPENS][:1]]), pid=pid, name="{name}")
     return ""
 
 
-def _can_show(pid: int, words: list[str], wanted: tuple[str, str, str]) -> bool:
-    name, session, job = wanted
+def _can_show(pid: int, words: list[str], wanted: tuple[str, str, str], known: Collection[int]) -> bool:
+    _, session, job = wanted
     if next(iter(words), "") in SERVICES or NO_SCREEN & set(words):
         return False
     if other := claude.of_process(pid, seen.started(pid) or 0).get("sessionId"):
         return other == session
     opens = next((word for word in words if word in OPENS), "")
     target = next(iter(words[words.index(opens) + 1 :]), "").casefold() if opens else ""
-    if opens == "attach" and target and not target.startswith("-"):
-        return target in name or session.startswith(target) or bool(job) and job.startswith(target)
-    if opens in ("--resume", "-r") and CONVERSATION.fullmatch(target):
-        return bool(job) and target == session
+    if opens in ("attach", "--resume", "-r") and target and _is_another(target, wanted, known):
+        return False
     return bool(job) or opens in ("agents", "attach")
+
+
+def _is_another(target: str, wanted: tuple[str, str, str], known: Collection[int]) -> bool:
+    saved = [claude.of_process(pid, seen.started(pid) or 0) for pid in known]
+    named = {str(about.get(key) or "").casefold() for about in saved for key in ("name", "sessionId", "jobId")}
+    return target in named - {*wanted}
 
 
 def _marks(owner: bring_kept.Owner) -> list[int]:
