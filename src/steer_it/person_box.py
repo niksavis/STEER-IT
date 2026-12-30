@@ -21,7 +21,7 @@ FOLDER, OLD, ABOUT, LOCK = "asks", "old", "box.json", "lock"
 TASKS, READ, GIVEN = "tasks", "read", "given"
 PARTS = {TASKS: True, READ: True, GIVEN: False}
 DO, ANSWER, DECIDE = "do", "answer", "decide"
-NO_SESSION = "none"
+NO_SESSION, CLAUDE = "none", "claude"
 KEY = re.compile(r"(?:claude|codex|copilot)-[A-Za-z0-9_-]{1,64}")
 FILE = re.compile(r"([1-9][0-9]{0,5})\.json")
 KEPT = re.compile(r"([1-9][0-9]{0,5})(?:-[0-9a-f]{32})?\.json")
@@ -29,8 +29,9 @@ BEFORE = ".before"
 HASH = re.compile(r"(?<![\w-])(?:[0-9a-f]{40}|[0-9a-f]{64})(?![\w-])")
 SPOKEN = re.compile(rf"(?i)(?:{NAMES})(?=[\w-]*\s+[^\s:=])")
 WALLED = ("codex-", "copilot-")
+BUSY = "the session that asked uses its tasks at this moment. Try again"
 LARGEST = 32_768
-MOST_OPEN, MOST_FILES, MOST_COMMANDS = 50, 500, 8
+MOST_OPEN, MOST_FILES, MOST_COMMANDS, MOST_LATER = 50, 500, 8, 200
 LONGEST, LONGEST_COMMAND = 200, 400
 OPTIONS = range(2, 5)
 KEPT_FOR = timedelta(days=30)
@@ -112,7 +113,12 @@ def make(name: str) -> Path:
 
 
 def of(tool: str, conversation: str) -> str:
-    return key(tool, conversation) if tool != "codex" else _owned(conversation)
+    if tool == "codex":
+        return _owned(conversation)
+    name = key(tool, conversation)
+    if tool != CLAUDE or name in (boxes := keys()):
+        return name
+    return next((each for each in boxes if conversation in _later(each)), name)
 
 
 def begin(tool: str, conversation: str = "") -> Path:
@@ -133,10 +139,32 @@ def about(name: str) -> dict:
     return read(root() / name / ABOUT)
 
 
+def process_of(name: str) -> tuple[object, object]:
+    saved = about(name)
+    return saved.get("pid"), saved.get("pid_start")
+
+
+def belongs(name: str, process: tuple[int, int] | None) -> None:
+    pid, began = process or (None, None)
+    write(root() / name / ABOUT, {"pid": pid, "pid_start": began, "conversations": _later(name)})
+
+
+def goes_on(name: str, conversation: str) -> None:
+    write(root() / name / ABOUT, {**about(name), "conversations": [conversation, *_later(name)][:MOST_LATER]})
+
+
 def conversations(name: str) -> list[str]:
     tool, _, conversation = name.partition("-")
-    if tool != "codex":
-        return [conversation] if conversation else []
+    if tool == "codex":
+        return _held(name)
+    return [*_later(name), conversation] if conversation else []
+
+
+def _later(name: str) -> list[str]:
+    return _held(name) if name.startswith(f"{CLAUDE}-") else []
+
+
+def _held(name: str) -> list[str]:
     held = about(name).get("conversations")
     return [each for each in held if isinstance(each, str)] if isinstance(held, list) else []
 
@@ -255,10 +283,14 @@ def _has_room(before: list[Task]) -> None:
         raise SourceError(FULL)
 
 
-def change(task: Task, **values: object) -> Task:
-    with hold(task.key):
-        if (root() / task.key / GIVEN / task.file).exists() and not (root() / task.key / READ / task.file).exists():
-            raise SourceError(f"the person answered task {task.number} already. Read the answer first: steer ask --list")
+def change(task: Task, waits: bool = True, **values: object) -> Task:
+    from steer_it import person_answer
+
+    with hold(task.key, waits) as is_held:
+        if not is_held:
+            raise SourceError(BUSY)
+        if os.path.lexists(root() / task.key / GIVEN / task.file) and not os.path.lexists(root() / task.key / READ / task.file) and person_answer.of(task):
+            raise SourceError(f"the person answered task {task.number} already. Read the answer first: steer ask --wait")
         return save(replace(task, **values))
 
 
@@ -267,8 +299,8 @@ def save(task: Task) -> Task:
     return task
 
 
-def close(task: Task, how: str, **more: str) -> Task:
-    return change(task, closed=tuple({"how": how, "at": stamp_now(), **more}.items()))
+def close(task: Task, how: str, waits: bool = True, **more: str) -> Task:
+    return change(task, waits, closed=tuple({"how": how, "at": stamp_now(), **more}.items()))
 
 
 def stamp() -> tuple[tuple[str, int], ...]:

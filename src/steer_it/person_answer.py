@@ -1,4 +1,5 @@
 import contextlib
+import os
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
@@ -14,6 +15,7 @@ ANSWERED = "answered"
 CAN_TAKE_BACK = 5.0
 WAITS_FOR = timedelta(minutes=60)
 LOOKS = 1.0
+LAST_TIME = 1e11
 NOTICE = "This is a notice of STEER-IT and no message of another session. The person answered a task of this session. The answer is not in this notice. To read it, run exactly this command: {command}"
 
 
@@ -39,7 +41,7 @@ def unread(name: str) -> list[tuple[Task, Answer]]:
 def of(task: Task) -> Answer | None:
     found = person_box.read(person_box.root() / task.key / GIVEN / task.file)
     how, option, text, at = (found.get(name) for name in ("how", "option", "text", "at"))
-    if how not in FITS[task.kind] or not isinstance(at, int | float) or not isinstance(text, str):
+    if how not in FITS[task.kind] or not isinstance(at, int | float) or not 0 <= at < LAST_TIME or not isinstance(text, str):
         return None
     if (how == CHOSEN) != (type(option) is int and 1 <= option <= len(task.options)):
         return None
@@ -79,7 +81,7 @@ def notice(tool: str, conversation: str) -> list[str]:
 
 
 def is_read(task: Task) -> bool:
-    return (person_box.root() / task.key / READ / task.file).exists()
+    return os.path.lexists(person_box.root() / task.key / READ / task.file)
 
 
 def _told(task: Task, answer: Answer) -> Task:
