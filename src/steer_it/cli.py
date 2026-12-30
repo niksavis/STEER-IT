@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, clean, cockpit_change, cockpit_choose, cockpit_state, cockpit_tab, cockpit_turn, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_propose, goal_set, goal_start, goals, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, mail_command, memory, memory_entries, migration, move, needs, note_command, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
+from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, clean, cockpit_change, cockpit_choose, cockpit_state, cockpit_tab, cockpit_turn, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_propose, goal_set, goal_start, goals, health, home, hook, idle, json_answer, keepalive, kept_tabs, ledger, lessons, mail_command, memory, memory_entries, migration, move, needs, note_command, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -90,6 +90,7 @@ def main() -> int:
     command.set_defaults(run=controls.run)
     command.add_argument("--json", dest="as_json", action="store_true", help="print the table as JSON for another program")
     command = commands.add_parser("activity", help="on: let STEER-IT read the session files of the agents on this machine to show what each does; all: also show its last answer, its last calls and the command that waits; off: stop it")
+    json_answer.add(command)
     command.set_defaults(run=consent.run)
     command.add_argument("state", choices=("on", "all", "off"), help="on, all or off")
     command = commands.add_parser("accept", help="check a relayed decision against the exact action before you run it, and record its one use")
@@ -123,6 +124,7 @@ def main() -> int:
     command.add_argument("--git-diff-in", type=Path, help="the lane folder where git diff -- FILE runs")
     command = commands.add_parser("send", help="check an order with all ten controls and print it; with --deliver, type it into an idle Claude pane")
     command.set_defaults(run=send.run)
+    json_answer.add(command)
     command.add_argument("--order", dest="order_", action="store_true", required=True, help="the order to a session")
     command.add_argument("--to", required=True, help="the session name")
     command.add_argument("--record", required=True, help="the record the order is on")
@@ -155,6 +157,7 @@ def main() -> int:
     changes.add_parser("confirm", help="show each goal that waits for the owner and ask yes or no; runs only in a terminal of the owner").set_defaults(run=goal_set.confirm)
     command = changes.add_parser("start", help="show the goals of a file, ask once and start them; each runs until a person ends it; runs only in a terminal of the owner")
     command.set_defaults(run=goal_start.start)
+    json_answer.add(command)
     command.add_argument("--file", required=True, help="a TOML file with each goal as [[goal]] and each part as [[goal.part]]")
     command = changes.add_parser("propose", help="propose a new, changed, reached or stopped goal from a coding agent; a person answers in the cockpit, and no goal changes before that")
     command.set_defaults(run=goal_propose.propose, ended="")
@@ -172,13 +175,16 @@ def main() -> int:
     command.add_argument("--reason", required=True, help="why, in one line; the person reads it")
     command = commands.add_parser("pace", help="print the used percent and reset time of the 5-hour and 7-day usage windows")
     command.set_defaults(run=pace.show)
+    json_answer.add(command)
     stop = command.add_subparsers().add_parser("stop", help="set the stop of a UTC day, as the owner gave it; steer pace and steer send use it")
     stop.set_defaults(run=pace.set_stop)
+    json_answer.add(stop)
     stop.add_argument("--percent", type=float, required=True, help="the 7-day used percent at which work stops, above 0 and at most 100")
     stop.add_argument("--source", required=True, help="who set the stop and when, for example 'owner 18:00 UTC'")
     stop.add_argument("--day", help="the UTC day YYYY-MM-DD; today when left out")
     command = commands.add_parser("status", help="show the state each session reported next to the state its tool reports")
     command.set_defaults(run=status.run)
+    json_answer.add(command)
     command = commands.add_parser("health", help="name each running session that is over a limit for context, memory or processor time, or that may hang, with the next step; it only reads")
     command.set_defaults(run=health.run)
     command.add_argument("--all", dest="every", action="store_true", help="also show the values of the sessions below each limit")
@@ -286,14 +292,17 @@ def main() -> int:
     changes = commands.add_parser("mail", help="send a message to another session of STEER-IT, read the ones for this session and see what became of yours").add_subparsers(required=True)
     command = changes.add_parser("send", help="store a message for the session NAME; the text is a note unless you name another kind")
     command.set_defaults(run=mail_command.send)
+    json_answer.add(command)
     command.add_argument("to", metavar="NAME")
     command.add_argument("text", metavar="TEXT")
     kind = command.add_mutually_exclusive_group()
     kind.add_argument("--question", action="store_true", help="the text needs an answer")
     kind.add_argument("--order", metavar="RECORD", help="the text is an order about this record; it is refused when this session has no right to give it")
     _allows(command)
-    changes.add_parser("read", help="print each open message for this session").set_defaults(run=mail_command.read)
-    changes.add_parser("sent", help="print what became of the messages of this session").set_defaults(run=mail_command.sent)
+    for name, run, text in (("read", mail_command.read, "print each open message for this session"), ("sent", mail_command.sent, "print what became of the messages of this session")):
+        command = changes.add_parser(name, help=text)
+        command.set_defaults(run=run)
+        json_answer.add(command)
     changes.add_parser("wait", help=f"for the hooks of a Claude Code session with a box: wait until a message can be brought to it, then print it and end with exit code {bring.WAKES}; reads the hook event on stdin").set_defaults(run=bring_wait.run)
     for name, words, run, text in (
         ("accept", "say that this session takes an order or a question", mail_command.accept, None),
@@ -304,6 +313,7 @@ def main() -> int:
     ):
         command = changes.add_parser(name, help=words)
         command.set_defaults(run=run)
+        json_answer.add(command)
         command.add_argument("code", metavar="CODE")
         if text:
             command.add_argument(text, metavar=text.upper())
@@ -356,6 +366,7 @@ def main() -> int:
                 action="store_true",
                 help="for Claude Code; steer stop then ends the trun runs of this linked worktree and removes it",
             )
+        json_answer.add(command)
         if name == "stop":
             command.add_argument("--reason", metavar="TEXT", help="why the session ends, in one line; the log and steer status show it. An agent has to give it")
         else:
@@ -368,14 +379,17 @@ def main() -> int:
         command.set_defaults(run=run)
     command = commands.add_parser("restart", help="end a running Claude Code session and open the same conversation again, in its tab when that is free, else in the background; it names first what would be lost")
     command.set_defaults(run=restart.run)
+    json_answer.add(command)
     command.add_argument("name", type=_name)
     command.add_argument("--autocompact", metavar="SIZE", help="the autocompact size after the restart, such as 200k; the size of its start when not given")
     command.add_argument("--hard", action="store_true", help="only for a person: end the session at once when it does not end within 10 seconds, then stop the programs below it that still run")
     command = commands.add_parser("ready", help="a session that will be restarted says with this command that its work is saved")
     command.set_defaults(run=ready.answer)
+    json_answer.add(command)
     command.add_argument("code", help="the code from the request")
     command = commands.add_parser("set-aside", help="take a session that ended, or an entry that STEER-IT cannot read, off the session list; nothing is deleted")
     command.set_defaults(run=aside.run)
+    json_answer.add(command)
     command.add_argument("name", help="the name from the message")
     command = commands.add_parser("go-on")
     command.set_defaults(run=own_tab.go_on)
@@ -388,12 +402,14 @@ def main() -> int:
     command.add_argument("ids", nargs="+")
     command = commands.add_parser("move", help="bring a Claude Code session that runs in another window into STEER-IT; it ends there first")
     command.set_defaults(run=restart.take)
+    json_answer.add(command)
     command.add_argument("name", type=_name, nargs="?", help="the name of the session")
     command.add_argument("--role", help="worker: open the session again in its own tab as a worker, so that STEER-IT knows it from then on and can restart it; orchestrator: make this session the Orchestrator where it is, only for a person; a session that runs already gets no other role")
     command.add_argument("--autocompact", metavar="SIZE", help="with --role: the autocompact size after it, such as 200k")
     command.add_argument("--setting", dest="choice", choices=(move.ASK, move.ALWAYS), help="always: move without a question when nothing that STEER-IT can see would be lost; ask is the default")
     command = commands.add_parser("up", help="start each session of a file that does not run yet")
     command.set_defaults(run=up.run)
+    json_answer.add(command)
     command.add_argument("file", nargs="?", help="the list of sessions; steer-it.toml when not given")
     command = commands.add_parser("facts", help="print the facts that sessions share, or change them")
     command.set_defaults(run=facts.show)
@@ -506,13 +522,17 @@ def main() -> int:
     ):
         changes.add_parser(name, help=text).set_defaults(run=run)
     changes.add_parser("serve").set_defaults(run=verifier.run_serve)
-    arguments = vars(parser.parse_args())
+    arguments = vars(json_answer.parsed(parser))
     if arguments["command"] == "up" and arguments["file"] is None:
         arguments["file"] = migration.up_file()
-    if why := start_steps.refusal(arguments.pop("command")):
-        print(f"steer: {why}", file=sys.stderr)
-        return 1
-    return arguments.pop("run")(**arguments)
+    answers, command, run = arguments.pop("answers", None), arguments.pop("command"), arguments.pop("run")
+
+    def work() -> int:
+        if why := start_steps.refusal(command):
+            return json_answer.tell(SourceError(why, next_step=why.rpartition(start_steps.FIRST)[2].removesuffix(start_steps.WHICH)))
+        return run(**arguments)
+
+    return json_answer.give(answers, work) if answers else work()
 
 
 def _allows(command: argparse.ArgumentParser) -> None:

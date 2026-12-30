@@ -10,10 +10,10 @@ from glob import escape
 from itertools import islice
 from pathlib import Path
 
-from steer_it import asked, beside, beside_build, bring, consent, facts, state as saved_state
+from steer_it import asked, beside, beside_build, bring, consent, facts, json_answer, state as saved_state
 from steer_it.masking import masked_lines
 from steer_it.open_question import OpenQuestions
-from steer_it.session import Call, Group, Kind, Latest, Session, SourceError, environment, not_started, prompt_text, run_as_itself, run_tool, tokens
+from steer_it.session import LOOK, Call, Group, Kind, Latest, Session, SourceError, WrongUse, environment, not_started, prompt_text, run_as_itself, run_tool, tokens
 from steer_it.transcript import claude_folder, conversation, last_lines, newest_records, part, shown_line, time_of
 
 COMMAND = ["claude", "agents", "--json"]
@@ -64,15 +64,15 @@ def start(
     hooks: str | None = None,
 ) -> None:
     if not name:
-        raise SourceError("give the session a name. Run: steer start NAME")
+        raise json_answer.WrongUse("give the session a name. Run: steer start NAME", next_step="steer start NAME")
     _refuse_sandbox(sandbox)
     if _named(name):
-        raise SourceError(f"a running session has the name {name}. Choose another name, or run: steer attach {name}")
+        raise SourceError(f"a running session has the name {name}. Choose another name, or run: steer attach {name}", next_step=LOOK)
     run_tool("claude", "--bg", *_settings(name, autocompact, hooks), *_options(name, prompt, system, agents=agents, agent=agent, model=model, effort=effort))
     deadline = time.monotonic() + LISTED_WITHIN
     while not (listed := _named(name)):
         if time.monotonic() > deadline:
-            raise SourceError("Claude Code started no session that claude agents lists. Run: claude agents")
+            raise json_answer.Unsure("Claude Code started no session that claude agents lists. Run: claude agents")
         time.sleep(0.2)
     session = str(listed[0]["sessionId"])
     started(session)
@@ -128,7 +128,7 @@ def stop(name: str) -> str:
 
 def _refuse_sandbox(sandbox: str | None) -> None:
     if sandbox:
-        raise SourceError("--sandbox is for Codex. Claude Code uses its own settings.")
+        raise WrongUse("--sandbox is for Codex. Claude Code uses its own settings.")
 
 
 def names() -> set[str]:

@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 
 from steer_it import claude, copilot, decide_repo, role as roles
-from steer_it.session import NAME, PROMPT_BYTES, SourceError, state_folder, tokens
+from steer_it.session import NAME, PROMPT_BYTES, SourceError, WrongUse, state_folder, tokens
 
 FILE = "role-choices.json"
 KINDS = (roles.ORCHESTRATOR, roles.OVERSEER)
@@ -34,13 +34,13 @@ def save(role: str, chosen: dict[str, str]) -> None:
 def checked(role: str, chosen: dict[str, str]) -> dict[str, str]:
     kind = role.casefold()
     if kind not in KINDS:
-        raise SourceError(f"STEER-IT saves choices for the roles {' and '.join(KINDS)}, not for {role}")
+        raise WrongUse(f"STEER-IT saves choices for the roles {' and '.join(KINDS)}, not for {role}")
     if unknown := sorted(chosen.keys() - DEFAULTS.keys()):
-        raise SourceError(f"STEER-IT saves no {unknown[0]} for a role. It saves {', '.join(DEFAULTS)}")
+        raise WrongUse(f"STEER-IT saves no {unknown[0]} for a role. It saves {', '.join(DEFAULTS)}")
     kept = {**DEFAULTS, **{key: value for key, value in chosen.items() if value}}
     for key, value in kept.items():
         if why := _wrong(key, value, kept["tool"]):
-            raise SourceError(f"the {key} is not saved: {why}")
+            raise WrongUse(f"the {key} is not saved: {why}")
     return kept
 
 
