@@ -263,8 +263,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         view.titles = {str(entry["id"]): str(entry.get("title") or "").removeprefix(RECORD_PREFIX).strip() for entry in known.claims.records or []}
         looks_at = _in_view(is_hidden, beside if docking else view.chosen if reading else None, in_front)
         if looks_at != looked_at:
-            for key in looked_at | looks_at:
-                view.look(key)
+            for viewed in looked_at | looks_at:
+                view.look(viewed)
             looked_at = looks_at
         view.update(
             listing,
@@ -787,7 +787,7 @@ def question(asking: Question, call: str, starter: Starter) -> str:
 
 
 def _in_view(hidden: bool, here: cockpit.Key | None, in_front: cockpit.Key | None) -> set[cockpit.Key]:
-    return {key for key in (None if hidden else here, in_front) if key is not None}
+    return {one for one in (None if hidden else here, in_front) if one is not None}
 
 
 def _first_look(starter: Starter, opener: opening.Opener, chosen: cockpit.Row | None) -> None:
