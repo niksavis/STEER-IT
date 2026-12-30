@@ -15,7 +15,7 @@ def is_kind(entry: dict | None) -> bool:
 def begin(name: str, session: str) -> None:
     try:
         end(name)
-        ticket = entries.add(name, tool="claude", folder=os.getcwd(), start=KIND, conversation=session)
+        ticket = entries.add(name, tool="claude", folder=os.getcwd(), start=KIND, conversation=session, guest=False)
         try:
             _enter(ticket, _process(session))
         except (SourceError, OSError):
@@ -37,7 +37,7 @@ def goes_on(name: str, session: str) -> str:
     try:
         entry = entries.read(name)
         if is_kind(entry) and entry["open"] and entry["conversation"] == session:
-            _enter(entries.again(name), _process(session))
+            _enter(entries.again(name, guest=False), _process(session))
     except (SourceError, OSError) as error:
         return f"It takes no messages of other sessions until your next prompt: {error}."
     return ""
@@ -56,10 +56,21 @@ def at_event(event: dict) -> None:
         return
     here = next((entry for entry in listed if entries.is_of(entry, own)), None)
     back = next((entry for entry in listed if entry["conversation"] == session and entries.state(entry) == entries.ENDED), None)
-    if here and here["conversation"] != session and role_holder._lists(session, own["pid"]):
+    if here and is_left(here, session) and event.get("source") == "resume":
+        entries.not_this_one(entries.Ticket(here["name"], here["number"], ""), own)
+        role_holder.leaves(found[:2], here["conversation"])
+    elif here and here["conversation"] != session and role_holder._lists(session, own["pid"]):
         entries.talks(here, session)
     elif back and not here and role_holder._lists(session, own["pid"]):
-        _enter(entries.again(back["name"]), own["pid"])
+        _enter(entries.again(back["name"], guest=_had_another(found[:2], session)), own["pid"])
+
+
+def is_left(entry: dict, session: str) -> bool:
+    return entry.get("guest") is True and entry["conversation"] != session
+
+
+def _had_another(process: tuple[int, int], session: str) -> bool:
+    return any(each != session and (record.get("pid"), record.get("pid_start")) == process for each, record in seen.sessions("", "claude").items())
 
 
 def _enter(ticket: entries.Ticket, pid: int) -> None:

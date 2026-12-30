@@ -192,9 +192,13 @@ def state_hooks() -> dict[str, list[dict]]:
     return {event: [state] for event in STATE_EVENTS}
 
 
-def takes_messages(task: dict) -> dict:
+def hears_answers(task: dict) -> dict:
     hooks = json.loads(task["hooks"]) if task.get("hooks") else state_hooks()
-    return {**task, "hooks": _quoted(with_messages(hooks)), "system": "\n".join(text for text in (task.get("system"), bring.TOLD) if text)}
+    return {**task, "hooks": _quoted(with_messages(hooks))}
+
+
+def takes_messages(task: dict) -> dict:
+    return {**hears_answers(task), "system": "\n".join(text for text in (task.get("system"), bring.TOLD) if text)}
 
 
 def with_messages(hooks: dict[str, list[dict]]) -> dict[str, list[dict]]:

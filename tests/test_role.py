@@ -567,7 +567,10 @@ class Role(Vendors):
                 up._open_here(entry, False)
             opened.assert_not_called()
             up._open_here({**entry, "agent": "reviewer"}, False)
-        opened.assert_called_once()
+            up._open_here({"name": "repo-fig", "folder": str(self.repo)}, False)
+        self.assertEqual([call.args for call in opened.call_args_list], [("repo-pear",), ("repo-fig",)])
+        for call in opened.call_args_list:
+            self.assertEqual([words in call.kwargs["hooks"] for words in ("hook --state", "mail wait")], [True, True])
 
     def test_one_reader_that_breaks_does_not_stop_the_check(self):
         found = self.put(".agents/roles/worker.md")

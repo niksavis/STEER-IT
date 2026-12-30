@@ -120,6 +120,10 @@ class OwnTab(Restarting):
             time.sleep(0.02)
         return found
 
+    def seen_within(self, seconds, *, after):
+        seen_there = restart._seen_there
+        return mock.patch.multiple(restart, SEEN_WITHIN=seconds, _seen_there=lambda *asked: self.until(after) and seen_there(*asked))
+
     def window_in_tab(self, *options, command=(), first="", then=""):
         (self.root / "ready").unlink(missing_ok=True)
         tab = self.open(*command)
@@ -276,8 +280,9 @@ class OwnTab(Restarting):
     def test_a_program_that_does_not_open_the_conversation_did_not_come_back(self):
         self.window_in_tab("--model", "small")
         self.touch("no conversation")
-        with mock.patch.object(restart, "SEEN_WITHIN", 1.5):
+        with self.seen_within(1.5, after=self.tab_calls):
             code, out, err = self.run_it("y")
+        self.until(lambda: "No conversation found" in self.tab.text)
         self.assertEqual((code, len(self.tab_calls()), self.calls()), (1, 1, []))
         self.assertIn(f"No conversation found with session ID: {IDENTITY}", self.tab.text)
         self.assertNotIn("goes on with the same conversation", out)

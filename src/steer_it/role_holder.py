@@ -178,6 +178,11 @@ def at_event(event: dict) -> None:
         seen._replace(_overseers(), changed)
 
 
+def leaves(process: tuple[int, int], session: str) -> None:
+    if seen.read(_place()).get("process") == [*process]:
+        seen._replace(_place(), {"id": session, "process": []})
+
+
 def _is(session: object, kept: object, own: str, process: tuple[int, int]) -> bool:
     return kept == [*process] or (session == own and _ended(kept))
 
