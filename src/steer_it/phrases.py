@@ -1,6 +1,7 @@
 import re
 
 from steer_it.cockpit import clip, width_of
+from steer_it.transcript import ends_with_a_question
 
 SENTENCE = re.compile(r"(?<=[.!?])\s+")
 CLAUSE = re.compile(r"[,;:](?=\s)| (?=[-–—] )| (?=\()")
@@ -46,9 +47,9 @@ def whole(text: str, room: int, most: int = 1) -> list[str]:
 
 
 def question(text: str, room: int, most: int = 1) -> list[str]:
-    asks = " ".join(part for part in SENTENCE.split(text.strip()) if part.endswith("?"))
+    asks = " ".join(part for part in SENTENCE.split(text.strip()) if ends_with_a_question(part))
     lines = folded(text, room)
-    return lines if len(lines) <= most or not asks else told(asks, room, most)
+    return lines if len(lines) <= most else told(asks or text, room, most)
 
 
 def _most(cells: int) -> int:

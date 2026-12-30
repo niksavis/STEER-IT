@@ -9,6 +9,15 @@ class Phrases(unittest.TestCase):
         for shorten in (phrases.whole, phrases.told, phrases.short):
             self.assertEqual(shorten("Water the ferns. Feed the cat.", 40), ["Water the ferns. Feed the cat."])
 
+    def test_a_question_keeps_to_its_lines_with_each_ending(self):
+        for asks in ('May I send the letter to "every reader of the paper?"', "May I send the letter now (or do you want to read it first?)", "May I send the letter to every reader of the paper\uff1f", "May I send the letter to every reader of the paper, yes or no"):
+            for most in (1, 2):
+                with self.subTest(asks=asks, most=most):
+                    lines = phrases.question(asks, 14, most)
+                    self.assertLessEqual(len(lines), most)
+                    self.assertTrue(lines[-1].endswith("…"))
+        self.assertEqual(phrases.question('It is ready. Send "it?"', 12), ['Send "it?"'])
+
     def test_a_long_text_ends_after_its_last_sentence_or_clause_that_fits(self):
         text = "Water the ferns, feed the cat, sweep the yard, paint the fence"
         self.assertEqual(phrases.told(text, 34), ["Water the ferns, feed the cat…"])
