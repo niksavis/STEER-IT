@@ -992,7 +992,7 @@ def _card(canvas: Canvas, at: int, top: int, room: int, bottom: int, row: Row, t
         _right(canvas, top + 2, at + room, works, NOW)
     else:
         canvas.put(top + 4, at, works, NOW)
-    head_at = top + 5 + (also and not is_tight) - (bool(asked(row)) and bottom - top < 7 and (is_tight or not also))
+    head_at = top + 5 + (also and not is_tight) - (bool(asked(row)) and bottom - top < 7)
     most = 3 if bottom - top < 20 else 4
     free = bottom - head_at + 1
     calls, is_whole = _asks(asked(row), room, min(most, free - 2)) if asked(row) else ([], True)

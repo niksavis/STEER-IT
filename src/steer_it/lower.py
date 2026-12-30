@@ -41,8 +41,8 @@ def height(stage: Stage, room: int) -> int:
     loose = max(2 * len(found) - 1, 0)
     lines = max(lines, _whole(stage, width - LABEL) - 1)
     wanted = LISTED + max(OWN, min(lines + 3, MOST)) if stage.view.changes and stage.rows >= 40 else max(LISTED if stage.view.changes else FACTS, min(lines + 3, MOST))
-    if stage.view.details and not stage.view.changes and (asks := _longest_question(stage, width - LABEL, 0)):
-        wanted = max(wanted, asks + _whole(stage, width - LABEL) + 2)
+    if stage.view.details and not stage.view.changes and (asks := _longest_question(stage, width - LABEL, 0)) + 2 > wanted:
+        wanted = asks + _whole(stage, width - LABEL) + 2
     tidy = next((size for size in (len(found), loose) if size >= wanted), wanted)
     return max(min(tidy + 2, room), 0)
 
