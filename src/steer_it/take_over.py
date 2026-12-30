@@ -3,14 +3,14 @@ import shlex
 from pathlib import Path
 
 from steer_it import bring, caller, claude, move, role, role_holder
-from steer_it.session import SourceError
+from steer_it.session import OnlyPerson
 
 
 def allowed(name: str, kind: str, who: caller.Caller) -> None:
     listed = [] if who.codex_or_copilot or who.process is None else claude._entries(move.QUICK_SECONDS)
     if who.process is None or not role_holder.leads(who.process, listed):
         way = "" if who.codex_or_copilot else role_holder.way(who.process, listed)
-        raise SourceError(f"only a person in a terminal, or the Orchestrator that STEER-IT knows, can take over a session. Run it in a terminal yourself: steer move {shlex.quote(name)} --role {kind}{way}")
+        raise OnlyPerson(f"only a person in a terminal, or the Orchestrator that STEER-IT knows, can take over a session. Run it in a terminal yourself: steer move {shlex.quote(name)} --role {kind}{way}")
 
 
 def options(given: list[str], kind: str, folder: str, agent: str = "") -> list[str]:

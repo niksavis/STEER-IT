@@ -28,11 +28,29 @@ COULD_NOT_START = " could not start"
 
 
 FULL_ACCESS = "full-access"
+LOOK = "steer needs --json"
 
 
 class SourceError(Exception):
+    reason = "not-possible"
+    next_step = ""
+
+    def __init__(self, *text: object, next_step: str = "") -> None:
+        super().__init__(*text)
+        if next_step:
+            self.next_step = next_step
+
     def __str__(self) -> str:
         return "".join(letter if letter.isprintable() or letter in "\n\t" else "?" for letter in super().__str__())
+
+
+class OnlyPerson(SourceError):
+    reason = "only-a-person"
+    next_step = "only a person"
+
+
+class WrongUse(SourceError):
+    reason = "wrong-use"
 
 
 def visible(text: str) -> str:
@@ -266,7 +284,7 @@ def tokens(size: str) -> int:
     found = SIZE.fullmatch(size)
     count = int(found["count"]) * UNITS[found["unit"].lower()] if found else 0
     if not SMALLEST <= count <= LARGEST:
-        raise SourceError(f"{size!r} is no size for --autocompact. Use a number of tokens from 100k to 10M, such as 200k")
+        raise WrongUse(f"{size!r} is no size for --autocompact. Use a number of tokens from 100k to 10M, such as 200k")
     return count
 
 
@@ -275,12 +293,12 @@ def prompt_text(prompt: str) -> str:
         with Path(prompt).open("rb") as file:
             data = file.read(PROMPT_BYTES + 1)
         if len(data) > PROMPT_BYTES:
-            raise SourceError(f"the prompt file {prompt} has more than {PROMPT_BYTES} bytes. Name a longer file in a short prompt.")
+            raise WrongUse(f"the prompt file {prompt} has more than {PROMPT_BYTES} bytes. Name a longer file in a short prompt.")
         text = data.decode()
     except (OSError, ValueError):
-        raise SourceError(f"cannot read the prompt file {prompt} as text.") from None
+        raise WrongUse(f"cannot read the prompt file {prompt} as text.") from None
     if not text.strip() or "\0" in text:
-        raise SourceError(f"the prompt file {prompt} is empty or not a text file.")
+        raise WrongUse(f"the prompt file {prompt} is empty or not a text file.")
     return text
 
 

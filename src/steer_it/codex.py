@@ -10,7 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from steer_it import ask_box, consent, facts, herdr, lifecycle, memory_place, person_answer, person_box, repository, tracker, wall
-from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, not_started, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder, tokens
+from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, WrongUse, not_started, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder, tokens
 from steer_it.transcript import TAIL_BYTES, newest_records, part, shown_line, time_of
 
 LOCKS = Path("/proc/locks")
@@ -131,9 +131,9 @@ def check(
 ) -> None:
     for option, value in (("model", model), ("effort", effort)):
         if value is not None and not NAME.fullmatch(value):
-            raise SourceError(f"Invalid --{option}. Run: steer start --tool codex --model MODEL --effort high")
+            raise WrongUse(f"Invalid --{option}. Run: steer start --tool codex --model MODEL --effort high")
     if given := [f"--{option}" for option, value in task.items() if value]:
-        raise SourceError(f"{' and '.join(given)} is for Claude Code. Start Codex without it.")
+        raise WrongUse(f"{' and '.join(given)} is for Claude Code. Start Codex without it.")
     if prompt:
         prompt_text(prompt)
     _window(autocompact)
@@ -164,7 +164,7 @@ def start(
 ) -> None:
     check(name, sandbox, prompt, model, effort, autocompact, **task)
     if name:
-        raise SourceError("Codex takes no name at the start. Run: steer start --tool codex")
+        raise WrongUse("Codex takes no name at the start. Run: steer start --tool codex", next_step="steer start --tool codex")
     options = ["--model", model] if model else []
     if effort:
         options.extend(["-c", f"model_reasoning_effort={json.dumps(effort)}"])

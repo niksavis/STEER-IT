@@ -8,7 +8,7 @@ from collections.abc import Callable, Collection
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from steer_it import bring, bring_kept, claude, hook, host_tab, idle, mail, mail_command, own_text, person_answer, person_box, processes, role_holder, seen
+from steer_it import bring, bring_kept, claude, hook, host_tab, idle, mail, mail_command, own_box, own_text, person_answer, person_box, processes, role_holder, seen
 from steer_it.session import SourceError, private, state_folder
 
 FOLDER = idle.BRING
@@ -112,8 +112,7 @@ def _look(owner: bring_kept.Owner, told: dict[str, str] | None = None) -> tuple[
 def _notice(owner: bring_kept.Owner) -> tuple[str, float]:
     about = claude.of_process(owner[0], owner[1])
     kept, now = _rested(bring_kept.read(owner), about), time.monotonic()
-    entry = role_holder.who(owner[:2]) or {}
-    found = person_answer.unread(person_box.key(bring_kept.TOOL, entry.get("conversation") or kept.session))
+    found = person_answer.unread(own_box.of(owner[:2], kept.session))
     if not found:
         return "", SELDOM
     ready = [task.file for task, answer in found if answer.is_ready()]
