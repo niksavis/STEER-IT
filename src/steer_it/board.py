@@ -303,7 +303,7 @@ def _cell(canvas: Canvas, line: int, high: int, grid: Grid, row: Row, stage: Sta
         canvas.down(grid.number, line, line + high, HOT, 2)
     if chosen:
         for place in range(line + 1, line + high):
-            canvas.put(place, grid.number, "▐" if row.waits else "█", PICK)
+            canvas.put(place, grid.number, "▐" if row.waits else "▌", PICK)
     text = str(number(row))
     style = _tone(stage, row)
     canvas.put(top, grid.number + 2, f"{text:>2}", strong(style))
@@ -351,7 +351,7 @@ def _lines(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> int:
         chosen = row.key == stage.view.chosen
         canvas.places[line].append((0, canvas.columns, row.number))
         if chosen:
-            canvas.put(line, 0, "█", PICK)
+            canvas.put(line, 0, "▌", PICK)
         canvas.put(line, 1, f"{number(row):>3}", strong(_tone(stage, row)))
         canvas.put(line, at["name"] + 2, middle(team.called(row), names - 3), named(row))
         canvas.put(line, at["tool"] + 2, tool_of(row, 8), TOOL_COLOURS.get(row.session.tool, SOFT))
@@ -407,7 +407,7 @@ def _asleep(canvas: Canvas, top: int, high: int, idle: list[Row], stage: Stage) 
         chosen = row.key == stage.view.chosen
         canvas.places[line].append((at, at + wide - 1, row.number))
         if chosen:
-            canvas.put(line, at, "█", PICK)
+            canvas.put(line, at, "▌", PICK)
         canvas.put(line, at + 1, f"{number(row):>3}", strong(SOFT))
         canvas.put(line, at + 5, middle(team.called(row), names), named(row))
         canvas.put(line, at + names + 6, tool_of(row, 7), TOOL_COLOURS.get(row.session.tool, SOFT))

@@ -173,7 +173,7 @@ class StartInHost(Started):
         (self.claude_home / "sessions" / f"{self.stand_in.pid}.json").write_text("{}")
 
     def _chosen(self, handle: engine.Handle, name: str) -> bool:
-        return re.search(rf"^(?: ?[►▶]|█).* {name}\b", self._engine("capture-pane", "-p", "-t", handle), re.MULTILINE) is not None
+        return re.search(rf"^(?: ?[►▶]|▌).* {name}\b", self._engine("capture-pane", "-p", "-t", handle), re.MULTILINE) is not None
 
     def test_the_key_line_names_the_way_back_as_long_as_the_keys_go_to_the_session_below(self):
         cockpit, _, _ = self._codex_pair()

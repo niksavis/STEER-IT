@@ -3120,7 +3120,7 @@ esac""",
         self.fake_claude(json.dumps([session(5, "orchard-fig", status="busy") | {"cwd": str(workspace / "orchard")}]))
         _, reader, _, _ = self.watch(columns=160, cwd=workspace)
         output = self.screen_until(reader, "keep the orchard green", "Task orchard-12")
-        self.assertRegex(output, r"(?s)1 work.*█ +1  orchard-fig +● works")
+        self.assertRegex(output, r"(?s)1 work.*▌ +1  orchard-fig +● works")
         self.assertRegex(output, r"─ 1  orchard-fig ─")
         self.assertRegex(output, r"Task +orchard-12")
 
@@ -3133,7 +3133,7 @@ esac""",
         _, reader, _, _ = self.watch()
         output = self.screen_until(reader, "plum", "[?] all keys")
         self.assertIn("━ 1 waiting, 1 not checked ━", output)
-        self.assertRegex(output, r"█ +3  plum +! ASKS YOU")
+        self.assertRegex(output, r"▌ +3  plum +! ASKS YOU")
         rows = self.rows_of(output, (r"plum +asks you", r"fig +● ", r"lime +○ not read"))
         self.assertEqual(rows, sorted(rows))
 
@@ -3191,7 +3191,7 @@ esac""",
         self.screen_until(reader, "[?] all keys")
         again = self.drawn_again(reader, terminal, 41)
         self.assertRegex(again, r"in 1 turn since")
-        self.assertRegex(again, r"lime +○ not read [^\x1b]*(?:\x1b\[\d+;1H█[^\x1b]*)?[▄▆]")
+        self.assertRegex(again, r"lime +○ not read [^\x1b]*(?:\x1b\[\d+;1H▌[^\x1b]*)?[▄▆]")
         self.quit(process, reader)
         saved = json.loads(history.read_text(encoding="utf-8"))
         self.assertEqual([state for lane in saved["lanes"] for _, state in lane["changes"]][:3], ["waits", "WORKING", "IDLE"])

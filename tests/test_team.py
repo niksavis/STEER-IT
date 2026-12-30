@@ -1042,7 +1042,7 @@ class Targets(unittest.TestCase):
         shown = "\n".join(texts(drawn(view, 100, 50, feed_of(view))))
         self.assertIn("CHANGES", shown)
         self.assertRegex(shown, r"\n│ State +\w+")
-        self.assertRegex(shown, rf"█ +1  {view.rows[0].name} +· no signal")
+        self.assertRegex(shown, rf"▌ +1  {view.rows[0].name} +· no signal")
 
     def test_the_state_names_who_started_a_helper(self):
         view = view_of([(Session(Group.WORKING, "claude", "fig", "", "", NOW, id="fig", kind=Kind.STARTED, parent="plum"), {})])
