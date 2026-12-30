@@ -52,6 +52,16 @@ def given(work) -> dict:
     return answer
 
 
+def refused_by(work) -> dict:
+    def told():
+        try:
+            return work()
+        except SourceError as error:
+            return json_answer.tell(error)
+
+    return given(told)
+
+
 class Alone(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -237,10 +247,10 @@ class Started(Alone):
                 ("not back in its tab", [], False, lambda: restart._seen_there("plum", lambda: False, "")),
             ):
                 with self.subTest(name=name), mock.patch.object(claude, "_entries", return_value=listed), mock.patch.object(move, "_is_copy", return_value=is_copy):
-                    answer = given(work)
+                    answer = refused_by(work)
                     self.assertEqual((answer["refused"], answer["next"]), ("unsure", "steer needs --json"), answer)
         with mock.patch.object(restart.own_tab, "hand_over", return_value=""), mock.patch.object(restart, "_seen_there", side_effect=SourceError("late")), mock.patch.object(restart, "_copy_in", return_value="copy"):
-            answer = given(lambda: restart._start_in_tab(None, "plum", IDENTITY, "", [], None, ""))
+            answer = refused_by(lambda: restart._start_in_tab(None, "plum", IDENTITY, "", [], None, ""))
         self.assertEqual((answer["refused"], answer["next"]), ("unsure", "steer needs --json"), answer)
 
 
