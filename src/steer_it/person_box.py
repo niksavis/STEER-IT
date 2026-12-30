@@ -24,10 +24,11 @@ DO, ANSWER, DECIDE = "do", "answer", "decide"
 NO_SESSION = "none"
 KEY = re.compile(r"(?:claude|codex|copilot)-[A-Za-z0-9_-]{1,64}")
 FILE = re.compile(r"([1-9][0-9]{0,5})\.json")
+KEPT = re.compile(r"([1-9][0-9]{0,5})(?:-[0-9a-f]{32})?\.json")
+BEFORE = ".before"
 HASH = re.compile(r"(?<![\w-])(?:[0-9a-f]{40}|[0-9a-f]{64})(?![\w-])")
 SPOKEN = re.compile(rf"(?i)(?:{NAMES})(?=[\w-]*\s+[^\s:=])")
 WALLED = ("codex-", "copilot-")
-PROCESSES = Path("/proc")
 LARGEST = 32_768
 MOST_OPEN, MOST_FILES, MOST_COMMANDS = 50, 500, 8
 LONGEST, LONGEST_COMMAND = 200, 400
@@ -104,10 +105,11 @@ def begin(tool: str, conversation: str = "") -> Path:
     with _locked():
         _remove_empty()
         name = key(tool, conversation) if tool != "codex" else _owned(conversation)
-        taken = tool == "codex" and bool(name) and _used(name)
+        taken = tool == "codex" and bool(name) and seen.live(about(name))
         if not name or taken:
             name = key(tool, secrets.token_hex(16))
         held = dict.fromkeys([*(conversations(name) if tool == "codex" else []), *([conversation] if conversation else [])])
+        _renew(name)
         place = make(name)
         write(place / ABOUT, {"pid": os.getpid(), "pid_start": seen.started(os.getpid()), "owner": "" if taken else conversation, "conversations": list(held)})
     return place
@@ -147,21 +149,39 @@ def _owned(thread: str) -> str:
     return next((name for name in keys() if thread and name.startswith("codex-") and about(name).get("owner") == thread), "")
 
 
-def _used(name: str) -> bool:
-    return seen.live(about(name)) or any(_mounts(place, name) for place in PROCESSES.glob("[1-9]*/mountinfo"))
+def _renew(name: str) -> None:
+    for part, is_open in PARTS.items():
+        here, before = root() / name / part, root() / name / f"{part}{BEFORE}"
+        if not os.path.lexists(before):
+            if not os.path.lexists(here):
+                continue
+            os.rename(here, before)
+        seen._private(here)
+        for each in _numbered(before, KEPT)[-MOST_FILES if is_open else 0:]:
+            if found := _json(before / each):
+                write(here / each, found)
+        _drop(before)
 
 
-def _mounts(place: Path, name: str) -> bool:
+def _drop(folder: Path) -> None:
+    for each in _names(folder):
+        with contextlib.suppress(OSError):
+            (folder / each).unlink()
     try:
-        return f"/{name}/{TASKS}".encode() in place.read_bytes()
+        folder.rmdir()
     except OSError:
-        return False
+        seen._private(root() / OLD)
+        os.rename(folder, root() / OLD / f"{folder.parent.name}.{folder.name}.{secrets.token_hex(8)}")
 
 
 def _remove_empty() -> None:
     for name in keys():
         place = root() / name
-        if (saved := about(name)) and not seen.live(saved) and not any(_files(name)):
+        if not (saved := about(name)) or seen.live(saved):
+            continue
+        if any(each.endswith(BEFORE) for each in _names(place)):
+            _renew(name)
+        if not _files(name):
             with contextlib.suppress(OSError):
                 (place / READ / LOCK).unlink(missing_ok=True)
                 for part in PARTS:
@@ -340,8 +360,11 @@ def _task(name: str, place: Path) -> Task | None:
 
 def _files(name: str) -> list[Path]:
     folder = root() / name / TASKS
-    numbers = sorted(int(found[1]) for each in _names(folder) if (found := FILE.fullmatch(each)))
-    return [folder / f"{number}.json" for number in numbers[-MOST_FILES:]]
+    return [folder / each for each in _numbered(folder, FILE)[-MOST_FILES if name.startswith(WALLED) else 0:]]
+
+
+def _numbered(folder: Path, form: re.Pattern[str]) -> list[str]:
+    return sorted((each for each in _names(folder) if form.fullmatch(each)), key=lambda each: int(re.split("[.-]", each)[0]))
 
 
 def _names(folder: Path) -> list[str]:

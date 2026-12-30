@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import tempfile
@@ -90,6 +91,13 @@ class Files(Store):
         for number in range(1, 71):
             (folder / f"{number}.json").write_text(json.dumps(person_box._raw(Task(DO, "x"))))
         self.assertEqual([task.number for task in person_box.tasks(name)], list(range(1, 51)))
+
+    def test_an_open_task_of_a_claude_session_stays_when_many_later_ones_were_closed(self):
+        first = person_box.add(FIG, Task(ANSWER, "Which lane?"))
+        done = json.dumps(person_box._raw(Task(DO, "later", closed=(("how", "closed"), ("at", person_box.stamp_now())))))
+        for number in range(2, person_box.MOST_FILES + 10):
+            (self.root / FIG / person_box.TASKS / f"{number}.json").write_text(done)
+        self.assertEqual(person_box.tasks(FIG)[0], first)
 
     def test_no_old_question_is_lost_or_stops_the_others_when_there_are_many(self):
         for number in range(1, 53):
@@ -190,6 +198,42 @@ class CodexBox(Store):
         (empty / person_box.TASKS / ".git").mkdir()
         now = self.begin("fig-1", "copilot")
         self.assertEqual(person_box.keys(), sorted([full.name, now.name]))
+
+    def test_a_start_that_was_cut_off_loses_no_task_and_no_answer(self):
+        real = person_box.write
+        for step in range(8):
+            with self.subTest(step):
+                place, left = self.begin(f"fig-{step}", "copilot"), [step]
+                for text in ("one", "two"):
+                    person_box.add(place.name, Task(DO, text))
+                    real(place / person_box.GIVEN / f"1-{text.encode().hex():a<32}.json", {"text": text})
+                before = person_box.tasks(place.name)
+                self.ended(place)
+
+                def cut(*given, left=left):
+                    left[0] -= 1
+                    if left[0] < 0:
+                        raise KeyboardInterrupt
+                    return real(*given)
+
+                with mock.patch.object(person_box, "write", cut), contextlib.suppress(KeyboardInterrupt):
+                    self.begin(f"fig-{step}", "copilot")
+                self.begin("other", "copilot")
+                self.assertEqual(self.begin(f"fig-{step}", "copilot"), place)
+                self.assertEqual(person_box.tasks(place.name), before)
+                self.assertEqual(len(list((place / person_box.GIVEN).iterdir())), 2)
+                self.assertEqual({each.name for each in place.iterdir()}, {*person_box.PARTS, person_box.ABOUT})
+
+    def test_a_folder_of_the_session_before_that_cannot_be_deleted_goes_aside_and_nothing_strange_comes_along(self):
+        place = self.begin("fig-1", "copilot")
+        person_box.add(place.name, Task(DO, "Restart it"))
+        (place / person_box.TASKS / "deep").mkdir()
+        (place / person_box.TASKS / "deep" / "x").write_text("x")
+        (place / person_box.TASKS / "7.json").symlink_to(place / person_box.TASKS / "1.json")
+        self.assertEqual(self.begin("fig-1", "copilot"), place)
+        self.assertEqual([each.name for each in (place / person_box.TASKS).iterdir()], ["1.json"])
+        self.assertEqual([each.name.rpartition(".")[0] for each in (self.root / person_box.OLD).iterdir()], [f"{place.name}.tasks.before"])
+        self.assertEqual(person_box.keys(), [place.name])
 
     def test_the_cockpit_notes_the_thread_of_the_process_in_the_wall(self):
         place = self.begin()

@@ -1,3 +1,4 @@
+import contextlib
 import errno
 import json
 import os
@@ -175,22 +176,35 @@ class InTheWall(Workspace):
         self.end(two)
         self.assertEqual(self.ask(self.begin(THREAD, "attach", "codex"), "--list"), made)
 
-    def test_a_box_that_a_process_left_behind_still_sees_is_given_to_no_session(self) -> None:
-        one = self.begin("", tool="codex")
-        self.ask(one, "--do 'Read it'")
-        name = next(task.key for task in person_box.every())
-        person_box.holds(name, [THREAD])
-        left = int(self.inside(one, "setsid sleep 60 >/dev/null 2>&1 </dev/null & echo $!")[1])
-        self.end(one)
-        self.assertFalse(seen.live(person_box.about(name)))
-        two = self.begin(THREAD, "attach", "codex")
-        self.assertEqual(self.ask(two, "--list"), [])
-        self.end(two)
-        os.kill(left, signal.SIGKILL)
-        until = time.monotonic() + 10
-        while person_box._used(name) and time.monotonic() < until:
-            time.sleep(0.05)
-        self.assertEqual([task["text"] for task in self.ask(self.begin(THREAD, "attach", "codex"), "--list")], ["Read it"])
+    def test_a_process_that_a_session_left_behind_sees_and_changes_nothing_of_the_box_after_the_next_start(self) -> None:
+        for tool in ("copilot", "codex"):
+            with self.subTest(tool):
+                one = self.begin("fig" if tool == "copilot" else "", tool=tool)
+                made = self.ask(one, f"--do 'Read it, {tool}'")
+                name = next(task.key for task in person_box.every() if tool in task.text)
+                tasks, heard = person_box.root() / name / person_box.TASKS, Path.cwd() / f"heard-{tool}"
+                loop = f"exec 9>>{tasks}/1.json; while sleep 0.1; do cat {tasks}/*.json; cp {tasks}/1.json {tasks}/7.json; echo planted >&9; echo turn; done"
+                left = int(self.inside(one, f'setsid sh -c "{loop}" >{heard} 2>/dev/null </dev/null & echo $!')[1])
+                self.addCleanup(self.stop, left)
+                self.until(lambda heard=heard: "Read it" in heard.read_text())
+                self.end(one)
+                if tool == "copilot":
+                    self.save("fig")
+                else:
+                    person_box.holds(name, [THREAD])
+                self.assertFalse(seen.live(person_box.about(name)))
+                (tasks / "1.json").write_text(json.dumps(person_box._raw(person_box.Task(person_box.DO, made[0]["text"], opened_at=made[0]["opened_at"]))))
+                (tasks / "7.json").unlink(missing_ok=True)
+                two = self.begin("fig" if tool == "copilot" else THREAD, "attach", tool)
+                self.ask(two, "--do 'private plum words'")
+                turns = heard.read_text().count("turn")
+                self.until(lambda heard=heard, turns=turns: heard.read_text().count("turn") > turns + 3)
+                self.assertNotIn("private plum", heard.read_text())
+                self.assertEqual({task["text"] for task in self.ask(two, "--list")}, {made[0]["text"], "private plum words"})
+
+    def stop(self, group: int) -> None:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(group, signal.SIGKILL)
 
     def test_no_variable_and_no_other_tool_gives_a_task_box(self) -> None:
         other = self.root / "other"

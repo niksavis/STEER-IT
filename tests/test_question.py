@@ -228,6 +228,20 @@ class Tasks(Ask):
         self.run_ask("--keep", "1", "--note", "the first one after all")
         self.assertEqual([task["number"] for task in self.json("--list")], [1])
 
+    def test_a_question_that_is_open_again_is_the_one_that_gets_the_reply(self):
+        for first in ((), ("--resolve", "ws-1", "--words", "2")):
+            with self.subTest(first), self.session(f"plum-{len(first)}"):
+                self.open(options="a|b")
+                if first:
+                    self.run_ask(*first)
+                self.open(options="c|d")
+                if first:
+                    self.run_ask(*first)
+                self.run_ask("--keep", "1", "--note", "again")
+                self.assertIn("option 2 (b)", self.run_ask("--resolve", "ws-1", "--words", "2"))
+                self.run_ask("--keep", "1", "--note", "again")
+                self.assertEqual(self.json("--withdraw", "ws-1")[0]["options"], ["a", "b"])
+
     def test_a_session_sees_and_changes_only_its_own_tasks(self):
         self.run_ask("--do", "Restart it")
         self.open()
