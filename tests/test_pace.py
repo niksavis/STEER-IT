@@ -72,6 +72,52 @@ class Pace(unittest.TestCase):
         self.assertIn("--day '2027-13-01' is not a UTC day", errors.getvalue())
         self.assertFalse(pace.settings_path().exists())
 
+    def test_two_files_of_one_window_give_the_highest_percent_and_the_newest_reading(self):
+        end = NOW + 3600
+        for name, first, second, room, shown in (
+            ("old file, reset one second later", window(40.0, end + 1, NOW - 7200), window(99.0, end, NOW), (99.0, True), 99.0),
+            ("fresh file, reset one second later", window(40.0, end + 1, NOW - 500), window(99.0, end, NOW), (99.0, True), 99.0),
+            ("old file with the higher percent", window(99.0, end, NOW - 7200), window(40.0, end + 1, NOW), (99.0, True), 40.0),
+            ("two old files", window(40.0, end + 1, NOW - 7200), window(99.0, end, NOW - 3600), (99.0, False), None),
+            ("a window before this one", window(99.0, NOW - 1, NOW - 60), window(3.0, end, NOW), (3.0, True), 3.0),
+        ):
+            for files in ((first, second), (second, first)):
+                with self.subTest(name, first=files[0] is first):
+                    for place, five in zip(("board", "statusline"), files):
+                        self.snapshot(place, {"five_hour": five})
+                    self.assertEqual(pace.five_hour(NOW), room)
+                    self.assertEqual(pace.windows(NOW).get("five_hour", {}).get("used_percentage"), shown)
+
+    def test_a_damaged_file_counts_as_unknown_and_hides_no_other_file(self):
+        good, end, huge = window(20.0, NOW + 3600, NOW - 60), NOW + 3600, 10**400
+        document = {"format": pace.FORMAT, "version": pace.VERSION, "writer": "damaged", "windows": {}}
+        texts = {f"{key} {value!r:.12}": {**good, key: value} for key in ("used_percentage", "resets_at", "read_at", "reset_at") for value in (huge, -huge, 1e300, -1, float("nan"), float("inf"))}
+        texts |= {f"reading {place} {value!r:.12}": {**good, "readings": [[value, 20.0] if place == "time" else [NOW - 60, value]]} for place in ("time", "percent") for value in (huge, 1e300, -1)}
+        texts |= {
+            "reset later than one window": window(20.0, NOW + 6 * 3600, NOW - 60),
+            "read in a time to come": window(20.0, NOW + 3 * 3600, NOW + 2 * 3600),
+            "reset in a time to come": {**good, "reset_at": NOW + 1800},
+            "over 100 percent": window(101.0, end, NOW - 60),
+        }
+        texts = {name: json.dumps({**document, "windows": {"five_hour": five}}).encode() for name, five in texts.items()}
+        whole = json.dumps({**document, "windows": {"five_hour": good}})
+        texts |= {
+            "deep nesting": b"[" * 200_000,
+            "a number of 5000 digits": whole.replace("20.0", "9" * 5000).encode(),
+            "half a file": whole[: len(whole) // 2].encode(),
+            "empty": b"",
+            "no text": b"\xff\xfe\x00",
+        }
+        for name, text in texts.items():
+            with self.subTest(name):
+                (self.folder / "statusline.json").unlink(missing_ok=True)
+                (self.folder / "damaged.json").write_bytes(text)
+                self.assertEqual((pace.five_hour(NOW), pace.windows(NOW)), ((None, False), {}))
+                self.assertIn("no usage snapshot", self.run_pace(code=1))
+                self.snapshot("statusline", {"five_hour": window(99.0, end - 1, NOW - 60)})
+                self.assertEqual((pace.five_hour(NOW), pace.windows(NOW)["five_hour"]["used_percentage"]), ((99.0, True), 99.0))
+                self.assertIn("5-hour: 99.0% used", self.run_pace())
+
     def test_no_fresh_five_hour_reading_is_refused_with_the_folder(self):
         self.snapshot("statusline", {"five_hour": window(41.0, NOW + 3600, NOW - 601)})
         self.snapshot("forged", {"five_hour": window(10.0, NOW + 3600, NOW)}, format="other")

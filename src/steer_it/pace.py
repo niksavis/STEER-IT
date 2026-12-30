@@ -27,6 +27,7 @@ DAY_S = 24 * HOUR_S
 GUARD_FROM = 50.0
 HOLD_MARGIN = 2.0
 SEVEN_DAYS_S = weekly_reset.WEEK_S
+LENGTHS = {"five_hour": FIVE_HOURS_S, "seven_day": SEVEN_DAYS_S}
 ACTIVE_SPAN_S = 3 * HOUR_S
 ACTIVE_MIN_S = 15 * 60
 IDLE_GAP_S = 15 * 60
@@ -53,9 +54,12 @@ def windows(moment: int) -> dict[str, dict]:
 
 
 def five_hour(now: float) -> tuple[float | None, bool]:
-    kept = {writer: {"five_hour": windows["five_hour"]} for writer, windows in _documents(folder()).items() if windows.get("five_hour", {}).get("resets_at", now) > now}
+    kept = {writer: {"five_hour": windows["five_hour"]} for writer, windows in _documents(folder(), now).items() if windows.get("five_hour", {}).get("resets_at", now) > now}
     window = _chosen(kept, frozenset()).get("five_hour")
-    return (float(window["used_percentage"]), now - window["read_at"] <= FRESH_S) if window else (None, False)
+    if window is None:
+        return None, False
+    read_at = max(one["five_hour"]["read_at"] for one in kept.values() if _same_cycle(one["five_hour"], window))
+    return float(window["used_percentage"]), now - read_at <= FRESH_S
 
 
 def show() -> int:
@@ -241,7 +245,7 @@ def _today_line(today: dict | None) -> str:
 
 
 def _found(moment: int) -> tuple[dict[str, dict], str]:
-    kept = {writer: windows for writer, windows in _documents(folder()).items() if moment - windows.get("five_hour", {}).get("read_at", -FRESH_S - moment) <= FRESH_S}
+    kept = {writer: windows for writer, windows in _documents(folder(), moment).items() if moment - windows.get("five_hour", {}).get("read_at", -FRESH_S - moment) <= FRESH_S}
     try:
         settings = _settings()
     except SourceError:
@@ -262,35 +266,55 @@ def _chosen(kept: dict[str, dict[str, dict]], left_out: frozenset[str]) -> dict[
         if candidates:
             reset = max(_reset(window) for window in candidates)
             after = [window for window in candidates if window["read_at"] >= reset] or candidates
-            best = max(after, key=lambda window: (window["resets_at"], window["used_percentage"], window["read_at"]))
+            latest = max(after, key=lambda window: window["resets_at"])
+            best = max((window for window in after if _same_cycle(window, latest)), key=lambda window: (window["used_percentage"], window["read_at"]))
             chosen[name] = {**best, "readings": _joined(best, candidates)}
     return chosen
 
 
-def _documents(where: Path) -> dict[str, dict[str, dict]]:
+def _same_cycle(one: dict, other: dict) -> bool:
+    return abs(one["resets_at"] - other["resets_at"]) <= weekly_reset.SAME_CYCLE_S
+
+
+def _documents(where: Path, moment: float) -> dict[str, dict[str, dict]]:
     found = {}
     for path in sorted(where.glob("*.json")):
         try:
             document = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             continue
         if not isinstance(document, dict) or document.get("format") != FORMAT or document.get("version") != VERSION:
             continue
         if document.get("writer") != path.stem or not isinstance(windows := document.get("windows"), dict):
             continue
-        found[path.stem] = {name: windows[name] for name in WINDOWS if _valid(windows.get(name))}
+        found[path.stem] = {name: windows[name] for name in WINDOWS if _valid(windows.get(name), moment, LENGTHS[name])}
     return found
 
 
 def _number(value: object) -> bool:
-    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
-
-
-def _valid(window: object) -> bool:
-    if not isinstance(window, dict) or not all(_number(window.get(key)) for key in ("used_percentage", "resets_at", "read_at")):
+    try:
+        return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+    except OverflowError:
         return False
-    readings = window.get("readings")
-    return isinstance(readings, list) and bool(readings) and all(isinstance(r, list) and len(r) == 2 and all(map(_number, r)) for r in readings)
+
+
+def _valid(window: object, moment: float, length: int) -> bool:
+    if not isinstance(window, dict) or not _reading([window.get("read_at"), window.get("used_percentage")], moment):
+        return False
+    resets_at, reset_at, readings = window.get("resets_at"), window.get("reset_at"), window.get("readings")
+    if not _number(resets_at) or not window["read_at"] < resets_at <= window["read_at"] + length + weekly_reset.SAME_CYCLE_S:
+        return False
+    if reset_at is not None and not _past(reset_at, moment):
+        return False
+    return isinstance(readings, list) and bool(readings) and all(_reading(reading, moment) for reading in readings)
+
+
+def _reading(reading: object, moment: float) -> bool:
+    return isinstance(reading, list) and len(reading) == 2 and _past(reading[0], moment) and _number(reading[1]) and 0 <= reading[1] <= 100
+
+
+def _past(at: object, moment: float) -> bool:
+    return _number(at) and 0 <= at <= moment + FRESH_S
 
 
 def _reset(window: dict) -> float:
@@ -302,7 +326,7 @@ def _joined(best: dict, candidates: list[dict]) -> list[tuple[float, float]]:
     since = _reset(best)
     found: dict[float, float] = {}
     for window in (best, *candidates):
-        if abs(window["resets_at"] - best["resets_at"]) <= weekly_reset.SAME_CYCLE_S:
+        if _same_cycle(window, best):
             for at, used in window["readings"]:
                 if float(at) >= since:
                     found.setdefault(float(at), float(used))

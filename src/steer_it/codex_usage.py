@@ -53,7 +53,7 @@ def _limits(path: Path) -> Windows | None:
             event = json.loads(line)
             limits = event["payload"]["rate_limits"]
             read_at = datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00")).timestamp()
-        except (ValueError, KeyError, TypeError, AttributeError):
+        except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
             continue
         if isinstance(limits, dict):
             return dict(found for key in ("primary", "secondary") if (found := _window(limits.get(key), read_at)))
@@ -64,7 +64,7 @@ def _window(window: object, read_at: float) -> tuple[str, dict] | None:
     if not isinstance(window, dict) or not isinstance(minutes := window.get("window_minutes"), int) or (name := NAMES.get(minutes)) is None:
         return None
     used, resets = window.get("used_percent"), window.get("resets_at")
-    if not all(isinstance(value, int | float) and not isinstance(value, bool) for value in (used, resets)):
+    if not all(isinstance(value, int | float) and not isinstance(value, bool) for value in (used, resets)) or not used >= 0:
         return None
     try:
         return name, {"used_percentage": float(used), "resets_at": float(resets), "read_at": read_at}
