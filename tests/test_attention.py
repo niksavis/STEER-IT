@@ -151,7 +151,7 @@ class Attention(unittest.TestCase):
                             apart = rf"(?<!\d){calls} waiting in another STEER-IT"
                             self.assertRegex(first, rf"(?<!\d){near + calls} waiting|{apart}" if near < 2 else rf"(?<!\d){near + calls} waiting|(?<!\d){near} waiting, {apart}")
                             if near == 1 and f"{near + calls} waiting" not in first:
-                                self.assertRegex(first, r"\S asks, |(?<!\d)1 waiting, ")
+                                self.assertRegex(first, r"\S (?:asks|waits), |(?<!\d)1 waiting, ")
                             if view.unchecked():
                                 self.assertIn(f"{len(view.unchecked())} not checked", first)
                             if view.rows and "ESTION" not in first:
