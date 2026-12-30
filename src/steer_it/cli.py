@@ -303,7 +303,7 @@ def main() -> int:
         command = changes.add_parser(name, help=text)
         command.set_defaults(run=run)
         json_answer.add(command)
-    changes.add_parser("wait", help=f"for the hooks of a Claude Code session with a box: wait until a message can be brought to it, then print it and end with exit code {bring.WAKES}; reads the hook event on stdin").set_defaults(run=bring_wait.run)
+    changes.add_parser("wait", help=f"for the hooks of a Claude Code session: wait until a message or a notice of an answer can be brought to it, then print it and end with exit code {bring.WAKES}; reads the hook event on stdin").set_defaults(run=bring_wait.run)
     command = changes.add_parser("room", help="let more messages than the limit from one sender go to and from the session NAME for a time; only for a person in a terminal")
     command.set_defaults(run=room_command.run)
     command.add_argument("name", metavar="NAME")
