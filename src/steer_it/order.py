@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from steer_it import bundle, resolver
-from steer_it.session import SourceError
+from steer_it.session import SourceError, WrongUse
 
 COMMAND = "steer send --order"
 PLACEHOLDER = re.compile(r"<[A-Za-z][A-Za-z0-9_ -]*>|\b(?:TODO|TBD|FIXME|XXX)\b")
@@ -26,13 +26,13 @@ def text(to: str, record: str, goal: str, limits: str, proof: str) -> str:
 def require(fields: Mapping[str, str | None]) -> None:
     missing = [name for name, value in fields.items() if not (value or "").strip()]
     if missing:
-        raise SourceError(f"{COMMAND} refuses an incomplete message; give {', '.join(f'--{name}' for name in missing)}")
+        raise WrongUse(f"{COMMAND} refuses an incomplete message; give {', '.join(f'--{name}' for name in missing)}")
 
 
 def no_placeholder(fields: Mapping[str, str | None]) -> None:
     for name, value in fields.items():
         if hit := PLACEHOLDER.search(value or ""):
-            raise SourceError(f"{COMMAND} refuses --{name}: it holds the placeholder {hit.group(0)!r}; send only a complete, checked text")
+            raise WrongUse(f"{COMMAND} refuses --{name}: it holds the placeholder {hit.group(0)!r}; send only a complete, checked text")
 
 
 def ledgers(root: Path) -> dict[str, Path]:
