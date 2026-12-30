@@ -174,7 +174,7 @@ def bright(style: str) -> float:
 
 def needs(screen: cockpit.Screen) -> int:
     found = re.search(r"(\d+) waiting", screen.lines[0].text)
-    return int(found.group(1)) if found else int(bool(re.search(" (?:asks|is waiting) ", screen.lines[0].text)))
+    return int(found.group(1)) if found else int(bool(re.search(" (?:asks|waits) ", screen.lines[0].text)))
 
 
 def reads(session_text: str = "wall of text") -> scene.Opened:
@@ -390,7 +390,7 @@ class Lanes(unittest.TestCase):
             with mock.patch.dict("os.environ", {"NO_COLOR": "1"}):
                 screen = drawn(view, columns, rows, feed_of(view))
             seen = [row.number for row in view.rows if row.number in listed(screen)]
-            signs = [re.search(r"(?i)([!●○×?·]) +(?:asks|works|not read|no signal)", row_text(screen, number)).group(1) for number in seen]
+            signs = [re.search(r"(?i)([!●○×?·]) +(?:waits|works|not read|no signal)", row_text(screen, number)).group(1) for number in seen]
             self.assertEqual(len(set(signs)), len(seen), (columns, rows))
             lanes = [next(lane.translate(NO_GRID).rstrip() for lane in lanes_of(screen, number) if re.search("[─█▆▄!]{4}|· ·", lane)) for number in seen]
             ends = ["·" if "·" in lane[-4:] else lane[-1] for lane in lanes]
@@ -483,7 +483,7 @@ class Facts(unittest.TestCase):
             shown = "\n".join(lines)
             self.assertNotEqual("No room for the changes" in lines[-1], "CHANGES" in shown, rows)
             chosen = view.selected()
-            self.assertRegex(shown, rf"\b{chosen.number}  {chosen.name} .*(?:ASKS|works|idle|no signal)", rows)
+            self.assertRegex(shown, rf"\b{chosen.number}  {chosen.name} .*(?:WAITS|works|idle|no signal)", rows)
 
     def test_a_helper_names_who_started_it(self):
         view = self._shop()
@@ -654,7 +654,7 @@ class Below(unittest.TestCase):
                     with self.subTest(columns=columns, rows=rows, waiting=waiting, page=page):
                         self.assertEqual([one for one in named.values() if re.search(rf"(?<!\S){one}(?!\S)", first)], [name], first)
                         if waiting:
-                            self.assertRegex(first, r" asks | waiting ")
+                            self.assertRegex(first, r" (?:asks|waits|waiting) ")
                     goals = openings.Goals()
                     goals.open = True
                     opened, _ = watch._opened(watch.Starter(Path("/none")), view, view.selected(), goals, mock.Mock(), mock.Mock(), [], columns, False, False, False, mock.Mock(), mock.Mock())
@@ -1109,7 +1109,7 @@ class Targets(unittest.TestCase):
 
         lines = "\n".join(shown())
         self.assertRegex(lines, r"fig +works")
-        self.assertRegex(lines, r"- helper +idle")
+        self.assertRegex(lines, r"○ helper +idle")
         self.assertRegex(lines, r"(?s)Left behind, the session that took it has ended  1\b.*shop-2 +Open the shop +left by gone")
         view.failed = True
         self.assertRegex("\n".join(shown()), r"gone +not known")
@@ -1307,7 +1307,7 @@ class NothingDropped(unittest.TestCase):
             shown = told(texts(drawn(view, columns, rows, feed_of(view))))
             with self.subTest(columns=columns, rows=rows):
                 self.assertIn("Keep the tree?", shown)
-                self.assertRegex(shown, r"fig asks.*helper of Orchestrator")
+                self.assertRegex(shown, r"fig waits.*helper of Orchestrator")
                 self.assertRegex(shown, r"Reason +permission prompt")
 
 

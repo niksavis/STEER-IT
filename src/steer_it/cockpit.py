@@ -14,7 +14,7 @@ from steer_it.opening import Way
 from steer_it.privacy import CODEX_OR_COPILOT_TOOLS
 from steer_it.progress import Progress
 from steer_it.scrolling import Scroll
-from steer_it.session import DID_NOT_START, Group, Kind, Session, in_a_trial, lives_elsewhere
+from steer_it.session import Group, Kind, Session, in_a_trial, lives_elsewhere
 from steer_it.transcript import ends_with_a_question, is_classed
 
 PROMPT_INDENT = 3
@@ -49,10 +49,10 @@ LEADS = {"orchestrator": 0, "overseer": 1}
 IDS = re.compile(r"\s*\([a-z][a-z0-9_]*-[a-z0-9]+(?:\.[a-z0-9]+)*(?:[,; ]+[a-z][a-z0-9_]*-[a-z0-9]+(?:\.[a-z0-9]+)*)*\)")
 SHORT_TOOLS = {"claude": "cla", "codex": "cdx", "copilot": "cop"}
 STATES = {
-    Group.WAITING: ("!", "waiting", NEEDS_YOU),
+    Group.WAITING: ("!", "waits", NEEDS_YOU),
     Group.UNKNOWN: ("·", "no signal", GREY),
     Group.WORKING: ("●", "works", RUNS),
-    Group.IDLE: ("-", "idle", GREY),
+    Group.IDLE: ("○", "idle", GREY),
     Group.STOPPED: ("×", "ended", GREY),
 }
 
@@ -488,15 +488,9 @@ def works_on(row: Row) -> bool:
 def state_of(row: Row) -> tuple[str, str, str]:
     if asked(row):
         return "?", "asks", ASKED
-    if has_question(row):
-        return "!", "asks", NEEDS_YOU
     if not row.waits and answer_not_read(row):
         return STATES[Group.IDLE][0], NOT_READ, GREY
     return STATES[Group.WAITING if row.waits else row.session.group]
-
-
-def has_question(row: Row) -> bool:
-    return row.waits and question(row) != NO_REASON and not row.session.text.startswith(DID_NOT_START)
 
 
 def question(row: Row) -> str:

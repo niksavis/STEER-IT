@@ -4,7 +4,7 @@ from datetime import datetime
 
 from steer_it import cells, cockpit, goal_page, spotlight, tab_screen, team
 from steer_it.cockpit import ASKED, BOLD, GREY, STATES, Line, Row, View, clip, state_of, width_of
-from steer_it.frames import NEED
+from steer_it.frames import HOT, NEED, NOW, SOFT
 from steer_it.needs import held_by, visible
 from steer_it.scene import Opened, Piece, laid
 from steer_it.session import Group
@@ -90,13 +90,13 @@ def groups(view: View, activity: str, mouse: str, width: int) -> list[tuple[str,
         ("Open and write", [("l", "look at its screen, below"), *([("Tab", "write to it"), ("F12", "back to the lanes")] if tabs else []), ("Enter", "full screen, or its window"), *([("F9 F10", "tab before, tab after"), ("F7", "scroll back in a tab")] if tabs else [])]),
         ("Sessions", [("s", "start a new one"), ("Del", "stop it, asks first"), ("e", "show or hide ended ones"), ("h", "show or hide idle helpers"), ("i", "show or fold idle ones")]),
         ("View", [("Space", space), ("b", cockpit.GOALS), ("u", "show or hide the usage"), ("d", "details of each session"), ("t", "last changes, in words"), ("a", f"last commands: {activity}"), ("m", mouse)]),
-        (SIGNS, [("!", "it waits, cannot go on"), ("?", "its last answer asks"), (team.LEAD, "it leads the others"), ("+4", "holds 4 more tasks")]),
+        (SIGNS, [("!", "it waits, cannot go on"), ("?", "its last answer asks"), ("●", "it works"), ("○", "it is idle"), (team.LEAD, "it leads the others"), ("+4", "holds 4 more tasks")]),
         ("Leave", [("Esc", "close, then the front page"), ("q", "quit; sessions run on" if tabs else "quit")]),
     ]
 
 
 def keys(view: View, activity: str, mouse: str, notes: list[str], width: int) -> Opened:
-    looks = {SIGNS: {"?": f"1;{ASKED}"}}
+    looks = {SIGNS: {"!": f"1;{HOT}", "?": f"1;{ASKED}", "●": f"1;{NOW}", "○": SOFT}}
     unseen = (team.LEAD,) if width >= team.SIDE_BY_SIDE else ()
     blocks = [[(name, "", GREY), *((key, told, looks.get(name, {}).get(key, BOLD)) for key, told in entries if key not in unseen)] for name, entries in groups(view, activity, mouse, width)]
     beside = max(min(width // COLUMN, 4), 1)

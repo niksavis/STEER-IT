@@ -229,7 +229,7 @@ class Shown(unittest.TestCase):
         for group, asks in ((Group.WAITING, True), (Group.IDLE, True), (Group.WORKING, False)):
             with self.subTest(group=group):
                 text = texts(shown(cockpit.View(), [one("fig", group)], told={"fig": {"question": "north or south?"}}))
-                self.assertEqual("fig asks" in text and "north or south?" in text, asks)
+                self.assertEqual("fig waits" in text and "north or south?" in text, asks)
 
     def test_a_session_that_asks_counts_at_the_top_with_the_time_of_its_question(self):
         view = cockpit.View()
@@ -247,7 +247,7 @@ class Shown(unittest.TestCase):
             if columns == 100:
                 self.assertRegex(screen.lines[1].text, r"\b5  lime +5m +prunes")
         alone = shown(view, sessions)
-        self.assertIn("━ lime asks ━", alone.lines[0].text)
+        self.assertIn("━ lime waits ━", alone.lines[0].text)
         self.assertIn("5  lime   waits 5 minutes", alone.lines[1].text)
 
     def test_a_command_that_is_not_readable_is_not_marked_as_shown(self):
