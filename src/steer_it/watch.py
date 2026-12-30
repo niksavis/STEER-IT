@@ -386,7 +386,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         acting.drawn(view, shows)
         digits.paint(view.numbers_now(), time.monotonic())
         aim.paint(target.key if (target := view.asking() or view.selected()) else None, time.monotonic())
-        if starter.stopping is None or any(starter.asked(columns - 4)[:12] in line.text for line in lines):
+        if above.on:
+            starter.covered()
+        elif starter.stopping is None or any(starter.asked(columns - 4)[:12] in line.text for line in lines):
             starter.seen()
         prompts.shown_now(seen, marked)
         watching = reading and not (starter.mode or starter.popup or tasks.open or goals.open)
@@ -435,7 +437,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                             above.answer(int(value), view)
                         continue
                     if key == cockpit.FOR_YOU and starter.mode:
-                        above.say(above_page.CLOSE_FIRST)
+                        above.stay()
                         break
                     if key == cockpit.FOR_YOU:
                         asked_now = above.to_the_page()
@@ -1304,6 +1306,9 @@ class Starter:
     def take_acted(self) -> bool:
         acted, self.acted = self.acted, False
         return acted
+
+    def covered(self) -> None:
+        self.seen_at = None
 
     def seen(self) -> None:
         asks = self.stopping is not None or (self.form is not None and self.form.asks and self.form.is_shown)

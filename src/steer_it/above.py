@@ -129,6 +129,12 @@ class Above:
             with contextlib.suppress(*FAILED):
                 self._goes(self.opener.hosting.lower)
 
+    def stay(self) -> None:
+        if self.opener.hosting is not None and self.place is not None and self.place.docked:
+            with contextlib.suppress(*FAILED):
+                self.opener.hosting.stand_above(self.place.docked, self.share, coming=False)
+        self.say(CLOSE_FIRST)
+
     def press(self, key: str, view: cockpit.View) -> None:
         if key == WHOLE:
             self._whole()

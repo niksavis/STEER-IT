@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from unittest import mock
 
-from steer_it import above, consent, engine, entries, home, kept_tabs, person_page
+from steer_it import above, consent, engine, entries, home, kept_tabs, person_page, watch
 from tests import test_cockpit_state
 from tests.test_above import OPTIONS, WHY
 from tests.test_caller import STEER
@@ -45,8 +45,8 @@ sys.argv[0] = {other!r}
 runpy.run_path({other!r}, run_name="__main__")
 """
 WITH_TIMES = """import runpy
-from steer_it import above
-above.LET_GO_FOR, above.CLICKS_AGAIN = {let_go}, {clicks}
+from steer_it import above, watch
+above.LET_GO_FOR, above.CLICKS_AGAIN, watch.SEEN_FOR = {let_go}, {clicks}, {seen}
 runpy.run_module("steer_it", run_name="__main__", alter_sys=True)"""
 
 
@@ -78,7 +78,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         here = os.getcwd()
         os.chdir(self.root)
         self.addCleanup(os.chdir, here)
-        program = ("-P", "-c", WITH_TIMES.format(let_go=above.LET_GO_FOR, clicks=above.CLICKS_AGAIN))
+        program = ("-P", "-c", WITH_TIMES.format(let_go=above.LET_GO_FOR, clicks=above.CLICKS_AGAIN, seen=watch.SEEN_FOR))
         self.hosting.start(home.cockpit(self.hosting, sys.executable, *program))
         self.addCleanup(self.ends)
         self.addCleanup(self.on_the_outer, "kill-server")
@@ -312,6 +312,23 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.ask(*ASK[:-7], question, *ASK[-6:])
         self.sees(seen or question)
         return question
+
+    def test_a_stop_question_that_another_question_covered_is_read_again_before_a_yes(self):
+        self.enterContext(mock.patch.object(watch, "SEEN_FOR", 3.0))
+        self.questions(rows=56)
+        question = self.asks()
+        self.press("x")
+        self.sees("stop atlas? y/n")
+        time.sleep(watch.SEEN_FOR + 0.2)
+        self.press("F12")
+        self.sees(question, *OPTIONS, "atlas is at work", without=("stop atlas?",))
+        self.press("F12")
+        self.sees("stop atlas? y/n", without=(OPTIONS[0], "atlas is at work"))
+        self.press("y")
+        self.shows(self.sees("press y again to stop atlas? y/n"))
+        time.sleep(watch.SEEN_FOR + 0.2)
+        self.press("y")
+        self.sees("steer exited 0", without=("stop atlas?",))
 
     def test_whatever_is_open_in_the_cockpit_each_key_goes_where_the_person_looks(self):
         self.questions(rows=56)

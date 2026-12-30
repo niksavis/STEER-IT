@@ -67,6 +67,16 @@ class Stands(Hosting):
                 self.assertEqual(self.hosting.shown(), self.tabs["birch"])
                 self.assertIsNone(self.hosting.docked())
 
+    def test_the_session_has_the_keyboard_again_before_the_words_about_an_open_form(self):
+        self.asks()
+        self.goes("atlas")
+        self.hosting.focus_cockpit()
+        self.assertFalse(self.hosting.place().typing)
+        typing = []
+        with mock.patch.object(self.hosting, "tell", lambda words: typing.append((words, self.hosting.place().typing))):
+            self.above.stay()
+        self.assertEqual(typing, [(above.CLOSE_FIRST, True)])
+
     def test_the_recommended_option_has_a_colour_of_its_own_and_none_looks_chosen(self):
         self.asks()
         self.goes("atlas")
