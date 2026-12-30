@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, consent, goal_page, live, openings, scene, spotlight, team, watch
+from steer_it import cockpit, consent, goal_page, live, openings, person_page, scene, spotlight, team, watch
 from steer_it.goals import History
 from steer_it.opening import Way
 from steer_it.session import Group, Kind, Session
@@ -606,7 +606,7 @@ class Below(unittest.TestCase):
                 for key in opened:
                     view.press(key, NOW)
                 for note in ("", "No session waits for you.", "a long note " * 12):
-                    bar = watch._opened(watch.Starter(Path("/none")), view, view.selected(), openings.Goals(), mock.Mock(), mock.Mock(), [], columns, False, False, False, mock.Mock(), mock.Mock())[1]
+                    bar = watch._opened(watch.Starter(Path("/none")), view, view.selected(), person_page.Tasks(), openings.Goals(), mock.Mock(), mock.Mock(), [], columns, False, False, False, mock.Mock(), mock.Mock())[1]
                     lines = texts(scene.draw(view, [], NOW, columns, rows, watch._bottom(bar, columns), feed_of(view), note))
                     with self.subTest(columns=columns, rows=rows, keys=opened, note=note[:12]):
                         self.assertEqual(re.findall(r"\[Esc\] (front page|back)\b", "\n".join(lines)) != [], bool(opened))
@@ -626,7 +626,7 @@ class Below(unittest.TestCase):
                 looks.screen_of.return_value = None
                 goals.open, helped.popup = True, (openings.HELP,)
                 for name, starter, page_of_goals, reading in (("page", watch.Starter(Path("/none")), openings.Goals(), False), ("goals", watch.Starter(Path("/none")), goals, False), ("help", helped, openings.Goals(), False), ("screen", watch.Starter(Path("/none")), openings.Goals(), True)):
-                    opened, bar = watch._opened(starter, view, view.selected(), page_of_goals, mock.Mock(), mock.Mock(), [], columns, False, False, reading, looks, mock.Mock())
+                    opened, bar = watch._opened(starter, view, view.selected(), person_page.Tasks(), page_of_goals, mock.Mock(), mock.Mock(), [], columns, False, False, reading, looks, mock.Mock())
                     last = texts(scene.draw(view, [], NOW, columns, rows, watch._bottom(bar, columns), feed_of(view), "", opened))[-1]
                     with self.subTest(columns=columns, rows=rows, page=page, open=name):
                         way = "" if name == "page" and not page else "front page" if name == "page" or not page else "2 times to front page"
@@ -657,7 +657,7 @@ class Below(unittest.TestCase):
                             self.assertRegex(first, r" (?:asks|waits|waiting) ")
                     goals = openings.Goals()
                     goals.open = True
-                    opened, _ = watch._opened(watch.Starter(Path("/none")), view, view.selected(), goals, mock.Mock(), mock.Mock(), [], columns, False, False, False, mock.Mock(), mock.Mock())
+                    opened, _ = watch._opened(watch.Starter(Path("/none")), view, view.selected(), person_page.Tasks(), goals, mock.Mock(), mock.Mock(), [], columns, False, False, False, mock.Mock(), mock.Mock())
                     lines = texts(scene.draw(view, [], NOW, columns, rows, [cockpit.Line("")], feed, "", opened))
                     with self.subTest(columns=columns, rows=rows, waiting=waiting, page=page, open="goals"):
                         self.assertNotRegex(lines[0], rf"(?<!\S){name}(?!\S)")
@@ -666,7 +666,7 @@ class Below(unittest.TestCase):
     def _bar(self, view: cockpit.View, columns: int, rows: int, goals: bool = False, helped: bool = False, docking: bool = False, reading: bool = False, line: int = -1) -> str:
         page, starter, looks = openings.Goals(), watch.Starter(Path("/none")), mock.Mock()
         page.open, starter.popup, looks.screen_of.return_value = goals, (openings.HELP,) if helped else (), None
-        opened, bar = watch._opened(starter, view, view.selected(), page, mock.Mock(), mock.Mock(), [], columns, docking, False, reading, looks, mock.Mock())
+        opened, bar = watch._opened(starter, view, view.selected(), person_page.Tasks(), page, mock.Mock(), mock.Mock(), [], columns, docking, False, reading, looks, mock.Mock())
         return texts(scene.draw(view, [], NOW, columns, rows, watch._bottom(bar, columns), feed_of(view), "", opened))[line]
 
     def test_the_way_back_counts_each_page_that_is_open_below_the_top_one(self):

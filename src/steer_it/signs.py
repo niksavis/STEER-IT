@@ -18,7 +18,7 @@ def words(view: View, room: int | None = None) -> str:
     ways = _ways(view)
     if not ways or room is None or width_of(ways[0]) <= room:
         return ways[0] if ways else ""
-    return _shorter(view, room) or ways[-1]
+    return _shorter(view, room) or next((said for said in ways if width_of(said) <= room), ways[-1])
 
 
 def large(view: View, room: int, most: int = 1, beside: int = 0) -> tuple[str, int, bool]:
@@ -32,7 +32,7 @@ def large(view: View, room: int, most: int = 1, beside: int = 0) -> tuple[str, i
 
 
 def tone(view: View) -> str:
-    if view.asks or any(row.waits for row in view.rows):
+    if view.asks or view.for_you or any(row.waits for row in view.rows):
         return HOT
     if waiting(view) or view.waits_elsewhere:
         return ASKED
@@ -40,11 +40,12 @@ def tone(view: View) -> str:
 
 
 def calm(view: View) -> bool:
-    return not known(view) and not view.unseen()
+    return not (known(view) or view.for_you or view.unseen())
 
 
 def why(view: View) -> str:
-    there = f"{away.short(view)} " if view.waits_elsewhere else ""
+    there = f"Press [f] to see the task{'' if view.for_you == 1 else 's'} for you. " if view.for_you else ""
+    there += f"{away.short(view)} " if view.waits_elsewhere else ""
     if view.failed:
         return f"{there}The sessions could not be read. The last lines say why."
     silent, unread = [], []
@@ -78,12 +79,15 @@ def _ways(view: View) -> list[str]:
     there = [view.in_another()] if view.waits_elsewhere else []
     first = [" ".join(single)] if single else [f"{here} waiting"] if here else []
     total = [f"{known(view)} waiting"] if known(view) else []
-    return [", ".join(parts) for parts in ([*first, *there, *_unread(view)], [*total, *_unread(view)])]
+    tasks = [f"{view.for_you} task{'' if view.for_you == 1 else 's'} for you"] if view.for_you else []
+    ways = [[*first, *there, *tasks, *_unread(view)], [*total, *tasks, *_unread(view)]]
+    ways += [[f"{known(view) + view.for_you} waiting", *_unread(view)]] if tasks else []
+    return [", ".join(parts) for parts in ways]
 
 
 def _shorter(view: View, room: int) -> str:
     single = one(view)
-    if single is None or view.waits_elsewhere:
+    if single is None or view.waits_elsewhere or view.for_you:
         return ""
     name, verb = single
     left = room - width_of(verb) - 1

@@ -1,13 +1,12 @@
 import re
 import textwrap
 import time
-import unicodedata
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from itertools import product
 
-from steer_it.cells import width_of
+from steer_it.cells import cell_width, width_of
 from steer_it.claude import BUSY, UNSAID
 from steer_it.needs import role_of, visible
 from steer_it.opening import Way
@@ -26,7 +25,7 @@ HOME, END = ("\x1b[H", "\x1bOH", "\x1b[1~"), ("\x1b[F", "\x1bOF", "\x1b[4~")
 FULL_TEXT = " … (full text: steer prompts --json)"
 CUT_TEXT = " … (cut: steer prompts)"
 KEY = re.compile(r"\[[^\]\s]{1,9}\]")
-NEXT_WAIT = "\x1b[17~"
+NEXT_WAIT, FOR_YOU = "\x1b[17~", "\x1b[19~"
 ESCAPE = "\x1b"
 ORCHESTRATOR_KEY = "o"
 COLOURS = 8
@@ -179,6 +178,7 @@ class View:
         self.helpers = False
         self.elsewhere = 0
         self.waits_elsewhere = 0
+        self.for_you = 0
         self.asked_elsewhere = 0
         self.idles = False
         self.folds = False
@@ -528,7 +528,7 @@ def _now(row: Row) -> str:
 
 def wrap_width(text: str, columns: int) -> int:
     width = max(columns - 3, 10)
-    if any(unicodedata.east_asian_width(character) in "WF" for character in text):
+    if max(map(cell_width, text), default=0) > 1:
         width //= 2
     return width
 
@@ -548,7 +548,7 @@ def _wrapped(text: str, columns: int, most: int) -> list[str]:
 def _prompt_lines(prompt: dict, each: int, columns: int) -> list[str]:
     width = max(columns - PROMPT_INDENT - 1, 10)
     text = visible(str(prompt.get("command") or ""))
-    if any(unicodedata.east_asian_width(character) in "WF" for character in text):
+    if max(map(cell_width, text), default=0) > 1:
         width //= 2
     lines = [clip(f" prompt {visible(str(prompt.get('id')))}  {visible(str(prompt.get('tool')))}", columns)]
     lines += [f"{'':{PROMPT_INDENT}}{part}" for part in textwrap.wrap(text, width, break_on_hyphens=False) or [""]]

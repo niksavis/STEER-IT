@@ -7,6 +7,7 @@ from itertools import accumulate
 from steer_it import attention, away, board, cockpit, frames, listing, live, lower, packing, signs, spotlight, stage, team
 from steer_it.cockpit import ASKED, BOLD, GREY, SELECTED_LINE, STATES, Line, Screen, View, asked, clip, width_of, works_on
 from steer_it.frames import HOT
+from steer_it.mouse import letter_at
 from steer_it.needs import visible
 from steer_it.session import Group
 
@@ -27,6 +28,7 @@ class Opened:
     typing: bool = False
     mode: str = stage.LIST
     least: int = 0
+    needs: Callable[[int], int] = lambda width: 0
 
 
 def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bottom: list[Line], past: live.Feed | None = None, note: str = "", opened: Opened | None = None) -> Screen:
@@ -40,6 +42,7 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
     own = [replace(line, style=f"1;{CALL_EDGE}") if place == 0 else line for place, line in enumerate(cockpit.told_lines(view.asks, columns, max(rows - 4 - len(bottom), 1)))] if view.asks else []
     room = max(rows - 1 - len(bottom) - len(own), 0)
     above = room if opened is None else min(len(view.rows), max(room - 1 - opened.wants, room // 3))
+    above = 0 if opened is not None and opened.needs(columns) > room - 1 - above else above
     row = view.selected()
     asks, read = team.call_lines(row, columns - 4, max(above // 2, above - len(view.rows), 4)) if row and row.prompts and above >= 8 else ([], [])
     view.covered = opened is not None
@@ -102,6 +105,12 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
         wider = next((most for most in range(min(low, opened.least), least, -1) if not listing.hides(listing.plan(stand, room - most, one_line=True))), least)
         plan, low = _listed(stand, room, low, wider, one_line=True)
         low = 0 if docked else room - plan.height
+        if not docked and opened.needs(columns - 2) > low - 2:
+            attention.draw(canvas, 0, 1, stand)
+            _box(canvas, 1, end - 1, opened, stand)
+            lines = canvas.lines()
+            lines[end : end + len(warned)] = warned
+            return Screen(lines, [])
     drawn, view.details = view.details, details
     shown = attention.draw(canvas, 0, high, stand, listing.ended(stand) if columns >= 100 and not view.ended else 0)
     view.details = drawn
@@ -241,7 +250,14 @@ def _opening(opened: Opened, columns: int, room: int) -> list[Line]:
     bright = len(f" {name} ")
     pieces: list[Piece] = [(0, "──", FAINT), (2, title[:bright], SELECTED_LINE if opened.typing else BOLD), (2 + width_of(title[:bright]), title[bright:], SELECTED_LINE if opened.typing else "")]
     pieces += [(2 + width_of(title), "─" * columns, FAINT), *([(end, f" {way_out} ", BOLD), (columns - 2, "──", FAINT)] if way_out else [])]
-    return [laid(columns, pieces), *_filled(opened.fill(columns, room - 1), room - 1)]
+    return [laid(columns, pieces), *_filled([_in_letters(line) for line in opened.fill(columns, room - 1)], room - 1)]
+
+
+def _in_letters(line: Line) -> Line:
+    if line.text.isascii() or not (line.keys or line.places):
+        return line
+    keys = tuple((letter_at(line.text, start), letter_at(line.text, end), key) for start, end, key in line.keys)
+    return replace(line, keys=keys, places=tuple((letter_at(line.text, start), letter_at(line.text, end), row) for start, end, row in line.places))
 
 
 def _filled(lines: list[Line], room: int) -> list[Line]:

@@ -9,7 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cells, cockpit, codex, engine, live as lanes, mouse, needs, opening, openings, privacy, role, role_choice, start_panel, watch
+from steer_it import cells, cockpit, codex, engine, live as lanes, mouse, needs, opening, openings, person_page, privacy, role, role_choice, start_panel, watch
 from steer_it.session import Group, Kind, Session, SourceError
 
 LIMIT = 10
@@ -106,7 +106,7 @@ class Workspace(unittest.TestCase):
         listed = sessions or []
         view = cockpit.View()
         view.update(listed, cockpit.identities(listed), lambda session: session.folder, lambda session: {}, lambda session: [])
-        opened, bar = watch._opened(starter, view, view.selected(), openings.Goals(), mock.Mock(), mock.Mock(), [], columns, False, False, False, starter.opener, mouse.Mouse())
+        opened, bar = watch._opened(starter, view, view.selected(), person_page.Tasks(), openings.Goals(), mock.Mock(), mock.Mock(), [], columns, False, False, False, starter.opener, mouse.Mouse())
         return watch._picture(view, [], columns, rows, watch._bottom(bar, columns, notice), lanes.Feed(time.time()), needs.visible(starter.told), opened).lines
 
     def said(self, starter: watch.Starter) -> str:

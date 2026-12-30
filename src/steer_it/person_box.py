@@ -6,7 +6,6 @@ import os
 import re
 import secrets
 import stat
-import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -79,11 +78,11 @@ class Task:
         return self.kind != DO
 
     def at(self) -> float | None:
-        moment = _moment(self.opened_at)
+        moment = moment_of(self.opened_at)
         return moment.timestamp() if moment else None
 
     def age(self, now: datetime) -> timedelta:
-        moment = _moment(self.opened_at)
+        moment = moment_of(self.opened_at)
         return now - moment if moment else timedelta()
 
 
@@ -341,7 +340,7 @@ def safe(text: str) -> str:
 
 def command(text: str) -> str:
     if not is_command(text):
-        raise SourceError(f"--command needs one line of at most {LONGEST_COMMAND} characters without control characters")
+        raise SourceError(f"--command needs one line of at most {LONGEST_COMMAND} characters without control characters or characters that do not show")
     plain = HASH.sub("x", text)
     if masked(plain) != plain:
         raise SourceError("--command holds a text that looks like a secret. Name a variable or a file in its place")
@@ -349,7 +348,7 @@ def command(text: str) -> str:
 
 
 def is_command(text: object) -> bool:
-    return isinstance(text, str) and bool(text.strip()) and len(text) <= LONGEST_COMMAND and not any(unicodedata.category(char).startswith("C") for char in text)
+    return isinstance(text, str) and bool(text.strip()) and len(text) <= LONGEST_COMMAND and seen.shows(text)
 
 
 def move_old() -> None:
@@ -386,7 +385,7 @@ def _move(place: Path) -> None:
 
 def _forget(name: str, before: list[Task]) -> None:
     for task in before:
-        closed = _moment(dict(task.closed).get("at", ""))
+        closed = moment_of(dict(task.closed).get("at", ""))
         if closed and seen.now() - closed > KEPT_FOR:
             (root() / name / TASKS / f"{task.number}.json").unlink(missing_ok=True)
 
@@ -405,7 +404,7 @@ def _task(name: str, place: Path) -> Task | None:
     kind, again = found.get("kind"), found.get("again", 0)
     if kind not in (DO, ANSWER, DECIDE) or not texts["text"] or texts["record"] and not RECORD.fullmatch(texts["record"]):
         return None
-    if not isinstance(commands, list) or len(commands) > MOST_COMMANDS or not all(map(is_command, commands)) or commands and kind != DO:
+    if not isinstance(commands, list) or len(commands) > MOST_COMMANDS or not all(map(is_command, commands)) or commands and kind == ANSWER:
         return None
     if not isinstance(options, list) or not all(isinstance(one, str) and seen.clean(one, LONGEST) for one in options) or (len(options) in OPTIONS) != (kind == DECIDE) or options and kind != DECIDE:
         return None
@@ -493,10 +492,10 @@ def _changed(place: Path) -> int:
         return 0
 
 
-def _moment(text: str) -> datetime | None:
+def moment_of(text: str) -> datetime | None:
     try:
         found = datetime.fromisoformat(text)
-        return found if found.tzinfo and found.astimezone(UTC) else None
+        return found if found.tzinfo and found.astimezone(UTC) and found.astimezone() else None
     except (ValueError, OverflowError):
         return None
 

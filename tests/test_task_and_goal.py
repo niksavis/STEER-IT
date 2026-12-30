@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, frames, goal_page, listing, needs, openings, scene, spotlight, watch, team
+from steer_it import cockpit, frames, goal_page, listing, needs, openings, person_page, scene, spotlight, watch, team
 from steer_it.goals import History
 from steer_it.progress import Progress
 from steer_it.session import Group, Session, SourceError
@@ -145,7 +145,7 @@ class GoalsPage(unittest.TestCase):
             for width in (80, 168):
                 goals.wanted, goals.entered = "shop", width < openings.BESIDE
                 with mock.patch.object(needs, "blocks", return_value=[("shop", "Open", [], []), ("mill", "Bake", [], [])]):
-                    opened, _ = watch._opened(starter, cockpit.View(), None, goals, known, mock.Mock(aims={}), [], width, False, False, False, mock.Mock(), mock.Mock())
+                    opened, _ = watch._opened(starter, cockpit.View(), None, person_page.Tasks(), goals, known, mock.Mock(aims={}), [], width, False, False, False, mock.Mock(), mock.Mock())
                 shown = "\n".join(line.text for line in opened.fill(width, 30))
                 with self.subTest(failed=failed, width=width):
                     self.assertEqual("The tracker could not be read" in shown, failed)
@@ -176,7 +176,7 @@ class GoalsPage(unittest.TestCase):
             for width in (80, 100, 168):
                 for name in ("acme", *names):
                     goals.wanted, goals.entered = name, width < openings.BESIDE
-                    opened, _ = watch._opened(starter, cockpit.View(), None, goals, known, mock.Mock(aims={}), [], width, False, False, False, mock.Mock(), mock.Mock())
+                    opened, _ = watch._opened(starter, cockpit.View(), None, person_page.Tasks(), goals, known, mock.Mock(aims={}), [], width, False, False, False, mock.Mock(), mock.Mock())
                     shown[width, name] = [line.text for line in opened.fill(width, 30)]
         return shown
 

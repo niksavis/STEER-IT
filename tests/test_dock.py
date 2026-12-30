@@ -9,7 +9,7 @@ from pathlib import Path
 import unittest
 from unittest import mock
 
-from steer_it import cockpit, cockpit_rules, engine, herdr, mouse, opening, openings, scene, team, watch
+from steer_it import cockpit, cockpit_rules, engine, herdr, mouse, opening, openings, person_page, scene, team, watch
 from steer_it.session import Group, Session, SourceError
 from tests.test_cockpit import NOW, one
 from tests.test_engine import Hosting, wait_until
@@ -259,6 +259,12 @@ class Ending(Hosting):
         self.assertEqual(self._panes(windows[0].handle), [pane])
 
 
+def _said(value):
+    if isinstance(value, Exception):
+        raise value
+    return value
+
+
 class InAHerdrPane(unittest.TestCase):
     def test_the_keyboard_is_here_only_when_herdr_says_that_the_pane_of_the_cockpit_has_it(self):
         self.enterContext(mock.patch.dict(os.environ, {"HERDR_ENV": "1", "HERDR_PANE_ID": "w1:p7"}))
@@ -300,6 +306,16 @@ class InAHerdrPane(unittest.TestCase):
                 hosting.viewers.return_value = viewers
                 self.assertIs(opener.keyboard_here(), here)
         self.assertEqual(set(asked), {("w1:p7", "/none/second.sock", None), ("w1:p9", None, None)})
+
+    def test_the_cockpit_is_on_the_screen_only_in_front_with_a_person_whose_keyboard_is_there(self):
+        self.enterContext(mock.patch.object(herdr, "place_of", return_value=("w1:p1", {})))
+        opener = opening.Opener(mock.create_autospec(engine.TmuxEngine, instance=True))
+        opener.hosting.docked.return_value = None
+        for front, viewers, focused, here in ((None, [1], True, True), ("@4", [1], True, False), (None, [], True, False), (None, [1], False, False), (engine.EngineError("gone"), [1], True, False), (None, engine.EngineError("gone"), True, False)):
+            with self.subTest(front=front, viewers=viewers, focused=focused), mock.patch.object(herdr, "focused", return_value=focused):
+                opener.hosting.shown.side_effect = lambda front=front: _said(front)
+                opener.hosting.viewers.side_effect = lambda viewers=viewers: _said(viewers)
+                self.assertIs(opener.on_screen(), here)
 
     def test_one_person_who_is_not_known_refuses_the_action_and_each_person_is_asked_at_the_same_time(self):
         opener = opening.Opener(mock.create_autospec(engine.TmuxEngine, instance=True))
@@ -384,7 +400,7 @@ class Opened(Stubbed):
             for sessions in ([one("fig")], [one("fig", Group.WAITING), one("kiwi")]):
                 with self.subTest(typing=typing, sessions=len(sessions)):
                     self._drawn(view, sessions, None)
-                    opened, keys = watch._opened(starter, view, view.selected(), openings.Goals(), mock.Mock(), mock.Mock(), [], 100, True, typing, False, mock.Mock(), mouse.Mouse())
+                    opened, keys = watch._opened(starter, view, view.selected(), person_page.Tasks(), openings.Goals(), mock.Mock(), mock.Mock(), [], 100, True, typing, False, mock.Mock(), mouse.Mouse())
                     lines = self._drawn(view, sessions, opened, keys, rows=12)
                     title = next(line for line in lines if line.startswith("── fig "))
                     self.assertIn(told, title)

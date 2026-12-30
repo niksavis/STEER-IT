@@ -14,6 +14,7 @@ from steer_it.seat import installed_as, started
 from steer_it.session import private, state_folder
 
 FORMAT = 1
+UNSEEN = ((0x34F, 0x34F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x2800, 0x2800), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0x13441, 0x13442), (0x16FE4, 0x16FE4), (0x1D159, 0x1D159), (0xE0000, 0xE0FFF))
 FOLDER = "seen"
 ORCHESTRATOR = "Orchestrator"
 OVERSEER = "Overseer"
@@ -116,6 +117,10 @@ def live(record: dict) -> bool:
 
 def reserved(name: object, holder: str) -> bool:
     return isinstance(name, str) and name.strip().casefold() == holder.casefold()
+
+
+def shows(text: str) -> bool:
+    return text.isprintable() and not any(first <= ord(each) <= last for each in text for first, last in UNSEEN)
 
 
 def clean(text: str, limit: int) -> str:

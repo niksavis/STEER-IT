@@ -42,7 +42,7 @@ if not os.fork():
     open("part", "w").write(done.stdout)
     os.replace("part", "left")"""
 BARE = ("/usr/bin/env", "-u", "CLAUDECODE", "-u", "CLAUDE_CODE_SESSION_ID")
-SCREEN = {"page", "box", "chosen", "toggles", "part", "size", "at", "actions", "tabs"}
+SCREEN = {"page", "box", "chosen", "toggles", "part", "for_you", "size", "at", "actions", "tabs"}
 LIVE = """import os, subprocess, sys
 place, *words = sys.argv[1:]
 own = subprocess.Popen(words)
@@ -250,7 +250,7 @@ class StateOfTheCockpit(InAWorkspace):
         self.assertEqual(asked(lambda screen: screen["chosen"])["chosen"], {"tool": "claude", "number": 1, "id": "id-lead"})
 
     def test_each_page_and_each_box_has_its_name(self):
-        for given, name in (((True, True, True, True), "goals"), ((False, True, True, True), "docked"), ((False, False, True, True), "beside"), ((False, False, False, True), "screen"), ((False, False, False, False), "cards")):
+        for given, name in (((True, True, True, True, True), "tasks"), ((False, True, True, True, True), "goals"), ((False, False, True, True, True), "docked"), ((False, False, False, True, True), "beside"), ((False, False, False, False, True), "screen"), ((False, False, False, False, False), "cards")):
             with self.subTest(name):
                 self.assertEqual(watch._page(*given, "cards"), name)
         starter = watch.Starter(self.root)

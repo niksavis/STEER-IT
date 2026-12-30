@@ -119,6 +119,12 @@ class MouseTest(unittest.TestCase):
         at = next(at for at, line in enumerate(lines) if "Number: 1_" in line.text)
         self.assertEqual(self.mice.act(click(at + 1, lines[at].text.index("[Esc]") + 2), lines, 3.0), ("key", "\x1b"))
 
+    def test_a_character_counts_the_columns_that_the_terminal_gives_it(self):
+        for characters, width in (("\u261d\u26f9\u270c\u270d\u3248\u324f\U0001f3cb\U0001f3cc\U0001f574\U0001f575\U0001f590\u302e\u302f\U00016ff0\U00016ff1\u4eca", 2), ("\u1715\u1734\u1b44\u1baa\u1bf2\ua953\ua9c0\U000111c0\U0001134d\U0001d165\U0001d16d\U0001d172a", 1), ("\u0301\u05b0\u3099", 0)):
+            for character in characters:
+                with self.subTest(f"{ord(character):x}"):
+                    self.assertEqual(cockpit.width_of(character), width)
+
     def test_a_mouse_event_is_one_token(self):
         self.assertEqual(cockpit.tokens(f"{click(2)}b{click(2, end='m')}"), [click(2), "b", click(2, end="m")])
 

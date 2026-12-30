@@ -12,7 +12,7 @@ from steer_it.cockpit_peer import Peer
 LONGEST = 65536
 MOST = 10_000
 TOOLS = ("claude", "codex", "copilot")
-PAGES = ("cards", "board", "list", "goals", "screen", "docked", "beside")
+PAGES = ("cards", "board", "list", "tasks", "goals", "screen", "docked", "beside")
 BOXES = ("panel", "goal", "goal-question", "stop", "keys", "note", "question", "number")
 TOGGLES = ("usage", "details", "changes", "ended", "helpers", "idle", "mouse")
 ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{0,63}")
@@ -77,7 +77,7 @@ def wait(reply: dict) -> int | None:
 
 
 def screen(found: object) -> dict | None:
-    if not isinstance(found, dict) or found.keys() != {"page", "box", "chosen", "toggles", "part", "size", "at"}:
+    if not isinstance(found, dict) or found.keys() != {"page", "box", "chosen", "toggles", "part", "for_you", "size", "at"}:
         return None
     toggles, size, at = found["toggles"], found["size"], found["at"]
     known = (
@@ -86,6 +86,7 @@ def screen(found: object) -> dict | None:
         and (found["chosen"] is None or chosen(found["chosen"]) is not None)
         and isinstance(toggles, dict) and toggles.keys() == set(TOGGLES) and all(isinstance(on, bool) for on in toggles.values())
         and (found["part"] is None or _part(found["part"]))
+        and _number(found["for_you"])
         and isinstance(size, dict) and size.keys() == {"columns", "rows"} and all(_number(each) for each in size.values())
         and isinstance(at, float)
     )

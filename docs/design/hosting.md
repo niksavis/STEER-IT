@@ -2,7 +2,7 @@
 
 Record: steerly-ugvocr.46806, goal steerly-ugvocr. Status: design, no code. Date: 2026-12-18.
 
-STEER-IT runs its own hidden tmux server and shows every agent session in it. The person runs `steer-it`, sees the cockpit full screen, and moves between the cockpit and the sessions with F12, F9, F10 and F6, or a click on a tab. The person's own tmux server and tmux config stay untouched. tmux sits behind one small Python interface, so another engine, such as an emulator of STEER-IT's own, can replace it later.
+STEER-IT runs its own hidden tmux server and shows every agent session in it. The person runs `steer-it`, sees the cockpit full screen, and moves between the cockpit and the sessions with F12, F9, F10, F8 and F6, or a click on a tab. The person's own tmux server and tmux config stay untouched. tmux sits behind one small Python interface, so another engine, such as an emulator of STEER-IT's own, can replace it later.
 
 Limits first:
 
@@ -69,6 +69,7 @@ bind -n TripleClick1Status select-window -t =
 - The inner `if` runs `last-window` only when a last window exists. That avoids the "No last window" message.
 - F10 and F9 run only when the session has more than one window. That avoids the "No next window" message. `next-window` and `previous-window` wrap around by themselves.
 - tmux reads a second click within the double-click time as `DoubleClick1Status`, also on another tab (measured on tmux 3.6). So the double-click and triple-click keys also select the tab under the mouse.
+- F8 in a tab goes to the pane of the cockpit, and the cockpit opens the list of the tasks for the person. Codex uses F8 to turn its voice on or off, and in a tab that key no longer reaches it.
 - F6 in a tab goes to the pane of the cockpit, and the cockpit shows the next waiting session. A digit in the cockpit opens no tab: a person who types an answer in the wrong place must not land in another session.
 - STEER-IT loads the tab settings and the tab keys again at each `start`, so an engine that already runs gets them too.
 
@@ -81,7 +82,7 @@ The wheel and F7 have bindings, and the table `copy-mode-vi` holds only the keys
 - In the copy mode, Space sets the start of a mark and Enter copies up to the cursor. `mode-keys vi` is set because the letter under the cursor is then part of the mark.
 - A drag with the mouse has no binding, so it marks nothing in a tab. With Shift, most terminal programs mark the text themselves and tmux does not see the drag. The guide names that way for every tab; it was not tried in a real terminal program. A program that asked for the mouse gets it as before. steerly-lnxrvm.85385 holds the copy with a drag. tmux names the place where the button goes up, so a drag that ends on the bar or on the line at the top reaches another binding than one that ends in the tab. And after a drag to the edge of the tab, tmux goes on to scroll (measured on tmux 3.6).
 - `copy-mode -e` ends the mode at the last line. While a mark is set, the wheel and PgDn stop at the last line and keep the mark. The test for it is `selection_active`: newer versions of tmux set `selection_present` to 0 while the mark is empty (measured on tmux 3.6).
-- F6, F9, F10 and F12 keep their bindings, because tmux looks in the root table when the table of the mode has no binding. A tab that the cockpit opens or docks leaves the mode first, so the keys of the person reach the program.
+- F6, F8, F9, F10 and F12 keep their bindings, because tmux looks in the root table when the table of the mode has no binding. A tab that the cockpit opens or docks leaves the mode first, so the keys of the person reach the program.
 - `set-clipboard external`: tmux writes the copied text to the terminal with OSC 52. A program in a tab cannot write to the clipboard that way, and it cannot read what the person copied in another tab. So Claude Code and Codex can say "copied" although nothing arrived (measured). The rule stays, because a tool in the wall could otherwise put a command there that the person pastes into a shell outside the wall.
 - tmux does not write to the clipboard while it still redraws the window. That can lose a copy only when a program sends the keys all at the same moment (measured).
 

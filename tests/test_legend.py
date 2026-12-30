@@ -129,7 +129,7 @@ class Legends(unittest.TestCase):
             with self.subTest(room=room):
                 self.assertLessEqual(len(lines), room)
                 self.assertIn(note, text)
-                for key in ("PgUp PgDn", "F6", "Enter", "Del", "Space", "Esc"):
+                for key in ("PgUp PgDn", "F6", "f F8", "Enter", "Del", "Space", "Esc"):
                     self.assertIn(key, text)
 
 

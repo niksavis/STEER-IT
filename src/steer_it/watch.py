@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, cockpit_turn, codex, consent, copilot, engine, exchange_notice, goal, goal_form, goal_page, goal_propose, goal_yes, goals as goal_records, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, room_notice, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
+from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, cockpit_turn, codex, consent, copilot, engine, exchange_notice, goal, goal_form, goal_page, goal_propose, goal_yes, goals as goal_records, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, person_box, person_page, privacy, progress, prompts, resolver, room_notice, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
 from steer_it.cockpit_rules import Place
 from steer_it.needs import collect, visible
 from steer_it.question import open_by, stamp
@@ -169,6 +169,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     acting = cockpit_act.Acting(listener.actions)
     signal.signal(signal.SIGWINCH, lambda *_: _wake(waker))
     goals = openings.Goals()
+    tasks = person_page.Tasks(lambda: opener.hosting is not None and opening.of_an_agent(opener.hosting), opener.on_screen)
     reading = False
     aim, digits = Aim(), Digits()
     marked: set[str] = set()
@@ -184,7 +185,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     rest = Rest()
     bottom: list[cockpit.Line] = []
     while True:
-        saved_at = folder_stamps()
+        saved_at = folder_stamps(), person_box.stamp()
         if collected_at is None or time.monotonic() - collected_at >= CHECK_EVERY:
             sessions, problems = claude_sessions.read()
             others, other_problems = collect((codex, copilot))
@@ -293,9 +294,11 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             opener.fit(share_of)
             fitted = size
         typing = docking and opener.typing()
-        opened, bar = _opened(starter, view, chosen_row, goals, known, found, everything, columns, docking, typing, reading, opener, mice)
-        asks = "" if docking or starter.popup else question(asking, view.call(), starter)
-        if sizing.text and (asks or docking or goals.open or starter.popup or starter.mode or view.call()):
+        tasks.refresh()
+        view.for_you = len(tasks.asked)
+        opened, bar = _opened(starter, view, chosen_row, tasks, goals, known, found, everything, columns, docking, typing, reading, opener, mice)
+        asks = "" if docking or starter.popup or tasks.open else question(asking, view.call(), starter)
+        if sizing.text and (asks or docking or goals.open or tasks.open or starter.popup or starter.mode or view.call()):
             sizing.close()
             starter.closed(room_notice.NOTHING)
         gives = sizing.text
@@ -308,9 +311,10 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         if opened is not None and fronted != size:
             front = _picture(view, loud, columns, rows, [], feed, "", None).page
         fronted = size
+        for_you = tasks.above_the_keys(view, time.time(), columns, rows) if opened is None else []
         for said in (asks, later(asking, docking, view.call(), opened is None)):
             view.asks = "" if waits or gives else said or hidden
-            bottom = [*_bottom([], columns, noticed)[:-1], *_bottom([], columns, held_back, said if waits or gives else "", HELD_LINES)[:-1], *(cockpit.key_lines(confirms, columns, 1) if confirms else []), *_bottom(bar, columns)]
+            bottom = [*_bottom([], columns, noticed)[:-1], *_bottom([], columns, held_back, said if waits or gives else "", HELD_LINES)[:-1], *(cockpit.key_lines(confirms, columns, 1) if confirms else []), *for_you, *_bottom(bar, columns)]
             picture = partial(_picture, view, loud, columns, rows, bottom, feed, acting.text(note_room) or visible(starter.told), opened)
             screen = picture()
             if not asks or readable(asks, screen.lines):
@@ -328,20 +332,20 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         front = screen.page if opened is None else front
         if not privacy.own_view():
             opener.text_gone()
-        listener.publish(shows := cockpit_state.picture(view, _page(goals.open, typing, docking, reading, front), _box(starter, asks, digits.typed), mice.on, columns, rows, cockpit_turn.part(view, goals)), sessions)
+        listener.publish(shows := cockpit_state.picture(view, _page(tasks.open, goals.open, typing, docking, reading, front), _box(starter, asks, digits.typed), mice.on, columns, rows, cockpit_turn.part(view, goals), len(tasks.asked)), sessions)
         acting.drawn(view, shows)
         digits.paint(view.numbers_now(), time.monotonic())
         aim.paint(target.key if (target := view.asking() or view.selected()) else None, time.monotonic())
         if starter.stopping is None or any(starter.asked(columns - 4)[:12] in line.text for line in lines):
             starter.seen()
         prompts.shown_now(seen, marked)
-        watching = reading and not (starter.mode or starter.popup or goals.open)
+        watching = reading and not (starter.mode or starter.popup or tasks.open or goals.open)
         wait = min(collected_at + CHECK_EVERY - time.monotonic(), digits.left(time.monotonic()))
         until = time.monotonic() + (min(wait, DOCK_REST) if docking and rest.moving else wait)
         while True:
             left = max(until - time.monotonic(), 0)
             ready = select.select([sys.stdin, woken], [], [], min(left, STATES_EVERY))[0]
-            if ready or left <= STATES_EVERY or folder_stamps() != saved_at:
+            if ready or left <= STATES_EVERY or (folder_stamps(), person_box.stamp()) != saved_at:
                 break
             if watching:
                 drawn = _paint(picture().lines, columns, rows, colour, drawn)
@@ -357,7 +361,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 if not acting.key(key):
                     continue
                 aim.pressed(key)
-                view.over = _over(starter, goals.open, docking, reading)
+                view.over = _over(starter, tasks.open, goals.open, docking, reading)
                 level = next(iter(view.levels()), "")
                 if digits.typed and (key == ESCAPE or (key in NEEDS_NUMBER and digits.unknown())):
                     _back(view, digits)
@@ -369,6 +373,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         seen_now = next((row.key for row in view.rows if row.session is in_front), None) if in_tab else view.chosen
                         if waiting := view.wait_besides(seen_now):
                             view.choose(waiting.number)
+                            tasks.leave()
                             starter.told, goals.open = opener.turn_to(waiting.session), False
                             docking = opener.docked()
                             size, collected_at = None, None
@@ -376,7 +381,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         continue
                 if starter.popup[:1] == (openings.HELP,) and not mouse.is_event(key):
                     starter.popup = ()
-                    if key in (ESCAPE, team.ALL_KEYS, " ", *"\r\n"):
+                    if tasks.open or key in (ESCAPE, team.ALL_KEYS, " ", *"\r\n"):
                         continue
                 if starter.popup:
                     if (not mouse.is_event(key) or mice.act(key, lines, time.monotonic())) and _box_closed(starter, opener, key):
@@ -384,16 +389,19 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         break
                     if not docking or key != CLOSE_KEYS[1]:
                         continue
-                if mouse.is_event(key):
+                if clicked := mouse.is_event(key):
                     kind, value = mice.act(key, lines, time.monotonic()) or ("", "")
                     if not kind or starter.mode:
                         continue
                     if kind in ("row", "open"):
                         if not view.choose(int(value)):
                             continue
-                        if kind == "row":
+                        if kind == "row" or tasks.open:
                             starter.press("", shown)
                             continue
+                    elif kind == "wheel" and tasks.open:
+                        tasks.wheel(int(value))
+                        continue
                     elif kind == "wheel" and goals.open:
                         goals.move(BOARD_STEP * int(value))
                         continue
@@ -401,6 +409,15 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         view.scroll.wheel(int(value))
                         continue
                     key = mouse.arrow(int(value)) if kind == "wheel" else "\r" if kind == "open" else str(value)
+                if tasks.open:
+                    if tasks.press(key, clicked):
+                        continue
+                    if key == DOCK_KEY:
+                        if not _to_the_asker(tasks, view):
+                            continue
+                        goals.open = False
+                    elif key not in (mouse.KEY, team.ALL_KEYS, "q"):
+                        continue
                 if starter.swallows(key):
                     continue
                 if sizing.text:
@@ -449,6 +466,13 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     break
                 if key == goal_propose.KEY and proposed:
                     starter.answer(proposed, proposals, goals, known.standing.result.history, {one.id: one.name for one in listed if one.id and one.name})
+                    break
+                if key in (person_page.KEY, cockpit.FOR_YOU):
+                    if docking:
+                        opener.undock()
+                        size, collected_at = None, None
+                    goals.open = docking = False
+                    tasks.turn(view)
                     break
                 if key == ESCAPE and level == "goals" and goals.leave():
                     continue
@@ -526,7 +550,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     if view.said:
                         starter.told = view.said
                     _keep(key, view, was_away)
-        in_a_box = goals.open and not acting.own_goals or reading or _box(starter, asks, digits.typed) is not None
+        in_a_box = tasks.open or goals.open and not acting.own_goals or reading or _box(starter, asks, digits.typed) is not None
         acting.take(view, lambda: Place(in_a_box, docking, note_room < cockpit_act.LEAST_ROOM, opener.keyboard_here()), partial(cockpit_turn.plan, view=view, goals=goals, columns=columns, rows=rows))
 
 
@@ -760,12 +784,12 @@ def _box_closed(starter: Starter, opener: opening.Opener, key: str) -> bool:
     return first_look and key == consent.KEY
 
 
-def _page(goals: bool, typing: bool, docking: bool, reading: bool, front: str) -> str:
-    return "goals" if goals else "docked" if typing else "beside" if docking else "screen" if reading else front
+def _page(tasks: bool, goals: bool, typing: bool, docking: bool, reading: bool, front: str) -> str:
+    return "tasks" if tasks else "goals" if goals else "docked" if typing else "beside" if docking else "screen" if reading else front
 
 
-def _over(starter: Starter, goals: bool, docking: bool, reading: bool) -> tuple[str, ...]:
-    return tuple(name for name, shows in (("keys", starter.popup[:1] == (openings.HELP,)), ("goals", goals), ("docked", docking), ("screen", reading)) if shows)
+def _over(starter: Starter, tasks: bool, goals: bool, docking: bool, reading: bool) -> tuple[str, ...]:
+    return tuple(name for name, shows in (("keys", starter.popup[:1] == (openings.HELP,)), ("tasks", tasks), ("goals", goals), ("docked", docking), ("screen", reading)) if shows)
 
 
 def _keep(key: str, view: cockpit.View, was_away: bool) -> None:
@@ -798,6 +822,7 @@ def _opened(
     starter: Starter,
     view: cockpit.View,
     row: cockpit.Row | None,
+    tasks: person_page.Tasks,
     goals: openings.Goals,
     known: Known,
     found: needs.Context,
@@ -809,7 +834,7 @@ def _opened(
     opener: opening.Opener,
     mice: mouse.Mouse,
 ) -> tuple[scene.Opened | None, cockpit.Bar]:
-    view.over = _over(starter, goals.open, docking, reading)
+    view.over = _over(starter, tasks.open, goals.open, docking, reading)
     if (panel := starter.panel) is not None:
         return scene.Opened("New session", "", "[Esc] close, nothing starts", starter.fill, panel.wants()), panel.keys(starter.taken())
     if (form := starter.form) is not None:
@@ -822,6 +847,8 @@ def _opened(
         return openings.keys(view, "turn off" if consent.read_sessions() else "turn on", "let the mouse mark text" if mice.on else "use the mouse here", notes, columns), [("Esc", team.back(view)), *team.keys(view)]
     if starter.popup:
         return openings.note(starter.popup[0], starter.popup[1:], columns), []
+    if tasks.open:
+        return tasks.opened(view, time.time()), tasks.bar(view)
     if goals.open:
         if not (root := starter.workspace):
             return openings.without_goals(f"The goals need a workspace, a folder that holds {resolver.FILE}. Run steer there.", team.back(view)), [("Esc", team.back(view)), ("s", "new session")]
@@ -844,6 +871,15 @@ def _paint(lines: list[cockpit.Line], columns: int, rows: int, colour: bool, dra
     painted += [cockpit.painted(cockpit.Line(""), columns, colour)] * (rows - len(painted))
     _draw(painted, drawn)
     return painted
+
+
+def _to_the_asker(tasks: person_page.Tasks, view: cockpit.View) -> bool:
+    row = tasks.asker(tasks.task, view).row if tasks.task else None
+    if row is None or not view.tabs or not view.choose(row.number):
+        tasks.told = person_page.NO_TABS if row and not view.tabs else person_page.NOT_IN_LIST
+        return False
+    tasks.leave()
+    return True
 
 
 def _opens(key: str, view: cockpit.View) -> bool:
