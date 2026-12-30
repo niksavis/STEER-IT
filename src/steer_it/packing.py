@@ -125,7 +125,7 @@ def _cell(canvas: Canvas, line: int, left: int, widths: Widths, row: Row, groupe
     chosen, number = row.key == stand.view.chosen, str(stage.number(row))
     canvas.places[line].append((left, left + widths.size - widths.gap, row.number))
     if chosen:
-        canvas.put(line, left, "█", PICK)
+        canvas.put(line, left, "▌", PICK)
     (said, style), _ = listing.state_words(stand, row, 0)
     sign, _, word = said.partition(" ")
     at, look = left + 1, named(row)

@@ -14,12 +14,12 @@ class Packed(unittest.TestCase):
             with self.subTest(count=count, columns=columns, rows=rows):
                 self.assertEqual(listed(screen), {row.number for row in view.rows})
                 for row in view.rows:
-                    cells = [line.text[left:right] for line in screen.lines for left, right, number in line.places if number == row.number and re.match(r"[ █] *\d+[!●◐○·?]", line.text[left:right])]
+                    cells = [line.text[left:right] for line in screen.lines for left, right, number in line.places if number == row.number and re.match(r"[ ▌] *\d+[!●◐○·?]", line.text[left:right])]
                     if not cells:
                         self.assertTrue(row.waits, row.name)
                         self.assertRegex("\n".join(texts(screen)), rf"┃! *{row.number}  {row.name}")
                         continue
-                    self.assertRegex(cells[0], rf"[ █] *{row.number}[!●◐○·?][ ▌]{row.name[:2]}")
+                    self.assertRegex(cells[0], rf"[ ▌] *{row.number}[!●◐○·?][ ▌]{row.name[:2]}")
                     self.assertIn(cockpit.tool_of(row, 3), cells[0])
                     self.assertRegex(cells[0], r"\d+[mh]")
 
@@ -29,7 +29,7 @@ class Packed(unittest.TestCase):
         for line in screen.lines:
             for left, right, number in line.places:
                 cell = line.text[left:right]
-                if found := re.match(r"█? *(\d+)[!●○·?]", cell):
+                if found := re.match(r"▌? *(\d+)[!●○·?]", cell):
                     self.assertEqual(int(found[1]), number)
 
     def test_the_cells_keep_the_order_of_the_numbers_when_a_session_waits(self):
