@@ -315,7 +315,7 @@ class TakeOver(OwnTab):
 
     def copied(self, starts, role, calls):
         self.touch("copies")
-        with mock.patch.object(restart, "SEEN_WITHIN", 1.0):
+        with self.seen_within(1.0, after=lambda: any((each["pid"], each["sessionId"]) == (self.entered()["process"]["pid"], "copy") for each in claude._entries())):
             code, out, err = starts()
         self.assertEqual((code, len(self.tab_calls())), (1, calls), out + self.tab.text)
         self.assertNotIn("goes on with the same conversation", out)
@@ -334,9 +334,7 @@ class TakeOver(OwnTab):
 
     def test_a_process_whose_conversation_nobody_saw_holds_no_role(self):
         self.pid = self.window_in_tab()
-        looks = restart._opened_it
-        unreadable = mock.patch.object(role_holder, "shows", side_effect=SourceError("the list of Claude Code is not readable"))
-        with unreadable, mock.patch.object(restart, "SEEN_WITHIN", 0), mock.patch.object(restart, "_opened_it", lambda *asked: self.entered() and looks(*asked)):
+        with mock.patch.object(role_holder, "shows", side_effect=SourceError("the list of Claude Code is not readable")), self.seen_within(0.5, after=self.entered):
             code, out, err = self.take("y")
             self.assertEqual(code, 1, out)
             self.assertIn("the list of Claude Code is not readable", err)
@@ -987,7 +985,7 @@ class TakeOver(OwnTab):
     def test_a_takeover_whose_program_does_not_open_the_conversation_did_not_come_back(self):
         self.pid = self.window_in_tab()
         self.touch("no conversation")
-        with mock.patch.object(restart, "SEEN_WITHIN", 1.5):
+        with self.seen_within(1.5, after=self.tab_calls):
             code, out, err = self.take("y")
         self.assertEqual((code, len(self.tab_calls())), (1, 1))
         self.assertNotIn("goes on with the same conversation", out)
