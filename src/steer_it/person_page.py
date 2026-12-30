@@ -47,14 +47,14 @@ LOST = "This text was not sent, because its task is not open now. It goes away w
 NO_WORDS = "Type an answer first"
 NOT_IN_LIST = "This session is not in the list now, so no tab opens"
 NO_TABS = "This STEER-IT runs without tabs, so go to the session yourself"
-BY_ITSELF = "This session hears your answer by itself when it rests, nothing is typed in it, and no window outside STEER-IT can show it."
+HAS_HOOK = "The message hooks of STEER-IT run in this session and can tell it that your answer waits. Without such a notice, it reads your answer when it looks for it."
 NO_HOOK = "STEER-IT does not see its message hooks in this session. Without them the session gets no notice, and reads your answer when it looks for it."
 LOOKS = "This session reads your answer when it waits for it or looks for it. It gets no notice."
 CLOSED_CLAUDE = "This session does not run now. When you open it again, it hears your answer by itself only with the message hooks of STEER-IT."
 CLOSED = "This session does not run now. When you open it again with steer attach, its first message says that an answer waits."
 UNSEEN = "STEER-IT does not see which session in its list asked this. That session reads your answer when it looks for it."
 TAKEN_BACK = "Your answer is taken back. The task is open again"
-NO_TAB = "STEER-IT does not know the tab of this session, so it opens none. Copy the text above into the session"
+NO_TAB = "STEER-IT cannot prove which tab it is, so it opens none. Copy the text above into the session"
 TO_COPY = "If your answer stays unread, copy this text into the session:"
 NOBODY = "STEER-IT does not know which session asked this, so no session hears your answer by itself."
 
@@ -474,7 +474,7 @@ class Tasks:
             return [("↑↓", "choose"), ("Enter", "open"), out]
         if not task.is_open:
             goes = [("Enter", "go to the session")] if self._goes_on(task, view) else []
-            goes += [("↑↓", "scroll")] if self.last else []
+            goes += [("↑↓", "scroll")] if self.last and self.entered else []
             return [*goes, ("u", "take it back"), out] if not person_answer.is_read(task) else [out]
         if self._read_at[0] != _digest(task) and self.away:
             return [out]
@@ -661,7 +661,7 @@ def _way(asker: Asker) -> str:
         return UNSEEN
     if asker.tool != bring_kept.TOOL:
         return LOOKS
-    return BY_ITSELF if bring_kept.has_hook(asker.row.session.pid) else NO_HOOK
+    return HAS_HOOK if bring_kept.has_hook(asker.row.session.pid) else NO_HOOK
 
 
 def _to_copy(task: Task, answer: Answer) -> str:
