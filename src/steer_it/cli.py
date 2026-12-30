@@ -73,6 +73,8 @@ def main() -> int:
     command.add_argument("by", type=cockpit_change.lines, metavar="N", help=f"the lines to scroll, down when above 0 and up when below 0, at most {cockpit_turn.FARTHEST}")
     command = of_cockpit.add_parser(cockpit_turn.BACK, help=f"go back to the sessions: close the goals that an agent opened, or hide the details, the last changes and the ended sessions. {only}")
     command.set_defaults(run=cockpit_change.run, action=cockpit_turn.BACK)
+    command = of_cockpit.add_parser(cockpit_turn.LOAD, help="load the installed version of STEER-IT in the open cockpit, as the key c does: the tabs, the sessions, the selected session and the text of the answers stay, and when the new version does not start, the cockpit before it is back and says why. Only a person in a terminal and the Orchestrator that STEER-IT started can do it, not while the person uses the cockpit or a session waits on a permission or a choice, and the cockpit shows who did it. Prints one JSON line; changed is false when no newer version is installed")
+    command.set_defaults(run=cockpit_change.run, action=cockpit_turn.LOAD)
     command = of_cockpit.add_parser("open", help="without a name: start the cockpit with its tabs, without a terminal. With the name of a running background session of Claude Code: open it in a tab, behind the page that shows. Only a person in a terminal and the Orchestrator that STEER-IT started can do it. Prints one JSON line")
     command.set_defaults(run=cockpit_tab.open_)
     command.add_argument("name", nargs="?", help="the name of the session")

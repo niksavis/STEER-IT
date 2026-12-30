@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from steer_it import cockpit, engine, mouse, person_page, version, version_notice
+from steer_it import cockpit, cockpit_log, engine, mouse, person_page, version, version_notice
 
 VARIABLE = "STEER_IT_LOADS"
 NAME = "load.json"
@@ -19,6 +19,7 @@ LONGEST_REASON = 200
 TOGGLES = ("usage", "changes", "details", "board", "ended", "helpers", "idles")
 LOADS = "STEER-IT loads the installed version. Your sessions keep running. This takes a few seconds."
 LOADED = "STEER-IT {here} runs now, before it was {runs}"
+BY = "{told}. {who} loaded it"
 STAYS = "The installed STEER-IT did not start, so this cockpit still runs {runs}: {why}"
 NOT_NEWER = "no newer version is installed now"
 NO_SIGN = "it did not show its first screen within {seconds} seconds"
@@ -37,9 +38,9 @@ def find(sought: str, among: list[cockpit.Key]) -> cockpit.Key | None:
     return next((one for one in among if digest(one) == sought), None)
 
 
-def carry(view: cockpit.View, tasks: person_page.Tasks, reading: bool, mice: mouse.Mouse) -> Carried:
+def carry(view: cockpit.View, tasks: person_page.Tasks, reading: bool, mice: mouse.Mouse, who: str = "") -> Carried:
     chosen = digest(view.chosen) if view.chosen else ""
-    return {"format": FORMAT, "runs": version.running() or "", "chosen": chosen, "view": {name: bool(getattr(view, name)) for name in TOGGLES}, "reading": reading, "mouse": mice.on, "tasks": tasks.typed()}
+    return {"format": FORMAT, "runs": version.running() or "", "who": who, "chosen": chosen, "view": {name: bool(getattr(view, name)) for name in TOGGLES}, "reading": reading, "mouse": mice.on, "tasks": tasks.typed()}
 
 
 def restore(carried: Carried, view: cockpit.View, tasks: person_page.Tasks, mice: mouse.Mouse) -> bool:
@@ -67,7 +68,10 @@ def arrived() -> Carried | None:
 
 
 def told(carried: Carried | None) -> str:
-    return LOADED.format(here=version.running(), runs=engine.printable(str(carried["runs"]))) if carried else ""
+    if not carried:
+        return ""
+    loaded = LOADED.format(here=version.running(), runs=engine.printable(str(carried["runs"])))
+    return BY.format(told=loaded, who=carried["who"]) if carried.get("who") in (cockpit_log.PERSON, cockpit_log.LEAD) else loaded
 
 
 def shows(carried: Carried, hosting: engine.Engine) -> None:

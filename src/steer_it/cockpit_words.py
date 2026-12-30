@@ -8,6 +8,7 @@ NO_LIST, NO_TABS, NO_TMUX, CRASHED, NOT_OPEN, OTHER_FOLDERS = "no-list", "no-tab
 NO_SESSION, NO_TAB, TWO_TABS, OTHER_TAB, OPENS, IN_FRONT, NOT_FREE = "no-session", "no-tab", "two-tabs", "other-tab", "opens", "in-front", "not-free"
 BUSY, TYPED, TEXT = "busy-session", "typed", "text"
 SEEN, OF_A_PERSON, HAS_TABS, STILL_RUNS = "seen", "of-a-person", "has-tabs", "still-runs"
+NO_TABS_HERE, STARTS, LOOKS, OLD_AGAIN = "no-tabs-here", "starts", "looks", "old-again"
 UNSURE = rules.UNSURE
 REFUSED = (OTHER_USER, NOT_KNOWN, LEFT, CODEX)
 STEP = "A person makes a running session the Orchestrator once, in a terminal: steer move NAME --role orchestrator"
@@ -67,4 +68,8 @@ WORDS = {
     NO_ENDED: "no session has ended",
     NO_HELPER: "no idle helper is hidden",
     NO_IDLE: "no idle session is folded away",
+    NO_TABS_HERE: "this cockpit runs without the tabs of STEER-IT, so it cannot load another version. A person closes it with q and runs steer again",
+    STARTS: "busy: the cockpit starts a session now",
+    LOOKS: "the cockpit still reads the version that is installed. Ask again in some seconds",
+    OLD_AGAIN: "the installed version did not start, so the cockpit before it runs again and shows why",
 }

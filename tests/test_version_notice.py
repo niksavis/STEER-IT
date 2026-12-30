@@ -61,6 +61,17 @@ class TheLine(Installs):
         (self.bin / "steer").symlink_to(self.bin.parent / "tool" / "bin" / "steer")
         self.assertEqual(version_notice.newer(), version_notice.Installed(str(real.resolve() / "python"), "0.0.25"))
 
+    def test_an_install_that_the_line_does_not_know_yet_is_not_sure_and_is_read_at_once(self):
+        self.installs("STEER-IT 0.0.24")
+        self.assertFalse(self.notice.sure())
+        self.line()
+        self.assertTrue(self.notice.sure())
+        self.installs("STEER-IT 0.0.25")
+        self.assertFalse(self.notice.sure())
+        self.notice.refresh()
+        self.notice._looks.join(10)
+        self.assertEqual((self.notice.sure(), self.notice.new), (True, "0.0.25"))
+
     def test_no_line_without_a_version_that_is_newer(self):
         for says, code in (("STEER-IT 0.0.23", 0), ("STEER-IT 0.0.25rc1 x", 0), ("STEER-IT, run from its source folder, without a version", 0), ("STEER-IT 0.0.25", 1), ("", 0)):
             with self.subTest(says=says, code=code):

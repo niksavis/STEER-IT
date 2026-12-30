@@ -10,8 +10,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, cockpit_load, engine, home, mouse, person_box, person_page, version, version_notice
+from steer_it import cockpit, cockpit_load, cockpit_log, cockpit_words as words, engine, home, mouse, person_box, person_page, version, version_notice
 from steer_it.person_box import ANSWER, Task
+from tests import test_cockpit_state
+from tests.test_caller import CLAUDE, STEER
 from tests.test_engine import COCKPIT_LINE, wait_until
 from tests.test_host_start import Started
 
@@ -20,14 +22,16 @@ RUNS = """#!/bin/sh
 shift 3
 [ "$1" = --version ] && echo "STEER-IT {version}" && exit 0
 {then}
-exec {python} -B -P -c 'import sys
+exec {python} -B -P {program} "$@"
+"""
+PROGRAM = """import sys
 from steer_it import home, version, version_notice
 version_notice.Notice.refresh.__defaults__ = (1,)
 version.number = lambda: "{version}"
 home._start_server = lambda: ""
 from steer_it import cli
 sys.argv[0] = "steer"
-sys.exit(cli.main())' "$@"
+sys.exit(cli.main())
 """
 SIGNS = 'rm -f "$STEER_IT_LOADS"; '
 KEY = ("lime", "orchard", "claude", 0)
@@ -174,8 +178,10 @@ class Loads(Started):
 
 class InTheCockpit(Started):
     def build(self, number: str, then: str = "") -> str:
-        place = self.root / f"python-{number}"
-        place.write_text(RUNS.format(first="", then=then, version=number, python=shlex.quote(sys.executable)))
+        place, program = self.root / f"python-{number}", self.root / f"build-{number}" / "steer"
+        program.parent.mkdir(exist_ok=True)
+        program.write_text(PROGRAM.format(version=number))
+        place.write_text(RUNS.format(first="", then=then, version=number, python=shlex.quote(sys.executable), program=shlex.quote(str(program))))
         place.chmod(0o755)
         return str(place)
 
@@ -264,6 +270,71 @@ class InTheCockpit(Started):
         self.sees("FOR YOU: 1")
         self._press("Enter")
         self.sees("the apple tree")
+
+    def tool(self, name: str) -> str:
+        program = self.root / "lead" / name
+        program.parent.mkdir()
+        (self.root / "listed").mkdir()
+        program.write_text(CLAUDE.format(python=sys.executable, root=str(self.root)))
+        program.chmod(0o755)
+        return str(program)
+
+    def leads(self) -> None:
+        self.env = dict(os.environ)
+        self.lead = test_cockpit_state.Agent(self, "pear")
+        self.assertEqual(self.lead.begins("orchestrator", "pear"), ("", 0))
+        (entry,) = [json.loads(place.read_text()) for place in (self.root / "listed").glob("*.json")]
+        place = self.root / "agents.json"
+        place.write_text(json.dumps([*json.loads(place.read_text()), entry]))
+
+    def told(self) -> dict:
+        text, code = self.lead.run(*STEER, "cockpit", "load")
+        found = json.loads(text)
+        self.assertEqual((found["action"], code), ("load", 1 if found["code"] else 0), found)
+        return found
+
+    def loads(self) -> dict:
+        until = time.monotonic() + 60
+        while (found := self.told())["code"] in ("key", "limit", words.LOOKS, words.NOT_LISTED):
+            self.assertLess(time.monotonic(), until, found)
+            time.sleep(found["wait"] or 1)
+        return found
+
+    def stays(self, name: str) -> None:
+        try:
+            wait_until(lambda: self.chosen() == name, "the same session to be selected")
+        except AssertionError as error:
+            error.add_note(self.screen())
+            raise
+
+    def test_the_command_does_what_the_key_does_and_a_question_or_a_box_stops_it(self):
+        old = self.begins()
+        self.leads()
+        self.install("0.0.25", "echo 'ImportError: no such part'; exit 1")
+        self.sees("STEER-IT 0.0.25 is installed")
+        found = self.loads()
+        self.assertEqual((found["code"], found["changed"]), (words.HELD, False))
+        (question,) = person_box.every()
+        person_box.close(question, person_box.CLOSED)
+        self._press("?")
+        time.sleep(0.5)
+        found = self.loads()
+        self.assertEqual((found["code"], found["changed"]), ("box", False))
+        self._press("Escape")
+        self.assertEqual((self.hosting.cockpit(), cockpit_log.last()), (old, []))
+        found = self.loads()
+        self.assertEqual((found["code"], found["changed"]), (words.OLD_AGAIN, False))
+        self.sees("still runs 0.0.24", "ImportError: no such", "lime")
+        self.assertEqual(self.hosting.cockpit(), old)
+        self._press("Escape")
+        self.stays("lime")
+        self.install("0.0.26")
+        found = self.loads()
+        self.assertEqual((found["code"], found["changed"], self.hosting.cockpit().version), (None, True, "0.0.26"))
+        self.sees("STEER-IT 0.0.26 runs now, before it was 0.0.24. Orchestrator loaded it")
+        self.stays("lime")
+        self.assertEqual([(each["action"], each["who"]) for each in cockpit_log.last()], [("load", "Orchestrator")] * 2)
+        self.assertFalse(self.loads()["changed"])
 
 
 if __name__ == "__main__":

@@ -94,6 +94,11 @@ class Acting:
         self.chosen, self.turned = step.chosen, None if step.chosen else True
         return None
 
+    def leaves(self) -> str:
+        self.turned = None
+        self.actions.done({"loads": True})
+        return self.rules.shown.who if self.rules.shown else ""
+
     def drawn(self, view: cockpit.View, screen: dict) -> None:
         self.rules.drawn(self.clock())
         chosen, turned, self.chosen, self.turned = self.chosen, self.turned, None, None

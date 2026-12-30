@@ -89,6 +89,7 @@ These commands change the page of the open cockpit, as your keys do:
 | `steer cockpit set NAME STATE` | Turns `usage`, `details`, `changes`, `ended`, `helpers` or `idle` `on` or `off`. |
 | `steer cockpit scroll N` | Scrolls the list or the open goal by `N` lines, down above 0 and up below 0, at most 1000. The selected session stays. |
 | `steer cockpit back` | Closes the goals that an agent opened, or else hides the details, the last changes and the ended sessions. |
+| `steer cockpit load` | Loads the installed version, as the key `c` does. See [change the cockpit to a newer version](#change-the-cockpit-to-a-newer-version). |
 
 The rules of `choose` hold for them too: who may run them, the 10 seconds after your last key, the limit of 5 tries, the line with the name and the time, and the 2 seconds after a change. These rules come on top:
 
@@ -702,6 +703,7 @@ When a newer version is installed, the cockpit shows one line with both versions
 - The new version starts behind the old one. It takes the place of the old one only after it has drawn its first screen. When it does not start, the old cockpit goes on with all that it held and says why.
 - While a session starts, `c` changes nothing and says so.
 - In `steer --plain` and in Herdr, `c` does not work. The line then says what to do: press `q`, then run `steer`. Text that you typed and did not send is then gone.
+- The Orchestrator does the same with `steer cockpit load`. The command sends no key, and the rules of the [other commands for the cockpit](#the-cockpit-without-a-person) hold: it is refused after your last key, while a box, a form or a typed text is open, and while a session waits for your permission, your choice or an answer to a task. The line after the change then says who loaded it. The command answers when the new version has drawn its screen, or when the old one is back.
 - A STEER-IT that runs from its source folder, and a [second STEER-IT](#open-a-second-steer-it), show no such line.
 
 ### Names of older versions
