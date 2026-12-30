@@ -128,6 +128,15 @@ class Shows(Page):
         person_box.goes_on(PLUM, "plum-2")
         self.assertRegex(self.text(), r"decide +plum +0m")
 
+    def test_a_step_to_the_session_that_opens_no_tab_says_the_true_reason(self):
+        for key, reason in ((PLUM, "runs without tabs"), (CLOSED, "is not in the list now")):
+            with self.subTest(key=key):
+                self.add(key, SIGN_IN)
+                self.opens()
+                self.page.chosen = person_page._id(next(task for task in self.page.asked if task.key == key))
+                self.assertFalse(watch._to_the_asker(self.page, self.view))
+                self.assertIn(reason, self.text(150, 46))
+
     def test_control_characters_of_a_task_never_reach_the_screen(self):
         task = self.add(PLUM, RELEASE)
         path = person_box.root() / PLUM / person_box.TASKS / f"{task.number}.json"
