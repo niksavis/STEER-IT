@@ -24,6 +24,7 @@ Use `steer` or `steer-it` for the cockpit and `steer-it-gate` for the gate. [Nam
   - `!` red: it waits for you and cannot go on. Its card has a heavy frame.
   - `?` amber: its last answer asks you something. Its card has a thick left edge.
   - `●` green: it works. Its card has a thin left edge.
+  - `▲` amber: its last turn stopped with an error. Its card has a thin left edge.
   - `○` grey: it is idle. Its card has no edge.
 
   With `NO_COLOR` the signs stay, and the timeline shows a wait as `!!!` and a question as `???`.

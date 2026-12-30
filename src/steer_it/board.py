@@ -206,7 +206,7 @@ def _history(stage: Stage) -> list[str]:
 
 
 def _tone(stage: Stage, row: Row) -> str:
-    return HOT if row.waits else ASKED if asked(row) else NOW if row.session.group is Group.WORKING else SOFT
+    return HOT if row.waits else ASKED if asked(row) or row.session.fault else NOW if row.session.group is Group.WORKING else SOFT
 
 
 def _state(stage: Stage, row: Row) -> list[tuple[str, str]]:

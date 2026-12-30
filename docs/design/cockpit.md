@@ -27,9 +27,10 @@ One word for each state, the same on every page. Each state has a color, a sign 
 | waits: it cannot go on without the person | `!` | red | A heavy frame, a full bar `█` across the line of the state | red |
 | asks: its last answer has a question | `?` | amber | A thick edge `▌` at the left, a full bar `█` across the line of the state | amber |
 | works | `●` | green | A thin edge `┃` at the left, a thin line `━` across the line of the state | green |
+| error: its last turn stopped with an error | `▲` | amber | A thin edge `┃` at the left, a thin line `━` across the line of the state | amber |
 | idle | `○` | grey | No edge, no line | grey |
 
-The number and the name have the color of the state in the cards, the board, the list and the lanes. The lanes show the sign before the number. In the timeline a wait and a question have a stretch each, and the legend names both. With `NO_COLOR` the sign stays in every row, and the timeline fills a wait with `!` and a question with `?`. When the window has no room for a session, the last line of the list names its number behind the sign of its state.
+The number and the name have the color of the state in the cards, the board, the list and the lanes. The lanes show the sign before the number. In the timeline a wait and a question have a stretch each, and the legend names both. Idle sessions that share one box have their sign in the title of the box. With `NO_COLOR` the signs stay, and the timeline fills a wait with `!` and a question with `?`. When the window has no room for a session, the last line of the list names its number behind the sign of its state, as far as the line has room. The counts of a page never count a session with an error as idle.
 
 ## The views
 

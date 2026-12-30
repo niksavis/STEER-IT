@@ -17,7 +17,8 @@ def sign(row: Row) -> tuple[str, str, str]:
     if asked(row):
         return "?", "ASKS", ASKED
     if row.session.fault:
-        return "▲", "ERROR", ASKED
+        said, word, tone = state_of(row)
+        return said, word.upper(), tone
     if answer_not_read(row):
         return "○", NOT_READ.upper(), SOFT
     return {Group.WORKING: ("●", "WORKS", NOW), Group.IDLE: ("○", "IDLE", SOFT), Group.STOPPED: ("×", "ENDED", SOFT)}.get(row.session.group, ("·", "NO SIGNAL", SOFT))
