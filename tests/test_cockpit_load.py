@@ -239,6 +239,14 @@ class Loads(Started):
         os.kill(failed[0], 9)
         wait_until(lambda: not self.hosting.attached(), "the terminal to be free")
 
+    def test_the_timer_of_the_load_before_does_not_end_the_guard_of_the_next_load(self):
+        self._attach_client()
+        for lives, at_most in (("0.2", 1), ("1.6", 6)):
+            with self.subTest(lives=lives), mock.patch.object(engine, "PROVES_AT_MOST", at_most):
+                self.assertIn("ValueError: late", self.load(f"{SIGNS} sleep {lives}; echo 'ValueError: late'; exit 1"))
+                self.assertEqual((self.hosting.cockpit(), self.hosting.attached()), (self.old, True))
+        self.nothing_is_left()
+
     def test_nothing_changes_when_the_installed_version_is_no_longer_newer(self):
         self.found = None
         self.assertIn(cockpit_load.NOT_NEWER, self.load("exit 9"))

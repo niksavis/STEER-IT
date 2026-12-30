@@ -561,7 +561,7 @@ class TmuxEngine:
         old = self._must("display-message", "-p", "-t", place, "#{pane_id}")
         swaps = f"swap-pane -d -s {behind.pane} -t {place} ; set -gF {RUNS} '#{{{LOADS}}}' ; set -gu {LOADS}"
         taken = Taken(old, signed)
-        rests = f"if-shell -F '#{{==:#{{{PROVES}}},{behind.pid}}}' 'set -gu {PROVES}'"
+        rests = f"if-shell -F '##{{==:##{{{PROVES}}},{behind.pid}}}' 'set -gu {PROVES}'"
         self._must("set", "-g", PROVES, str(behind.pid), ";", "run-shell", "-b", "-d", str(PROVES_AT_MOST), "-C", rests, ";", "set", "-g", LOADS, f"{behind.pid} {version}", ";", "if-shell", "-F", "-t", behind.pane, "#{==:#{pane_dead},0}", swaps)
         found = self.cockpit()
         if found is not None and found.pid == behind.pid:
