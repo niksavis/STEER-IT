@@ -2,7 +2,7 @@ import io
 import time
 from unittest import mock
 
-from steer_it import caller, consent, exchange_notice, goal_propose, room, room_command, room_notice, watch
+from steer_it import caller, consent, exchange_notice, goal_propose, pace, room, room_command, room_notice, watch
 from tests.test_room import Held
 
 
@@ -24,6 +24,17 @@ class Cockpit(Held):
         self.usage(20)
         self.assertTrue(room.take("W3", "CHIEF", 3))
         self.assertEqual(self.shown()[0], f"CHIEF has room until {room_notice.clock(held.until)}: 3 of 200 messages used")
+
+    def test_a_damaged_usage_file_leaves_the_line_and_the_messages(self) -> None:
+        held = room.give("CHIEF", 8, 200)
+        self.usage(20)
+        place = pace.folder() / "statusline.json"
+        good = place.read_text()
+        for text in (good.replace("20", str(10**400), 1), "[" * 200_000):
+            with self.subTest(text[:9]):
+                place.write_text(text)
+                self.assertEqual(self.shown()[0], f"CHIEF has room until {room_notice.clock(held.until)}: 0 of 200 messages used, usage unknown")
+                self.assertEqual(room.left("W3", "CHIEF"), 200)
 
     def test_the_line_says_why_the_room_rests(self) -> None:
         room.give("CHIEF", 8, 200)

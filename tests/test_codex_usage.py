@@ -64,6 +64,21 @@ class CodexUsageTest(unittest.TestCase):
         self.session(limits({"used_percent": 10**400, "window_minutes": 10080, "resets_at": 1}, {"used_percent": 1, "window_minutes": [300], "resets_at": 1}))
         self.assertEqual(codex_usage.windows(), {})
 
+    def test_a_damaged_line_or_percent_leaves_the_good_reading(self):
+        week = {"used_percent": 40.0, "window_minutes": 10080, "resets_at": NOW + 3600}
+        for name, line in {
+            "deep nesting": '{"rate_limits": ' + "[" * 200_000,
+            "a time before the first year": json.dumps(limits(week, at="0001-01-01T00:00:00")),
+        }.items():
+            with self.subTest(name):
+                path = self.session(limits(week))
+                path.write_text(path.read_text() + line + "\n")
+                self.assertEqual(codex_usage.windows()["seven_day"]["used_percentage"], 40.0)
+        for percent in (-1, float("nan"), float("-inf")):
+            with self.subTest(percent=percent):
+                self.session(limits({**week, "used_percent": percent}))
+                self.assertEqual(codex_usage.windows(), {})
+
     def test_an_unknown_window_length_is_left_out(self):
         self.session(limits({"used_percent": 9, "window_minutes": 60, "resets_at": NOW + 1}))
         self.assertEqual(codex_usage.windows(), {})
