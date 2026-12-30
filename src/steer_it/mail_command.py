@@ -149,7 +149,7 @@ def _quoted(text: str) -> str:
 def _no_box(to: str) -> str:
     return (
         f"{seen.clean(masked(to), 64)} has no box, because no session with this name is on the list of sessions of STEER-IT. Nothing is stored. "
-        f"A Claude Code session gets a box with: steer move NAME --role worker. A Copilot session gets one when it starts with: steer start NAME --tool copilot. A Codex session cannot have one yet"
+        f"A Claude Code session gets a box when it starts with: steer start NAME --role worker, or later with: steer move NAME --role worker. A Copilot session gets one when it starts with: steer start NAME --tool copilot. A Codex session cannot have one yet"
     )
 
 

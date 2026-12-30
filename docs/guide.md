@@ -176,11 +176,12 @@ When you leave sessions alone for long, look at the cockpit from time to time. A
 
 An Orchestrator that leads workers for hours needs more than 20 messages from one sender. You can give it room before you leave.
 
-First prepare the sessions. A session gets messages by itself only when it is in the list of sessions of STEER-IT and open in a tab of STEER-IT, with nothing typed in it. A Herdr tab does not count. Without such a tab, messages wait until the session runs `steer mail read`.
+First prepare the sessions. A session gets messages by itself only when it is in the list of sessions of STEER-IT and open in a tab of STEER-IT, with nothing typed in it. A Herdr tab does not count. Without such a tab, messages wait until the session runs `steer mail read`. Close each `claude agents` view, also in other terminals: messages can wait while one is open, and STEER-IT cannot read text that you typed there.
 
-- **The Orchestrator:** start it new with `steer start Orchestrator --role orchestrator`. This begins a new conversation. An Orchestrator that `steer move` made, or that a version before 0.0.22 started, is not in the list. Select it in the cockpit, press `Enter` and leave the tab open. `F12` brings you back to the list.
-- **Each Claude Code worker of `steer start`:** it is not in the list and cannot send or get messages yet. Give it a first message and let it rest. Run `steer move NAME --role worker` in a terminal: it refuses and prints a command. Run that command in an empty shell tab of STEER-IT, then run `steer move NAME --role worker` again in another terminal. Leave that tab open.
-- **A worker that the Orchestrator starts while you are away** cannot write to it with `steer mail`. Its reports on the task work as before.
+- **The Orchestrator:** start it new with `steer start Orchestrator --role orchestrator`. This begins a new conversation. When one runs already, end it first: run `steer stop Orchestrator`, or type `/exit` when it runs in a window of its own. An Orchestrator that `steer move` made, or that a version before 0.0.22 started, is not in the list. Select the new one in the cockpit, press `Enter` and leave the tab open. `F12` brings you back to the list.
+- **Each Claude Code worker:** start it with `steer start NAME --role worker`, or press `s` in the cockpit and give it a name. Then it is in the list. Select it in the cockpit, press `Enter` and leave the tab open.
+- **A Claude Code worker that is not in the list,** because a version before 0.0.24 started it, or because you started it without `--role`: give it a first message and let it rest. Run `steer move NAME --role worker` in a terminal: it refuses and prints a command. Run that command in an empty shell tab of STEER-IT. It opens the conversation without the other options of its start. Then run `steer move NAME --role worker` again in another terminal, read what can get lost and answer `y`. Leave that tab open.
+- **A Claude Code worker that the Orchestrator starts while you are away** can write to it with `steer mail`. A message to this worker is stored and does not start its work, because the worker is open in no tab: it reads the message when it runs `steer mail read`. So for a whole day alone, start the workers before you leave, and leave each one open in a tab as above.
 
 Then give the room:
 
@@ -315,19 +316,20 @@ Keep the released STEER-IT for your work, and open the build that you change as 
 
 Both still share the computer, your usage limits and your settings of the coding tools. See [a second STEER-IT](usage.md#open-a-second-steer-it).
 
-## The five groups of `steer needs`
+## The six groups of `steer needs`
 
-`steer needs` shows five groups. Each group shows the newest session first.
+`steer needs` shows six groups. Each group shows the newest session first.
 
 | Group | Sessions in it |
 | --- | --- |
-| WAITS FOR YOU | Running sessions with an open prompt, and the kind of prompt |
+| ASKS YOU | Running sessions with an open prompt, and the kind of prompt, or with an open question of `steer ask` |
+| MAY ASK | Idle sessions whose last answer ends with a question. This is a guess: see [Asks you and may ask](usage.md#asks-you-and-may-ask) |
 | WORKS, OR WAITS FOR YOU | Running Codex and Copilot sessions in the middle of a turn. Their files do not always show that they wait |
 | WORKS | Running Codex and Copilot sessions that work, when the Herdr terminal reports it |
-| IDLE | Running sessions that ended their turn. After your yes (see [Privacy](#privacy)), with the last line of their last message |
+| IDLE | The other running sessions that ended their turn. After your yes (see [Privacy](#privacy)), with the last line of their last message |
 | NO LONGER RUNS | Claude Code background sessions whose process ended while they waited for you, or while they held a task that they saved with `steer state set` |
 
-`steer needs --json` prints the same list as one JSON object for another program.
+`steer needs --json` prints the same list as one JSON object for another program. The field `asks` of each session is `asks you`, `may ask` or `null`.
 
 ## `steer`
 

@@ -227,9 +227,9 @@ def _start_one(name: str | None, tool: str, sandbox: str | None, task: dict[str,
     begin = _action(tool, "start")
     given = task.get("role")
     kind = given or task.get("agent")
-    task, leads = role.task(tool, task), tool == "claude" and bool(name) and str(kind or "").casefold() == seen.ORCHESTRATOR.casefold()
+    task, reached = role.task(tool, task), tool == "claude" and bool(name) and str(kind or "").casefold() in (role.ORCHESTRATOR, role.WORKER)
     if tool == "claude":
-        task = role.takes_messages(task) if leads else role.hears_answers(task)
+        task = role.takes_messages(task) if reached else role.hears_answers(task)
     prompt = task.get("prompt")
     if tool == "claude" and name:
         _clear(tool, name)
@@ -247,7 +247,7 @@ def _start_one(name: str | None, tool: str, sandbox: str | None, task: dict[str,
             _write(log, "start", tool, session, kind, name)
             if tool == "claude":
                 role_holder.begins(kind, session)
-            if leads and name:
+            if reached and name:
                 background_list.begin(name, session)
             if tool == "claude" and name:
                 start_values.started(name, session, given, task)

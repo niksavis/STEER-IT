@@ -83,6 +83,7 @@ class Opener:
         self.codex_tabs: dict[str, CodexTab] = {}
         self.read_at: float | None = None
         self.herdr_read_at: float | None = None
+        self.visited: Session | None = None
         self.herdr_answered_at = float("-inf")
         self.tab_screen = tab_screen.TabScreen()
         self.share = 0
@@ -458,6 +459,10 @@ class Opener:
             return False, None
         return bool(shown), next((session for session in sessions if shown and (window := self._window(session)) and window.handle == shown), None)
 
+    def seen_last(self, sessions: list[Session]) -> Session | None:
+        visited, self.visited = self.visited, None
+        return visited or self.in_front(sessions)[1]
+
     def turn_to(self, session: Session) -> str:
         hosting, window = self.hosting, self._window(session)
         if hosting is None:
@@ -543,9 +548,11 @@ class Opener:
                 self.herdr_read_at = None
             else:
                 code = aside(way.command)
+                self.visited = session if code == 0 else None
                 return f"back from {session.name}" if code == 0 else f"{' '.join(way.command)} ended with code {code}; run it in another window to see why"
         except SourceError as error:
             return NoWay(_hidden(session), f"Herdr did not go there: {error}")
+        self.visited = session
         return f"opened {way.where}; to come back here, {way.back}"
 
     def start(self, tool: str, name: str, argv: list[str], place: Path, keyed: bool = True) -> str:

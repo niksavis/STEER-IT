@@ -20,6 +20,7 @@ COMMAND = ["claude", "agents", "--json"]
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 TIMEOUT_SECONDS = 20
 LISTED_WITHIN = 10
+LATEST_MS = 253_402_214_400_000
 BUSY = "busy"
 UNSAID = "open the session to see why, no reason given"
 WAITS_FOR_A_SCRIPT = "Poll"
@@ -99,11 +100,11 @@ def open_here(name: str, prompt: str | None = None, hooks: str | None = None, **
 
 
 def added_text(given: str) -> str:
-    return given.replace(facts.NOTICE, "").replace(TRUN, "").replace(bring.TOLD, "").strip()
+    return given.replace(facts.NOTICE, "").replace(facts.TO_THE_PERSON, "").replace(TRUN, "").replace(bring.TOLD, "").strip()
 
 
 def _options(name: str, prompt: str | None, system: str | None = None, **chosen: str | None) -> list[str]:
-    added = ([system] if system else []) + ([] if prompt else [facts.NOTICE]) + ([TRUN] if shutil.which("trun") else [])
+    added = ([system] if system else []) + ([] if prompt else [facts.NOTICE, facts.TO_THE_PERSON]) + ([TRUN] if shutil.which("trun") else [])
     told = [f"--append-system-prompt={chr(10).join(added)}"] if added else []
     if prompt:
         told += ["--", facts.before(prompt_text(prompt))]
@@ -188,11 +189,18 @@ def _entries(timeout: float = TIMEOUT_SECONDS, every: bool = False) -> list[dict
         raise SourceError("claude agents --json failed. Run it to see why, or run: claude update")
     try:
         entries = json.loads(result.stdout)
-    except ValueError:
+    except (ValueError, RecursionError):
         entries = None
     if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
         raise SourceError("claude agents --json did not print a list of sessions. Run: claude update")
-    return entries
+    return [_with_real_time(entry, "startedAt") for entry in entries]
+
+
+def _with_real_time(found: dict, key: str) -> dict:
+    at = found.get(key, 0)
+    if isinstance(at, int | float) and 0 <= at <= LATEST_MS:
+        return found
+    return {name: value for name, value in found.items() if name != key}
 
 
 def _session(entry: dict, questions: dict[str, str], tasks: set[str]) -> Session | None:
@@ -283,9 +291,9 @@ def of_process(pid: int, began: int) -> dict:
 def _saved(pid: object) -> dict:
     try:
         found = json.loads((_config() / "sessions" / f"{int(str(pid))}.json").read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
-    return found if isinstance(found, dict) else {}
+    return _with_real_time(found, "statusUpdatedAt") if isinstance(found, dict) else {}
 
 
 def running(session_id: str) -> dict | None:
@@ -294,8 +302,8 @@ def running(session_id: str) -> dict | None:
             saved = json.loads(path.read_text())
             if saved["sessionId"] == session_id:
                 os.kill(saved["pid"], 0)
-                return saved
-        except (OSError, ValueError, KeyError, TypeError):
+                return _with_real_time(saved, "statusUpdatedAt")
+        except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
             continue
     return None
 

@@ -31,7 +31,7 @@ def newest_records(path: Path, most: int = TAIL_BYTES) -> Iterator[dict]:
     for line in _newest_lines(path, most):
         try:
             record = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(record, dict):
             yield record

@@ -65,6 +65,26 @@ class Restarting(Window):
         while not any(idle._holds(each.pid, place) for each in self.below(window)) and time.monotonic() < until:
             time.sleep(0.02)
 
+    def waits_for_messages(self, begin):
+        watcher, program = self.watcher(), self.root / "bin" / "waits"
+        wait = "import fcntl, sys, time; held = open(sys.argv[1], 'w'); fcntl.flock(held, fcntl.LOCK_EX); time.sleep(60)"
+        program.write_text(f"#!/bin/sh\nwhile [ ! -e '{self.root}/place' ]; do sleep 0.02; done\nexec {sys.executable} -c \"{wait}\" \"$(cat '{self.root}/place')\"\n")
+        program.chmod(0o755)
+        self.patched(restart.role, "programs", return_value=[str(self.root / "bin" / "steer"), str(program)])
+        (self.root / "hook").write_text(watcher)
+        (self.root / "hook of messages").write_text(idle.bring.hook(str(program)))
+        window = begin()
+        self.turn(window)
+        self.locked(window)
+        place = idle._place(window.pid, move._began(window.pid), idle.BRING)
+        place.parent.mkdir(parents=True, exist_ok=True)
+        (self.root / "next").write_text(str(place))
+        (self.root / "next").rename(self.root / "place")
+        until = time.monotonic() + 10
+        while not any(idle._holds(each.pid, place) for each in self.below(window)) and time.monotonic() < until:
+            time.sleep(0.02)
+        return window
+
     def run_it(self, *answers, person=True, **options):
         out, err = io.StringIO(), io.StringIO()
         self.asked = []
@@ -904,23 +924,7 @@ class Restarts(Restarting):
         self.assertIn(json.dumps(hook), " ".join(self.calls()[0]))
 
     def test_the_shell_that_waits_for_messages_is_no_loss_beside_the_own_watcher(self):
-        watcher, program = self.watcher(), self.root / "bin" / "waits"
-        wait = "import fcntl, sys, time; held = open(sys.argv[1], 'w'); fcntl.flock(held, fcntl.LOCK_EX); time.sleep(60)"
-        program.write_text(f"#!/bin/sh\nwhile [ ! -e '{self.root}/place' ]; do sleep 0.02; done\nexec {sys.executable} -c \"{wait}\" \"$(cat '{self.root}/place')\"\n")
-        program.chmod(0o755)
-        self.patched(restart.role, "programs", return_value=[str(self.root / "bin" / "steer"), str(program)])
-        (self.root / "hook").write_text(watcher)
-        (self.root / "hook of messages").write_text(idle.bring.hook(str(program)))
-        window = self.session()
-        self.turn(window)
-        self.locked(window)
-        place = idle._place(window.pid, move._began(window.pid), idle.BRING)
-        place.parent.mkdir(parents=True, exist_ok=True)
-        (self.root / "next").write_text(str(place))
-        (self.root / "next").rename(self.root / "place")
-        until = time.monotonic() + 10
-        while not any(idle._holds(each.pid, place) for each in self.below(window)) and time.monotonic() < until:
-            time.sleep(0.02)
+        self.waits_for_messages(self.session)
         offer = restart.look("plum", person=False)
         self.assertGreaterEqual(len(offer.below), 4)
         self.assertEqual((offer.commands, offer.ends, offer.unknown), ((), (), ()))
@@ -1235,7 +1239,7 @@ class ByAgents(Restarting):
         self.assertEqual((entry.group, entry.pid, entry.id, entry.text), (Group.WAITING, None, IDENTITY, text))
         row = needs._fields(entry, needs.Context({}, {}, None, []))
         self.assertEqual((row["state"], row["resume"], row["resume_with"]), ("waiting", "needs resume", "steer restart plum"))
-        self.assertIn("steer restart plum", needs.report([entry], time.time(), 200).partition("WAITS FOR YOU")[2])
+        self.assertIn("steer restart plum", needs.report([entry], time.time(), 200).partition("ASKS YOU")[2])
         seen._replace(place, note | {"by": [window.pid, 1], "tab": True})
         self.assertIn("look at its tab first", self.seen_by_the_person()[0].text)
         self.assertEqual(len(self.notes()), 1)
@@ -1465,6 +1469,17 @@ class ByAgents(Restarting):
         self.assertEqual(self.stop()[0], 1)
         self.in_a_session("orchestrator")
         self.assertEqual(self.stop()[0], 0)
+
+    def test_an_agent_stops_a_session_whose_own_programs_wait_for_messages(self):
+        window = self.waits_for_messages(self.background)
+        self.assertGreaterEqual(len(self.below(window)), 4)
+        with mock.patch.object(restart.role, "programs", return_value=[str(self.root / "bin" / "steer")]):
+            code, err = self.stop()
+        self.assertEqual(code, 1)
+        self.assertIn("it would end", err)
+        self.assertIsNone(window.poll())
+        self.assertEqual(self.stop(), (0, ""))
+        self.assertEqual(window.wait(5), -signal.SIGTERM)
 
     def test_an_agent_stops_no_session_that_would_lose_work_or_that_it_cannot_see(self):
         window = self.background()

@@ -48,12 +48,12 @@ def codex_said(answer: str | None) -> Session:
     return session("fig", group, tool="codex", text=text, since=since, active=active)
 
 
-def claude_said(*answers: str) -> Session:
+def claude_said(*answers: str, level_two: bool = False) -> Session:
     with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": folder}):
         place = Path(folder) / "projects" / "orchard"
         place.mkdir(parents=True)
         (place / "fig-1.jsonl").write_text("".join(json.dumps({"type": "assistant", "message": {"id": "answer-1", "content": [{"type": "text", "text": answer}]}}) + "\n" for answer in answers))
-        with mock.patch.object(consent, "read_sessions", return_value=True), mock.patch.object(consent, "read_answers", return_value=False):
+        with mock.patch.object(consent, "read_sessions", return_value=True), mock.patch.object(consent, "read_answers", return_value=level_two):
             found = claude._session({"pid": 11, "sessionId": "fig-1", "name": "fig", "cwd": "/work/orchard", "status": "idle", "kind": "interactive"}, {}, set())
     assert found is not None
     return found
@@ -166,12 +166,12 @@ class Calm(unittest.TestCase):
 
     def test_a_held_call_of_a_session_without_a_signal_is_shown(self):
         for group in (Group.UNKNOWN, Group.WORKING):
-            self.check(viewed([session("plum"), session("lime", group, tool="codex")], {"id-lime": [{**CALL, "session": "id-lime"}]}), "make the-bill", words="lime waits")
+            self.check(viewed([session("plum"), session("lime", group, tool="codex")], {"id-lime": [{**CALL, "session": "id-lime"}]}), "make the-bill", words="lime asks you")
 
     def test_a_wait_in_another_steer_it_is_said_by_each_sign(self):
-        for group, text in ((Group.WAITING, "permission prompt"), (Group.IDLE, NORTH)):
+        for group, text, words in ((Group.WAITING, "permission prompt", "1 waiting in another STEER-IT"), (Group.IDLE, NORTH, NOTHING)):
             view = viewed([session("plum"), session("lime", group, text=text, pid=12)], elsewhere=(12,))
-            self.check(view, words="1 waiting in another STEER-IT")
+            self.check(view, words=words)
 
     def test_without_any_signal_it_is_not_known_whether_somebody_waits(self):
         for count in (1, 2):
@@ -204,9 +204,9 @@ class Calm(unittest.TestCase):
         view.asks = "May STEER-IT read the sessions?"
         self.check(view, words=f"1 waiting, {UNREAD}")
 
-    def test_a_failed_read_with_an_open_question_names_both(self):
+    def test_a_failed_read_with_a_guess_names_both_and_counts_nothing_as_waiting(self):
         view = viewed([session("plum"), session("fig", Group.IDLE, text="Shall I go north?")], failed=True)
-        self.check(view, words=f"1 waiting, {UNREAD}")
+        self.check(view, "may ask", words=UNREAD)
 
     def test_a_failed_read_with_a_wait_in_another_steer_it_names_both(self):
         view = viewed([session("plum"), session("lime", Group.WAITING, pid=12)], elsewhere=(12,), failed=True)
@@ -310,7 +310,7 @@ class Counts(unittest.TestCase):
         for columns, rows in ((120, 40), (150, 46), (160, 48)):
             first = view_first(self.of(("work", "ended"), "asked"), columns, rows)
             with self.subTest(size=(columns, rows)):
-                for count in ("lime asks, 1 waiting in another STEER-IT", "2 sessions", "1 work", *(["1 ended"] if columns >= 150 else [])):
+                for count in ("1 waiting in another STEER-IT", "2 sessions", "1 work", *(["1 ended"] if columns >= 150 else [])):
                     self.assertIn(count, first)
 
 

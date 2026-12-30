@@ -39,7 +39,7 @@ class TrunLine(unittest.TestCase):
                 options = self.told(prompt)
                 self.assertEqual(self.system(options).count(claude.TRUN), 1)
                 self.assertEqual(options[-1].endswith("water the trees"), prompt is not None)
-        self.assertEqual(self.system(self.told(None)), [facts.NOTICE, claude.TRUN])
+        self.assertEqual(self.system(self.told(None)), [facts.NOTICE, facts.TO_THE_PERSON, claude.TRUN])
 
     def test_the_trun_line_names_the_claude_code_limit(self):
         self.assertIn("-a at most 590", claude.TRUN)

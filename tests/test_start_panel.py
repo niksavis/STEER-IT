@@ -213,6 +213,10 @@ class Fields(Workspace):
         self.assertEqual(name, "plum")
         self.assertEqual(argv[-4:], ["--model", "second", "--effort", "low"])
 
+    def test_a_deeply_nested_catalog_allows_typing_as_a_missing_one_does(self):
+        (self.root / "models_cache.json").write_text('{"models": ' + "[" * 200_000)
+        self.test_a_missing_catalog_allows_typing_and_switching_tools_drops_codex_options()
+
     def test_a_missing_catalog_allows_typing_and_switching_tools_drops_codex_options(self):
         with mock.patch.dict(os.environ, {"CODEX_HOME": str(self.root)}):
             panel = start_panel.Panel(self.workspace, ["orchard"], which=installed("claude", "codex"), rule=allowed)
@@ -337,6 +341,44 @@ class Fields(Workspace):
         starter.fade(80, 100.0)
         shown = " ".join("\n".join(line.text.strip("│ ") for line in self.screen(starter, 80, 24, [])).split())
         self.assertIn("Make one with: steer setup FOLDER", shown)
+
+
+class Reach(Workspace):
+    def test_the_page_says_which_sessions_other_sessions_can_reach_and_start(self):
+        for tool, role, told in (
+            ("claude", start_panel.WORKER, start_panel.WOKEN),
+            ("claude", start_panel.ORCHESTRATOR, start_panel.WOKEN),
+            ("claude", start_panel.OVERSEER, start_panel.ALONE),
+            ("codex", start_panel.WORKER, start_panel.ALONE),
+            ("codex", start_panel.ORCHESTRATOR, start_panel.ALONE),
+            ("copilot", start_panel.WORKER, start_panel.WRITTEN_TO),
+            ("copilot", start_panel.OVERSEER, start_panel.WRITTEN_TO),
+        ):
+            with self.subTest(tool=tool, role=role):
+                starter = watch.Starter(self.workspace, opening.Opener(mock.Mock(**{"windows.return_value": []})), installed(tool), allowed)
+                self.press(starter, "s")
+                starter.panel._take_role(start_panel.ROLES.index(role))
+                for extra in (False, True):
+                    starter.panel.extra = extra
+                    text = self.shown(starter, 80, 24, THREE)
+                    self.assertEqual([line for line in (start_panel.WOKEN, start_panel.ALONE, start_panel.WRITTEN_TO) if line in text], [told])
+
+    def test_the_line_below_a_field_is_a_whole_sentence_when_only_one_line_fits(self):
+        starter = self.starter()
+        self.press(starter, "s")
+        starter.panel.extra = True
+        starter.panel._take_role(start_panel.ROLES.index(start_panel.WORKER))
+        for field in starter.panel._rows():
+            with self.subTest(field):
+                starter.panel.focus = field
+                shown = self.shown(starter, 80, 24, THREE)
+                self.assertIn(start_panel.HINTS[field].partition(". ")[0].removesuffix(".") + ".", [line.strip("│ ") for line in shown.splitlines()])
+
+    def test_a_page_that_starts_no_session_says_nothing_about_messages(self):
+        starter = self.starter()
+        self.press(starter, "s", near="gone")
+        self.assertIn("cannot start", self.said(starter))
+        self.assertNotIn("Other sessions", self.shown(starter, 80, 24))
 
 
 class RoleChoices(Workspace):

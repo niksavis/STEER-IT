@@ -71,7 +71,7 @@ class OpenQuestions:
             for line in whole.splitlines():
                 try:
                     record = json.loads(line)
-                except ValueError:
+                except (ValueError, RecursionError):
                     continue
                 if isinstance(record, dict) and not record.get("isSidechain"):
                     _follow(read, record)

@@ -4,7 +4,7 @@ import unittest
 from unittest import mock
 
 from steer_it import openings
-from steer_it.cockpit import ASKED, Screen, View
+from steer_it.cockpit import ASKED, GUESSED, Screen, View
 from steer_it.frames import HOT, NOW, SOFT
 from steer_it.session import Group, Session
 from tests import test_team
@@ -13,7 +13,7 @@ from tests.test_team import crowd, drawn, feed_of, style_at, view_of
 MADE = {
     "harbour": (Group.WORKING, "Edit report.py", NOW, "●"),
     "orchard": (Group.IDLE, "The change is made.", SOFT, "○"),
-    "granary": (Group.IDLE, "Which colour do you want?", ASKED, "?"),
+    "granary": (Group.IDLE, "Which colour do you want?", GUESSED, "?"),
     "windmill": (Group.WAITING, "Delete the old index?", HOT, "!"),
     "quarry": (Group.IDLE, "The service did not answer.", ASKED, "▲"),
 }
@@ -57,7 +57,7 @@ class InColour(unittest.TestCase):
                         self.assertEqual(styles[text.index(str(number))], tone)
 
     def test_a_card_has_the_state_on_its_whole_edge_and_across_its_line_of_state(self):
-        edges = {"harbour": ("┃", "━"), "orchard": (" ", " "), "granary": ("▌", "█"), "windmill": (" ", "█"), "quarry": ("┃", "━")}
+        edges = {"harbour": ("┃", "━"), "orchard": (" ", " "), "granary": ("┃", "━"), "windmill": (" ", "█"), "quarry": ("┃", "━")}
         for columns, rows in CARDS:
             screen = screen_of(tuple(MADE), columns, rows)
             for name, (edge, fill) in edges.items():
@@ -72,7 +72,7 @@ class InColour(unittest.TestCase):
                     if edge != " ":
                         self.assertEqual({styles[0] for _, styles in card}, {tone})
                     state, styles = next((text, styles) for text, styles in card if re.match(rf".{re.escape(sign)} [A-Z]", text))
-                    rest = state[re.match(r".. [A-Z]+(?: +\d+ min)?", state).end() :].strip()
+                    rest = state[re.match(r".. (?:ASKS YOU|MAY ASK|[A-Z]+)(?: +\d+ min)?", state).end() :].strip()
                     self.assertEqual(set(rest), set(fill.strip()))
                     if rest:
                         self.assertEqual(styles[state.rindex(fill)], tone)
@@ -81,7 +81,7 @@ class InColour(unittest.TestCase):
         for columns, rows in (*CARDS, *LISTS):
             with self.subTest(size=(columns, rows)):
                 self.assertEqual(loud(screen_of(("harbour", "orchard"), columns, rows)), set())
-                self.assertEqual(loud(screen_of(("harbour", "orchard", "granary"), columns, rows)), {ASKED})
+                self.assertEqual(loud(screen_of(("harbour", "orchard", "granary"), columns, rows)), set())
                 self.assertTrue(loud(screen_of(tuple(MADE), columns, rows)) - {ASKED})
         for columns, rows in CARDS:
             with self.subTest(size=(columns, rows)):
@@ -90,20 +90,20 @@ class InColour(unittest.TestCase):
                 card = next(line.text for line in screen_of(tuple(MADE), columns, rows).lines if "┌ shop " in line.text)
                 self.assertRegex(card, "[┲┏]━+[┓┱]")
 
-    def test_the_time_lane_of_a_question_is_amber_and_the_legend_names_it(self):
+    def test_the_time_lane_of_a_guess_is_quiet_and_the_legend_names_it(self):
         for columns, rows in TIME_LANES:
             with self.subTest(size=(columns, rows)):
                 lanes = [(text, styles) for text, styles in parts_of(screen_of(tuple(MADE), columns, rows), "granary") if re.search("[█▆]{9}", text)]
                 self.assertTrue(lanes)
-                self.assertEqual({styles[at] for text, styles in lanes for at in range(text.index("granary") + 8 if "granary" in text else 1, len(text)) if text[at] in "█▆"}, {ASKED})
+                self.assertEqual({styles[at] for text, styles in lanes for at in range(text.index("granary") + 8 if "granary" in text else 1, len(text)) if text[at] in "█▆"}, {GUESSED})
         screen = screen_of(tuple(MADE), 170, 56)
         legend = next(line for line in screen.lines if "worked" in line.text)
-        self.assertRegex(legend.text, r"██ waits +██ asks")
-        self.assertEqual(style_at(legend, legend.text.index("██ asks")), ASKED)
+        self.assertRegex(legend.text, r"██ asks you +██ may ask")
+        self.assertEqual(style_at(legend, legend.text.index("██ may ask")), GUESSED)
 
     def test_the_help_explains_the_signs_in_their_colours(self):
         lines = openings.keys(View(), "turn off", "let the mouse mark text", [], 170).fill(170, 60)
-        for words, tone in (("it waits, cannot go on", f"1;{HOT}"), ("its last answer asks", f"1;{ASKED}"), ("it works", f"1;{NOW}"), ("it is idle", SOFT), ("it stopped with an error", f"1;{ASKED}")):
+        for words, tone in (("it asks you, it waits", f"1;{HOT}"), ("it may ask, a guess", GUESSED), ("it works", f"1;{NOW}"), ("it is idle", SOFT), ("it stopped with an error", f"1;{ASKED}")):
             with self.subTest(words=words):
                 line = next(line for line in lines if words in line.text)
                 self.assertIn(tone, [style for _, _, style in line.marks])
@@ -130,7 +130,7 @@ class WithoutColour(unittest.TestCase):
             for name, sign in (("granary", "?"), ("windmill", "!")):
                 with self.subTest(size=(columns, rows), name=name):
                     self.assertTrue(any(re.search(rf"{re.escape(sign)}{{9}}", text) for text, _ in parts_of(screen, name)))
-        self.assertRegex(next(line.text for line in screen_of(tuple(MADE), 170, 56).lines if "worked" in line.text), r"! waits +\? asks")
+        self.assertRegex(next(line.text for line in screen_of(tuple(MADE), 170, 56).lines if "worked" in line.text), r"! asks you +\? may ask")
 
 
 class Counted(unittest.TestCase):

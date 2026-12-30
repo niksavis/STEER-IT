@@ -3,8 +3,9 @@ from collections import Counter
 
 from steer_it import listing, signs
 from steer_it.cells import width_of
-from steer_it.cockpit import ASKED, NOT_READ, Row, answer_not_read, asked, state_of, works_on
+from steer_it.cockpit import ASKED, GUESSED, NOT_READ, Row, answer_not_read, asked, state_of
 from steer_it.frames import HOT, NOW, PICK, SOFT, WHITE, Canvas, strong
+from steer_it.guess import MAY_ASK
 from steer_it.session import Group
 from steer_it.stage import Stage
 
@@ -15,7 +16,7 @@ def sign(row: Row) -> tuple[str, str, str]:
     if row.waits:
         return "!", state_of(row)[1].upper(), HOT
     if asked(row):
-        return "?", "ASKS", ASKED
+        return "?", MAY_ASK.upper(), GUESSED
     if row.session.fault:
         said, word, tone = state_of(row)
         return said, word.upper(), tone
@@ -36,9 +37,10 @@ def head(canvas: Canvas, stage: Stage, today: int) -> None:
     parts = [(f"{count} session{'' if count == 1 else 's'} in {projects} project{'' if projects == 1 else 's'}" if count else "sessions not checked" if view.failed else "no session yet", SOFT)]
     parts += [(view.in_another(), SOFT)] if view.elsewhere and not view.waits_elsewhere else []
     found = Counter(sign(row)[1] for row in view.rows)
-    works = found["WORKS"] + sum(works_on(row) and not row.waits for row in view.rows)
+    works, guesses = found["WORKS"], found[MAY_ASK.upper()]
     gone = found["ENDED"] + listing.ended(stage)
     parts += [(f"● {works} work", strong(NOW))] if works else []
+    parts += [(f"? {guesses} {MAY_ASK}", GUESSED)] if guesses else []
     idle = found["IDLE"] + found[NOT_READ.upper()]
     parts += [(f"○ {idle} idle", strong(SOFT))] if idle else []
     parts += [(f"▲ {found['ERROR']} with an error", strong(ASKED))] if found["ERROR"] else []
