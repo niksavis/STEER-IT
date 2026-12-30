@@ -112,7 +112,7 @@ An answer counts only when the end of the task was on the screen for half a seco
 
 Before and after your answer, the page says how this session hears it. A session without the message hooks of STEER-IT gets no notice, and neither does Codex or Copilot: see [how the answer arrives](usage.md#give-the-person-a-task). STEER-IT types nothing into a session. While the answer is not read, the page shows one line of text that you can copy into the session. For an option it holds only the number, and else your own words. It ends with the command that gives the session the whole answer, `steer ask --wait`. The line cuts an answer of more than 400 characters.
 
-`Enter` on that page goes to the tab of the session. When STEER-IT does not know the tab, or two running sessions have the same name, it says so and opens nothing.
+`Enter` on that page goes to the tab of the session. When STEER-IT cannot prove which tab belongs to the session, or two running sessions have the same name, it says so and opens nothing.
 
 ### Open a terminal tab
 

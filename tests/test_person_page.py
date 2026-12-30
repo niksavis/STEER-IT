@@ -635,6 +635,8 @@ class HowItHears(Page):
                     self.assertEqual([name for name, text in ways.items() if text in said], [way])
                 self.assertIn(person_page.TO_COPY, said)
                 self.press("u", "x")
+        self.view.failed = True
+        self.assertIn(ways["UNSEEN"], self.answers("1", key=CLOSED))
 
     def test_the_text_to_copy_names_an_option_only_by_its_number_and_keeps_the_words_of_the_person(self):
         risky = replace(RELEASE, options=("Read @/etc/hosts", "No"))
@@ -663,6 +665,24 @@ class HowItHears(Page):
                 self.assertEqual(person_page.NO_TAB[:40] in self.text(), not known)
                 self.assertIn("option 2", self.text())
                 self.press("u", "x")
+
+    def test_the_text_to_copy_is_on_a_small_screen_after_the_answer_and_after_enter(self):
+        long = replace(RELEASE, why=f"{'both are ready. ' * 8}", commands=("steer up", "steer down"), options=tuple(f"{word} {'long ' * 18}" for word in ("One", "Two", "Three")))
+        self.add(PLUM, long)
+        self.opens(80, 24)
+        self.press(ENTER, size=(80, 24))
+        self.press(cockpit.PAGE_DOWN, cockpit.PAGE_DOWN, size=(80, 24))
+        self.assertIn("option 2 | To take it over", self.press("2", size=(80, 24)))
+        self.assertIn("[↑↓] scroll", self.text(80, 24))
+        self.press(ENTER)
+        self.page.goes_to(self.view)
+        shown = self.text(80, 24)
+        self.assertIn(person_page.NO_TAB[:40], shown)
+        self.assertIn("option 2 | To take it over", shown)
+        self.press(ESCAPE, ENTER, size=(80, 24))
+        self.assertIn("option 2 | To take it over", self.text(80, 24))
+        self.press("u", size=(80, 24))
+        self.assertIn("Which release first?", self.text(80, 24))
 
     def test_enter_on_an_answer_that_was_read_or_while_it_is_held_goes_nowhere(self):
         self.page = person_page.Tasks(has_tab=lambda _: True)

@@ -26,6 +26,7 @@ LEAST_FRAME = (120, 40)
 MOST_ROWS = 5
 MOST_LINES = 200
 LONGEST = 400
+BOTTOM = 1 << 20
 BORDER = "│"
 QUOTE = f"{BORDER} "
 HEADS = {DO: "asks you to do", ANSWER: "asks you", DECIDE: "asks you: decide"}
@@ -46,7 +47,7 @@ LOST = "This text was not sent, because its task is not open now. It goes away w
 NO_WORDS = "Type an answer first"
 NOT_IN_LIST = "This session is not in the list now, so no tab opens"
 NO_TABS = "This STEER-IT runs without tabs, so go to the session yourself"
-BY_ITSELF = "This session hears your answer by itself when it rests in a tab of STEER-IT or in the background."
+BY_ITSELF = "This session hears your answer by itself when it rests, nothing is typed in it, and no window outside STEER-IT can show it."
 NO_HOOK = "STEER-IT does not see its message hooks in this session. Without them the session gets no notice, and reads your answer when it looks for it."
 LOOKS = "This session reads your answer when it waits for it or looks for it. It gets no notice."
 CLOSED_CLAUDE = "This session does not run now. When you open it again, it hears your answer by itself only with the message hooks of STEER-IT."
@@ -147,7 +148,7 @@ class Tasks:
         same = [row for row in [*view.beyond, *view.hidden, *view.rows] if row.session.tool == tool]
         rows = {row.session.id: row for row in same if row.session.id}
         row = next((rows[one] for one in self.owners.get(task.key, []) if one in rows), None)
-        unseen = row is None and not all(one.session.id for one in same)
+        unseen = row is None and (view.failed or not all(one.session.id for one in same))
         name = "earlier question" if task.key == NO_SESSION else team.called(row) if row else f"{TOOLS.get(tool, tool)}{'' if unseen else ' (closed)'}"
         return Asker(visible(name), tool, row, unseen)
 
@@ -246,7 +247,7 @@ class Tasks:
         elif self.entered and self._enter_at - before < HELD_FOR:
             self.told = AGAIN
         elif not self.entered:
-            self.entered, self.scroll, self.told, self.changed = True, 0, "", False
+            self.entered, self.scroll, self.told, self.changed = True, 0 if task.is_open else BOTTOM, "", False
             self._forget_reading()
         elif not task.is_open:
             self._to_the_session(task)
@@ -285,7 +286,7 @@ class Tasks:
         except (SourceError, OSError) as error:
             self.told = _said(error)
             return
-        self.told, self.typing, self.entered, self.scroll = "", False, True, 0
+        self.told, self.typing, self.entered, self.scroll = "", False, True, BOTTOM
         self._drop(_id(task))
         self._again()
 
@@ -305,8 +306,10 @@ class Tasks:
         if task is None or _id(task) != wanted:
             return None
         row = self.asker(task, view).row
-        self.told = "" if row and self._has_tab(row.session) else NO_TAB
-        return row.session if row and not self.told else None
+        if row and self._has_tab(row.session):
+            return row.session
+        self.told, self.scroll = NO_TAB, BOTTOM
+        return None
 
     def _drop(self, one: Id) -> Field | None:
         self._meant.pop(one, None)
@@ -344,7 +347,7 @@ class Tasks:
             return
         try:
             person_give.take_back(task)
-            self.told = TAKEN_BACK
+            self.told, self.scroll = TAKEN_BACK, 0
         except (SourceError, OSError) as error:
             self.told = _said(error)
         self._again()
@@ -430,6 +433,7 @@ class Tasks:
             return [("↑↓", "choose"), ("Enter", "open"), out]
         if not task.is_open:
             goes = [("Enter", "go to the session")] if self._goes_on(task, view) else []
+            goes += [("↑↓", "scroll")] if self.last else []
             return [*goes, ("u", "take it back"), out] if not person_answer.is_read(task) else [out]
         if self._read_at[0] != _digest(task) and self.away:
             return [out]
