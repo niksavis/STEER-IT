@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, clean, cockpit_choose, cockpit_state, cockpit_tab, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_propose, goal_set, goal_start, goals, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, mail_command, memory, memory_entries, migration, move, needs, note_command, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
+from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, clean, cockpit_change, cockpit_choose, cockpit_state, cockpit_tab, cockpit_turn, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_propose, goal_set, goal_start, goals, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, mail_command, memory, memory_entries, migration, move, needs, note_command, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -52,7 +52,7 @@ def main() -> int:
     command = commands.add_parser("watch", help="show the same list in the whole terminal and keep it current")
     command.set_defaults(run=watch.run)
     of_cockpit = commands.add_parser("cockpit", help="what an agent or a person can do with the open cockpit").add_subparsers(required=True)
-    command = of_cockpit.add_parser("state", help="print the sessions of steer needs --json, and as screen what the open cockpit shows: the page, the open box, the toggles, the chosen session and the size; only a person in a terminal and the Orchestrator or the Overseer that STEER-IT started get the screen; it only reads")
+    command = of_cockpit.add_parser("state", help="print the sessions of steer needs --json, and as screen what the open cockpit shows: the page, the open box, the toggles, the chosen session, the visible part of a long page and the size; only a person in a terminal and the Orchestrator or the Overseer that STEER-IT started get the screen; it only reads")
     command.set_defaults(run=cockpit_state.run)
     command = of_cockpit.add_parser("choose", help="select one session in the open cockpit, as a key does; it opens nothing and answers nothing. Only a person in a terminal and the Orchestrator that STEER-IT started can do it, not while the person uses the cockpit, and the cockpit shows who did it. Prints one JSON line")
     command.set_defaults(run=cockpit_choose.run)
@@ -60,6 +60,19 @@ def main() -> int:
     target.add_argument("name", nargs="?", help="the name or the id of a session, as steer cockpit state prints it")
     target.add_argument("--next-waiting", action="store_true", help="the next session that waits for the person")
     target.add_argument("--role", choices=("orchestrator",), help="the session with this role")
+    only = "Only a person in a terminal and the Orchestrator that STEER-IT started can do it, not while the person uses the cockpit, and the cockpit shows who did it. Prints one JSON line with the page, the toggles and the visible part after the drawing"
+    command = of_cockpit.add_parser(cockpit_turn.SHOW, help=f"open one page of the open cockpit: the cards, the board or the goals. {only}")
+    command.set_defaults(run=cockpit_change.run, action=cockpit_turn.SHOW)
+    command.add_argument("page", choices=cockpit_turn.PAGES)
+    command = of_cockpit.add_parser(cockpit_turn.SET, help=f"show or hide one part of the open cockpit until it closes; the choice of the person on the disk stays. {only}")
+    command.set_defaults(run=cockpit_change.run, action=cockpit_turn.SET)
+    command.add_argument("name", choices=tuple(cockpit_turn.SETTINGS))
+    command.add_argument("state", choices=("on", "off"))
+    command = of_cockpit.add_parser(cockpit_turn.SCROLL, help=f"scroll the list or the goals of the open cockpit; the selected session stays. {only}")
+    command.set_defaults(run=cockpit_change.run, action=cockpit_turn.SCROLL)
+    command.add_argument("by", type=cockpit_change.lines, metavar="N", help=f"the lines to scroll, down when above 0 and up when below 0, at most {cockpit_turn.FARTHEST}")
+    command = of_cockpit.add_parser(cockpit_turn.BACK, help=f"go back to the sessions: close the goals that an agent opened, or hide the details, the last changes and the ended sessions. {only}")
+    command.set_defaults(run=cockpit_change.run, action=cockpit_turn.BACK)
     command = of_cockpit.add_parser("open", help="without a name: start the cockpit with its tabs, without a terminal. With the name of a running background session of Claude Code: open it in a tab, behind the page that shows. Only a person in a terminal and the Orchestrator that STEER-IT started can do it. Prints one JSON line")
     command.set_defaults(run=cockpit_tab.open_)
     command.add_argument("name", nargs="?", help="the name of the session")
