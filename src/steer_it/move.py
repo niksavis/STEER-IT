@@ -191,7 +191,7 @@ def here(offer: Offer, mode: str = "") -> Moved:
                     raise SourceError(_ended(chosen)) from None
                 is_ended = bool(select.select([handle], [], [], ENDS_WITHIN)[0])
             if not is_ended:
-                raise SourceError(f"{offer.name} did not move: it was told to end and still runs after {ENDS_WITHIN:.0f} seconds. STEER-IT opened nothing. Look at its window. When it has ended there: {_go_on_by_hand(chosen)}")
+                raise json_answer.Unsure(f"{offer.name} did not move: it was told to end and still runs after {ENDS_WITHIN:.0f} seconds. STEER-IT opened nothing. Look at its window. When it has ended there: {_go_on_by_hand(chosen)}")
         finally:
             os.close(handle)
         opened = _go_on(chosen, _ids())
@@ -273,10 +273,10 @@ def _go_on(offer: Offer, before: set[str] | None, then: str = "", by_hand: str =
         if own := next((entry for entry in found if claude.opened(entry, offer.id)), None):
             return str(own["id"])
         if copy := next((entry for entry in found if _is_copy(entry, offer, before)), None):
-            raise SourceError(f"{offer.name} ended, and Claude Code opened a copy of its conversation in place of it. The id of the session is {offer.id}, the id of the copy is {seen.clean(str(copy.get('sessionId')), 64)}. The conversation of the session is saved. Look at the copy: claude attach {shlex.quote(seen.clean(str(copy['id']), 64))}")
+            raise json_answer.Unsure(f"{offer.name} ended, and Claude Code opened a copy of its conversation in place of it. The id of the session is {offer.id}, the id of the copy is {seen.clean(str(copy.get('sessionId')), 64)}. The conversation of the session is saved. Look at the copy: claude attach {shlex.quote(seen.clean(str(copy['id']), 64))}")
         if time.monotonic() > deadline:
             late = "When it shows up later, look at its mode before you go on, because it can be another one than before. " if offer.keeps else ""
-            raise SourceError(f"{offer.name} ended and did not come back: STEER-IT does not see it run again{f'. {late}{then}' if then else f'. {said or "claude agents does not show it as open."} {late}{by_hand or _go_on_by_hand(offer)}'}")
+            raise json_answer.Unsure(f"{offer.name} ended and did not come back: STEER-IT does not see it run again{f'. {late}{then}' if then else f'. {said or "claude agents does not show it as open."} {late}{by_hand or _go_on_by_hand(offer)}'}")
         time.sleep(0.2)
 
 

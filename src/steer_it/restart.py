@@ -921,7 +921,7 @@ def _start_in_tab(tab: own_tab.Tab, name: str, conversation: str, folder: str, w
         entries.saw(ticket)
     except SourceError:
         if copy := _copy_in(ticket, conversation):
-            raise SourceError(f"{name} ended, and Claude Code opened a copy of its conversation in place of it. The id of the session is {conversation}, the id of the copy is {copy}. The copy is not in the list of STEER-IT and has no role. End the copy in its tab first. {then}") from None
+            raise json_answer.Unsure(f"{name} ended, and Claude Code opened a copy of its conversation in place of it. The id of the session is {conversation}, the id of the copy is {copy}. The copy is not in the list of STEER-IT and has no role. End the copy in its tab first. {then}") from None
         raise
 
 
@@ -953,7 +953,7 @@ def _seen_there(name: str, runs: Callable[[], bool], then: str) -> str:
         except (SourceError, OSError) as error:
             said = f" {error}"
         if time.monotonic() > until:
-            raise SourceError(f"{name} ended and did not come back: its tab took the command that opens it again, but STEER-IT does not see it run yet.{said} Look at its tab first: Claude Code can ask something there. {then}")
+            raise json_answer.Unsure(f"{name} ended and did not come back: its tab took the command that opens it again, but STEER-IT does not see it run yet.{said} Look at its tab first: Claude Code can ask something there. {then}")
         time.sleep(LOOKS_EACH)
 
 

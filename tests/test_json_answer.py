@@ -229,6 +229,20 @@ class Started(Alone):
             answer = answered("start", "plum")
         self.assertEqual((answer["refused"], answer["next"]), ("unsure", "steer needs --json"))
 
+    def test_a_session_that_ended_and_did_not_come_back_is_unsure(self):
+        offer, copy = move.Offer(IDENTITY, "plum"), {"sessionId": "copy", "name": "plum", "pid": 7, "id": "short"}
+        with mock.patch.object(move, "run_tool"), mock.patch.object(move, "OPENS_WITHIN", 0), mock.patch.object(restart, "SEEN_WITHIN", 0):
+            for name, listed, is_copy, work in (
+                ("not back", [], False, lambda: move._go_on(offer, set())), ("a copy", [copy], True, lambda: move._go_on(offer, set())),
+                ("not back in its tab", [], False, lambda: restart._seen_there("plum", lambda: False, "")),
+            ):
+                with self.subTest(name=name), mock.patch.object(claude, "_entries", return_value=listed), mock.patch.object(move, "_is_copy", return_value=is_copy):
+                    answer = given(work)
+                    self.assertEqual((answer["refused"], answer["next"]), ("unsure", "steer needs --json"), answer)
+        with mock.patch.object(restart.own_tab, "hand_over", return_value=""), mock.patch.object(restart, "_seen_there", side_effect=SourceError("late")), mock.patch.object(restart, "_copy_in", return_value="copy"):
+            answer = given(lambda: restart._start_in_tab(None, "plum", IDENTITY, "", [], None, ""))
+        self.assertEqual((answer["refused"], answer["next"]), ("unsure", "steer needs --json"), answer)
+
 
 class Restarted(Restarting):
     def test_a_person_gets_no_question_and_nothing_ends(self):
