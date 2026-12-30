@@ -5,14 +5,14 @@ from dataclasses import dataclass
 from steer_it import attention, letters, listing, live, lower, scrolling, signs, team, timeline
 from steer_it.cockpit import ASKED, OTHER, TOOL_COLOURS, Key, Row, asked, clip, middle, state_of, tool_of, width_of, works_on
 from steer_it.counts import head
-from steer_it.frames import FRAME, HALF, HOT, HOUR, NOW, PICK, SOFT, TEXT, USED, WHITE, Canvas, strong
+from steer_it.frames import FRAME, HALF, HOT, NOW, PICK, SOFT, TEXT, USED, WHITE, Canvas, strong
 from steer_it.lanes import LONGEST
 from steer_it.live import Meter
 from steer_it.needs import visible
 from steer_it.phrases import cut, wrap
 from steer_it.progress import midnight
 from steer_it.session import Group
-from steer_it.stage import Stage, box_of, number, project_tint, tint_of
+from steer_it.stage import Stage, box_of, named, number, project_tint
 
 PANEL, PANEL_FROM = 6, 46
 LEAST_COLUMNS, LEAST_ROWS = 150, 34
@@ -323,7 +323,7 @@ def _cell(canvas: Canvas, line: int, high: int, grid: Grid, row: Row, stage: Sta
         canvas.put(top + 2, grid.number + 2, f"{stage.typed}…"[:4], strong(WHITE))
     room = grid.state - grid.name - 3
     tool = tool_of(row, 8)
-    canvas.put(top, grid.name + 2, middle(team.called(row), room - width_of(tool) - 2), strong(PICK if chosen else HOT if row.waits else tint_of(stage, row)[0]))
+    canvas.put(top, grid.name + 2, middle(team.called(row), room - width_of(tool) - 2), named(row))
     canvas.put(top, grid.state - 1 - width_of(tool), tool, TOOL_COLOURS.get(row.session.tool, SOFT))
     words, colour = _task(stage, row)
     for place, text in enumerate(wrap(words, room, high - 2), 1):
@@ -360,19 +360,19 @@ def _lines(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> int:
         canvas.across(line, 0, grid.right, FRAME)
     for place, row in enumerate(rows):
         line = first + 1 + plan.cell * place
-        chosen, colour = row.key == stage.view.chosen, HOT if row.waits else tint_of(stage, row)[0]
+        chosen = row.key == stage.view.chosen
         canvas.places[line].append((0, canvas.columns, row.number))
         if chosen:
             canvas.put(line, 0, "█", PICK)
         canvas.put(line, 1, f"{number(row):>3}", strong(_tone(stage, row)))
-        canvas.put(line, at["name"] + 2, middle(team.called(row), names - 3), strong(PICK if chosen else colour))
+        canvas.put(line, at["name"] + 2, middle(team.called(row), names - 3), named(row))
         canvas.put(line, at["tool"] + 2, tool_of(row, 8), TOOL_COLOURS.get(row.session.tool, SOFT))
         words, tone = _task(stage, row)
         canvas.put(line, at["task"] + 2, cut(words, at["done"] - at["task"] - 3), WHITE if row.waits else tone)
         if count := stage.view.progress.done.get(row.project):
             said = f"{count[0]} of {count[1]}"
             canvas.put(line, at["state"] - 1 - width_of(said), said, SOFT)
-        state = " ".join(text.strip() for text, _ in _state(stage, row)).replace("ASKS ", "").replace("WAITING ", "").replace("asks ", "").replace("no signal ", "")
+        state = " ".join(text.strip() for text, _ in _state(stage, row)).replace("WAITS ", "").replace("asks ", "").replace("no signal ", "")
         sign, _, rest = state.partition(" ")
         canvas.put(line, at["state"] + 2, f"{sign} {rest}", strong(HOT) if row.waits else _state(stage, row)[0][1], STATE - 2)
         if sign == "●":
@@ -421,7 +421,7 @@ def _asleep(canvas: Canvas, top: int, high: int, idle: list[Row], stage: Stage) 
         if chosen:
             canvas.put(line, at, "█", PICK)
         canvas.put(line, at + 1, f"{number(row):>3}", strong(SOFT))
-        canvas.put(line, at + 5, middle(team.called(row), names), strong(PICK) if chosen else HOUR)
+        canvas.put(line, at + 5, middle(team.called(row), names), named(row))
         canvas.put(line, at + names + 6, tool_of(row, 7), TOOL_COLOURS.get(row.session.tool, SOFT))
         ago = lasts(stage.lasted(row)).replace(" min", "m").split(" ")[0]
         canvas.put(line, at + wide - 3 - width_of(ago), ago, SOFT)

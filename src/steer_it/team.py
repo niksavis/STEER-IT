@@ -195,7 +195,7 @@ def _row(view: View, row: Row, width: int, now: float) -> Line:
     start = len(text)
     marks: list[tuple[int, int, str]] = [(0, 1, SELECTED_LINE)] if chosen else []
     marks.append((1, start - 1, style))
-    marks += [(start, start + len(name), style if row.waits else SELECTED_LINE)] if row.waits or chosen else []
+    marks.append((start, start + len(name), style))
     text += f"{fit(name, room)} "
     if with_state:
         at = len(text)

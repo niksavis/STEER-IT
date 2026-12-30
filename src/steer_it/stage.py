@@ -3,6 +3,8 @@ from functools import cached_property
 
 from steer_it import cockpit, live
 from steer_it.cockpit import Row, View
+from steer_it.cells import coloured
+from steer_it.frames import HOT, NOW, SOFT, strong
 from steer_it.lanes import KEPT
 from steer_it.needs import visible
 from steer_it.session import Group, Kind, quiet
@@ -67,6 +69,21 @@ class Stage:
 
 def number(row: Row) -> int:
     return cockpit.number_of(row)
+
+
+def tone_of(row: Row) -> str:
+    return HOT if row.waits else cockpit.ASKED if cockpit.asked(row) or row.session.fault else NOW if row.session.group is Group.WORKING else SOFT
+
+
+def named(row: Row) -> str:
+    tone = tone_of(row)
+    return SOFT if tone == SOFT else strong(tone)
+
+
+def beside_name(stage: Stage, row: Row) -> tuple[str, str]:
+    if coloured():
+        return "▌", tint_of(stage, row)[0]
+    return cockpit.state_of(row)[0] if tone_of(row) in (HOT, cockpit.ASKED) else "", ""
 
 
 def box_of(row: Row) -> str:
