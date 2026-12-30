@@ -8,7 +8,7 @@ A person looks at the cockpit for a second, also from across the room, and knows
 
 | Area | What it says |
 | --- | --- |
-| The first row | The words of the sign, then how many sessions work or are idle. "NOTHING WAITING" needs proof: each listed session was read, none waits or asked, and no wait in another STEER-IT is known, except in a trial. One wait has a name, "Orchestrator asks" or "Orchestrator is waiting". Several have a number, "3 waiting". Sessions without proof follow the known waits, "1 waiting, 2 not checked". An idle session has proof only when its last answer was read and any question mark in it stands at the end of its last line, or before a short choice such as "Yes or no." that ends the line. In a narrow window the number never gives way |
+| The first row | The words of the sign, then how many sessions work or are idle. "NOTHING WAITING" needs proof: each listed session was read, none waits or asked, and no wait in another STEER-IT is known, except in a trial. One wait has a name: "Orchestrator waits" when it cannot go on, "Orchestrator asks" when its last answer has a question. Several have a number, "3 waiting". Sessions without proof follow the known waits, "1 waiting, 2 not checked". An idle session has proof only when its last answer was read and any question mark in it stands at the end of its last line, or before a short choice such as "Yes or no." that ends the line. In a narrow window the number never gives way |
 | The top | A frame for the sessions that wait: number, name, how long, the question or the whole command, the reason, the task and the key that answers. The large sign says the words of the first row. For sessions that were not checked, it names them and says why, in a frame without a signal color |
 | The line of tabs | In the tab of a session, the words of the first row while the cockpit runs |
 | The sessions | One frame for each project in its own color. Each session has a number, name, tool, state, time in that state, task and last step. The time starts where the last unbroken bar of the timeline starts. The goal of the project stands after the word goal |
@@ -17,6 +17,19 @@ A person looks at the cockpit for a second, also from across the room, and knows
 | Finished and next | What each project finished today, and its next task. With a goal of today, this is the first free record that the goal names or that is below a named one, by priority and then by age, also when it is in another project. A project without a tracker of its own uses the one of the workspace. When none is free, it says "the goal has no free record", but only when every tracker was read. Without a goal, it is the first record that is ready to start |
 | The usage | One bar for each limit of each tool, with a gap between the bars |
 | The last line | Only keys that work now |
+
+## The look of each state
+
+One word for each state, the same on every page. Each state has a color, a sign and a form, so that it reads without color and from far away.
+
+| State | Sign | Color | Card | Name, number |
+| --- | --- | --- | --- | --- |
+| waits: it cannot go on without the person | `!` | red | A heavy frame, a full bar `█` across the line of the state | red |
+| asks: its last answer has a question | `?` | amber | A thick edge `▌` at the left, a full bar `█` across the line of the state | amber |
+| works | `●` | green | A thin edge `┃` at the left, a thin line `━` across the line of the state | green |
+| idle | `○` | grey | No edge, no line | grey |
+
+The number and the name have the color of the state in the cards, the board, the list and the lanes. The lanes show the sign before the number. In the timeline a wait and a question have a stretch each, and the legend names both. With `NO_COLOR` the sign stays in every row, and the timeline fills a wait with `!` and a question with `?`. When the window has no room for a session, the last line of the list names its number behind the sign of its state.
 
 ## The views
 
