@@ -159,7 +159,15 @@ When you leave sessions alone for long, look at the cockpit from time to time. A
 
 ### Give the Orchestrator room for a day alone
 
-An Orchestrator that leads workers for hours needs more than 20 messages from one sender. Give it room before you leave:
+An Orchestrator that leads workers for hours needs more than 20 messages from one sender. You can give it room before you leave.
+
+First prepare the sessions. A session gets messages by itself only when it is in the list of sessions of STEER-IT and open in a tab of STEER-IT, with nothing typed in it. A Herdr tab does not count. Without such a tab, messages wait until the session runs `steer mail read`.
+
+- **The Orchestrator:** start it new with `steer start Orchestrator --role orchestrator`. This begins a new conversation. An Orchestrator that `steer move` made, or that a version before 0.0.22 started, is not in the list. Select it in the cockpit, press `Enter` and leave the tab open. `F12` brings you back to the list.
+- **Each Claude Code worker of `steer start`:** it is not in the list and cannot send or get messages yet. Give it a first message and let it rest. Run `steer move NAME --role worker` in a terminal: it refuses and prints a command. Run that command in an empty shell tab of STEER-IT, then run `steer move NAME --role worker` again in another terminal. Leave that tab open.
+- **A worker that the Orchestrator starts while you are away** cannot write to it with `steer mail`. Its reports on the task work as before.
+
+Then give the room:
 
 1. Select the Orchestrator in the cockpit and press `r`.
 2. Read the question above the keys. `r` changes the size: 8 hours and 200 messages, 4 hours and 100, or 12 hours and 400.
