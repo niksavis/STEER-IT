@@ -107,7 +107,7 @@ def _without_helpers(home: Path, found: dict[str, int]) -> dict[str, int]:
 def models() -> dict[str, list[str]]:
     try:
         catalog = json.loads((_home() / "models_cache.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     entries = catalog.get("models") if isinstance(catalog, dict) else None
     if not isinstance(entries, list):
@@ -350,7 +350,7 @@ def _start(path: Path) -> dict:
     try:
         with path.open() as rollout:
             return part(json.loads(rollout.readline()), "payload")
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, RecursionError):
         return {}
 
 

@@ -137,10 +137,12 @@ class DoctorTest(unittest.TestCase):
         self.serve()
         broken = self.project / ".claude" / "settings.json"
         broken.parent.mkdir(parents=True)
-        broken.write_text("{not json")
-        found = self.warnings()
-        self.assertEqual(len(found), 1)
-        self.assertIn(str(broken), found[0])
+        for text in ("{not json", '{"hooks": ' + "[" * 200_000):
+            with self.subTest(text[:10]):
+                broken.write_text(text)
+                found = self.warnings()
+                self.assertEqual(len(found), 1)
+                self.assertIn(str(broken), found[0])
 
     def test_doctor_warns_when_the_server_does_not_run_from_the_installed_tool(self):
         self.interpreter = "/opt/other/bin/python"

@@ -16,6 +16,8 @@ PEER, HUMAN = {"kind": "peer", "name": "orchard"}, {"kind": "human"}
 ORDER = order.text("tree", "garden-ab12", "prune the hedge\nand rake the path", "no engine", "a picture of the hedge")
 PASTED = '\n\n<pasted_content id="b2d0">\n{}\n</pasted_content id="b2d0">\n'
 
+NESTED = '{"message": ' + "[" * 200_000 + "\n"
+
 
 def at(second: int) -> str:
     return datetime.fromtimestamp(second, UTC).isoformat()
@@ -177,6 +179,25 @@ class Open(unittest.TestCase):
             saved.write(line[20:] + "\n")
         self.assertEqual(self.asked(idle=True), "")
 
+    def test_a_deeply_nested_line_hides_no_line_before_or_after_it(self):
+        self.add(says(ASKS, 5))
+        self.nested()
+        self.assertEqual([self.asked(idle=True), self.open.standing(self.path)], ["Shall I also water the ferns?"] * 2)
+        self.nested()
+        self.add(NOT_THE_PERSON["another session"])
+        self.assertEqual(self.asked(), "Shall I also water the ferns?")
+        with mock.patch("steer_it.open_question.conversation", return_value=self.path):
+            self.assertFalse(OpenQuestions().typed_after("tree", 6))
+            self.nested()
+            self.add(prompt(origin=HUMAN, timestamp=at(7)))
+            self.nested()
+            self.assertTrue(OpenQuestions().typed_after("tree", 6))
+        self.assertEqual(self.asked(), "")
+
+    def nested(self) -> None:
+        with self.path.open("a") as saved:
+            saved.write(NESTED)
+
     def test_a_secret_in_a_question_is_masked_and_a_missing_file_asks_nothing(self):
         self.add(says("Shall I use password=hunter2secret now?"))
         self.assertNotIn("hunter2secret", self.asked(idle=True))
@@ -293,6 +314,17 @@ class Closing(unittest.TestCase):
                     session = Session(Group.IDLE, tool, "plum", "garden", said, None)
                     self.assertTrue(cockpit.asked(cockpit.Row((tool, "tree"), 1, session, "garden", {}, [])), said)
                     self.assertNotIn(hidden, said)
+
+    def test_a_deeply_nested_line_leaves_the_state_and_the_words_of_each_tool(self):
+        codex_says = [{"type": "event_msg", "timestamp": at(8), "payload": {"type": "task_started"}}, {"type": "event_msg", "timestamp": at(9), "payload": {"type": "task_complete", "last_agent_message": ASKS}}]
+        copilot_says = [{"type": "assistant.message", "timestamp": at(8), "data": {"content": ASKS}}, {"type": "assistant.turn_end", "timestamp": at(9), "data": {}}]
+        for tool, read, records in (("codex", codex._state, codex_says), ("copilot", copilot._state, copilot_says), ("claude", claude_text, [prompt(), says(ASKS)])):
+            with self.subTest(tool=tool), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "projects" / "garden" / "tree.jsonl"
+                path.parent.mkdir(parents=True)
+                path.write_text(NESTED + "".join(json.dumps(record) + "\n" + NESTED for record in records))
+                self.assertEqual(list(transcript.newest_records(path)), records[::-1])
+                self.assertEqual(read(path)[:2], (Group.IDLE, "Shall I also water the ferns?"))
 
     def test_a_password_that_a_sentence_names_shows_in_no_session_of_any_tool(self):
         for answer in ("The password is:\nplum7shed", "The password is:\n\n```\nplum7shed\n```", "The password is: plum7shed", "The password is plum7shed"):
