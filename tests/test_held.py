@@ -152,11 +152,8 @@ class HeldLog(unittest.TestCase):
                     silent.accept()
                 self.assertEqual(len(set(threading.enumerate()) - before), 1)
                 self.assertEqual(view.calls(), {})
-                with mock.patch.object(held.time, "sleep", side_effect=SystemExit):
-                    first.close()
-                    deadline = time.monotonic() + 5
-                    while set(threading.enumerate()) - before and time.monotonic() < deadline:
-                        threading.Event().wait(0.01)
+                first.close()
+                view.stop()
                 self.assertEqual(set(threading.enumerate()) - before, set())
 
 

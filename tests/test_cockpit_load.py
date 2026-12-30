@@ -1,0 +1,270 @@
+import contextlib
+import json
+import os
+import re
+import shlex
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from steer_it import cockpit, cockpit_load, engine, home, mouse, person_box, person_page, version, version_notice
+from steer_it.person_box import ANSWER, Task
+from tests.test_engine import COCKPIT_LINE, wait_until
+from tests.test_host_start import Started
+
+RUNS = """#!/bin/sh
+{first}
+shift 3
+[ "$1" = --version ] && echo "STEER-IT {version}" && exit 0
+{then}
+exec {python} -B -P -c 'import sys
+from steer_it import home, version, version_notice
+version_notice.Notice.refresh.__defaults__ = (1,)
+version.number = lambda: "{version}"
+home._start_server = lambda: ""
+from steer_it import cli
+sys.argv[0] = "steer"
+sys.exit(cli.main())' "$@"
+"""
+SIGNS = 'rm -f "$STEER_IT_LOADS"; '
+KEY = ("lime", "orchard", "claude", 0)
+
+
+def draft(text: str, at: int) -> person_page.Field:
+    return person_page._draft(text, at)
+
+
+class Carried(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.place = Path(temp.name) / cockpit_load.NAME
+        self.view, self.tasks, self.mice = cockpit.View(), person_page.Tasks(), mouse.Mouse()
+        self.view.chosen = KEY
+        self.view.details, self.view.usage = True, False
+        self.mice.on = False
+        self.tasks.chosen = ("claude-plum", 2)
+        self.tasks.drafts = {("claude-plum", 2): draft("water the ü trees", 5)}
+        self.tasks._meant = {("claude-plum", 2): "abc"}
+        self.tasks.lost = [draft("an older answer", 2)]
+        self.carried = cockpit_load.carry(self.view, self.tasks, True, self.mice)
+
+    def arrives(self, text: str) -> cockpit_load.Carried | None:
+        self.place.write_text(text)
+        with mock.patch.dict(os.environ, {cockpit_load.VARIABLE: str(self.place)}):
+            try:
+                return cockpit_load.arrived()
+            finally:
+                self.assertNotIn(cockpit_load.VARIABLE, os.environ)
+
+    def test_what_the_old_cockpit_held_comes_back(self):
+        found = self.arrives(json.dumps(self.carried))
+        view, tasks, mice = cockpit.View(), person_page.Tasks(), mouse.Mouse()
+        self.assertTrue(cockpit_load.restore(found, view, tasks, mice))
+        self.assertEqual((view.details, view.usage, view.changes, mice.on), (True, False, False, False))
+        self.assertEqual((tasks.chosen, tasks._meant), (("claude-plum", 2), {("claude-plum", 2): "abc"}))
+        self.assertEqual([(field.text, field.at) for field in [*tasks.drafts.values(), *tasks.lost]], [("water the ü trees", 5), ("an older answer", 2)])
+        self.assertEqual(found["chosen"], cockpit_load.digest(KEY))
+        self.assertNotIn("orchard", json.dumps(self.carried))
+
+    def test_a_damaged_or_an_unknown_file_stops_the_new_cockpit(self):
+        drafts = {**self.carried["tasks"], "drafts": [["claude-plum", 2, "short", 99, ""]]}
+        for name, text in (
+            ("no json", "{"),
+            ("another format", json.dumps({**self.carried, "format": 2})),
+            ("a cursor behind the text", json.dumps({**self.carried, "tasks": drafts})),
+            ("no text", json.dumps({**self.carried, "tasks": {**drafts, "drafts": [["claude-plum", 2, ["a"], 1, ""]]}})),
+            ("no list of drafts", json.dumps({**self.carried, "tasks": {"chosen": None, "lost": []}})),
+            ("a list", "[]"),
+        ):
+            with self.subTest(name), self.assertRaises(ValueError):
+                self.arrives(text)
+
+    def test_a_normal_start_has_nothing_to_take_over(self):
+        self.assertIsNone(cockpit_load.arrived())
+        self.assertEqual(cockpit_load.told(None), "")
+
+
+class Loads(Started):
+    def setUp(self):
+        super().setUp()
+        self.found = version_notice.Installed("/bin/sh", "0.0.25")
+        for change in (mock.patch.object(version_notice, "newer", side_effect=lambda: self.found), mock.patch.object(version, "running", return_value="0.0.24")):
+            change.start()
+            self.addCleanup(change.stop)
+        self.hosting.start(["sh", "-c", f"echo {COCKPIT_LINE}; exec sleep 600"], "0.0.24")
+        self.old = self.hosting.cockpit()
+        self.tab = self._hosted("plum", "exec sleep 600")
+
+    def load(self, program: str) -> str:
+        def start(setting: str, interpreter: str) -> list[str]:
+            self.assertEqual(interpreter, "/bin/sh")
+            return ["env", setting, "sh", "-c", program]
+
+        return cockpit_load.load(self.hosting, start, {"runs": "0.0.24", "typed": "secret words"})
+
+    def pid_of_tab(self) -> int:
+        return next(window.pane_pid for window in self.hosting.windows() if window.handle == self.tab)
+
+    def nothing_is_left(self) -> None:
+        self.assertFalse((self.hosting.folder / cockpit_load.NAME).exists())
+        self.assertEqual(self._engine("list-sessions", "-F", "#{session_name}"), engine.SESSION)
+        self.assertEqual(self._engine("show-options", "-gqv", engine.LOADS), "")
+
+    def test_the_new_cockpit_takes_the_place_after_its_sign_and_the_old_one_ends(self):
+        tab = self.pid_of_tab()
+        window = self._engine("show-options", "-gqv", "@cockpit")
+        mode = self.root / "mode"
+        self.assertEqual(self.load(f'stat -c %a "$STEER_IT_LOADS" > {mode}; {SIGNS} exec sleep 600'), "")
+        new = self.hosting.cockpit()
+        self.assertEqual((new.version, new.pid != self.old.pid), ("0.0.25", True))
+        wait_until(lambda: not Path(f"/proc/{self.old.pid}").exists() or "Z" in Path(f"/proc/{self.old.pid}/stat").read_text(), "the old cockpit to end")
+        self.assertEqual((mode.read_text().strip(), self.pid_of_tab()), ("600", tab))
+        self.assertEqual(self._engine("show-options", "-gqv", "@cockpit"), window)
+        self.nothing_is_left()
+
+    def test_the_old_cockpit_stays_with_the_reason_when_the_new_one_does_not_start(self):
+        ended = self.root / "ended"
+        for name, program, why in (
+            ("it ends with a message", f"echo $$ > {ended}; echo Traceback; echo 'ValueError: boom'; exit 3", "ValueError: boom"),
+            ("it ends without a word", f"echo $$ > {ended}; exit 1", cockpit_load.ENDED),
+            ("it shows nothing", f"echo $$ > {ended}; exec sleep 600", "within 1 seconds"),
+            ("it does not end when it is asked to", f"trap '' TERM HUP; echo $$ > {ended}; while :; do sleep 0.1; done", "within 1 seconds"),
+        ):
+            with self.subTest(name), mock.patch.object(cockpit_load, "STARTS_WITHIN", 1), mock.patch.object(engine, "ENDS_WITHIN", 1):
+                said = self.load(program)
+                self.assertIn("still runs 0.0.24", said)
+                self.assertIn(why, said)
+                self.assertEqual(self.hosting.cockpit(), self.old)
+                pid = int(ended.read_text())
+                wait_until(lambda: not Path(f"/proc/{pid}").exists() or "Z" in Path(f"/proc/{pid}/stat").read_text(), "the new cockpit to be gone")
+                self.nothing_is_left()
+
+    def test_the_old_cockpit_comes_back_when_the_new_one_ends_right_after_the_change(self):
+        said, real = None, engine.TmuxEngine.cockpit
+
+        def ends_first(hosting: engine.TmuxEngine) -> engine.Cockpit | None:
+            found = real(hosting)
+            if found is not None and found.pid != self.old.pid:
+                os.kill(found.pid, 9)
+                wait_until(lambda: real(hosting) is None, "the new cockpit to end")
+                return None
+            return found
+
+        with mock.patch.object(engine.TmuxEngine, "cockpit", ends_first):
+            said = self.load(f"{SIGNS} exec sleep 600")
+        self.assertIn(cockpit_load.NOT_SWAPPED, said)
+        self.assertEqual(self.hosting.cockpit(), self.old)
+        self.nothing_is_left()
+
+    def test_nothing_changes_when_the_installed_version_is_no_longer_newer(self):
+        self.found = None
+        self.assertIn(cockpit_load.NOT_NEWER, self.load("exit 9"))
+        self.assertEqual(self.hosting.cockpit(), self.old)
+
+    def test_the_text_of_codex_and_copilot_is_not_in_the_reason(self):
+        with mock.patch.object(engine.TmuxEngine, "_tail", return_value=(["secret"], True)):
+            said = self.load("echo secret; exit 1")
+        self.assertNotIn("secret", said)
+        self.assertIn(cockpit_load.ENDED, said)
+
+
+class InTheCockpit(Started):
+    def build(self, number: str, then: str = "") -> str:
+        place = self.root / f"python-{number}"
+        place.write_text(RUNS.format(first="", then=then, version=number, python=shlex.quote(sys.executable)))
+        place.chmod(0o755)
+        return str(place)
+
+    def install(self, number: str, then: str = "") -> None:
+        script = self.bin / "steer.new"
+        script.write_text(f"#!{self.build(number, then)}\n")
+        script.chmod(0o755)
+        script.replace(self.bin / "steer")
+
+    def screen(self) -> str:
+        return self._engine("capture-pane", "-p", "-J", "-t", f"{self._engine('show-options', '-gqv', '@cockpit')}.0")
+
+    def sees(self, *words: str) -> None:
+        try:
+            wait_until(lambda: all(one in " ".join(self.screen().split()) for one in words), str(words))
+        except AssertionError as error:
+            error.add_note(self.screen())
+            raise
+
+    def begins(self) -> engine.Cockpit:
+        settings = self.root / "config" / "steer-it" / "config.toml"
+        settings.parent.mkdir(parents=True)
+        settings.write_text("read_sessions = false\n")
+        self.enterContext(mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root / "config")}))
+        names = ("fig", "lime", "plum")
+        listed = [{"pid": self.stand_in.pid, "sessionId": f"id-{name}", "name": name, "cwd": str(self.workspace), "status": "idle", "kind": "background", "id": name} for name in names]
+        (self.root / "agents.json").write_text(json.dumps(listed))
+        person_box.add("claude-id-plum", Task(ANSWER, "Which tree gets water?", opened_at=person_box.stamp_now()))
+        person_box.write(person_box.root() / "claude-id-plum" / person_box.ABOUT, {"conversations": ["id-plum"]})
+        self.enterContext(contextlib.chdir(self.workspace))
+        self.hosting.start(home.cockpit(self.hosting, self.build("0.0.24"), *home.PROGRAM), "0.0.24")
+        self.tabs = [self.hosting.open(name, ["sleep", "600"], {}, key=f"claude:{name}") for name in names[:2]]
+        self._attach_client()
+        self.sees("lime", "plum", "[?] all keys")
+        self._press("Down")
+        wait_until(lambda: self.chosen() == "fig", "the next session to be selected")
+        self._press("Down")
+        wait_until(lambda: self.chosen() == "lime", "a session to be selected")
+        self._press("f")
+        self.sees("FOR YOU: 1")
+        self._press("Enter")
+        self.sees("[Enter] write")
+        self._press("c")
+        wait_until(lambda: "[Enter] write" not in self.screen(), "the box for the answer")
+        self._press("the apple tree")
+        self.sees("the apple tree")
+        for _ in range(3):
+            self._press("Escape")
+            time.sleep(0.5)
+        self.sees("[?] all keys")
+        return self.hosting.cockpit()
+
+    def chosen(self) -> str:
+        found = re.search(r"^┌─ \d+  (\w+) ─", self.screen(), re.MULTILINE)
+        return found[1] if found else ""
+
+    def test_the_key_loads_the_new_version_and_the_tabs_the_choice_and_the_typed_answer_stay(self):
+        old = self.begins()
+        pids = {window.name: window.pane_pid for window in self.hosting.windows()}
+        self.assertEqual(len(pids), 2)
+        self.install("0.0.25")
+        self.sees("STEER-IT 0.0.25 is installed, and this cockpit runs 0.0.24")
+        self._press("c")
+        wait_until(lambda: (found := self.hosting.cockpit()) is not None and found.pid != old.pid, "the new cockpit")
+        self.sees("STEER-IT 0.0.25 runs now, before it was 0.0.24")
+        self.assertEqual(self.hosting.cockpit().version, "0.0.25")
+        self.assertEqual({window.name: window.pane_pid for window in self.hosting.windows()}, pids)
+        wait_until(lambda: self.chosen() == "lime", "the same session to be selected")
+        self.assertTrue(self.hosting.attached())
+        self._press("f")
+        self.sees("FOR YOU: 1")
+        self._press("Enter")
+        self.sees("the apple tree")
+        self.assertFalse(list(self.hosting.folder.glob(cockpit_load.NAME)))
+
+    def test_the_old_version_is_back_with_the_typed_answer_when_the_new_one_does_not_start(self):
+        old = self.begins()
+        self.install("0.0.25", "echo 'ImportError: no such part'; exit 1")
+        self.sees("STEER-IT 0.0.25 is installed")
+        self._press("c")
+        self.sees("still runs 0.0.24", "ImportError: no such", "lime")
+        self.assertEqual(self.hosting.cockpit(), old)
+        self._press("Escape")
+        self.sees("[c] load it", "[?] all keys")
+        self._press("f")
+        self.sees("FOR YOU: 1")
+        self._press("Enter")
+        self.sees("the apple tree")
+
+
+if __name__ == "__main__":
+    unittest.main()

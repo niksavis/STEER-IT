@@ -78,10 +78,14 @@ def _changed() -> list[str]:
     return [f"warning: {passkey_notice.told(one)}. If this was you, press {key} in steer watch. If not, do not trust an allowed call." for one in passkey_notice.unconfirmed()]
 
 
-def installed_interpreter() -> str | None:
+def installed_script() -> str | None:
     folders = _path_outside_virtual_environment()
     name = installed_program(folders)
-    script = shutil.which(name, path=folders) if name else None
+    return shutil.which(name, path=folders) if name else None
+
+
+def installed_interpreter() -> str | None:
+    script = installed_script()
     if script is None:
         return None
     if beside := _beside(script):

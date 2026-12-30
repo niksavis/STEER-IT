@@ -1,17 +1,16 @@
 import contextlib
 import io
-import math
 import os
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Mapping
+from functools import partial
 from pathlib import Path
 from typing import NoReturn
 
-from steer_it import beside, beside_build, consent, engine, kept_tabs, last_workspace, lifecycle, privacy, repository, resolver, tracker, verifier, version, watch
+from steer_it import beside, beside_build, cockpit_load, consent, engine, kept_tabs, last_workspace, lifecycle, privacy, repository, resolver, tracker, verifier, version, watch
 from steer_it.opening import of_an_agent
 from steer_it.session import SourceError
 
@@ -32,7 +31,6 @@ LOOKS_ON = ("list-panes", "-a", "-F", "#{pane_id} #{session_id}", ";", "list-cli
 NO_TABS = "the cockpit runs without tabs: {error}"
 PROGRAM = ("-P", "-m", "steer_it")
 REPLACED = "STEER_IT_REPLACED"
-VERSION = re.compile(r"(?P<release>[0-9]+(?:\.[0-9]+)*)(?:(?P<step>a|b|rc)(?P<count>[0-9]+))?(?:\.post(?P<post>[0-9]+))?(?:\.dev(?P<dev>[0-9]+))?")
 UNSIGNED = "0.0.4 or older"
 NEWER = "steer: the cockpit that runs is STEER-IT {runs}, and this program is the older {here}. Nothing changed.\nTo update this program: steer update SOURCE"
 IN_VIEW = "steer: the cockpit that runs is STEER-IT {runs}, and {here} is installed. Another terminal shows that cockpit, so nothing changed.\nTo get {here}: press q in that cockpit, then run steer again. Your sessions keep running."
@@ -58,10 +56,16 @@ def _at_a_terminal() -> bool:
 
 
 def run(note: str = "") -> int:
+    version.running()
+    try:
+        carried = cockpit_load.arrived()
+    except ValueError as error:
+        print(f"steer: {error}", file=sys.stderr)
+        return 1
     seen = last_workspace.mark()
-    told = "\n".join(line for line in (note, _renewed(), beside_build.told(), _enter_workspace(), "" if beside.name() else _start_server()) if line)
+    told = "\n".join(line for line in (note, _renewed(), cockpit_load.told(carried), beside_build.told(), _enter_workspace(), "" if beside.name() else _start_server()) if line)
     if place := os.environ.get(engine.MARK):
-        return _hosted(engine.TmuxEngine(Path(place).parent), told, seen)
+        return _hosted(engine.TmuxEngine(Path(place).parent), told, seen, carried)
     return watch.run(told)
 
 
@@ -219,7 +223,7 @@ def _bring(hosting: engine.TmuxEngine, here: str) -> tuple[str, int]:
         hosting.start(cockpit(hosting, sys.executable, *PROGRAM), here)
         return "", 0
     names = {"runs": found.version or UNSIGNED, "here": here, "pid": found.pid}
-    if _order(found.version) > _order(here):
+    if version.order(found.version) > version.order(here):
         return NEWER.format(**names), 0
     if hosting.attached():
         return IN_VIEW.format(**names), 0
@@ -228,15 +232,6 @@ def _bring(hosting: engine.TmuxEngine, here: str) -> tuple[str, int]:
         return "", 1
     hosting.start(cockpit(hosting, f"{REPLACED}={names['runs']}", sys.executable, *PROGRAM), here)
     return "", 0
-
-
-def _order(number: str) -> tuple[tuple[int, ...], tuple[str, int], int, float]:
-    found = VERSION.match(number)
-    if not found:
-        return (), ("", 0), 0, 0
-    step, count, post, dev = found["step"], found["count"], found["post"], found["dev"]
-    early = "" if dev and not post else "z"
-    return tuple(int(part) for part in found["release"].split(".")), (step or early, int(count or 0)), int(post or -1), int(dev) if dev else math.inf
 
 
 def after_each_crash(hosting: engine.TmuxEngine, start: Callable[[], int | None], outside: bool = False) -> int | None:
@@ -301,8 +296,10 @@ def unfit(hosting: engine.TmuxEngine, needs_it: str = "tabs") -> str:
     return ""
 
 
-def _hosted(hosting: engine.TmuxEngine, told: str, seen: tuple[int, ...]) -> int:
-    while (code := watch.run(told, hosting, seen)) == 0:
+def _hosted(hosting: engine.TmuxEngine, told: str, seen: tuple[int, ...], carried: cockpit_load.Carried | None = None) -> int:
+    load = partial(cockpit_load.load, hosting, lambda setting, interpreter: cockpit(hosting, setting, interpreter, *PROGRAM))
+    while (code := watch.run(told, hosting, seen, carried, load)) == 0:
+        carried = None
         hosting.detach()
         now = last_workspace.mark()
         told = last_workspace.told(last_workspace.follow(seen, last_workspace.of(Path("."))))

@@ -98,6 +98,7 @@ BRANCHES = {
     ("watch._watch", "key == passkey_notice.KEY and confirmable"): "passkeys goals-others",
     ("watch._watch", "key == exchange_notice.KEY and holding"): "let-go-on goals-others",
     ("watch._watch", "key == goal_propose.KEY and proposed"): "read-proposal goals-others",
+    ("watch._watch", "key == version_notice.KEY and installed and loads and (not goals.open)"): "load-version",
     ("watch._watch", "key == ESCAPE and level == 'goals' and goals.leave()"): "goals-close",
     ("watch._watch", "key == 'b' or (key == ESCAPE and level == 'goals')"): "goals-open goals-close",
     ("watch._watch", "key == ESCAPE and level == 'screen'"): "screen-close",

@@ -8,7 +8,7 @@ import sys
 import threading
 from unittest import mock
 
-from steer_it import engine, home, kept_tabs, privacy
+from steer_it import engine, home, kept_tabs, privacy, version
 from tests.test_engine import Hosting, wait_until
 
 PROGRAM = """\
@@ -545,8 +545,8 @@ class HostVersion(Hosting):
 
     def test_versions_have_the_order_of_their_releases(self):
         ordered = ["", "0.0.4", "0.0.5.dev1", "0.0.5.dev2", "0.0.5a1", "0.0.5rc1.dev1", "0.0.5rc1", "0.0.5rc2", "0.0.5", "0.0.5.post1", "0.0.10.dev1", "0.0.10", "0.1.0"]
-        self.assertEqual(sorted(reversed(ordered), key=home._order), ordered)
-        self.assertEqual(len({home._order(number) for number in ordered}), len(ordered))
+        self.assertEqual(sorted(reversed(ordered), key=version.order), ordered)
+        self.assertEqual(len({version.order(number) for number in ordered}), len(ordered))
 
     def test_the_new_cockpit_says_once_that_it_took_the_place_of_the_old_one(self):
         with (

@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, cockpit_turn, codex, consent, copilot, engine, exchange_notice, goal, goal_form, goal_page, goal_propose, goal_yes, goals as goal_records, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, person_box, person_page, privacy, progress, prompts, resolver, room_notice, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
+from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_load, cockpit_state, cockpit_turn, codex, consent, copilot, engine, exchange_notice, goal, goal_form, goal_page, goal_propose, goal_yes, goals as goal_records, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, person_box, person_page, privacy, progress, prompts, resolver, room_notice, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, version, version_notice, visibility
 from steer_it.cockpit_rules import Place
 from steer_it.needs import collect, visible
 from steer_it.question import open_by, stamp
@@ -65,6 +65,7 @@ LISTS_OTHERS = frozenset("deh")
 SWALLOW_FOR = 2.0
 ASK = "? y/n"
 AGAIN = "press y again to stop"
+STARTS_NOW = "a session starts now, so nothing changed; press the key again in a moment"
 ANSWERS = ("y", "n")
 JOBS = {"Overseer": "the session that guards the workers", "Orchestrator": "the session that directs the projects"}
 PASTE_ON, PASTE_OFF = "\x1b[?2004h", "\x1b[?2004l"
@@ -91,7 +92,8 @@ CLOSE_KEYS = (ESCAPE, "\x1b[24~")
 LEAVE = mouse.OFF + PASTE_OFF + "\x1b[?7h\x1b[?25h\x1b[?1049l"
 
 
-def run(told: str = "", hosting: engine.Engine | None = None, seen: tuple[int, ...] | None = None) -> int:
+def run(told: str = "", hosting: engine.Engine | None = None, seen: tuple[int, ...] | None = None, carried: cockpit_load.Carried | None = None, load: Callable[[cockpit_load.Carried], str] | None = None) -> int:
+    version.running()
     seen = last_workspace.mark() if seen is None else seen
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         print("steer: steer watch needs a terminal. Run: steer needs", file=sys.stderr)
@@ -103,10 +105,20 @@ def run(told: str = "", hosting: engine.Engine | None = None, seen: tuple[int, .
     strips = lanes.history()
     feed = live.Feed(time.time())
     feed.lanes.restore(strips, time.time())
+    saves = True
     try:
         tty.setcbreak(sys.stdin)
         sys.stdout.write(ENTER)
-        _show_until_quit(before, feed, strips, told, hosting, seen)
+        while (carried := _show_until_quit(before, feed, strips, told, hosting, seen, carried, load is not None)) is not None and load is not None:
+            privacy.show_in_own_view(False)
+            opening.Opener(hosting).text_gone()
+            feed.lanes.save(strips, time.time())
+            _draw(["\x1b[2J" + cockpit_load.LOADS], [])
+            saves = False
+            if not (told := load(carried)):
+                sys.exit(0)
+            saves = True
+            _forget_keys()
     except KeyboardInterrupt:
         pass
     finally:
@@ -115,8 +127,9 @@ def run(told: str = "", hosting: engine.Engine | None = None, seen: tuple[int, .
             sys.stdout.flush()
             termios.tcsetattr(sys.stdin, termios.TCSAFLUSH, before)
         privacy.show_in_own_view(False)
-        opening.Opener(hosting).text_gone()
-        feed.lanes.save(strips, time.time())
+        if saves:
+            opening.Opener(hosting).text_gone()
+            feed.lanes.save(strips, time.time())
     return 0
 
 
@@ -124,20 +137,22 @@ def closes_panel(key: str, docking: bool) -> bool:
     return docking and key in CLOSE_KEYS
 
 
-def _show_until_quit(before: list, feed: live.Feed, strips: Path, told: str = "", hosting: engine.Engine | None = None, seen: tuple[int, ...] = ()) -> None:
+def _show_until_quit(before: list, feed: live.Feed, strips: Path, told: str = "", hosting: engine.Engine | None = None, seen: tuple[int, ...] = (), carried: cockpit_load.Carried | None = None, loads: bool = False) -> cockpit_load.Carried | None:
     opener = opening.Opener(hosting)
     starter = Starter(Path.cwd(), opener)
     listener = cockpit_state.Listener()
+    gate = held.Held()
     try:
-        _watch(before, told, opener, starter, feed, strips, listener, partial(last_workspace.follow, seen, None))
+        return _watch(before, told, opener, starter, feed, strips, listener, partial(last_workspace.follow, seen, None), gate, carried, loads)
     finally:
+        gate.stop()
         listener.close()
         opener.say("")
         opener.undock()
         starter.forget()
 
 
-def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, feed: live.Feed, strips: Path, listener: cockpit_state.Listener, newly_saved: Callable[[], Path | None]) -> None:
+def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, feed: live.Feed, strips: Path, listener: cockpit_state.Listener, newly_saved: Callable[[], Path | None], gate: held.Held, carried: cockpit_load.Carried | None = None, loads: bool = False) -> cockpit_load.Carried | None:
     claude_sessions = ClaudeSessions()
     known = Known()
     starter.told = told
@@ -155,13 +170,12 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     view.tab_of = opener.tab_of
     view.outside = opener.outside
     asking = consent.Asking(sys.stdin.isatty() and sys.stdout.isatty())
-    gate = held.Held()
     gate.start()
     notice, exchange, proposals, sizing = passkey_notice.Notice(), exchange_notice.Notice(), goal_propose.Notice(), room_notice.Asking(SEEN_FOR)
+    newer = version_notice.Notice()
     news = visibility.News()
     mice = mouse.Mouse()
     pasting = Pasting()
-    sys.stdout.write(mice.mode() + PASTE_ON)
     woken, waker = os.pipe()
     os.set_blocking(woken, False)
     os.set_blocking(waker, False)
@@ -170,7 +184,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     signal.signal(signal.SIGWINCH, lambda *_: _wake(waker))
     goals = openings.Goals()
     tasks = person_page.Tasks(lambda: opener.hosting is not None and opening.of_an_agent(opener.hosting), opener.on_screen, opener.has_tab)
-    reading = False
+    reading = cockpit_load.restore(carried, view, tasks, mice) if carried else False
+    sought = str(carried["chosen"]) if carried else ""
+    sys.stdout.write(mice.mode() + PASTE_ON)
     aim, digits = Aim(), Digits()
     marked: set[str] = set()
     front, fronted = "", None
@@ -217,11 +233,15 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         notice.refresh(CHECK_EVERY)
         exchange.refresh(CHECK_EVERY)
         proposals.refresh(CHECK_EVERY, starter.workspace, known.standing.result.history)
+        newer.refresh()
         starter.hear(news)
         noticed, confirmable, held_back, holding, proposed = _notices(notice, exchange, proposals, columns) if rows >= NOTICE_AT_LEAST else ("", [], "", [], None)
         if noticed and starter.told == passkey_notice.CONFIRMED:
             starter.told = ""
         confirms = [(passkey_notice.KEY, passkey_notice.LABEL)] if confirmable else [(exchange_notice.KEY, exchange_notice.LABEL)] if holding else [(goal_propose.KEY, goal_propose.LABEL)] if proposed else []
+        installed = newer.shown(loads) if rows >= NOTICE_AT_LEAST else ""
+        if installed and loads and not (goals.open or tasks.open):
+            confirms = [*confirms, (version_notice.KEY, version_notice.LABEL)]
         calls = gate.calls()
         view.unheard = gate.silent()
         if asked_for and told_then in (starter.told, starter.noted) and not any(call["id"] == asked_for for held_calls in calls.values() for call in held_calls):
@@ -255,6 +275,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             if (one.name or one.id) not in starter.stopped:
                 starter.told = f"{visible(one.name or one.id or 'a session')} still runs in the background; x stops it"
         view.titles = {str(entry["id"]): str(entry.get("title") or "").removeprefix(RECORD_PREFIX).strip() for entry in known.claims.records or []}
+        if sought and (known_again := cockpit_load.find(sought, keys)):
+            view.wanted, sought = known_again, ""
         view.update(
             listing,
             keys + cockpit.identities(listing[len(listed) :]),
@@ -314,7 +336,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         for_you = tasks.above_the_keys(view, time.time(), columns, rows) if opened is None else []
         for said in (asks, later(asking, docking, view.call(), opened is None)):
             view.asks = "" if waits or gives else said or hidden
-            bottom = [*_bottom([], columns, noticed)[:-1], *_bottom([], columns, held_back, said if waits or gives else "", HELD_LINES)[:-1], *(cockpit.key_lines(confirms, columns, 1) if confirms else []), *for_you, *_bottom(bar, columns)]
+            bottom = [*_bottom([], columns, noticed)[:-1], *_bottom([], columns, held_back, said if waits or gives else "", HELD_LINES)[:-1], *_bottom([], columns, installed)[:-1], *(cockpit.key_lines(confirms, columns, 1) if confirms else []), *for_you, *_bottom(bar, columns)]
             picture = partial(_picture, view, loud, columns, rows, bottom, feed, acting.text(note_room) or visible(starter.told), opened)
             screen = picture()
             if not asks or readable(asks, screen.lines):
@@ -330,6 +352,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         lines, seen, named = screen.lines, screen.shown, view.call()
         drawn = _paint(lines, columns, rows, colour, drawn)
         front = screen.page if opened is None else front
+        if carried and opener.hosting:
+            cockpit_load.shows(carried, opener.hosting)
+            carried = None
         if not privacy.own_view():
             opener.text_gone()
         listener.publish(shows := cockpit_state.picture(view, _page(tasks.open, goals.open, typing, docking, reading, front), _box(starter, asks, digits.typed), mice.on, columns, rows, cockpit_turn.part(view, goals), len(tasks.asked)), sessions)
@@ -355,7 +380,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         if sys.stdin in ready:
             pressed = _pressed(mice, pasting)
             if pressed is None:
-                return
+                return None
+            sought = ""
             digits.left(time.monotonic())
             for key in pressed:
                 if not acting.key(key):
@@ -455,7 +481,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     sys.stdout.write(mice.mode())
                     continue
                 if key == "q":
-                    return
+                    return None
                 if key == consent.KEY and (asks or not goals.open):
                     starter.told, collected_at = asking.yes() if asks else consent.toggle(), None
                     break
@@ -471,6 +497,11 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 if key == goal_propose.KEY and proposed:
                     starter.answer(proposed, proposals, goals, known.standing.result.history, {one.id: one.name for one in listed if one.id and one.name})
                     break
+                if key == version_notice.KEY and installed and loads and not goals.open:
+                    if starter.starts:
+                        starter.told = STARTS_NOW
+                        break
+                    return cockpit_load.carry(view, tasks, reading, mice)
                 if key in (person_page.KEY, cockpit.FOR_YOU):
                     if docking:
                         opener.undock()
@@ -1013,6 +1044,10 @@ class Starter:
         if self.form is not None:
             return "goal-question" if self.form.asks else "goal"
         return "panel" if self.panel is not None else "stop" if self.stopping is not None else ""
+
+    @property
+    def starts(self) -> bool:
+        return bool(self.prompts) or (self.running is not None and self.running.is_alive())
 
     def press(self, key: str, sessions: list[Session], near: str = "") -> bool:
         self.sessions = sessions

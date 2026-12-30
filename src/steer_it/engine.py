@@ -22,6 +22,7 @@ from steer_it.session import environment
 Handle = NewType("Handle", str)
 SESSION = "steer-it"
 COCKPIT = "cockpit"
+BEHIND = "steer-load"
 LEAST = (3, 2)
 MARK = "STEER_IT_ENGINE"
 HOSTED = "STEER_IT_HOSTED"
@@ -41,6 +42,7 @@ RESTARTS = "@steer_restarts"
 LOCKS = "@steer_locks"
 DOCKED = "@docked"
 RUNS = "@steer_runs"
+LOADS = "@steer_loads"
 ENDS = "@steer_ends"
 TOLD = "@steer_told"
 OUTSIDE = "STEER_IT_OUTSIDE"
@@ -225,6 +227,13 @@ class Cockpit:
     version: str
 
 
+@dataclass(frozen=True)
+class Behind:
+    pane: str
+    pid: int
+    process: str
+
+
 class Engine(Protocol):
     def start(self, cockpit: list[str], version: str = "") -> None: ...
     def attach(self, outside: bool = False) -> int: ...
@@ -236,6 +245,13 @@ class Engine(Protocol):
     def cockpit(self) -> Cockpit | None: ...
     def turn(self) -> contextlib.AbstractContextManager[None]: ...
     def end_cockpit(self, cockpit: Cockpit) -> bool: ...
+    def hand_over(self, name: str, text: str) -> Path: ...
+    def start_behind(self, cockpit: list[str]) -> Behind: ...
+    def lives_behind(self, behind: Behind) -> bool: ...
+    def tail_behind(self, behind: Behind) -> list[str]: ...
+    def take_over(self, behind: Behind, version: str) -> bool: ...
+    def end_behind(self, behind: Behind | None = None) -> None: ...
+    def lay_keys(self) -> None: ...
     def attached(self) -> bool: ...
     def viewers(self) -> list[int]: ...
     def cockpit_tail(self, outside: bool = False) -> list[str]: ...
@@ -503,6 +519,56 @@ class TmuxEngine:
             time.sleep(LOOK_EVERY)
         return True
 
+    def hand_over(self, name: str, text: str) -> Path:
+        place = self.folder / name
+        self._write(place, text)
+        return place
+
+    def start_behind(self, cockpit: list[str]) -> Behind:
+        self.end_behind()
+        wide, high = self._must("display-message", "-p", "-t", f"{self._cockpit()}.0", "#{window_width} #{window_height}").split()
+        made = self._must("new-session", "-d", "-s", BEHIND, "-x", wide, "-y", high, "-P", "-F", "#{pane_id} #{pane_pid}", "--", *_moved_to(Path.cwd()), *cockpit)
+        pane, _, pid = made.partition(" ")
+        if not PANE_ID.fullmatch(pane) or not PROCESS_ID.fullmatch(pid):
+            raise EngineError(f"tmux gave no pane id: {made}")
+        return Behind(pane, int(pid), _process(int(pid)))
+
+    def lives_behind(self, behind: Behind) -> bool:
+        said = self.tmux("display-message", "-p", "-t", behind.pane, "#{pane_dead} #{pane_pid}")
+        return said.returncode == 0 and said.stdout.strip() == f"0 {behind.pid}"
+
+    def tail_behind(self, behind: Behind) -> list[str]:
+        try:
+            lines, private = self._tail(behind.pane)
+        except EngineError:
+            return []
+        return [] if private else lines
+
+    def take_over(self, behind: Behind, version: str) -> bool:
+        place, signed = f"{self._cockpit()}.0", self._option(RUNS)
+        old = self._must("display-message", "-p", "-t", place, "#{pane_id}")
+        swaps = f"swap-pane -d -s {behind.pane} -t {place} ; set -gF {RUNS} '#{{{LOADS}}}' ; set -gu {LOADS}"
+        self._must("set", "-g", LOADS, f"{behind.pid} {version}", ";", "if-shell", "-F", "-t", behind.pane, "#{==:#{pane_dead},0}", swaps)
+        found = self.cockpit()
+        if found is not None and found.pid == behind.pid:
+            return True
+        if self._must("display-message", "-p", "-t", place, "#{pane_id}") == behind.pane:
+            self._must("swap-pane", "-d", "-s", old, "-t", behind.pane, ";", "set", "-g", RUNS, signed)
+        return False
+
+    def end_behind(self, behind: Behind | None = None) -> None:
+        self.tmux("kill-session", "-t", f"={BEHIND}")
+        until = time.monotonic() + ENDS_WITHIN
+        while behind is not None and _lives(behind.process):
+            if time.monotonic() > until:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(behind.pid, signal.SIGKILL)
+                return
+            time.sleep(LOOK_EVERY)
+
+    def lay_keys(self) -> None:
+        self._toggle(self._cockpit())
+
     def attached(self) -> bool:
         return bool(self._must("list-clients", "-t", f"={SESSION}", "-F", "#{client_name}"))
 
@@ -512,8 +578,8 @@ class TmuxEngine:
     def cockpit_tail(self, outside: bool = False) -> list[str]:
         return for_terminal(*self._tail(), outside)
 
-    def _tail(self) -> tuple[list[str], bool]:
-        pane = f"{self._cockpit()}.0"
+    def _tail(self, pane: str = "") -> tuple[list[str], bool]:
+        pane = pane or f"{self._cockpit()}.0"
         said = self.tmux("display-message", "-p", "-t", pane, f"#{{alternate_on}} text #{{{SHOWS}}}", ";", "capture-pane", "-p", "-J", "-S", "-", "-t", pane)
         if said.returncode != 0:
             raise EngineError(f"tmux capture-pane failed: {said.stderr.strip()}")
