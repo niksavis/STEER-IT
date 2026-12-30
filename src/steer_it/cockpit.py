@@ -38,6 +38,7 @@ BOLD, GREY = "1", "38;5;244"
 NO_REASON = "gives no reason"
 FRONT, NOT_READ = "front page", "not read"
 GOALS, GOALS_SHORT = "goals and tasks", "goals"
+QUESTIONS_KEY, QUESTIONS = "f", "questions"
 NO_GOAL = "no goal set"
 FIRST_KEYS = ("y", "Esc", "b", "Tab", "w", "F6", "Enter", "l")
 NEEDS_YOU = "1;38;5;209"
@@ -173,6 +174,7 @@ class View:
         self.elsewhere = 0
         self.waits_elsewhere = 0
         self.for_you = 0
+        self.questions = 0
         self.looked: dict[Key, tuple[str, float | None]] = {}
         self.idles = False
         self.folds = False
@@ -559,7 +561,17 @@ def _prompt_lines(prompt: dict, each: int, columns: int) -> list[str]:
     return [clip(line, columns) for line in lines]
 
 
+def for_you(view: View) -> tuple[str, str]:
+    several = "" if view.for_you == 1 else "s"
+    if not view.for_you:
+        return QUESTIONS_KEY, QUESTIONS
+    return QUESTIONS_KEY, f"answer {view.for_you} question{several}" if view.questions == view.for_you else f"{view.for_you} task{several} for you"
+
+
 def kept_keys(keys: Bar, room: int, gap: int, ranks: tuple[str, ...] = FIRST_KEYS) -> Bar:
+    if QUESTIONS_KEY not in ranks and dict(keys).get(QUESTIONS_KEY, QUESTIONS) != QUESTIONS:
+        after = ranks.index("b") + 1
+        ranks = (*ranks[:after], QUESTIONS_KEY, *ranks[after:])
     first = [one for one in keys if one[0] in ranks]
     if sum(width_of(key) + width_of(text) + gap for key, text in first) > room:
         keys = [(key, GOALS_SHORT if text == GOALS else text) for key, text in keys]

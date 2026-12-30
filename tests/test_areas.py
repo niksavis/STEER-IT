@@ -270,5 +270,27 @@ class OtherSteerIt(unittest.TestCase):
         self.assertEqual(view.elsewhere, 0)
 
 
+class BottomLine(unittest.TestCase):
+    def last(self, size: tuple[int, int], waiting: int, opened: int, asked: int, page: str = "") -> str:
+        stage = staged(8, 3, *size, waiting)
+        view = stage.view
+        view.choose(view.rows[4].number)
+        view.for_you, view.questions = opened, asked
+        if page:
+            setattr(view, page, True)
+        return crowds.drawn(view, *size, stage.feed).lines[-1].text
+
+    def test_an_open_task_is_named_at_its_key_in_every_view_and_size(self):
+        cases = ((1, 1, "answer 1 question"), (2, 2, "answer 2 questions"), (1, 0, "1 task for you"), (12, 5, "12 tasks for you"))
+        for size, waiting, page, (opened, asked, words) in product(((80, 24), (100, 30), *SIZES), (0, 2), ("", "board", "details", "changes"), cases):
+            with self.subTest(size=size, waiting=waiting, page=page, words=words):
+                self.assertIn(f"[f] {words}  ", self.last(size, waiting, opened, asked, page))
+
+    def test_without_an_open_task_a_wide_window_still_names_the_key(self):
+        for size, waiting, page in product(((120, 40), *SIZES), (0, 2), ("", "board", "details", "changes")):
+            with self.subTest(size=size, waiting=waiting, page=page):
+                self.assertIn("[f] questions  ", self.last(size, waiting, 0, 0, page))
+
+
 if __name__ == "__main__":
     unittest.main()
