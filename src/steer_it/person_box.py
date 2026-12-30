@@ -409,13 +409,13 @@ def read(place: Path) -> dict:
     return found if isinstance(found, dict) else {}
 
 
-def _bytes(place: Path) -> bytes:
+def _bytes(place: Path, largest: int = LARGEST) -> bytes:
     handle = os.open(place, os.O_RDONLY | SAFE)
     try:
         held = os.fstat(handle)
-        if not stat.S_ISREG(held.st_mode) or held.st_size > LARGEST:
+        if not stat.S_ISREG(held.st_mode) or held.st_size > largest:
             raise OSError("no plain small file")
-        return os.read(handle, LARGEST)
+        return os.read(handle, largest)
     finally:
         os.close(handle)
 

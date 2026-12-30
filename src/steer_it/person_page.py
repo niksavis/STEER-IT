@@ -3,7 +3,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from steer_it import cockpit, person_answer, person_box, person_give, team
+from steer_it import cockpit, handily, person_answer, person_box, person_give, team
 from steer_it.cockpit import BOLD, GREY, NEEDS_YOU, RUNS, SELECTED_LINE, Bar, Line, Row, View, clip, width_of
 from steer_it.goal_form import Field
 from steer_it.needs import age, visible
@@ -38,6 +38,8 @@ NOT_IN_LIST = "This session is not in the list now, so no tab opens"
 BY_ITSELF = "The session hears your answer by itself."
 WHEN_IT_ASKS = "The session reads your answer when it looks for it."
 WHEN_OPENED = "This session does not run now. It gets your answer when it is opened again."
+IN_THE_SESSION = "This is a task of handily. Answer it in its session: [Enter] opens it"
+OPEN_IT = "This is a task of handily: you answer it in its session. [Enter] opens the session. A reason or a command of the task stands only there."
 NOBODY = "STEER-IT does not know which session asked this, so no session hears your answer by itself."
 
 type Id = tuple[str, int]
@@ -49,9 +51,12 @@ class Asker:
     tool: str
     row: Row | None
     unseen: bool = False
+    board: handily.Board | None = None
 
     @property
     def way(self) -> str:
+        if self.board:
+            return OPEN_IT
         if self.tool == NO_SESSION:
             return NOBODY
         return WHEN_OPENED if self.row is None and not self.unseen else BY_ITSELF if self.tool == "claude" else WHEN_IT_ASKS
@@ -69,18 +74,20 @@ class Tasks:
         self.answers: dict[Id, Answer] = {}
         self.owners: dict[str, list[str]] = {}
         self.drafts: dict[Id, Field] = {}
+        self.boards = handily.Boards()
         self._refused = refused
         self._stamp: object = None
         self._read_to: tuple[str, int, int] = ("", 0, 0)
         self._read_at: tuple[str, float] = ("", 0.0)
 
     def refresh(self) -> None:
-        if (stamp := person_box.stamp()) == self._stamp:
+        stamp = person_box.stamp()
+        if not self.boards.look() and stamp == self._stamp:
             return
         self._stamp = stamp
         found = person_box.every()
         self.owners = {name: person_box.conversations(name) for name in {task.key for task in found}}
-        self.asked = tuple(sorted((task for task in found if task.is_open), key=lambda task: (not task.asks, task.at() or 0.0, task.key, task.number)))
+        self.asked = tuple(sorted((task for task in [*found, *self.boards.tasks] if task.is_open), key=lambda task: (not task.asks, task.at() or 0.0, task.key, task.number)))
         answered = [(task, answer) for task in found if not task.is_open and (answer := person_answer.of(task))]
         recent = sorted((one for one in answered if not person_answer.is_read(one[0]) or person_answer.now() - one[1].at < SENT_FOR), key=lambda one: -one[1].at)
         self.answers = {_id(task): answer for task, answer in recent}
@@ -101,11 +108,14 @@ class Tasks:
         return self.entered or self.beside
 
     def asker(self, task: Task, view: View) -> Asker:
-        tool = task.key.partition("-")[0]
+        board = self.boards.shown.get(task.key)
+        tool = "claude" if board else task.key.partition("-")[0]
         same = [row for row in [*view.beyond, *view.hidden, *view.rows] if row.session.tool == tool]
         rows = {row.session.id: row for row in same if row.session.id}
-        row = next((rows[one] for one in self.owners.get(task.key, []) if one in rows), None)
+        row = next((rows[one] for one in ([board.session] if board else self.owners.get(task.key, [])) if one in rows), None)
         unseen = row is None and not all(one.session.id for one in same)
+        if board:
+            return Asker(visible(team.called(row) if row else board.called), tool, row, unseen, board)
         name = "earlier question" if task.key == NO_SESSION else team.called(row) if row else f"{TOOLS.get(tool, tool)}{'' if unseen else ' (closed)'}"
         return Asker(visible(name), tool, row, unseen)
 
@@ -133,6 +143,9 @@ class Tasks:
 
     def wheel(self, step: int) -> None:
         self._move(step) if self.shows_task else self._step(step)
+
+    def leads(self, key: str) -> bool:
+        return key in ENTER and self.shows_task and not self.typing and self.task is not None and handily.is_from(self.task)
 
     def press(self, key: str, clicked: bool = False) -> bool:
         if key == cockpit.FOR_YOU:
@@ -234,7 +247,9 @@ class Tasks:
 
     def _takes_answer(self, task: Task) -> bool:
         seen, at = self._read_at
-        if self._refused():
+        if handily.is_from(task):
+            self.told = IN_THE_SESSION
+        elif self._refused():
             self.told = _said(SourceError(person_give.ONLY_A_PERSON))
         elif not task.is_open:
             self.told = IS_SENT if _id(task) in self.answers else IS_CLOSED
@@ -320,6 +335,8 @@ class Tasks:
             return [("↑↓", "choose"), ("Enter", "open"), out]
         if not task.is_open:
             return [("u", "take it back"), out] if not person_answer.is_read(task) else [out]
+        if handily.is_from(task):
+            return [("Enter", "session"), out]
         if self._read_at[0] != _digest(task):
             return [("↓", "read to the end, then answer"), out] if self.entered else [("Enter", "open"), out]
         ways = {DO: "done", ANSWER: "write", DECIDE: "recommended"}
@@ -346,7 +363,7 @@ class Tasks:
         if room < 1:
             return []
         if task is None or asker is None:
-            return _out([Line(""), Line("  No session has a task for you.")], room)
+            return _out([Line(""), Line("  No session has a task for you."), *([Line("")] if self.boards.told else []), *self._not_read()], room)
         listed = 0 if self.entered else min(max(width * 45 // 100, LEAST_LIST), MOST_LIST) if self.beside else width - 1
         left = self._listed(view, now, listed, room) if listed else []
         if listed and not self.beside:
@@ -382,8 +399,12 @@ class Tasks:
                 lines += [*([Line("")] if lines else []), Line(f"   {SENT}", GREY)]
             chosen = len(lines) if _id(task) == self.chosen else chosen
             lines.append(self._row(task, askers[_id(task)].name, name, width, now))
+        lines += [Line(""), *self._not_read()] if self.boards.told else []
         first = min(max(chosen - room + 1 + (chosen < len(lines) - 1), 0), max(len(lines) - room, 0))
         return lines[first : first + room]
+
+    def _not_read(self) -> list[Line]:
+        return [Line(f"  {told}", GREY) for told in self.boards.told]
 
     def _row(self, task: Task, called: str, name: int, width: int, now: float) -> Line:
         chosen, answer = _id(task) == self.chosen, self.answers.get(_id(task)) if not task.is_open else None
@@ -391,11 +412,11 @@ class Tasks:
         text = f"{task.text}  {_in_short(answer)}  {self._heard(task)}" if answer else task.text
         text = text if not answer or width_of(text) <= width - 18 - name else f"{_in_short(answer)}  {self._heard(task)}  {task.text}"
         colour = SELECTED_LINE if chosen else GREY if answer else ""
-        pieces: list[Piece] = [(1, ">" if chosen else " ", colour), (3, task.kind, colour or (NEEDS_YOU if task.asks else "")), (3 + KIND, clip(called, name), colour), (4 + KIND + name, f"{age(since, now):>4}", GREY), (10 + KIND + name, visible(text), colour)]
+        pieces: list[Piece] = [(1, ">" if chosen else " ", colour), (3, task.kind, colour or (NEEDS_YOU if task.asks else "")), (3 + KIND, clip(called, name), colour), (4 + KIND + name, f"{age(since, now):>4}", GREY), (10 + KIND + name, f"{_mark(task)}{visible(text)}", colour)]
         return replace(laid(width, pieces), keys=((0, width, f"{PICK}{_named(task)}"),))
 
     def _from(self, asker: Asker, task: Task, now: float) -> str:
-        return ", ".join(part for part in (TOOLS.get(asker.tool, ""), f"{age(task.at(), now)} ago" if task.at() else "") if part)
+        return ", ".join(part for part in (TOOLS.get(asker.tool, ""), handily.MARK if asker.board else "", f"{age(task.at(), now)} ago" if task.at() else "") if part)
 
     def _heard(self, task: Task) -> str:
         found = person_box.read(person_box.root() / task.key / person_box.READ / task.file) if person_answer.is_read(task) else {}
@@ -436,7 +457,7 @@ class Tasks:
         way, count = f"[{KEY}] open", f" FOR YOU {len(self.asked)}"
         if columns < LEAST_FRAME[0] or rows < LEAST_FRAME[1]:
             first = self.asked[0]
-            words = f"{self.asker(first, view).name} {_verb(first)}: {visible(first.text)}"
+            words = f"{self.asker(first, view).name} {_verb(first)}: {_mark(first)}{visible(first.text)}"
             return [_clickable(laid(columns, [(0, count, NEEDS_YOU), (len(count) + 3, clip(words, columns - len(count) - len(way) - 6), ""), (columns - len(way) - 1, way, BOLD)]), way)]
         shown = self.asked[:MOST_ROWS]
         rest = len(self.asked) - len(shown)
@@ -444,13 +465,17 @@ class Tasks:
         head = laid(columns, [(0, count, NEEDS_YOU), (len(count), more, GREY), (columns - len(way) - 1, way, BOLD)])
         askers = [self.asker(task, view) for task in shown]
         name = min(max(width_of(asker.name) for asker in askers), MOST_NAME)
-        lines = [laid(columns, [(1, task.kind, NEEDS_YOU if task.asks else ""), (1 + KIND, clip(asker.name, name), ""), (3 + KIND + name, TOOLS.get(asker.tool, ""), GREY), (16 + KIND + name, f"{age(task.at(), now):>4}", GREY), (22 + KIND + name, visible(task.text), "")]) for task, asker in zip(shown, askers, strict=True)]
+        lines = [laid(columns, [(1, task.kind, NEEDS_YOU if task.asks else ""), (1 + KIND, clip(asker.name, name), ""), (3 + KIND + name, TOOLS.get(asker.tool, ""), GREY), (16 + KIND + name, f"{age(task.at(), now):>4}", GREY), (22 + KIND + name, f"{_mark(task)}{visible(task.text)}", "")]) for task, asker in zip(shown, askers, strict=True)]
         return [_clickable(head, way), *lines]
 
 
 def _clickable(line: Line, way: str) -> Line:
     at = line.text.rfind(way)
     return replace(line, keys=((at, at + len(way), KEY),)) if at >= 0 else line
+
+
+def _mark(task: Task) -> str:
+    return f"({handily.MARK}) " if handily.is_from(task) else ""
 
 
 def _verb(task: Task) -> str:

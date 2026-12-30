@@ -105,6 +105,8 @@ Press `f`, or `F8` from a tab. The list has the open tasks of all sessions, also
 | `Tab` | Go to the session that gave you the task |
 | `Esc` | Back to the list, then back to the sessions. `f` closes both |
 
+The list also shows the open tasks of handily, a plugin of Claude Code, each with the mark `(handily)`. You answer such a task in its session: press `Enter` on the open task and the tab of that session opens. STEER-IT only reads the board files of handily, at most every 5 seconds and at most the newest 200 files, and changes none. A task of a session that was silent for 7 days, or that ended, leaves the list. A file that STEER-IT cannot read is counted under the list with the reason.
+
 An answer counts only when the end of the task was on the screen for 0.4 seconds. So a key that you meant for something else answers nothing. After you answer, the task shows what was sent, and `not read yet` or the time when the session read it.
 
 ### Open a terminal tab

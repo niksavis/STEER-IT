@@ -398,6 +398,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         continue
                     key = mouse.arrow(int(value)) if kind == "wheel" else "\r" if kind == "open" else str(value)
                 if tasks.open:
+                    key = DOCK_KEY if tasks.leads(key) else key
                     if tasks.press(key, clicked):
                         continue
                     if key == DOCK_KEY:
