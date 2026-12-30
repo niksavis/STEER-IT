@@ -583,6 +583,8 @@ The session lists its open tasks and your new answers with `steer ask --list`. `
 
 `steer ask` works in Claude Code, and in each Codex and Copilot session that STEER-IT started. Such a session sees and changes only its own tasks, and it finds them again after `steer attach`. For Codex this has three limits. The cockpit or `steer status` must have seen the conversation while it ran. Tasks belong to the first conversation of a window, also when you began another one with `/new`. When you open Codex by a name, STEER-IT must be allowed to read the sessions; else use the id. A task that a session no longer finds still waits for you. A Codex or Copilot session that you started without STEER-IT gets a refusal that names the start command. A text that looks like a secret is masked, and a command line or an option that looks like one is refused. This check looks at the form and not at the meaning: a password in plain words, such as `the password is orchard`, can pass in an option. So never write a secret in a task. No option of `steer ask` stores an answer of yours: a task that a session closes is closed as a word of that session.
 
+In Claude Code, `/clear` begins a new conversation, and the open tasks and answers of the session go along to it. For this, `steer hook --state` must run for the session; `steer start` sets it. After `/resume`, the tasks stay with the conversation that asked them. When a session no longer reaches its task, the task still waits for you.
+
 A session reads your answer with `steer ask --list` or `steer ask --wait`. The output says that the person answered the task, names the task and gives the answer. The answer counts as read when it was printed. How a session hears that an answer waits:
 
 | Tool | How the answer arrives |
