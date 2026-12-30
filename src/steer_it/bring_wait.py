@@ -1,7 +1,6 @@
 import contextlib
 import fcntl
 import os
-import re
 import sys
 import time
 from collections import Counter
@@ -19,21 +18,16 @@ LAST_AGAIN = 5.0
 SELDOM = 60.0
 BETWEEN = 0.2
 TRIES = 5
-RUNS = ("idle", claude.BUSY, "shell")
+RUNS = ("idle", claude.BUSY)
 LONG = "a message of {sender} to {name} has more text or lines than STEER-IT can bring into a session. This one waits until {name} runs steer mail read"
 NO_TURN = "STEER-IT brought this message to {name} and did not see a turn begin with it. STEER-IT brings it once more when {name} rests after the person wrote there or after {name} started again"
 TYPED = "the input line of {name} holds text that was not sent. STEER-IT brings this message when that line is empty"
 UNSEEN = "STEER-IT cannot see an empty input line of {name}. A question, a dialog, a menu or another view can be open there. STEER-IT brings this message when it sees the empty line"
 NO_VIEW = "STEER-IT cannot find the one tab that shows {name}, or the session is open in a second view, so it cannot see if text or a question is open there. STEER-IT brings this message when it can see that"
-VIEW = "the view {view} (process {pid}) is open and can show {name}, so STEER-IT cannot see if text or a question is open there. Close that view, then STEER-IT brings this message"
 WORKS = "the count of messages and notices in a row for {name} is at {most} or more, and STEER-IT did not see the command {receipt} run. STEER-IT brings this message when {name} has rested for about 2 seconds"
 MOST_TEXT = 9_300
 LASTS = 30 * 86_400
 GRACE = 2.0
-CLAUDE = re.compile(r"claude|\d+\.\d+\.\d+")
-SERVICES = ("daemon", "bg-pty-host", "bg-spare", "mcp", "remote-control", "--chrome-native-host", "--claude-in-chrome-mcp")
-NO_SCREEN = {"--json", "-p", "--print"}
-OPENS = ("agents", "attach", "--resume", "-r", "--continue", "-c")
 
 
 def run() -> int:
@@ -127,7 +121,7 @@ def _notice(owner: bring_kept.Owner) -> tuple[str, float]:
         return "", later
     if wait := max(kept.tells_in(ready, now), kept.row_ends(now) - now):
         return "", min(wait, later)
-    if _unclear(owner, about, kept.session):
+    if _unclear(owner, about, kept.session, can_be_alone=True):
         return "", FIRST_AGAIN
     _change(owner, lambda found: found.tell(ready, now))
     return person_answer.NOTICE.format(command="steer ask --list"), 0.0
@@ -231,7 +225,7 @@ def _rested(kept: bring.Kept, about: dict) -> bring.Kept:
     return kept.rests(time.monotonic() - max(0.0, time.time() - since / 1000))
 
 
-def _unclear(owner: bring_kept.Owner, about: dict, session: str) -> str:
+def _unclear(owner: bring_kept.Owner, about: dict, session: str, can_be_alone: bool = False) -> str:
     name, kind = about.get("name"), about.get("kind")
     job = about.get("jobId") if kind == "bg" else ""
     if not session or about.get("sessionId") != session or not isinstance(name, str) or not name:
@@ -242,14 +236,9 @@ def _unclear(owner: bring_kept.Owner, about: dict, session: str) -> str:
         tab = host_tab.of(session, job, name, owner[0])
     except (SourceError, OSError):
         return NO_VIEW
-    known = processes.every()
-    if owner[0] not in known:
-        return NO_VIEW
-    if seen_in := _another_view(known, {owner[0], tab.program if tab else owner[0]}, (name.casefold(), session, job)):
-        return seen_in
-    if tab is None:
-        return "" if kind == "bg" and about.get("status") in RUNS and not about.get("waitingFor") else NO_VIEW
-    if tab.unclear or tab.waits:
+    if tab is None and can_be_alone and kind == "bg" and about.get("status") in RUNS and not _is_seen_elsewhere(owner[0], name, session):
+        return ""
+    if tab is None or tab.unclear or tab.waits or _is_seen_elsewhere(tab.program, name, session):
         return NO_VIEW
     if why := _filled(tab, name):
         return why
@@ -264,35 +253,12 @@ def _filled(tab: host_tab.Tab, name: str) -> str:
     return UNSEEN if screen.text is None or screen.doubt else ""
 
 
-def _another_view(known: dict[int, processes.Process], own: set[int], wanted: tuple[str, str, str]) -> str:
-    for pid in known.keys() - own:
-        given = host_tab._words(pid)
-        words = [part for word in (*" ".join(given[:1]).split(), *given[1:]) for part in (word.split("=", 1) if word.startswith("--") else [word])]
-        shown = host_tab._of_claude(words) or (words if CLAUDE.fullmatch(known[pid].name) else [])
-        if not words and CLAUDE.fullmatch(known[pid].name) and known[pid].state != "Z" and pid in processes.every():
-            return NO_VIEW
-        if shown and _can_show(pid, shown[1:], wanted, known):
-            return VIEW.format(view=" ".join(["claude", *[word for word in shown[1:] if word in OPENS][:1]]), pid=pid, name="{name}")
-    return ""
-
-
-def _can_show(pid: int, words: list[str], wanted: tuple[str, str, str], known: Collection[int]) -> bool:
-    _, session, job = wanted
-    if next(iter(words), "") in SERVICES or NO_SCREEN & set(words):
-        return False
-    if other := claude.of_process(pid, seen.started(pid) or 0).get("sessionId"):
-        return other == session
-    opens = next((word for word in words if word in OPENS), "")
-    target = next(iter(words[words.index(opens) + 1 :]), "").casefold() if opens else ""
-    if opens in ("attach", "--resume", "-r") and target and _is_another(target, wanted, known):
-        return False
-    return bool(job) or opens in ("agents", "attach")
-
-
-def _is_another(target: str, wanted: tuple[str, str, str], known: Collection[int]) -> bool:
-    saved = [claude.of_process(pid, seen.started(pid) or 0) for pid in known]
-    named = {str(about.get(key) or "").casefold() for about in saved for key in ("name", "sessionId", "jobId")}
-    return target in named - {*wanted}
+def _is_seen_elsewhere(own: int, name: str, session: str) -> bool:
+    for pid in processes.every():
+        words = host_tab._of_claude(host_tab._words(pid)) if pid != own else []
+        if words and "--json" not in words and host_tab._can_show(words, name, session):
+            return True
+    return False
 
 
 def _marks(owner: bring_kept.Owner) -> list[int]:

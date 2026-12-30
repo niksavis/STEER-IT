@@ -30,16 +30,14 @@ class Waits(Boxes):
         self.about = {"sessionId": "plum", "name": "W1", "kind": "interactive", "status": "busy"}
         self.others: dict[int, list[str]] = {}
         self.beside: dict[int, int] = {}
-        self.saved: dict[int, dict] = {}
-        self.named = "claude"
         self.tab: host_tab.Tab | None = TAB
         for patch in (
             mock.patch.object(bring_wait.seen, "vendor_process", return_value=OWNER),
             mock.patch.object(bring_wait.seen, "started", side_effect=self.started),
             mock.patch.object(bring_wait.role_holder, "who", side_effect=lambda _: self.who),
-            mock.patch.object(bring_wait.claude, "of_process", side_effect=lambda pid, _: self.about if pid == OWNER[0] else self.saved.get(pid, {})),
-            mock.patch.object(bring_wait.processes, "every", side_effect=lambda: {pid: processes.Process(pid, 1, 1, self.named, "S", 0, 0) for pid in (OWNER[0], *self.others)}),
-            mock.patch.object(bring_wait.host_tab, "_words", side_effect=lambda pid: self.others.get(pid, ["claude"])),
+            mock.patch.object(bring_wait.claude, "of_process", side_effect=lambda *_: self.about),
+            mock.patch.object(bring_wait.processes, "every", side_effect=lambda: {pid: processes.Process(pid, 1, 1, "claude", "S", 0, 0) for pid in self.others}),
+            mock.patch.object(bring_wait.host_tab, "_words", side_effect=lambda pid: self.others[pid]),
             mock.patch.object(bring_wait.host_tab, "of", side_effect=lambda *_: self.tab),
             mock.patch.object(bring_wait.host_tab, "read", side_effect=self.read_screen),
             mock.patch.object(bring_wait.time, "monotonic", side_effect=lambda: self.now),
@@ -176,116 +174,11 @@ class Proof(Waits):
     def test_a_second_view_of_a_background_session_means_no_wake(self) -> None:
         self.about |= {"kind": "bg", "jobId": "plum"}
         for words in (["claude", "attach", "plum"], ["claude", "agents"]):
-            for tab in (TAB, None):
-                with self.subTest(words, tab=tab):
-                    self.tab, self.others = tab, ({11: ["claude", "attach", "plum"]} if tab else {}) | {12: words}
-                    self.refused(bring_wait.VIEW.format(view=" ".join(words[:2]), pid=12, name="{name}"))
-        self.tab = TAB
-        self.others = {11: ["claude", "attach", "plum"], 12: ["claude", "agents", "--json"], 13: ["claude", "attach", "fig"], 14: ["claude bg-spare"]}
-        self.saved = {14: {"sessionId": "fig"}}
-        self.send("O1", "W1", mail.NOTE, "rain")
-        self.assertEqual(self.event("Stop")[0], bring.WAKES)
-
-    def test_a_program_of_claude_code_that_can_show_a_background_session_means_no_wake(self) -> None:
-        jobs = {"sessionId": "plum", "jobId": "grape"}
-        for words, view in (
-            (["claude", "--dangerously-skip-permissions", "agents"], "claude agents"),
-            (["claude", "--model", "opus", "attach", "plum"], "claude attach"),
-            (["claude", "attach", "grape"], "claude attach"),
-            (["claude", "attach"], "claude attach"),
-            (["/opt/versions/2.1.358", "agents"], "claude agents"),
-            (["claude", "--resume"], "claude --resume"),
-            (["claude", "--resume=plum"], "claude --resume"),
-            (["claude", "-r", "a title"], "claude -r"),
-            (["claude", "--continue"], "claude --continue"),
-            (["claude"], "claude"),
-            (["claude", "unknown"], "claude"),
-            (["claude", "attach", "old name"], "claude attach"),
-            (["claude", "attach", "ki"], "claude attach"),
-            (["claude", "--resume", "0b1f3c52-7d1e-4c55-9a55-1f7f3a0c9b11"], "claude --resume"),
-            (["claude", "agents", "--settings", '{"allow": ["Bash(mkdir -p *)", "Bash(gh --json *)"]}'], "claude agents"),
-            (["claude", "agents", '--settings={"allow": "Bash(mkdir -p *)"}'], "claude agents"),
-            (["claude", "attach", "W1"], "claude attach"),
-        ):
-            for tab in (TAB, None):
-                with self.subTest(words, tab=tab):
-                    self.alone(**jobs)
-                    self.tab, self.others = tab, ({11: ["claude", "attach", "grape"]} if tab else {}) | {12: words, **dict.fromkeys((13, 14, 15), ["claude bg-spare"])}
-                    self.saved = {13: {"sessionId": "fig", "name": "Kiwi", "jobId": "date"}, 14: {"sessionId": "plum", "name": "W1", "jobId": "grape"}, 15: {"sessionId": "lime", "name": "W1"}}
-                    self.refused(bring_wait.VIEW.format(view=view, pid=12, name="{name}"))
-
-    def test_a_program_that_shows_no_background_session_or_another_one_stops_no_message(self) -> None:
-        other = "0b1f3c52-7d1e-4c55-9a55-1f7f3a0c9b11"
-        for words, saved in (
-            (["claude bg-spare", "--bg-spare", "x.sock"], {}),
-            (["claude bg-pty-host", "--bg-pty-host", "x.sock"], {}),
-            (["/opt/bin/claude", "daemon", "run"], {}),
-            (["claude", "mcp", "serve"], {}),
-            (["claude", "agents", "--json"], {}),
-            (["claude", "-p", "rain"], {}),
-            (["claude", "--chrome-native-host"], {}),
-            (["claude", "--claude-in-chrome-mcp"], {}),
-            (["claude", "remote-control"], {}),
-            (["claude", "--model", "opus", "attach", "kiwi"], {}),
-            (["claude", "attach", "date"], {}),
-            (["claude", "--resume", other], {}),
-            (["claude", "tell me about agents"], {"sessionId": "fig"}),
-            (["claude", "--continue"], {"sessionId": "fig"}),
-        ):
-            for tab in (TAB, None):
-                with self.subTest(words, tab=tab):
-                    self.alone()
-                    self.tab, self.others, self.saved = tab, ({11: ["claude", "attach", "plum"]} if tab else {}) | {12: words, 13: ["claude bg-spare"]}, {12: saved, 13: {"sessionId": other, "name": "Kiwi", "jobId": "date"}}
-                    self.send("O1" if tab else "O2", "W1", mail.NOTE, "rain")
-                    self.assertIn("> rain", self.event("Stop")[1])
-                    self.take("W1")
-
-    def test_a_copy_of_a_session_that_does_not_run_in_the_background_stops_no_message(self) -> None:
-        self.others = {12: ["claude", "--resume", "plum"], 13: ["claude"]}
-        self.send("O1", "W1", mail.NOTE, "rain")
-        self.assertEqual(self.event("Stop")[0], bring.WAKES)
-
-    def alone(self, **about: object) -> None:
-        self.tab, self.about = None, {"sessionId": "plum", "name": "W1", "kind": "bg", "jobId": "plum", "status": "idle", **about}
-
-    def test_a_message_starts_a_turn_of_a_background_session_that_is_open_in_no_tab(self) -> None:
-        for status in ("idle", "busy", "shell"):
-            with self.subTest(status):
-                self.alone(status=status)
-                self.send("O1", "W1", mail.NOTE, "rain")
-                self.assertIn("> rain", self.event("Stop")[1])
-                self.assertEqual(self.reads, 0)
-                self.take("W1")
-
-    def test_a_session_in_no_tab_gets_no_message_when_claude_code_does_not_say_what_it_is(self) -> None:
-        self.alone()
-        full = self.about
-        for about in ({}, *(full | change for change in ({"kind": "print"}, {"kind": None}, {"jobId": ""}, {"status": None}, {"status": "waiting"}, {"status": "idle", "waitingFor": "a dialog"}, {"sessionId": "fig"}))):
-            with self.subTest(about):
-                self.about = about
-                key = self.send("O1", "W1", mail.NOTE, "rain")
-                self.assertEqual(self.event("Stop"), (0, ""))
-                self.assertEqual(self.state(key), ("stored", bring_wait.NO_VIEW.format(name="W1")))
-                mail.withdraw("O1", mail.code(key), self.rules)
-
-    def test_a_session_in_no_tab_gets_no_message_when_a_look_fails(self) -> None:
-        self.alone()
-        looks = {
-            "a tab": ({}, mock.patch.object(bring_wait.host_tab, "of", side_effect=SourceError("gone"))),
-            "the words of a claude program": ({12: []}, contextlib.nullcontext()),
-            "every program": ({}, mock.patch.object(bring_wait.processes, "every", return_value={})),
-        }
-        for name, (others, look) in looks.items():
-            with self.subTest(name), look:
-                self.others = others
+            with self.subTest(words):
+                self.others = {11: ["claude", "attach", "plum"], 12: words}
                 self.refused(bring_wait.NO_VIEW)
-        self.others = {12: []}
-        self.named = "2.1.358"
-        self.refused(bring_wait.NO_VIEW)
-        self.named, key = "make", self.send("O1", "W1", mail.NOTE, "rain")
-        with mock.patch.object(bring_wait.processes, "every", side_effect=OSError("gone")):
-            self.assertEqual(self.event("Stop"), (0, ""))
-        self.assertEqual(self.state(key)[0], "stored")
+        self.others = {11: ["claude", "attach", "plum"], 12: ["claude", "agents", "--json"], 13: ["claude", "attach", "fig"]}
+        self.send("O1", "W1", mail.NOTE, "rain")
         self.assertEqual(self.event("Stop")[0], bring.WAKES)
 
     def test_the_screen_is_not_read_when_nothing_waits(self) -> None:
@@ -471,18 +364,6 @@ class Rows(Waits):
         self.calls = [lambda: None] * 4 + [lambda: bring_wait._change(OWNER, bring.Kept.goes_on)]
         self.assertEqual(self.event("Stop")[0], bring.WAKES)
         self.assertLess(self.now - 1000.0, 5.0)
-
-    def test_a_sender_stops_at_the_same_number_when_the_session_is_open_in_no_tab(self) -> None:
-        self.tab, self.about = None, self.about | {"kind": "bg", "jobId": "plum"}
-        self.test_a_sender_with_many_messages_for_each_wake_stops_at_twenty_messages()
-
-    def test_two_sessions_in_no_tab_that_always_answer_each_other_stop(self) -> None:
-        self.tab, self.about = None, self.about | {"kind": "bg", "jobId": "plum"}
-        self.test_two_sessions_that_always_answer_each_other_stop()
-
-    def test_a_session_in_no_tab_waits_after_the_eighth_wake_without_the_receipt_too(self) -> None:
-        self.tab, self.about = None, self.about | {"kind": "bg", "jobId": "plum"}
-        self.test_the_eighth_wake_asks_for_the_receipt_and_without_it_the_ninth_waits()
 
     def test_a_sender_with_many_messages_for_each_wake_stops_at_twenty_messages(self) -> None:
         brought, code, number = 0, bring.WAKES, 0
@@ -740,10 +621,6 @@ class Answered(Waits):
         self.assertTrue(self.notices())
         self.who = listed
         self.assertIn("> rain", self.event("Stop")[1])
-
-    def test_a_message_starts_no_turn_of_a_session_that_is_in_no_list_and_in_no_tab(self) -> None:
-        self.tab, self.about = None, self.about | {"kind": "bg", "jobId": "plum"}
-        self.test_a_message_starts_no_turn_of_a_session_that_is_in_no_list()
 
     def test_a_message_starts_no_turn_in_the_conversation_that_a_guest_went_back_to(self) -> None:
         key = self.send("O1", "W1", mail.NOTE, "rain")
