@@ -82,6 +82,7 @@ class Stands(Hosting):
         self.look()
         self.assertFalse(self.above.on)
         self.assertEqual(self.hosting.shown(), self.tabs["atlas"])
+        self._released()
         self._press("o", "k", "Enter")
         typed = self.root / "atlas"
         wait_until(lambda: typed.exists() and typed.read_text().endswith("\n"), "the session to read a line")
@@ -188,6 +189,32 @@ class Stands(Hosting):
             self.above.press(engine.alt(1), self.view)
         self.assertEqual(person_answer.of(tasks[1]).option, 1)
 
+    def test_a_key_held_down_after_the_answer_reaches_no_session(self):
+        for name, comes in (("a tab", self.hosting.show), ("a docked session", self.hosting.dock)):
+            with self.subTest(session=name):
+                self.asks()
+                comes(self.tabs["atlas"])
+                self._released()
+                self.look()
+                self.drawn()
+                time.sleep(person_page.SEEN_FOR)
+                self.above.answer(1, self.view)
+                self.look()
+                self.assertFalse(self.above.on)
+                for _ in range(8):
+                    self._press("M-1")
+                    time.sleep(0.1)
+                self._released()
+                self._press("o", "k", "Enter")
+                typed = self.root / "atlas"
+                wait_until(lambda: typed.exists() and typed.read_text().endswith("\n"), "the session to read a line")
+                self.assertEqual(typed.read_text().lstrip("\0"), "ok\n")
+                typed.write_text("")
+                self.hosting.undock()
+
+    def test_no_key_of_a_tab_shows_a_message_that_stops_the_drawing(self):
+        self.assertNotIn("display-message", (self.hosting.folder / "tabs.conf").read_text() + (self.hosting.folder / "toggle.conf").read_text())
+
     def test_the_note_after_an_answer_stands_in_the_bar_and_goes_away(self):
         self.hosting.show(self.tabs["atlas"])
         bar = ("display-message", "-p", "-t", self.tabs["atlas"], "#{T:status-right}")
@@ -209,6 +236,19 @@ class Stands(Hosting):
         wait_until(lambda: self.where() == (True, first), "the cockpit to take the keys")
         self.look()
         self.assertEqual((self.above.on, self.where()), (False, (True, first)))
+
+    def test_the_keyboard_stays_in_the_cockpit_while_a_key_waits_there(self):
+        self.asks()
+        self.hosting.show(self.tabs["atlas"])
+        self.look()
+        session, first = self.where()[1], self._engine("display-message", "-p", "-t", f"{self.cockpit}.0", "#{pane_id}")
+        self.assertNotEqual(session, first)
+        for waits, wanted in ((True, first), (False, session)):
+            with self.subTest(waits=waits):
+                self.above.key_waits = lambda waits=waits: waits
+                self._engine("select-pane", "-t", first)
+                self.look()
+                self.assertEqual((self.above.on, self.where()), (True, (True, wanted)))
 
     def test_a_question_that_ended_while_no_cockpit_ran_leaves_the_alt_keys_to_the_session(self):
         self._engine("set", "-g", engine.ABOVE, self.tabs["atlas"])

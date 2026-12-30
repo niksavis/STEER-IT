@@ -1,5 +1,6 @@
 import subprocess
 import time
+from collections.abc import Callable
 
 from steer_it import cockpit, engine, opening, person_page
 from steer_it.engine import Handle
@@ -9,13 +10,14 @@ LEAST_SESSION, LEAST_QUESTION = 8, 4
 WHOLE = engine.alt(0)
 NUMBERS = tuple(engine.alt(number) for number in range(1, 5))
 SENT = "You answered {name}. Under F8 you can take it back until it is read"
+CLOSE_FIRST = "Close the open form in the cockpit first"
 SHOWS_FOR = 60
 FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
 
 
 class Above:
-    def __init__(self, opener: opening.Opener, tasks: person_page.Tasks) -> None:
-        self.opener, self.tasks = opener, tasks
+    def __init__(self, opener: opening.Opener, tasks: person_page.Tasks, key_waits: Callable[[], bool] = lambda: False) -> None:
+        self.opener, self.tasks, self.key_waits = opener, tasks, key_waits
         self.task: Task | None = None
         self.answered: tuple[Task, float] | None = None
         self.held_at: float | None = None
@@ -88,7 +90,7 @@ class Above:
             if not hosting.stand_above(here, share):
                 return self._stop()
             self.raised = here
-        elif not place.above or not place.typing:
+        elif not place.above or not (place.typing or self.key_waits()):
             hosting.stand_above(here, share, coming=False)
         if place.shown or share != self.share or self.task is None:
             hosting.fit(share)
@@ -133,8 +135,13 @@ class Above:
         if task is None or asker is None or self.opener.hosting is None:
             return
         self.answered, self.held_at = (task, now), time.monotonic()
+        self.say(SENT.format(name=asker.name))
+
+    def say(self, words: str) -> None:
+        if self.opener.hosting is None:
+            return
         try:
-            self.opener.hosting.tell(SENT.format(name=asker.name))
+            self.opener.hosting.tell(words)
         except FAILED:
             return
 

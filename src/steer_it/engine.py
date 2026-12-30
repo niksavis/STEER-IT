@@ -113,13 +113,18 @@ set -g history-limit 10000
 set -s set-clipboard external
 set -s terminal-features[90] "*:clipboard"
 """
+TOLD_FOR = 6
+TELLS = f"set -g {ANSWERED} \"{{words}}\" ; run-shell -b -d {TOLD_FOR} -C 'set -gu {ANSWERED}'"
+FILLS = TELLS.format(words="This program shows its earlier output itself. To copy, hold Shift and drag")
+NOTHING_EARLIER = TELLS.format(words="This tab has no earlier output")
+COPIED = TELLS.format(words="Sent to the clipboard of your terminal")
 KEY_TABLES = """\
 bind {table} F10 {{ if -F '#{{@above}}' {{ run-shell -C 'set -gu @above ; select-window -t #{{@above}} ; next-window' }} {{ if -F '#{{!=:#{{session_windows}},1}}' next-window }} {stay} }}
 bind {table} F9 {{ if -F '#{{@above}}' {{ run-shell -C 'set -gu @above ; select-window -t #{{@above}} ; previous-window' }} {{ if -F '#{{!=:#{{session_windows}},1}}' previous-window }} {stay} }}
 bind {table} MouseDown1Status {{ set -gu @above ; select-window -t = {stay} }}
 bind {table} DoubleClick1Status {{ set -gu @above ; select-window -t = {stay} }}
 bind {table} TripleClick1Status {{ set -gu @above ; select-window -t = {stay} }}
-bind {table} F7 {{ if -F '{own}' {{ send-keys F7 }} {{ if -F '#{{pane_in_mode}}' {{ copy-mode -eu }} {{ if -F '#{{alternate_on}}' {{ display-message "This program shows its earlier output itself. To copy, hold Shift and drag" }} {{ if -F '#{{history_size}}' {{ copy-mode -eu }} {{ display-message "This tab has no earlier output" }} }} }} }} {stay} }}
+bind {table} F7 {{ if -F '{own}' {{ send-keys F7 }} {{ if -F '#{{pane_in_mode}}' {{ copy-mode -eu }} {{ if -F '#{{alternate_on}}' {{ {fills} }} {{ if -F '#{{history_size}}' {{ copy-mode -eu }} {{ {nothing} }} }} }} }} {stay} }}
 """
 OWN = "#{&&:#{==:#{window_id},#{@cockpit}},#{==:#{pane_index},0}}"
 PASSES = f"#{{||:#{{||:#{{alternate_on}},#{{mouse_any_flag}}}},{OWN}}}"
@@ -140,7 +145,7 @@ bind -T copy-mode-vi End send-keys -X history-bottom
 bind -T copy-mode-vi Escape send-keys -X cancel
 bind -T copy-mode-vi C-c send-keys -X cancel
 bind -T copy-mode-vi Space send-keys -X begin-selection
-bind -T copy-mode-vi Enter { if -F '#{selection_active}' { send-keys -X copy-selection-and-cancel ; display-message "Sent to the clipboard of your terminal" } { send-keys -X cancel } }
+bind -T copy-mode-vi Enter { if -F '#{selection_active}' { send-keys -X copy-selection-and-cancel ; COPIED } { send-keys -X cancel } }
 """
 LINE = """\
 set -g pane-border-status top
@@ -182,7 +187,6 @@ bind {table} M-{number} {{ if -F '#{{@above}}' {{ send-keys -t {cockpit}.0 -H {s
 OPENED, SAME, ROOT = "opened", "same", "root"
 PASSED = {"-n": "send-keys", "-T opened": "switch-client -T opened", "-T same": f"if -F '#{{{LEFT}}}' {{ switch-client -T root ; send-keys }} {{ set -gF @again '#{{e|+:#{{@again}},1}}' ; switch-client -T same }}"}
 ALL_KEYS_FOR = 0.3
-TOLD_FOR = 6
 RELEASED_AFTER = 1.1
 TRIES = 30
 WINDOW_ID = re.compile(r"@[0-9]+")
@@ -706,9 +710,11 @@ class TmuxEngine:
         return False
 
     def not_above(self) -> None:
+        self._hold_keys()
         self._must("set", "-gu", ABOVE)
 
     def lower(self) -> None:
+        self._hold_keys()
         parts = self._option(DOCKED).split()
         if len(parts) == 4:
             handle, pane, holder, _ = parts
@@ -727,7 +733,7 @@ class TmuxEngine:
             self._must("resize-pane", "-t", pane, "-y", str(share))
 
     def height(self) -> int:
-        return int(self._must("display-message", "-p", "-t", self._cockpit(), "#{window_height}")) - bool(beside.name())
+        return int(self._must("display-message", "-p", "-t", f"={SESSION}:", "#{window_height}")) - bool(beside.name())
 
     def undock(self) -> None:
         parts = self._option(DOCKED).split()
@@ -933,7 +939,7 @@ class TmuxEngine:
 
     def _toggle(self, cockpit: Handle) -> None:
         tabs = self.folder / "tabs.conf"
-        self._write(tabs, TABS + (LINE.format(line=self.line) if self.line else "") + HELD_KEYS + "".join(KEY_TABLES.format(table=table, stay=stay, own=OWN) for table, stay in TABLES.items()) + "".join(SCROLL_KEYS.format(table=table, stay=stay, passes=PASSES, wheel=WHEEL) for table, stay in TABLES.items() if table != "-T opened") + COPY_KEYS)
+        self._write(tabs, TABS + (LINE.format(line=self.line) if self.line else "") + HELD_KEYS + "".join(KEY_TABLES.format(table=table, stay=stay, own=OWN, fills=FILLS, nothing=NOTHING_EARLIER) for table, stay in TABLES.items()) + "".join(SCROLL_KEYS.format(table=table, stay=stay, passes=PASSES, wheel=WHEEL) for table, stay in TABLES.items() if table != "-T opened") + COPY_KEYS.replace("COPIED", COPIED))
         self._must("source-file", str(tabs))
         place = self.folder / "toggle.conf"
         self._write(place, MARKED.format(cockpit=cockpit, session=SESSION) + "".join(TOGGLE.format(cockpit=cockpit, left=LEFT, table=table, stay=stay) for table, stay in TABLES.items()) + "".join(ALT_NUMBER.format(table=table, number=number, cockpit=cockpit, sent=alt(number).encode().hex(" "), stay=stay, other=PASSED[table]) for table, stay in TABLES.items() for number in range(5)))

@@ -123,6 +123,7 @@ BRANCHES = {
     ("watch._watch", "key in (person_page.KEY, cockpit.FOR_YOU)"): "tasks-open goals-others tab-tasks",
     ("watch._watch", "tasks.open / key == DOCK_KEY"): "tasks-session task-session",
     ("watch._watch", "tasks.open / key not in (mouse.KEY, team.ALL_KEYS, 'q')"): "tasks-others task-others",
+    ("watch._watch", "above.on / key == cockpit.FOR_YOU and starter.mode"): "above-open",
     ("watch._watch", "above.on / key == cockpit.FOR_YOU"): "above-open",
     ("watch._watch", "above.on / key == CLOSE_KEYS[1]"): "docked-close",
     ("watch._watch", "above.on / key != cockpit.NEXT_WAIT"): "docked-next",

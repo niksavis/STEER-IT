@@ -160,6 +160,7 @@ class Tasks:
         mine = next((task for task in self.asked if current and (row := self.asker(task, view).row) and row.key == current.key), None)
         first = task or mine or next(iter(self.rows), None)
         self._choose(_id(first) if first else None)
+        self._forget_reading()
         self.entered = task is not None and self.task is not None
 
     def stand(self, task: Task) -> None:

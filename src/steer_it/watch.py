@@ -170,7 +170,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     signal.signal(signal.SIGWINCH, lambda *_: _wake(waker))
     goals = openings.Goals()
     tasks = person_page.Tasks(lambda: opener.hosting is not None and opening.of_an_agent(opener.hosting), opener.on_screen, opener.has_tab)
-    above = above_page.Above(opener, tasks)
+    above = above_page.Above(opener, tasks, _key_waits)
     reading = False
     aim, digits = Aim(), Digits()
     marked: set[str] = set()
@@ -379,6 +379,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         elif kind == "key" and value in person_page.CHOICES:
                             above.answer(int(value), view)
                         continue
+                    if key == cockpit.FOR_YOU and starter.mode:
+                        above.say(above_page.CLOSE_FIRST)
+                        break
                     if key == cockpit.FOR_YOU:
                         asked_now = above.leave()
                         if starter.popup:
@@ -713,6 +716,10 @@ def _aside(command: tuple[str, ...], before: list, mode: str = "") -> int:
 def _wake(waker: int) -> None:
     with contextlib.suppress(OSError):
         os.write(waker, b"x")
+
+
+def _key_waits() -> bool:
+    return bool(select.select([sys.stdin], [], [], 0)[0])
 
 
 def _pressed(mice: mouse.Mouse, pasting: Pasting) -> list[str] | None:

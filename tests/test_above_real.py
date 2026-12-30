@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from unittest import mock
 
-from steer_it import consent, engine, home, person_page
+from steer_it import above, consent, engine, entries, home, person_page
 from tests import test_cockpit_state
 from tests.test_above import OPTIONS, WHY
 from tests.test_caller import STEER
@@ -15,6 +15,22 @@ from tests.test_cockpit_state import Agent
 
 ASK = (*STEER, "ask", "--json", "--question", "Which names do we use?", "--options", "|".join(OPTIONS), "--recommend", "2", "--why", WHY)
 SHOW = os.environ.get("STEER_SHOW")
+LIST = "[Enter] open  [Tab]"
+UNDER = (
+    ("the list", (), LIST, False),
+    ("a typed number", ("1",), "Number: 1_", False),
+    ("the picture of the session", ("Space",), "SCREEN OF 1", False),
+    ("the help", ("?",), "ALL KEYS", False),
+    ("a note", ("a",), "[any key] close", False),
+    ("the page of a task", ("f",), "ATLAS ASKS YOU", False),
+    ("the goals", ("b",), "GOALS AND TASKS", False),
+    ("the question for room", ("r",), "Give atlas room for", False),
+    ("the form of a new session", ("s",), "NEW SESSION", True),
+    ("its choice of a role", ("s", "C-r"), "hide role and record", True),
+    ("the question before a stop", ("x",), "stop atlas? y/n", True),
+    ("the form of a goal", ("b", "a"), "NEW GOAL", True),
+    ("the session below the list", ("Tab",), "atlas is at work", False),
+)
 SHOWS = """#!{python}
 import os, runpy, sys
 if sys.argv[1:2] == ["attach"]:
@@ -106,6 +122,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         time.sleep(person_page.SEEN_FOR + 0.2)
         self.press("M-3")
         self.shows(self.sees("atlas is at work", without=("Which names do we use?",)))
+        self.takes_keys()
         self.press("Enter")
         self.until(lambda: (self.root / "typed").read_text(), "the session read no line")
         self.assertEqual((self.root / "typed").read_text(), "hi\n")
@@ -129,10 +146,10 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.sees(*OPTIONS, "atlas is at work")
         time.sleep(person_page.SEEN_FOR + 0.2)
 
-    def click(self, words):
+    def click(self, words, times=1):
         shown = self.screen().splitlines()
         row = next(number for number, line in enumerate(shown, 1) if words in line)
-        for end in "Mm":
+        for end in "Mm" * times:
             self.press("-l", f"\x1b[<0;{shown[row - 1].index(words) + 1};{row}{end}")
 
     def answered(self, words):
@@ -245,3 +262,162 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         time.sleep(person_page.SEEN_FOR + 0.2)
         self.press("M-2")
         self.answered(f"Answer: option 2, {OPTIONS[1]}")
+
+    def given(self):
+        return sorted(place for place in self.root.rglob("given/*") if place.is_file())
+
+    def takes_keys(self):
+        self.until(lambda: self.hosting.tmux("list-clients", "-F", "#{client_key_table}").stdout.strip() == "root", "the session does not take the keys")
+
+    def reads(self, line, *keys):
+        self.takes_keys()
+        self.press(*keys, "Enter")
+        self.until(lambda: len(self.lines()) > self.read, f"the session did not read {line!r}")
+        self.assertEqual(self.lines()[self.read:], [line])
+        self.read += 1
+
+    def lines(self):
+        return (self.root / "typed").read_text().splitlines()
+
+    def questions(self, rows=40):
+        self.read, self.asked = 0, 0
+        (self.root / ".basicly/ledger").mkdir(parents=True)
+        (self.root / ".basicly/ledger/events-1.jsonl").touch()
+        self.begins(120, rows)
+        self.press("n")
+        self.sees(LIST)
+        self.press("Enter")
+        self.sees("atlas is at work")
+        self.takes_keys()
+        self.press("F12")
+        self.sees(LIST, without=("atlas is at work",))
+
+    def asks(self):
+        self.asked += 1
+        question = f"Question {self.asked} for you?"
+        self.ask(*ASK[:-7], question, *ASK[-6:])
+        self.sees(question)
+        return question
+
+    def test_whatever_is_open_in_the_cockpit_each_key_goes_where_the_person_looks(self):
+        self.questions(rows=56)
+        for name, keys, words, form in UNDER:
+            with self.subTest(open=name):
+                question = self.asks()
+                if name == "the question for room":
+                    entries.enter(*entries.add("atlas", tool="claude", folder=str(self.root)))
+                for key in keys:
+                    self.press(key)
+                    time.sleep(0.3)
+                self.sees(words)
+                if name != "the session below the list":
+                    self.press("F12")
+                self.sees(question, *OPTIONS, "atlas is at work", without=() if words == "atlas is at work" else (words,))
+                self.reads("\\x1bhi", "Escape", "h", "i")
+                self.press("F8", "Enter")
+                if form:
+                    self.shows(self.sees(question, above.CLOSE_FIRST, "atlas is at work"))
+                    self.reads("on", "o", "n")
+                else:
+                    self.shows(self.sees(question, "ATLAS ASKS YOU: DECIDE", without=("atlas is at work",)))
+                    self.press("Escape", "Escape")
+                    self.sees(LIST, without=("ATLAS ASKS YOU", "FOR YOU: 1"))
+                    self.press("Enter")
+                    self.sees(question, *OPTIONS, "atlas is at work")
+                self.assertEqual(len(self.given()), self.asked - 1)
+                time.sleep(person_page.SEEN_FOR + 0.2)
+                for _ in range(12):
+                    self.press("M-1")
+                    time.sleep(0.1)
+                self.shows(self.sees("atlas is at work", without=(question,)))
+                self.assertEqual(len(self.given()), self.asked)
+                self.reads("ok", "o", "k")
+                self.press("F12")
+                self.sees(words if form else LIST, without=("atlas is at work",))
+                for _ in range(2 if form else 0):
+                    self.press("n" if "stop" in words else "Escape")
+                    time.sleep(0.3)
+                self.sees(LIST)
+
+    def test_whatever_happens_beside_the_question_only_a_key_for_what_is_shown_answers_it(self):
+        self.questions()
+        question = self.asks()
+        self.press("F12")
+        self.sees(question, *OPTIONS, "atlas is at work")
+        time.sleep(person_page.SEEN_FOR + 0.2)
+        beside = (
+            ("a paste", ("-l", "\x1b[200~\x1b1\x1b[201~"), "", "\\x1b1"),
+            ("the wheel", ("-l", "\x1b[<65;20;5M"), "", ""),
+            ("the right button", ("-l", "\x1b[<2;20;5M\x1b[<2;20;5m"), "", ""),
+            ("a click on the reason", None, "", ""),
+            ("F7", ("F7",), "This tab has no earlier output", ""),
+        )
+        for name, keys, words, line in beside:
+            with self.subTest(beside=name):
+                self.press(*keys) if keys else self.click(WHY)
+                self.sees(question, *OPTIONS, "atlas is at work", words)
+                self.reads(f"{line}ok", "o", "k")
+                self.assertEqual(self.given(), [])
+        for name in ("the session whole", "a small screen"):
+            with self.subTest(beside=name):
+                small = name == "a small screen"
+                self.on_the_outer("resize-window", "-t", "outer", "-x", "120", "-y", "9") if small else self.press("M-0")
+                self.sees("atlas is at work", without=(question,))
+                self.reads("\\x1b1ok", "M-1", "o", "k")
+                self.assertEqual(self.given(), [])
+                self.on_the_outer("resize-window", "-t", "outer", "-x", "120", "-y", "40")
+                if not small:
+                    self.press("F12")
+                    self.sees(LIST, without=("atlas is at work",))
+                    time.sleep(0.5)
+                    self.press("F12")
+                self.sees(question, *OPTIONS, "atlas is at work")
+        with self.subTest(beside="another tab"):
+            self.takes_keys()
+            self.press("F10")
+            self.sees(LIST, without=("atlas is at work",))
+            self.press("M-1")
+            time.sleep(0.5)
+            self.assertEqual(self.given(), [])
+            self.press("F10")
+            self.sees(question, *OPTIONS, "atlas is at work")
+        with self.subTest(beside="a double click"):
+            time.sleep(person_page.SEEN_FOR + 0.2)
+            self.click(OPTIONS[0], times=2)
+            self.sees("atlas is at work", without=(question,))
+            self.reads("ok", "o", "k")
+            self.assertEqual(len(self.given()), 1)
+        with self.subTest(beside="the earlier output of the session"):
+            self.press(*["Enter"] * 60)
+            self.read += 60
+            self.until(lambda: len(self.lines()) == self.read, "sixty rows of output")
+            question = self.returns_to_a_new_question()
+            self.press("F7")
+            self.until(lambda: "1" in self.hosting.tmux("list-panes", "-a", "-F", "#{pane_in_mode}").stdout, "the earlier output")
+            self.sees(question, *OPTIONS)
+            self.assertEqual(len(self.given()), 1)
+            self.press("M-1")
+            self.until(lambda: len(self.given()) == 2, "the answer")
+            self.sees("You answered atlas", without=(question,))
+            self.takes_keys()
+            self.press("Escape")
+            self.until(lambda: "1" not in self.hosting.tmux("list-panes", "-a", "-F", "#{pane_in_mode}").stdout, "the end of the earlier output")
+            self.reads("ok", "o", "k")
+        with self.subTest(beside="the end of the session"):
+            question = self.returns_to_a_new_question()
+            self.press("C-d")
+            for _ in range(12):
+                self.press("q", "Enter")
+                time.sleep(0.02)
+            self.sees(LIST)
+            self.assertEqual(len(self.given()), 2)
+
+    def returns_to_a_new_question(self):
+        self.press("F12")
+        self.sees(LIST)
+        question = self.asks()
+        self.press("F12")
+        self.sees(question, *OPTIONS, "[Alt+0] hide it")
+        self.takes_keys()
+        time.sleep(person_page.SEEN_FOR + 0.2)
+        return question
