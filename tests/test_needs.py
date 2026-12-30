@@ -21,11 +21,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, control, copilot, herdr, needs, passkeys, privacy, role, scene, team, up, verifier, wall, watch, webauthn
+from steer_it import claude, cockpit, control, copilot, herdr, needs, passkeys, privacy, role, scene, team, up, verifier, wall, watch, webauthn
 from steer_it.facts import HOW_TO_ADD, LEAD, NOTICE, TO_THE_PERSON
 from steer_it.hook import summary
 from steer_it.privacy import HIDDEN
-from steer_it.session import Group, Session
+from steer_it.session import Group, Session, SourceError
 from tests import person
 from tests.test_engine import wait_until
 
@@ -130,6 +130,32 @@ class NeedsCommand(unittest.TestCase):
             "XDG_RUNTIME_DIR": str(self.runtime),
             **changes,
         }
+
+    def test_a_damaged_time_or_file_of_claude_leaves_the_session_in_the_list_without_a_time(self):
+        good = json.dumps({"pid": self.stand_in.pid, "sessionId": "plum", "statusUpdatedAt": 0})
+        for name, text in {
+            "a number that no clock has": good.replace(": 0}", f": {10**400}}}"),
+            "a year after 9999": good.replace(": 0}", ": 1e300}"),
+            "a time before 1970": good.replace(": 0}", ": -1e300}"),
+            "no number": good.replace(": 0}", ": NaN}"),
+            "deep nesting": "[" * 200_000,
+        }.items():
+            for status in ("waiting", "idle", "busy"):
+                with self.subTest(name, status=status):
+                    self.fake_claude(json.dumps([session(self.stand_in.pid, "fig", status=status, sessionId="plum")]))
+                    (self.root / "sessions" / f"{self.stand_in.pid}.json").write_text(text)
+                    with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.root), "PATH": str(self.root / "bin"), "XDG_CONFIG_HOME": str(self.root / ".config"), "XDG_STATE_HOME": str(self.root / "state"), "XDG_RUNTIME_DIR": str(self.runtime)}):
+                        self.assertEqual([(one.name, one.since) for one in claude.read()], [("fig", None)])
+                        self.assertIsNone((claude.running("plum") or {}).get("statusUpdatedAt"))
+
+    def test_a_damaged_list_of_claude_is_told_and_a_damaged_start_time_is_left_out(self):
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.root), "PATH": str(self.root / "bin"), "XDG_CONFIG_HOME": str(self.root / ".config"), "XDG_STATE_HOME": str(self.root / "state")}):
+            for started in (10**400, 10**300):
+                self.fake_claude(json.dumps([{"id": "fig-1", "name": "fig", "state": "blocked", "cwd": "/", "startedAt": started}]))
+                self.assertEqual([(one.name, one.since) for one in claude.read()], [("fig", None)])
+            self.fake_claude("[" * 200_000)
+            with self.assertRaisesRegex(SourceError, "did not print a list of sessions"):
+                claude.read()
 
     def claude_status(self, status):
         saved = {"pid": self.stand_in.pid, "sessionId": "plum", "status": status, "statusUpdatedAt": time.time() * 1000}
