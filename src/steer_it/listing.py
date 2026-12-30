@@ -3,8 +3,9 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 
 from steer_it import scrolling, stage, team, timeline
-from steer_it.cockpit import ASKED, Key, Row, asked, clip, middle, state_of, tool_of, width_of, works_on
+from steer_it.cockpit import ASKED, GUESSED, Key, Row, asked, clip, middle, state_of, tool_of, width_of
 from steer_it.frames import FRAME, IDLE, NEED, NOW, PICK, SOFT, TEXT, WHITE, Canvas, strong
+from steer_it.guess import MAY_ASK
 from steer_it.needs import visible
 from steer_it.phrases import told, whole
 from steer_it.scrolling import Window
@@ -257,8 +258,7 @@ def state_words(stage: Stage, row: Row, room: int) -> list[tuple[str, str]]:
     lasted = span(stage.lasted(row) if still is None else still)
     time_of = lasted if width_of(lasted) + 13 <= room or not row.waits or asked(row) else lasted.partition(" ")[0]
     if asked(row):
-        words = "? asks, works" if works_on(row) and width_of(time_of) + 15 <= room else "? asks"
-        return [(words, ASKED), (time_of, ASKED)]
+        return [(f"? {MAY_ASK}", GUESSED), (time_of, SOFT)]
     if row.waits:
         return [(f"! {state_of(row)[1].upper()}", strong(NEED)), (time_of, strong(NEED))]
     if row.session.fault:
@@ -279,7 +279,7 @@ def _strip(canvas: Canvas, stage: Stage, cells: dict[str, tuple[int, int]], top:
         if chosen:
             canvas.put(place, 0, "█", PICK)
     number, tint = str(stage_number(row)), tint_of(stage, row)[0]
-    tone = NEED if row.waits else ASKED if asked(row) or row.session.fault else NOW if row.session.group is Group.WORKING else SOFT
+    tone = NEED if row.waits else GUESSED if asked(row) else ASKED if row.session.fault else NOW if row.session.group is Group.WORKING else SOFT
     at, width = cells["no"]
     first = at + width - 1 - len(number)
     canvas.put(line, first, number, strong(tone))
@@ -375,7 +375,7 @@ def _hidden(plan: Plan, stage: Stage) -> list[str]:
     rows = [row for row in stage.view.rows if row.key in {*plan.order, *plan.tucked} - shown]
     asking = [row for row in rows if asked(row)]
     groups = Counter("waits" if row.waits else "error" if row.session.fault else row.session.group for row in rows if row not in asking)
-    parts = [f"{len(asking)} ask{'s' if len(asking) == 1 else ''}"] if asking else []
+    parts = [f"{len(asking)} {MAY_ASK}"] if asking else []
     parts += [f"{groups[kind]} {word}" for kind, word in (("waits", "waiting"), (Group.WORKING, "work"), (Group.IDLE, "idle"), ("error", "with an error"), (Group.UNKNOWN, "no signal"), (Group.STOPPED, "ended")) if groups[kind]]
     first = [f"{len(rows)} hidden: {parts[0]}, {len(rows) - len(asking)} more"] if asking and len(parts) > 1 else []
     return [f"{len(rows)} hidden: {', '.join(parts)}", *first, f"{len(rows)} hidden"] if rows else []

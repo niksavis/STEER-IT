@@ -5,11 +5,12 @@ import time
 import tomllib
 from collections.abc import Collection
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steer_it import brief, claude, codex, copilot, goal, half_way, present, privacy, resolver, state
+from steer_it import brief, claude, codex, copilot, goal, half_way, present, privacy, question, resolver, state
+from steer_it.guess import ASKS_YOU, MAY_ASK, USES_ASK, waits, word
 from steer_it.masking import masked_lines
 from steer_it.session import Group, Session, SourceError, newest_first, visible
 
@@ -24,16 +25,18 @@ ORCHESTRATOR = "orchestrator"
 WORKSPACE_WORKER = "dev"
 CODEX = "codex-"
 BEGUN = "in_progress"
+GUESSES = f"{MAY_ASK.upper()} (a guess: the last answer ends with a question)"
 UNPROVEN, NAMED = "says an agent", 40
 VAULT, LEDGER = ".basicly-tracker.toml", Path(".basicly") / "ledger"
 
 
 def run() -> int:
-    sessions, problems = collect(TOOLS)
-    shown, notes = privacy.hide(sessions)
+    sessions, problems = collect(TOOLS, every=True)
+    known = _with_tasks(Context(state.reported(), {}, None, []))
+    shown, notes = privacy.hide([session for session in sessions if not _busy_claude(session) or waits(session, _told(session, known))])
     if len(problems) < len(TOOLS):
         width = shutil.get_terminal_size((WIDTH_WITHOUT_TERMINAL, 0)).columns
-        print(report(newest_first(shown), time.time(), width))
+        print(report(newest_first(shown), time.time(), width, known))
     for note in notes:
         print(f"\n{note}")
     for problem in problems:
@@ -50,7 +53,7 @@ def run_json() -> int:
 def as_json() -> tuple[dict, int]:
     sessions, problems = collect(TOOLS, every=True)
     shown, notes = privacy.hide(sessions)
-    known = context(Path.cwd(), shown)
+    known = _with_tasks(context(Path.cwd(), shown))
     rows = [_fields(session, known) for session in newest_first(shown)]
     return {"version": JSON_VERSION, "sessions": rows, "notes": [*notes, *known.missed], "problems": problems}, 1 if len(problems) == len(TOOLS) else 0
 
@@ -64,6 +67,8 @@ class Context:
     held: dict[str, dict[str, str]] = field(default_factory=dict)
     record: str | None = None
     worked: dict[str, float] = field(default_factory=dict)
+    open_tasks: dict[str, tuple[str, float | None]] = field(default_factory=dict)
+    asked_before: frozenset[str] = frozenset()
 
 
 type Led = tuple[str | None, dict[str, str], list[str]]
@@ -75,6 +80,15 @@ def context(start: Path, sessions: list[Session] | None = None, led: Led | None 
     told = state.reported()
     held, unread = claims_of(root) if unreported(sessions or [], told) else ({}, [])
     return Context(told, aims, projects_of(root) if root is not None else None, [*refused, *missed, *unread], held, record)
+
+
+def _with_tasks(known: Context) -> Context:
+    return replace(known, open_tasks=question.open_by(moves=False), asked_before=question.asked_before())
+
+
+def _told(session: Session, known: Context) -> dict:
+    asks = known.open_tasks.get(session.id) if session.id else None
+    return {"question": asks[0] if asks else question_of(session, known), "open": bool(asks), "now": now_of(session, known), USES_ASK: session.id in known.asked_before}
 
 
 def unreported(sessions: list[Session], told: dict[tuple[str, str], dict]) -> bool:
@@ -246,8 +260,8 @@ def told_at(session: Session, known: Context) -> float | None:
 
 def question_of(session: Session, known: Context) -> str | None:
     record = _record(session, known.told)
-    question = _text(record.get("waiting")) if record.get("state") == "needs-you" else None
-    return masked_lines(question) if question else None
+    asks = _text(record.get("waiting")) if record.get("state") == "needs-you" else None
+    return masked_lines(asks) if asks else None
 
 
 def asked_at(session: Session, told: dict[tuple[str, str], dict], now: float) -> float | None:
@@ -297,6 +311,7 @@ def _fields(session: Session, known: Context) -> dict:
         "since": session.since,
         "pid": session.pid,
         **about(session, known),
+        "asks": word(session, _told(session, known)),
     }
 
 
@@ -396,24 +411,27 @@ def _busy_claude(session: Session) -> bool:
     return session.tool == "claude" and session.group is Group.WORKING
 
 
-def report(sessions: list[Session], now: float, width: int) -> str:
+def report(sessions: list[Session], now: float, width: int, known: Context | None = None) -> str:
+    known = known or Context({}, {}, None, [])
+    asks = [word(session, _told(session, known)) for session in sessions]
     rows = [
-        (session.group, age(session.since, now), *map(visible, (session.tool, session.name, session.folder, text_of(session))))
-        for session in sessions
+        (Group.WAITING.value if said == ASKS_YOU else GUESSES if said else session.group.value, age(session.since, now), *map(visible, (session.tool, session.name, session.folder, text_of(session))))
+        for session, said in zip(sessions, asks, strict=True)
     ]
     widths = [max((len(row[column]) for row in rows), default=0) for column in (1, 2, 3, 4)]
     room = max(width - sum(widths) - 10, TEXT_AT_LEAST)
     blocks = []
-    if not any(row[0] is Group.WAITING for row in rows):
+    if ASKS_YOU not in asks:
         blocks.append("No session is known to wait for you.")
-    for group in Group:
+    waiting, *others = (group.value for group in Group)
+    for title in (waiting, GUESSES, *others):
         lines = [
             "  ".join(["", *(cell.ljust(size) for cell, size in zip(row[1:5], widths)), cut(row[5], room)]).rstrip()
             for row in rows
-            if row[0] is group
+            if row[0] == title
         ]
         if lines:
-            blocks.append("\n".join([group.value, *lines]))
+            blocks.append("\n".join([title, *lines]))
     return "\n\n".join(blocks)
 
 

@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import consent, idle, keepalive, needs, overseer, register, state, status, transcript, watch
+from steer_it import claude, consent, guess, idle, keepalive, needs, overseer, register, state, status, transcript, watch
 from steer_it.open_question import OpenQuestions
 from steer_it.session import Group, Session
 
@@ -147,6 +147,27 @@ class Answered(unittest.TestCase):
         self.assertEqual(self.readers(known), dict.fromkeys(("cockpit", "status", "overseer", "idle"), True))
         self.typed(ASKED + 600, **HUMAN)
         self.assertEqual(self.readers(known), dict.fromkeys(("cockpit", "status", "overseer", "idle"), False))
+
+    def test_a_saved_question_still_asks_while_another_session_makes_its_session_work(self):
+        self.typed(ASKED - 600, "tidy the shed", **HUMAN)
+        self.answers(ASKED - 1, f"The shed is tidy. {QUESTION}")
+        self.ask()
+        self.assertEqual(self.word("idle"), "asks you")
+        self.typed(ASKED + 600, "the gate is done", **PEER)
+        self.assertEqual(self.word("busy"), "asks you")
+        self.answers(ASKED + 610, "I read the message about the gate.")
+        self.assertEqual([self.word("busy"), self.word("idle")], ["asks you", "asks you"])
+        self.typed(ASKED + 700, **HUMAN)
+        self.assertIsNone(self.word("busy"))
+
+    def answers(self, at: int, text: str) -> None:
+        self.write({"type": "assistant", "timestamp": datetime.fromtimestamp(at, UTC).isoformat(), "message": {"id": f"answer-{at}", "content": [{"type": "text", "text": text}]}})
+
+    def word(self, status: str) -> str | None:
+        found = claude._session({"pid": 11, "sessionId": "plum", "name": "plum", "cwd": "/work/orchard", "status": status, "kind": "interactive"}, {}, set())
+        assert found is not None
+        told = state.reported()
+        return guess.word(found, {"question": needs.question_of(found, needs.Context(told, {}, None, []))})
 
     def readers(self, known: watch.Known) -> dict[str, bool]:
         with (

@@ -338,10 +338,10 @@ class Lanes(unittest.TestCase):
         fig, plum = (next(row.number for row in view.rows if row.name == name) for name in ("fig", "plum"))
         view.choose(fig)
         screen = drawn(view, 170, 55, feed_of(view))
-        self.assertRegex(row_text(screen, fig, True), r"\? ASKS.* 1 min\b")
+        self.assertRegex(row_text(screen, fig, True), r"\? MAY ASK.* 1 min\b")
         self.assertIn("Shall I write the text?", told(texts(screen)))
         top = told(texts(screen)[:12])
-        self.assertIn("fig asks", top)
+        self.assertRegex(top, r"\? 1 may ask")
         self.assertRegex(top, r"\b1 idle\b")
         self.assertNotIn("2 idle", told(texts(screen)))
         self.assertNotIn("All is done.", top)
@@ -390,7 +390,7 @@ class Lanes(unittest.TestCase):
             with mock.patch.dict("os.environ", {"NO_COLOR": "1"}):
                 screen = drawn(view, columns, rows, feed_of(view))
             seen = [row.number for row in view.rows if row.number in listed(screen)]
-            signs = [re.search(r"(?i)([!●○×?·]) +(?:waits|works|not read|no signal)", row_text(screen, number)).group(1) for number in seen]
+            signs = [re.search(r"(?i)([!●○×?·]) +(?:asks you|works|not read|no signal)", row_text(screen, number)).group(1) for number in seen]
             self.assertEqual(len(set(signs)), len(seen), (columns, rows))
             lanes = [next(lane.translate(NO_GRID).rstrip() for lane in lanes_of(screen, number) if re.search("[─█▆▄!]{4}|· ·", lane)) for number in seen]
             ends = ["·" if "·" in lane[-4:] else lane[-1] for lane in lanes]
@@ -454,12 +454,13 @@ class Facts(unittest.TestCase):
             row = view.selected()
             screen = drawn(view, columns, rows, feed_of(view))
             at = (others, columns, changes)
-            self.assertRegex(row_text(screen, row.number).lower(), r"\basks\b|, then stopped", at)
+            self.assertRegex(row_text(screen, row.number).lower(), r"\bmay ask\b" if others < 49 else r"\? 38 min", at)
+            self.assertRegex(told(texts(screen)[:12]).lower(), r"\bmay ask\b", at)
             self.assertNotIn("idle", row_text(screen, row.number).lower(), at)
             self.assertNotRegex("\n".join(texts(screen)), r"\d idle", at)
-            self.assertRegex(told(texts(screen)[:3]), "fig asks|1 waiting", at)
-            self.assertEqual(cockpit.state_of(row)[:2], ("?", "asks"))
-            self.assertIn("asks", team.facts_line(row))
+            self.assertRegex(told(texts(screen)[:3]), "fig may ask|1 may ask", at)
+            self.assertEqual(cockpit.state_of(row)[:2], ("?", "may ask"))
+            self.assertIn("may ask", team.facts_line(row))
             self.assertRegex(row_text(screen, row.number), r"\b38(?:m| min)\b", at)
 
     def test_a_name_never_stands_right_below_the_text_of_the_session_before(self):
@@ -483,7 +484,7 @@ class Facts(unittest.TestCase):
             shown = "\n".join(lines)
             self.assertNotEqual("No room for the changes" in lines[-1], "CHANGES" in shown, rows)
             chosen = view.selected()
-            self.assertRegex(shown, rf"\b{chosen.number}  {chosen.name} .*(?:WAITS|works|idle|no signal)", rows)
+            self.assertRegex(shown, rf"\b{chosen.number}  {chosen.name} .*(?:ASKS YOU|works|idle|no signal)", rows)
 
     def test_a_helper_names_who_started_it(self):
         view = self._shop()
@@ -1307,7 +1308,7 @@ class NothingDropped(unittest.TestCase):
             shown = told(texts(drawn(view, columns, rows, feed_of(view))))
             with self.subTest(columns=columns, rows=rows):
                 self.assertIn("Keep the tree?", shown)
-                self.assertRegex(shown, r"fig waits.*helper of Orchestrator")
+                self.assertRegex(shown, r"fig asks you.*helper of Orchestrator")
                 self.assertRegex(shown, r"Reason +permission prompt")
 
 

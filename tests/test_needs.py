@@ -22,7 +22,7 @@ from pathlib import Path
 from unittest import mock
 
 from steer_it import claude, cockpit, control, copilot, herdr, needs, passkeys, privacy, role, scene, team, up, verifier, wall, watch, webauthn
-from steer_it.facts import HOW_TO_ADD, LEAD, NOTICE
+from steer_it.facts import HOW_TO_ADD, LEAD, NOTICE, TO_THE_PERSON
 from steer_it.hook import summary
 from steer_it.privacy import HIDDEN
 from steer_it.session import Group, Session, SourceError
@@ -237,7 +237,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual(
             [" ".join(line.split()) for line in result.stdout.splitlines()],
             [
-                "WAITS FOR YOU",
+                "ASKS YOU",
                 "2m claude pear orchard input needed",
                 "2h claude apple orchard permission prompt",
                 "? claude plum orchard open the session to see why, no reason given",
@@ -341,7 +341,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual(
             self.needs_in_terminal(),
             [
-                "WAITS FOR YOU",
+                "ASKS YOU",
                 "2m copilot apple orchard permission prompt",
                 "",
                 "WORKS, OR WAITS FOR YOU: the tool does not say which",
@@ -418,7 +418,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual(
             [" ".join(line.split()) for line in output.splitlines()],
             [
-                "WAITS FOR YOU",
+                "ASKS YOU",
                 "2m copilot",
                 "",
                 "IDLE: the last line of its last message",
@@ -693,8 +693,8 @@ class NeedsCommand(unittest.TestCase):
         process, reader, terminal, _ = self.watch(columns=200, cwd=workspace)
         screen = self.screen_until(reader, "keep the orchard green", "\x1b[?2026l")
         self.quit(process, reader)
-        self.assertRegex(screen, r"(?s)━ Orchestrator waits ━.*Orchestrator +waits.*permission prompt")
-        self.assertRegex(screen, r"(?s)━ ORCHESTRATOR ━.*Orchestrator +! WAITS")
+        self.assertRegex(screen, r"(?s)━ Orchestrator asks you ━.*Orchestrator +asks you.*permission prompt")
+        self.assertRegex(screen, r"(?s)━ ORCHESTRATOR ━.*Orchestrator +! ASKS YOU")
         self.assertRegex(screen, r"Task +orchard-12")
         self.assertRegex(screen, r"Goal +keep the orchard green")
 
@@ -1833,7 +1833,7 @@ class NeedsCommand(unittest.TestCase):
         for code in (0, 1):
             with self.subTest(code=code):
                 self.assertEqual(self.steer_it("stop", "plum").returncode, code)
-        self.assertEqual([without_hooks(line) for line in (self.root / "calls").read_text().splitlines()], [f"--bg {setting('plum')} --name=plum --append-system-prompt={NOTICE} []", "attach 0a1b", "stop 0a1b"])
+        self.assertEqual([without_hooks(line) for line in (self.root / "calls").read_text().splitlines()], [f"--bg {setting('plum')} --name=plum --append-system-prompt={NOTICE} []", TO_THE_PERSON, "attach 0a1b", "stop 0a1b"])
         events = [json.loads(line) for line in log.read_text().splitlines()]
         self.assertEqual([(event["event"], event["id"]) for event in events], [("start", entry["sessionId"]), ("stop", entry["sessionId"])])
         self.assertEqual(log.stat().st_mode & 0o777, 0o600)
@@ -1866,7 +1866,7 @@ class NeedsCommand(unittest.TestCase):
                 self.assertIn(message, errors)
         self.assertEqual(
             [without_hooks(line) for line in (self.root / "calls").read_text().splitlines()],
-            ["--bg", f"{setting('plum')} []", "--name=plum", "--agent=gardener", "--model=opus", "--effort=high", "--", HOW_TO_ADD, "", "--water the trees", "then stop"],
+            ["--bg", f"{setting('plum')} []", "--name=plum", "--agent=gardener", "--model=opus", "--effort=high", "--", HOW_TO_ADD, TO_THE_PERSON, "", "--water the trees", "then stop"],
         )
 
     def test_up_starts_each_session_of_a_file_once(self):
@@ -1909,8 +1909,9 @@ class NeedsCommand(unittest.TestCase):
             output, errors = command.communicate(timeout=30)
             self.assertEqual((command.returncode, errors), (0, ""))
             self.assertEqual(output.count("runs already"), 0 if count == 1 else 2)
-            started = [f"orchard {setting('plum')} --name=plum --model=opus -- {HOW_TO_ADD} []", "", "water the trees"]
+            started = [f"orchard {setting('plum')} --name=plum --model=opus -- {HOW_TO_ADD} []", TO_THE_PERSON, "", "water the trees"]
             started.append(f"{self.root.name} {setting('fig')} --name=fig --append-system-prompt={NOTICE} []")
+            started.append(TO_THE_PERSON)
             self.assertEqual([without_hooks(line) for line in (self.root / "calls").read_text().splitlines()], started)
         main = '[[session]]\nname = "{}"\nfolder = "orchard"\nhere = true\nagent = "gardener"\nautocompact = "200k"\n'
         file.write_text(main.format("oak") + '[[session]]\nname = "elm"\n')
@@ -1923,8 +1924,9 @@ class NeedsCommand(unittest.TestCase):
         for _ in range(2):
             process, _, _, _ = self.watch(("-m", "steer_it", "up", str(file)))
             self.assertEqual((process.communicate(timeout=30)[1], process.returncode), (b"", 0))
-            started = [f"{self.root.name} {setting('ash')} --name=ash --append-system-prompt={NOTICE} []"]
+            started = [f"{self.root.name} {setting('ash')} --name=ash --append-system-prompt={NOTICE} []", TO_THE_PERSON]
             started.append(f"orchard --name=oak --agent=gardener --autocompact=200k --settings={{}} --append-system-prompt={NOTICE} []")
+            started.append(TO_THE_PERSON)
             self.assertEqual([without_hooks(line) for line in (self.root / "calls").read_text().splitlines()], started)
         file.write_text('[[session]]\nname = "pear"\ntool = "codex"\n')
         command = self.steer_it("up", str(file))
@@ -1977,7 +1979,7 @@ class NeedsCommand(unittest.TestCase):
         identity = fact[:4]
         self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
         self.assertEqual(
-            first_message(), f"{LEAD}\n<shared-facts>\n{fact}\n</shared-facts>\n{HOW_TO_ADD}\n\nwater the trees\n"
+            first_message(), f"{LEAD}\n<shared-facts>\n{fact}\n</shared-facts>\n{HOW_TO_ADD}\n{TO_THE_PERSON}\n\nwater the trees\n"
         )
         facts("remove", identity)
         self.assertNotIn("pear", first_message())
@@ -2708,11 +2710,11 @@ esac""",
                 over, thread, decided = self.held_call(book, f"water {name} twice", name)
                 answer = "answer on http://localhost:8799/"
                 output = self.screen_until(reader, f"water {name} twice", "its approval page", *([answer] if label == "fig" else []))
-                self.assertIn(f"━ {label} waits ━", output)
+                self.assertIn(f"━ {label} asks you ━", output)
                 if label != "fig":
                     os.write(reader, b"\x1b[17~")
                     output += self.screen_until(reader, answer)
-                self.assertRegex(output, rf"\d  {label} +! WAITS ")
+                self.assertRegex(output, rf"\d  {label} +! ASKS YOU ")
                 self.assertIn(f"Bash: water {name} twice", output)
                 self.assertRegex(output, r"prompt gate-[0-9a-f]+ +Bash")
                 self.assertIn("answer on http://localhost:8799/", output)
@@ -2875,7 +2877,7 @@ esac""",
         over.set()
         thread.join(5)
         self.assertEqual(decided, ["deny"])
-        self.screen_until(reader, "━ lime waits ━")
+        self.screen_until(reader, "━ lime asks you ━")
         self.assertNotIn("open this address", self.drawn_again(reader, terminal, 26))
         self.quit(process, reader)
 
@@ -2980,7 +2982,7 @@ esac""",
         for number in range(5):
             self.assertIn(f"water{number} tree0000", screen)
         for number in range(5):
-            self.assertRegex(screen, rf"{number + 1} +plum{number} +! WAITS")
+            self.assertRegex(screen, rf"{number + 1} +plum{number} +! ASKS YOU")
         self.assertRegex(screen, r"6 +lime +○ not read")
         self.assertIn("○ 1 idle", screen)
 
@@ -3103,7 +3105,7 @@ esac""",
         for stop in stops:
             with self.subTest(stop=stop):
                 process, reader, terminal, before = self.watch()
-                self.assertIn("━ lime waits ━", self.screen_until(reader, "permission prompt"))
+                self.assertIn("━ lime asks you ━", self.screen_until(reader, "permission prompt"))
                 stop(process, reader)
                 self.assertEqual(process.wait(timeout=10), 0)
                 self.assertTrue(self.screen_until(reader, "\x1b[?1049l").endswith("\x1b[?7h\x1b[?25h\x1b[?1049l"))
@@ -3131,8 +3133,8 @@ esac""",
         _, reader, _, _ = self.watch()
         output = self.screen_until(reader, "plum", "[?] all keys")
         self.assertIn("━ 1 waiting, 1 not checked ━", output)
-        self.assertRegex(output, r"█ +3  plum +! WAITS")
-        rows = self.rows_of(output, (r"plum +waits", r"fig +● ", r"lime +○ not read"))
+        self.assertRegex(output, r"█ +3  plum +! ASKS YOU")
+        rows = self.rows_of(output, (r"plum +asks you", r"fig +● ", r"lime +○ not read"))
         self.assertEqual(rows, sorted(rows))
 
     def test_watch_pages_the_list_with_the_page_keys(self):
@@ -3162,7 +3164,7 @@ esac""",
             with self.subTest(stop=stop):
                 self.fake_claude(json.dumps([session(1, "lime", status="waiting", waitingFor="permission prompt")]))
                 process, reader, _, _ = self.watch(columns=120, rows=40)
-                self.screen_until(reader, "━ lime waits ━")
+                self.screen_until(reader, "━ lime asks you ━")
                 self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
                 (self.root / "sessions" / "1.json").write_text(json.dumps({"sessionId": "id-1", "statusUpdatedAt": time.time() * 1000}))
                 self.screen_until(reader, "lime ", "○ not read 0m")
@@ -3177,7 +3179,7 @@ esac""",
         history = self.root / ".local" / "state" / "steer-it" / "strips.json"
         self.fake_claude(json.dumps([session(1, "lime", status="waiting", waitingFor="permission prompt")]))
         process, reader, _, _ = self.watch(columns=120, rows=40)
-        self.screen_until(reader, "━ lime waits ━")
+        self.screen_until(reader, "━ lime asks you ━")
         self.fake_claude(json.dumps([session(1, "lime", status="busy")]))
         (self.root / "sessions" / "1.json").write_text(json.dumps({"sessionId": "id-1", "statusUpdatedAt": time.time() * 1000}))
         self.screen_until(reader, "lime ", "● works")

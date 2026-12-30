@@ -24,8 +24,8 @@ One word for each state, the same on every page. Each state has a color, a sign 
 
 | State | Sign | Color | Card | Name, number |
 | --- | --- | --- | --- | --- |
-| waits: it cannot go on without the person | `!` | red | A heavy frame, a full bar `█` across the line of the state | red |
-| asks: its last answer has a question | `?` | amber | A thick edge `▌` at the left, a full bar `█` across the line of the state | amber |
+| asks you: a known question or approval waits for the person | `!` | red | A heavy frame, a full bar `█` across the line of the state | red |
+| may ask: the text of its last answer looks like a question, a guess that calls nobody | `?` | light grey | A thin edge `┃` at the left, a thin line `━` across the line of the state | light grey |
 | works | `●` | green | A thin edge `┃` at the left, a thin line `━` across the line of the state | green |
 | error: its last turn stopped with an error | `▲` | amber | A thin edge `┃` at the left, a thin line `━` across the line of the state | amber |
 | idle | `○` | grey | No edge, no line | grey |

@@ -112,9 +112,9 @@ class Spotlight(unittest.TestCase):
         aims = "Each part of the plan has an owner, a date and a check that a person can read without help. " * 2
         cut_at = set()
         questions = {"short": words, "short task": words, "long": " ".join([words] * 6), "quoted": f'{words[:-1]} and write "{words}"', "in brackets": f"{words[:-1]} and by post (or do you {words[7:]})", "wide": "\u4fa1\u683c\u8868\u3092\u516c\u958b\u3057\u307e\u3059\u304b" * 12 + "\uff1f"}
-        for (columns, rows), count, projects, (group, is_chosen), (kind, asks) in product(((150, 46), (160, 50), (380, 58)), (4, 6, 8, 10, 12), (1, 3, 5), ((Group.IDLE, False), (Group.WORKING, True)), questions.items()):
+        for (columns, rows), count, projects, (group, is_chosen), (kind, asks) in product(((150, 46), (160, 50), (380, 58)), (4, 6, 8, 10, 12), (1, 3, 5), ((Group.IDLE, False), (Group.IDLE, True)), questions.items()):
             task, goal = ("Print the delivery note with the address of the customer", aims) if kind != "short task" else ("Print it", aims[:92])
-            with self.subTest(size=(columns, rows), count=count, projects=projects, group=group, chosen=is_chosen, kind=kind):
+            with self.subTest(size=(columns, rows), count=count, projects=projects, chosen=is_chosen, kind=kind):
                 stage = test_areas.staged(count, projects, columns, rows)
                 stage.view.goals = dict.fromkeys(stage.view.goals, goal)
                 row = replace(stage.view.rows[3], told={**stage.view.rows[3].told, "task": task})
@@ -131,7 +131,7 @@ class Spotlight(unittest.TestCase):
                 self.assertNotRegex(below, r"\w")
                 self.assertIn(asks[:3], text)
                 self.assertTrue("Print" in text or kind == "short task")
-                self.assertEqual("● works" in text, group is Group.WORKING)
+                self.assertIn("? may ask", text.replace("MAY ASK", "may ask"))
                 if asks.replace(" ", "") in text.replace(" ", ""):
                     continue
                 cut_at.add((columns, rows, kind))
@@ -360,8 +360,8 @@ class Truth(unittest.TestCase):
             hidden, states = next((found.groups() for line in lines if (found := re.search(r"(\d+) hidden: ([^━─╸\[]+)", line))), ("0", ""))
             seen = {place for line in screen.lines for _, _, place in line.places}
             with self.subTest(count=count):
-                self.assertRegex(lines[0], rf"{re.escape(row.session.name)} asks|1 waiting, \d+ not checked")
-                self.assertIn(f"? {number(row)} {row.session.name} asks", lines[0])
+                self.assertRegex(lines[0], r"^ front page   \d+ not checked   ")
+                self.assertIn(f"? {number(row)} {row.session.name} may ask", lines[0])
                 self.assertEqual(int(hidden), count - len(seen))
                 self.assertEqual(sum(int(one) for one in re.findall(r"\d+", states)), int(hidden))
 

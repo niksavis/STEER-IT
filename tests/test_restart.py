@@ -1239,7 +1239,7 @@ class ByAgents(Restarting):
         self.assertEqual((entry.group, entry.pid, entry.id, entry.text), (Group.WAITING, None, IDENTITY, text))
         row = needs._fields(entry, needs.Context({}, {}, None, []))
         self.assertEqual((row["state"], row["resume"], row["resume_with"]), ("waiting", "needs resume", "steer restart plum"))
-        self.assertIn("steer restart plum", needs.report([entry], time.time(), 200).partition("WAITS FOR YOU")[2])
+        self.assertIn("steer restart plum", needs.report([entry], time.time(), 200).partition("ASKS YOU")[2])
         seen._replace(place, note | {"by": [window.pid, 1], "tab": True})
         self.assertIn("look at its tab first", self.seen_by_the_person()[0].text)
         self.assertEqual(len(self.notes()), 1)
