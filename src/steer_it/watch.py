@@ -169,7 +169,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     acting = cockpit_act.Acting(listener.actions)
     signal.signal(signal.SIGWINCH, lambda *_: _wake(waker))
     goals = openings.Goals()
-    tasks = person_page.Tasks(lambda: opener.hosting is not None and opening.of_an_agent(opener.hosting))
+    tasks = person_page.Tasks(lambda: opener.hosting is not None and opening.of_an_agent(opener.hosting), opener.on_screen)
     reading = False
     aim, digits = Aim(), Digits()
     marked: set[str] = set()
@@ -369,7 +369,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         continue
                 if starter.popup[:1] == (openings.HELP,) and not mouse.is_event(key):
                     starter.popup = ()
-                    if key in (ESCAPE, team.ALL_KEYS, " ", *"\r\n"):
+                    if tasks.open or key in (ESCAPE, team.ALL_KEYS, " ", *"\r\n"):
                         continue
                 if starter.popup:
                     if (not mouse.is_event(key) or mice.act(key, lines, time.monotonic())) and _box_closed(starter, opener, key):

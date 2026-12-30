@@ -24,7 +24,6 @@ TOOLS = ("gh", "git", "basicly")
 BANNED = ("true", "echo")
 SHELL = re.compile(r"[;&|<>`$()\\]")
 BREAKS = ("Cc", "Zl", "Zp")
-UNSEEN = ((0x34F, 0x34F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x2800, 0x2800), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xE0000, 0xE0FFF))
 SECTION = "## Repository goals"
 ANCHOR = re.compile(r"\(anchor: (" + register.RECORD_ID.pattern + r")\)")
 NAMED = re.compile(r"(?<![\w.-])" + register.RECORD_ID.pattern + r"(?![\w-])")
@@ -178,7 +177,7 @@ def _terminal(command: str) -> None:
 def _asked(ready: Ready, action: str, scan: goal.Scan, asked_by: str = "") -> tuple[str, str, str]:
     if ready.anchors:
         _required(ready, action)
-    if not (_shows(ready.text) and _shows(ready.proof)):
+    if not (seen.shows(ready.text) and seen.shows(ready.proof)):
         raise Unfit(f"the goal for {ready.repo} holds characters that a terminal does not show; write it again without them. No goal was written")
     goal._scan(f"{ready.text}\n{ready.proof}", scan)
     if goal_request.in_agent():
@@ -204,10 +203,6 @@ def _asked(ready: Ready, action: str, scan: goal.Scan, asked_by: str = "") -> tu
         raise Pending(f"that was not yes or no, so the goal for {ready.repo} still waits; no goal was written")
     _unchanged(ready, action)
     return goal.OWNER, _now().isoformat(timespec="seconds"), said
-
-
-def _shows(text: str) -> bool:
-    return text.isprintable() and not any(first <= ord(each) <= last for each in text for first, last in UNSEEN)
 
 
 def _unchanged(ready: Ready, action: str) -> None:

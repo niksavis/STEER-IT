@@ -345,6 +345,13 @@ class Opener:
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
             return False
 
+    def on_screen(self) -> bool:
+        try:
+            is_watched = self.hosting is None or bool(self.hosting.viewers())
+        except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
+            return False
+        return is_watched and self.cockpit_shown() and self.keyboard_here() is not False
+
     def keyboard_here(self) -> bool | None:
         try:
             if self.hosting is not None and (self.hosting.docked() is not None or self.hosting.shown() is not None):

@@ -1,11 +1,12 @@
 import json
+import os
 import re
 import time
 from dataclasses import replace
 from datetime import timedelta
 from unittest import mock
 
-from steer_it import cockpit, live, person_answer, person_box, person_give, person_page, watch
+from steer_it import cockpit, live, mouse, person_answer, person_box, person_give, person_page, watch
 from steer_it.person_answer import CHOSEN, DONE, REMOVED, WORDS
 from steer_it.person_box import ANSWER, DECIDE, DO, Task
 from steer_it.session import Group, Session
@@ -220,6 +221,144 @@ class TakesAnswers(Page):
         self.assertIn(person_page.GONE, self.text(80, 24))
         self.page.press("1")
         self.assertEqual((self.given(PLUM), self.given(FERN), self.page.entered), ([], [], False))
+
+    def test_a_task_that_closes_beside_the_list_hands_no_key_to_the_next_task(self):
+        for keys, how in ((("1",), CHOSEN), (("x",), REMOVED), (("c", *"pear", ENTER), WORDS)):
+            with self.subTest(how):
+                self.page = person_page.Tasks()
+                task = self.add(f"claude-{how}", RELEASE)
+                other = self.add(f"codex-{how}", RELEASE)
+                self.opens()
+                self.page.chosen = (task.key, task.number)
+                self.press()
+                person_box.close(task, person_box.CLOSED)
+                self.assertIn(person_page.GONE, self.text())
+                self.clock += 1
+                self.press(*keys)
+                self.assertEqual(self.given(other.key), [])
+                self.press(DOWN, *keys)
+                self.assertEqual([one[0] for one in self.given(other.key)], [how])
+                person_give.take_back(self.page.task)
+                person_box.close(other, person_box.CLOSED)
+
+    def test_words_that_are_typed_when_the_task_closes_stay_there_and_answer_nothing(self):
+        for size in SIZES:
+            with self.subTest(size):
+                self.page = person_page.Tasks()
+                task = self.one(f"claude-{size[0]}", RELEASE, size)
+                other = self.add(f"codex-{size[0]}", RELEASE)
+                self.press("c", *"yes ", size=size)
+                person_box.close(task, person_box.CLOSED)
+                self.picture(*size)
+                self.clock += 1
+                taken = [self.page.press(key) for key in "take 1 next box, quick" + ENTER]
+                said = self.text(*size)
+                self.assertEqual((all(taken), self.given(other.key)), (True, []))
+                self.assertIn(person_page.GONE, said)
+                self.assertRegex(said, r"(?m)^.*yes\b")
+                self.press(ESCAPE, size=size)
+                self.assertTrue(self.page.open)
+                self.press(*([ENTER] if size[0] < person_page.BESIDE else []), "1", size=size)
+                self.assertEqual(self.given(other.key), [(CHOSEN, 1, "The small one")])
+                person_give.take_back(self.page.task)
+                person_box.close(other, person_box.CLOSED)
+
+    def test_a_held_enter_opens_a_task_and_never_answers_it(self):
+        for wait in (0.25, 0.5, 0.9):
+            with self.subTest(wait):
+                self.page = person_page.Tasks()
+                key = f"claude-{int(wait * 100)}"
+                self.add(key, RELEASE)
+                self.page.turn(self.view)
+                self.page.chosen = (key, 1)
+                self.picture()
+                self.page.press(ENTER)
+                self.picture()
+                self.clock += wait
+                for _ in range(60):
+                    self.page.press(ENTER)
+                    self.picture()
+                    self.clock += 0.03
+                self.assertEqual(self.given(key), [])
+                self.clock += 1
+                self.page.press(ENTER)
+                self.assertEqual(self.given(key), [(CHOSEN, 2, "The board")])
+
+    def test_a_task_counts_as_read_only_while_the_cockpit_is_on_the_screen(self):
+        here = [True]
+        self.page = person_page.Tasks(on_screen=lambda: here[0])
+        task = self.one(PLUM, replace(RELEASE, commands=("ls",)))
+        here[0] = False
+        person_box.change(task, commands=("tool remove --all",))
+        self.picture()
+        self.clock += 60
+        self.press(ENTER, "2")
+        self.assertEqual(self.given(PLUM), [])
+        here[0] = True
+        self.assertIn("tool remove --all", self.text())
+        self.page.press(ENTER)
+        self.assertEqual(self.given(PLUM), [])
+        self.clock += 1
+        self.page.press(ENTER)
+        self.assertEqual(self.given(PLUM), [(CHOSEN, 2, "The board")])
+
+    def test_a_change_of_the_open_task_is_said(self):
+        task = self.one(PLUM, RELEASE)
+        person_box.change(task, commands=("tool check",))
+        self.assertIn(person_page.CHANGED, self.text())
+
+    def test_the_text_can_be_read_while_an_answer_is_typed(self):
+        size = (80, 24)
+        self.one(PLUM, Task(DO, "First line of the task", commands=tuple(f"tool {number} {'word ' * 60}" for number in range(8))), size)
+        self.press(*[DOWN] * self.page.last, "c", "p", size=size)
+        self.assertNotIn("First line", self.text(*size))
+        self.assertIn("First line", self.press(*[cockpit.PAGE_UP] * 9, size=size))
+        self.assertIn("pe", self.press("e", size=size))
+        self.assertNotIn("First line", self.text(*size))
+
+    def test_a_window_that_cuts_the_options_takes_no_answer(self):
+        self.one(PLUM, RELEASE, (18, 30))
+        self.press("1", ENTER, size=(18, 30))
+        self.assertEqual((self.given(PLUM), self.page.told), ([], person_page.TOO_NARROW))
+        self.press("1", size=(40, 30))
+        self.press("1", size=(40, 30))
+        self.assertEqual(len(self.given(PLUM)), 1)
+
+    def test_each_column_of_a_wide_option_takes_the_click(self):
+        self.one(PLUM, replace(RELEASE, options=("今日中に全部のテストを実行する", "明日"), recommended=2))
+        lines = self.picture()
+        ((place, line),) = [(place, line) for place, line in enumerate(lines, 1) if "[1]" in line.text]
+        start = cockpit.width_of(line.text.partition("[1]")[0])
+        end = cockpit.width_of(line.text.partition("する")[0]) + 4
+        for column, key in ((start - 2, None), (start, "1"), (start + 20, "1"), (end - 1, "1"), (end, None)):
+            with self.subTest(column - start):
+                act = mouse.Mouse().act(f"\x1b[<0;{column + 1};{place}M", lines, self.clock)
+                self.assertEqual(act, ("key", key) if key else None)
+
+    def test_no_text_of_a_session_looks_like_a_row_of_the_page(self):
+        filler = "\u2800" * 74
+        for field in ("text", "why", "kept"):
+            for size in SIZES:
+                with self.subTest(field=field, size=size):
+                    self.page = person_page.Tasks()
+                    key = f"claude-{field}-{size[0]}"
+                    self.one(key, replace(RELEASE, **{field: f"Look {filler} {person_page.EXACTLY} {filler} $ ls build {filler} [2] No"}), size)
+                    rows = [line.text for line in self.picture(*size) if person_page.EXACTLY in line.text or "$ ls build" in line.text or "[2] No" in line.text]
+                    self.assertTrue(rows)
+                    self.assertTrue(all(person_page.QUOTE in row for row in rows if "claude" not in row), rows)
+
+    def test_a_false_time_in_the_box_of_a_session_does_not_stop_the_page(self):
+        with mock.patch.dict(os.environ, TZ="Asia/Tokyo"):
+            time.tzset()
+            self.addCleanup(time.tzset)
+            self.one(PLUM, RELEASE)
+            self.press("1")
+            task = self.page.task
+            for at in ("9999-12-31T23:59:59+00:00", "0001-01-01T00:00:00+14:00", "soon", ""):
+                with self.subTest(at):
+                    (person_box.root() / PLUM / person_box.READ / task.file).write_text(json.dumps({"v": 1, "at": at}))
+                    self.page._again()
+                    self.assertIn("The session has read", self.text())
 
     def test_the_recommended_option_is_selected_and_the_arrows_select_another(self):
         for size in ((80, 24), (160, 45)):

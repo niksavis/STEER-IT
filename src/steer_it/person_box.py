@@ -6,7 +6,6 @@ import os
 import re
 import secrets
 import stat
-import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -341,7 +340,7 @@ def safe(text: str) -> str:
 
 def command(text: str) -> str:
     if not is_command(text):
-        raise SourceError(f"--command needs one line of at most {LONGEST_COMMAND} characters without control characters")
+        raise SourceError(f"--command needs one line of at most {LONGEST_COMMAND} characters without control characters or characters that do not show")
     plain = HASH.sub("x", text)
     if masked(plain) != plain:
         raise SourceError("--command holds a text that looks like a secret. Name a variable or a file in its place")
@@ -349,7 +348,7 @@ def command(text: str) -> str:
 
 
 def is_command(text: object) -> bool:
-    return isinstance(text, str) and bool(text.strip()) and len(text) <= LONGEST_COMMAND and not any(unicodedata.category(char).startswith("C") for char in text)
+    return isinstance(text, str) and bool(text.strip()) and len(text) <= LONGEST_COMMAND and seen.shows(text)
 
 
 def move_old() -> None:
@@ -496,7 +495,7 @@ def _changed(place: Path) -> int:
 def moment_of(text: str) -> datetime | None:
     try:
         found = datetime.fromisoformat(text)
-        return found if found.tzinfo and found.astimezone(UTC) else None
+        return found if found.tzinfo and found.astimezone(UTC) and found.astimezone() else None
     except (ValueError, OverflowError):
         return None
 

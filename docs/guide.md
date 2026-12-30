@@ -91,12 +91,12 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 
 A session can give you a task with [`steer ask`](usage.md#give-the-person-a-task). While one is open, the cockpit shows `FOR YOU` and the number of tasks above the key line. In a window of at least 120 columns and 40 rows, it shows up to 5 of them.
 
-Press `f`, or `F8` from a tab. The list has the open tasks of all sessions, also of sessions that do not run now. Under them, `SENT` holds the answers that no session has read yet, and the answers of the last 24 hours. In a window of at least 100 columns, the selected task shows beside the list.
+Press `f`, or `F8` from a tab. The list has the open tasks of all sessions, also of sessions that do not run now. Under them, `SENT` holds the answers that no session has read yet, and the answers of the last 24 hours. In a window of at least 100 columns, the selected task shows beside the list. When the session closes the task that you look at, no key answers another task until you select one.
 
 | Key | What it does |
 | --- | --- |
 | `↑` `↓` | In the list, select a task. In an open task, select an option. When the task is longer than the window, scroll |
-| `PgUp` `PgDn` `Home` `End` | Scroll the task |
+| `PgUp` `PgDn` `Home` `End` | Scroll the task. `PgUp` and `PgDn` also work while you type an answer |
 | `Enter` | Open the selected task. In an open task: send the selected option, say that the work is done, or start to type an answer |
 | `1` to `4` or a click on the option | Send this option |
 | `c` | Type an answer in your own words, for each kind of task. `Enter` sends it. `Esc` stops, and the text stays there until you send it or the cockpit closes |
@@ -105,9 +105,9 @@ Press `f`, or `F8` from a tab. The list has the open tasks of all sessions, also
 | `Tab` | Go to the session that gave you the task |
 | `Esc` | Back to the list, then back to the sessions. `f` closes both |
 
-An open task shows the whole question with all its options. The recommended option is highlighted and selected, so `Enter` sends it. When the session asks for an approval, the task shows each exact command under `You decide on exactly this:`.
+An open task shows the whole question with all its options. The recommended option is highlighted and selected, so `Enter` sends it. When the session asks for an approval, the task shows each exact command under `You decide on exactly this:`. Each row of text that the session wrote starts with a thin line, so its text cannot look like a command or an option of the page.
 
-An answer counts only when the end of the task was on the screen for 0.4 seconds. So a key that you meant for something else answers nothing. After you answer, the task shows what was sent, and `not read yet` or the time when the session read it.
+An answer counts only when the end of the task was on the screen for 0.4 seconds, with the cockpit in front of you. The page tells you when the window is too narrow for an answer. A second `Enter` counts only after one second, so an `Enter` that you hold down answers nothing. So a key that you meant for something else answers nothing. After you answer, the task shows what was sent, and `not read yet` or the time when the session read it.
 
 ### Open a terminal tab
 

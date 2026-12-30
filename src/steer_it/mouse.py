@@ -1,6 +1,6 @@
 import re
 
-from steer_it.cockpit import DOWN, UP, Line
+from steer_it.cockpit import DOWN, UP, Line, width_of
 
 ON, OFF = "\x1b[?1000h\x1b[?1006h", "\x1b[?1006l\x1b[?1000l"
 EVENT = re.compile(r"\x1b\[<(\d{1,4});(\d{1,5});(\d{1,5})([Mm])")
@@ -59,12 +59,22 @@ class Mouse:
             self.last = (float("-inf"), 0, 0, -1)
             return ("open", number) if number else None
         line = lines[place]
+        column = _letter(line.text, column)
         if key := next((key for start, end, key in line.keys if start <= column < end), None):
             self.last = (now, place, 0, self.reads)
             return ("key", key)
         row = next((row for start, end, row in line.places if start <= column < end), 0 if line.places else line.row)
         self.last = (now, place, row, self.reads)
         return ("row", row) if row else None
+
+
+def _letter(text: str, column: int) -> int:
+    across = 0
+    for at, letter in enumerate(text):
+        across += width_of(letter)
+        if across > column:
+            return at
+    return len(text) + column - across
 
 
 def is_event(token: str) -> bool:

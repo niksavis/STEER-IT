@@ -144,6 +144,7 @@ class Open(Ask):
             (("--do", "Restart it", *("--command", "ls") * 9), "at most 8 times"),
             (("--do", "Restart it", "--command", "ls\nrm x"), "one line"),
             (("--do", "Restart it", "--command", "x" * 401), "400 characters"),
+            *((("--do", "Restart it", "--command", f"ls{char}x"), "do not show") for char in "\u034f\ufe0f\U000e0100\u3164\u1160\u2800\u00a0\u2028\u200b"),
             (("--do", "Restart it", "--command", "export TOKEN=abcd1234efgh"), "looks like a secret"),
             (("--list", "--why", "so"), "--list does not take --why"),
             (("--close", "1"), "--close needs --note"),
