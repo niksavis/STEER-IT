@@ -44,6 +44,13 @@ def breaks(*given):
         raise RuntimeError("pear")
     return real(*given)
 cockpit_state.Listener.publish = breaks"""
+LATER = """import os, threading, time
+from steer_it import cockpit_load
+shows = cockpit_load.shows
+def ends(*given):
+    shows(*given)
+    threading.Thread(target=lambda: (time.sleep(1.5), print("RuntimeError: pear", flush=True), os._exit(1)), daemon=True).start()
+cockpit_load.shows = ends"""
 SIGNS = 'rm -f "$STEER_IT_LOADS"; '
 KEY = ("lime", "orchard", "claude", 0)
 
@@ -387,6 +394,17 @@ class InTheCockpit(Started):
             error.add_note(self.screen())
             raise
 
+    def test_the_command_does_not_say_loaded_before_the_new_version_has_proven_itself(self):
+        old = self.begins()
+        self.leads()
+        (question,) = person_box.every()
+        person_box.close(question, person_box.CLOSED)
+        self.install("0.0.25", breaks=LATER)
+        self.sees("STEER-IT 0.0.25 is installed")
+        found = self.loads()
+        self.assertEqual((found["code"], found["changed"], found["runs"], self.hosting.cockpit()), (words.OLD_AGAIN, False, "0.0.24", old))
+        self.sees("still runs 0.0.24", "it ended right after", "lime")
+
     def test_the_command_does_what_the_key_does_and_a_question_or_a_box_stops_it(self):
         old = self.begins()
         self.leads()
@@ -410,7 +428,8 @@ class InTheCockpit(Started):
         self.stays("lime")
         self.install("0.0.26")
         found = self.loads()
-        self.assertEqual((found["code"], found["changed"], self.hosting.cockpit().version), (None, True, "0.0.26"))
+        self.assertEqual(self._engine("show-options", "-gqv", engine.PROVES), "")
+        self.assertEqual((found["code"], found["changed"], found["runs"], self.hosting.cockpit().version), (None, True, "0.0.26", "0.0.26"))
         self.sees("STEER-IT 0.0.26 runs now, before it was 0.0.24. Orchestrator loaded it")
         self.stays("lime")
         self.assertEqual([(each["action"], each["who"]) for each in cockpit_log.last()], [("load", "Orchestrator")] * 2)

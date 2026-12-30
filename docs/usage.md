@@ -721,7 +721,7 @@ When a newer version is installed, the cockpit shows one line with both versions
 - The new version starts behind the old one. It takes the place of the old one only after it has drawn its first screen. When it does not start, the old cockpit goes on with all that it held and says why.
 - While a session starts, `c` changes nothing and says so.
 - In `steer --plain` and in Herdr, `c` does not work. The line then says what to do: press `q`, then run `steer`. Text that you typed and did not send is then gone.
-- The Orchestrator does the same with `steer cockpit load`. The command sends no key, and the rules of the [other commands for the cockpit](#the-cockpit-without-a-person) hold: it is refused after your last key, while a box, a form or a typed text is open, and while a session waits for your permission, your choice or an answer to a task. The line after the change then says who loaded it. The command answers when the new version has drawn its screen, or when the old one is back.
+- The Orchestrator does the same with `steer cockpit load`. The command sends no key, and the rules of the [other commands for the cockpit](#the-cockpit-without-a-person) hold: it is refused after your last key, while a box, a form or a typed text is open, and while a session waits for your permission, your choice or an answer to a task. The line after the change then says who loaded it. The command answers about 2 seconds after the change, when the new version has shown that it runs, or when the old one is back. The field `runs` of its answer names the version that runs then.
 - A STEER-IT that runs from its source folder, and a [second STEER-IT](#open-a-second-steer-it), show no such line.
 
 ### Names of older versions

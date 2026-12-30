@@ -584,6 +584,9 @@ class TmuxEngine:
             self._give_back(behind, taken)
         return ended in ("", "1:0")
 
+    def proven(self) -> Cockpit | None:
+        return None if self._option(PROVES) else self.cockpit()
+
     def took_over(self, behind: Behind) -> bool:
         with contextlib.suppress(EngineError):
             return (found := self.cockpit()) is not None and found.pid == behind.pid

@@ -22,6 +22,9 @@ def run(action: str, page: str = "", name: str = "", state: str = "", by: int = 
     else:
         code = cockpit_reach.code(reply, cockpit_words.UNSURE)
         about = {"changed": None if code == cockpit_words.UNSURE else False, "page": None, "toggles": None, "part": None}
+    if action == cockpit_turn.LOAD:
+        found = _in_the_tabs() if code in (None, cockpit_words.OLD_AGAIN) else None
+        about["runs"] = found.version if found else None
     print(json.dumps({"version": cockpit_tab.JSON_VERSION, "action": action, **about, "code": code, "wait": cockpit_reach.wait(reply) if code else None, "reason": cockpit_words.WORDS[code] if code else None}))
     return 1 if code else 0
 
@@ -43,17 +46,17 @@ def _loaded(before: int | None, asked_at: float) -> dict:
             continue
         if pid == before:
             return {"code": cockpit_words.OLD_AGAIN}
-        if pid == _in_the_tabs():
+        found = _in_the_tabs()
+        if found is not None and pid == found.pid:
             return {"changed": True, "screen": screen}
     return {"code": cockpit_words.UNSURE}
 
 
-def _in_the_tabs() -> int | None:
+def _in_the_tabs() -> engine.Cockpit | None:
     try:
-        found = engine.TmuxEngine(engine.folder()).cockpit()
+        return engine.TmuxEngine(engine.folder()).proven()
     except up_tab.FAILED:
         return None
-    return found.pid if found else None
 
 
 def lines(text: str) -> int:

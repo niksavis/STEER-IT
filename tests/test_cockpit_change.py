@@ -20,7 +20,7 @@ class Change(test_cockpit_state.InAWorkspace):
     def told(self, text, code):
         self.assertEqual(text.count("\n"), 1, text)
         found = json.loads(text)
-        self.assertEqual((set(found), found["version"]), (FIELDS, 1))
+        self.assertEqual((set(found), found["version"]), (FIELDS | {"runs"} if found["action"] == "load" else FIELDS, 1))
         self.assertEqual((code, found["reason"]), (1, cockpit_words.WORDS[found["code"]]) if found["code"] else (0, None))
         return found
 
