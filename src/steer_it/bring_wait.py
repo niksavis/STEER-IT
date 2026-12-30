@@ -1,6 +1,7 @@
 import contextlib
 import fcntl
 import os
+import re
 import sys
 import time
 from collections import Counter
@@ -24,10 +25,12 @@ NO_TURN = "STEER-IT brought this message to {name} and did not see a turn begin 
 TYPED = "the input line of {name} holds text that was not sent. STEER-IT brings this message when that line is empty"
 UNSEEN = "STEER-IT cannot see an empty input line of {name}. A question, a dialog, a menu or another view can be open there. STEER-IT brings this message when it sees the empty line"
 NO_VIEW = "STEER-IT cannot find the one tab that shows {name}, or the session is open in a second view, so it cannot see if text or a question is open there. STEER-IT brings this message when it can see that"
+VIEW = "the view {view} (process {pid}) is open and can show {name}, so STEER-IT cannot see if text or a question is open there. Close that view, then STEER-IT brings this message"
 WORKS = "the count of messages and notices in a row for {name} is at {most} or more, and STEER-IT did not see the command {receipt} run. STEER-IT brings this message when {name} has rested for about 2 seconds"
 MOST_TEXT = 9_300
 LASTS = 30 * 86_400
 GRACE = 2.0
+CLAUDE = re.compile(r"claude|\d+\.\d+\.\d+")
 
 
 def run() -> int:
@@ -121,7 +124,7 @@ def _notice(owner: bring_kept.Owner) -> tuple[str, float]:
         return "", later
     if wait := max(kept.tells_in(ready, now), kept.row_ends(now) - now):
         return "", min(wait, later)
-    if _unclear(owner, about, kept.session, can_be_alone=True):
+    if _unclear(owner, about, kept.session):
         return "", FIRST_AGAIN
     _change(owner, lambda found: found.tell(ready, now))
     return person_answer.NOTICE.format(command="steer ask --list"), 0.0
@@ -225,7 +228,7 @@ def _rested(kept: bring.Kept, about: dict) -> bring.Kept:
     return kept.rests(time.monotonic() - max(0.0, time.time() - since / 1000))
 
 
-def _unclear(owner: bring_kept.Owner, about: dict, session: str, can_be_alone: bool = False) -> str:
+def _unclear(owner: bring_kept.Owner, about: dict, session: str) -> str:
     name, kind = about.get("name"), about.get("kind")
     job = about.get("jobId") if kind == "bg" else ""
     if not session or about.get("sessionId") != session or not isinstance(name, str) or not name:
@@ -236,9 +239,14 @@ def _unclear(owner: bring_kept.Owner, about: dict, session: str, can_be_alone: b
         tab = host_tab.of(session, job, name, owner[0])
     except (SourceError, OSError):
         return NO_VIEW
-    if tab is None and can_be_alone and kind == "bg" and about.get("status") in RUNS and not _is_seen_elsewhere(owner[0], name, session):
-        return ""
-    if tab is None or tab.unclear or tab.waits or _is_seen_elsewhere(tab.program, name, session):
+    known = processes.every()
+    if owner[0] not in known:
+        return NO_VIEW
+    if seen_in := _another_view(known, tab.program if tab else owner[0], name, session):
+        return seen_in
+    if tab is None:
+        return "" if kind == "bg" and about.get("status") in RUNS else NO_VIEW
+    if tab.unclear or tab.waits:
         return NO_VIEW
     if why := _filled(tab, name):
         return why
@@ -253,12 +261,15 @@ def _filled(tab: host_tab.Tab, name: str) -> str:
     return UNSEEN if screen.text is None or screen.doubt else ""
 
 
-def _is_seen_elsewhere(own: int, name: str, session: str) -> bool:
-    for pid in processes.every():
-        words = host_tab._of_claude(host_tab._words(pid)) if pid != own else []
-        if words and "--json" not in words and host_tab._can_show(words, name, session):
-            return True
-    return False
+def _another_view(known: dict[int, processes.Process], own: int, name: str, session: str) -> str:
+    for pid in known.keys() - {own}:
+        words = host_tab._words(pid)
+        if CLAUDE.fullmatch(known[pid].name) and known[pid].state != "Z" and not any(words) and pid in processes.every():
+            return NO_VIEW
+        shown = host_tab._of_claude(words)
+        if shown and "--json" not in shown and host_tab._can_show(shown, name, session):
+            return VIEW.format(view=host_tab._view(shown), pid=pid, name="{name}")
+    return ""
 
 
 def _marks(owner: bring_kept.Owner) -> list[int]:
