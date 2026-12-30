@@ -16,7 +16,8 @@ STATE = test_cockpit_state.STATE
 class Choose(test_cockpit_state.InAWorkspace):
     def told(self, text, code):
         found = json.loads(text)
-        self.assertEqual(set(found), {"chosen", "code", "wait", "reason"})
+        self.assertEqual(set(found), {"version", "chosen", "code", "wait", "reason"})
+        self.assertEqual(found["version"], 1)
         self.assertEqual((code, found["reason"]), (1, cockpit_words.WORDS[found["code"]]) if found["code"] else (0, None))
         return found
 
