@@ -590,6 +590,11 @@ class Answered(Waits):
                 self.assertLess(self.now - began, person_answer.CAN_TAKE_BACK + bring_wait.GRACE + 2)
                 self.reads_it()
 
+    def test_a_wait_without_an_answer_does_not_look_for_the_session_at_each_look(self) -> None:
+        self.assertFalse(self.notices("SessionStart", lives=100, source="startup"))
+        self.assertGreater(self.now - 1000.0, 40 * bring_wait.LOOKS)
+        self.assertLess(bring_wait.role_holder.who.call_count, 6)
+
     def test_a_working_and_a_started_session_hear_it_too(self) -> None:
         self.answers()
         self.now += 10
