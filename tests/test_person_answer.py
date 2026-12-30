@@ -199,6 +199,7 @@ class Read(Answers):
             (self.root / FIG / person_box.GIVEN / asked.file).write_text("{")
             self.ask(*words)
             self.assertEqual(next(task for task in person_box.tasks(FIG) if task.number == asked.number).is_open, is_open)
+            self.assertNotIn("cannot be read", self.ask("--list"))
 
     def test_a_process_that_ends_while_it_reads_leaves_the_lock_free_and_the_answer_unread(self):
         asked = person_box.add(FIG, ASKED)

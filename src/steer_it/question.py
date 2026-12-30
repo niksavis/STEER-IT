@@ -84,7 +84,7 @@ def _read(asks: Asker, waits: bool, as_json: bool) -> None:
     in_time = not waits or person_answer.wait(asks.box)
     with person_answer.reading(asks.box) as answers:
         read = {task.number for task in answers}
-        still = [task for task in person_box.tasks(asks.box) if task.is_open or (task.answered and task.number not in read and not person_answer.is_read(task))]
+        still = [task for task in person_box.tasks(asks.box) if task.is_open or (task.answered and not task.closed and task.number not in read and not person_answer.is_read(task))]
         rows = [*map(_answered, answers), *([] if in_time or answers else [NOT_YET]), *map(_told, still), *(LOST.format(number=task.number) for task in still if task.answered and not person_answer.of(task))]
         _print("\n".join(rows) or "No open task for the person.", [*answers, *still], as_json)
 
