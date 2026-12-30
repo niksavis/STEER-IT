@@ -15,14 +15,16 @@ MADE = {
     "orchard": (Group.IDLE, "The change is made.", SOFT, "○"),
     "granary": (Group.IDLE, "Which colour do you want?", ASKED, "?"),
     "windmill": (Group.WAITING, "Delete the old index?", HOT, "!"),
+    "quarry": (Group.IDLE, "The service did not answer.", ASKED, "▲"),
 }
+FAULTS = {"quarry": "error"}
 CARDS, LISTS = ((150, 46), (170, 56), (380, 58)), ((150, 38), (120, 40), (80, 24), (60, 16))
 PLAIN_LIST = {HOT: "38;5;209", SOFT: "38;5;244"}
 TIME_LANES = ((150, 46), (170, 56), (120, 40), (80, 24))
 
 
 def screen_of(names: tuple[str, ...], columns: int, rows: int) -> Screen:
-    view = view_of([(Session(MADE[name][0], "claude", name, "", MADE[name][1], test_team.NOW - 300, id=name), {}) for name in names])
+    view = view_of([(Session(MADE[name][0], "claude", name, "", MADE[name][1], test_team.NOW - 300, id=name, fault=FAULTS.get(name, "")), {}) for name in names])
     return drawn(view, columns, rows, feed_of(view))
 
 
@@ -55,7 +57,7 @@ class InColour(unittest.TestCase):
                         self.assertEqual(styles[text.index(str(number))], tone)
 
     def test_a_card_has_the_state_on_its_whole_edge_and_across_its_line_of_state(self):
-        edges = {"harbour": ("┃", "━"), "orchard": (" ", " "), "granary": ("▌", "█"), "windmill": (" ", "█")}
+        edges = {"harbour": ("┃", "━"), "orchard": (" ", " "), "granary": ("▌", "█"), "windmill": (" ", "█"), "quarry": ("┃", "━")}
         for columns, rows in CARDS:
             screen = screen_of(tuple(MADE), columns, rows)
             for name, (edge, fill) in edges.items():
@@ -86,7 +88,7 @@ class InColour(unittest.TestCase):
                 calm = "".join(line.text for line in screen_of(("harbour", "orchard"), columns, rows).lines)
                 self.assertNotRegex(calm, "[┏┓┗┛┲┱]")
                 card = next(line.text for line in screen_of(tuple(MADE), columns, rows).lines if "┌ shop " in line.text)
-                self.assertRegex(card, "[┲┏]━+┓")
+                self.assertRegex(card, "[┲┏]━+[┓┱]")
 
     def test_the_time_lane_of_a_question_is_amber_and_the_legend_names_it(self):
         for columns, rows in TIME_LANES:
@@ -101,7 +103,7 @@ class InColour(unittest.TestCase):
 
     def test_the_help_explains_the_signs_in_their_colours(self):
         lines = openings.keys(View(), "turn off", "let the mouse mark text", [], 170).fill(170, 60)
-        for words, tone in (("it waits, cannot go on", f"1;{HOT}"), ("its last answer asks", f"1;{ASKED}"), ("it works", f"1;{NOW}"), ("it is idle", SOFT)):
+        for words, tone in (("it waits, cannot go on", f"1;{HOT}"), ("its last answer asks", f"1;{ASKED}"), ("it works", f"1;{NOW}"), ("it is idle", SOFT), ("it stopped with an error", f"1;{ASKED}")):
             with self.subTest(words=words):
                 line = next(line for line in lines if words in line.text)
                 self.assertIn(tone, [style for _, _, style in line.marks])
@@ -120,7 +122,7 @@ class WithoutColour(unittest.TestCase):
                     self.assertTrue(any(name in text and sign in text for text in parts) or any(re.match(rf".{re.escape(sign)} [A-Z]", text) for text in parts))
                     for text in parts:
                         if name in text:
-                            self.assertEqual(set(re.findall(r"[●○]|(?<= )[?!](?= )", text)) - {sign}, set())
+                            self.assertEqual(set(re.findall(r"[●○▲]|(?<= )[?!](?= )", text)) - {sign}, set())
 
     def test_the_time_lanes_tell_a_question_from_a_wait(self):
         for columns, rows in TIME_LANES:
@@ -129,6 +131,18 @@ class WithoutColour(unittest.TestCase):
                 with self.subTest(size=(columns, rows), name=name):
                     self.assertTrue(any(re.search(rf"{re.escape(sign)}{{9}}", text) for text, _ in parts_of(screen, name)))
         self.assertRegex(next(line.text for line in screen_of(tuple(MADE), 170, 56).lines if "worked" in line.text), r"! waits +\? asks")
+
+
+class Counted(unittest.TestCase):
+    def test_a_session_with_an_error_is_counted_as_an_error_and_not_as_idle(self):
+        for columns, rows in ((150, 46), (120, 40)):
+            with self.subTest(size=(columns, rows)):
+                first = screen_of(tuple(MADE), columns, rows).lines[0].text
+                self.assertIn("○ 1 idle", first)
+                self.assertIn("▲ 1 with an error", first)
+        first = screen_of(("orchard", "quarry"), 72, 12).lines[0].text
+        self.assertIn("▲ 1 with an error", first)
+        self.assertNotIn("○ 2 idle", first)
 
 
 class Hidden(unittest.TestCase):

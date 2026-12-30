@@ -314,7 +314,9 @@ def _head(view: View, feed: live.Feed, now: float, columns: int, note: str) -> L
         left += [*ended, *page]
     else:
         left += [*page, *(ended if view.ended else [])]
-        groups = Counter(row.session.group for row in view.rows if not row.waits and (not asked(row) or works_on(row)))
+        groups = Counter(row.session.group for row in view.rows if not row.waits and not row.session.fault and (not asked(row) or works_on(row)))
+        faults = sum(bool(row.session.fault) and not row.waits for row in view.rows)
+        left += [(f"▲ {faults} with an error", ASKED)] if faults else []
         left += [(f"{STATES[group][0]} {groups[group]} {STATES[group][1] if groups[group] == 1 or group is not Group.WORKING else 'work'}", STATES[group][2]) for group in (Group.WORKING, Group.IDLE, Group.UNKNOWN) if groups[group]]
         left += [] if view.ended else ended
         left += [(f"{len(view.hidden)} idle helpers", GREY)] if view.hidden else []

@@ -288,9 +288,10 @@ def _counts(stage: Stage, ended: int) -> Pieces:
     rows = [row for row in stage.view.rows if row.session.group is not Group.STOPPED and not row.waits]
     asking = [row for row in rows if cockpit.asked(row)]
     still = sum(stage.still(row) is not None for row in rows)
-    groups = [row.session.group for row in rows]
+    groups = [row.session.group for row in rows if not row.session.fault]
+    faults = sum(bool(row.session.fault) for row in rows)
     works, idle, unknown = groups.count(Group.WORKING) - still, groups.count(Group.IDLE) - sum(row.session.group is Group.IDLE for row in asking), groups.count(Group.UNKNOWN)
-    found = [(view.elsewhere and not view.waits_elsewhere, view.in_another(), SOFT), (any(row.session.group is not Group.STOPPED for row in stage.view.rows), _sum(stage), TEXT), (works, f"● {works} work", strong(NOW)), (still, f"◐ {still} quiet", TEXT), (idle, f"○ {idle} idle", IDLE), (ended, f"× {ended} ended", SOFT), (unknown, f"· {unknown} no signal", SOFT)]
+    found = [(view.elsewhere and not view.waits_elsewhere, view.in_another(), SOFT), (any(row.session.group is not Group.STOPPED for row in stage.view.rows), _sum(stage), TEXT), (works, f"● {works} work", strong(NOW)), (still, f"◐ {still} quiet", TEXT), (idle, f"○ {idle} idle", IDLE), (faults, f"▲ {faults} with an error", cockpit.ASKED), (ended, f"× {ended} ended", SOFT), (unknown, f"· {unknown} no signal", SOFT)]
     return [(text, style) for count, text, style in found if count]
 
 
