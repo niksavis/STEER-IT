@@ -1,0 +1,226 @@
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+from unittest import mock
+
+from steer_it import consent, engine, home, person_page
+from tests import test_cockpit_state
+from tests.test_above import OPTIONS, WHY
+from tests.test_caller import STEER
+from tests.test_cockpit_state import Agent
+
+ASK = (*STEER, "ask", "--json", "--question", "Which names do we use?", "--options", "|".join(OPTIONS), "--recommend", "2", "--why", WHY)
+SHOW = os.environ.get("STEER_SHOW")
+SHOWS = """#!{python}
+import os, runpy, sys
+if sys.argv[1:2] == ["attach"]:
+    print("atlas is at work", flush=True)
+    with open({root!r} + "/typed", "w", encoding="utf-8") as typed:
+        for line in sys.stdin:
+            print(repr(line)[1:-1].removesuffix("\\\\n"), file=typed, flush=True)
+    sys.exit()
+sys.argv[0] = {other!r}
+runpy.run_path({other!r}, run_name="__main__")
+"""
+
+
+class InTheCockpit(test_cockpit_state.InAWorkspace):
+    def setUp(self):
+        super().setUp()
+        self.env |= {"PATH": f"{self.root / 'bin'}:/usr/bin:/bin", "LANG": "C.UTF-8", "SHELL": "/bin/sh"}
+        clean = mock.patch.dict(os.environ, self.env, clear=True)
+        clean.start()
+        self.addCleanup(clean.stop)
+        taken = self.enterContext(socket.create_server(("127.0.0.1", 0)))
+        settings = consent.config_path()
+        self.assertTrue(settings.is_relative_to(self.root))
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(f"[page]\nport = {taken.getsockname()[1]}\n")
+        self.agent = Agent(self, "atlas")
+        [listed] = self.until(lambda: list((self.root / "listed").glob("*.json")), "the session")
+        beside = self.root / "beside"
+        beside.write_text(json.dumps(json.loads(listed.read_text()) | {"kind": "background", "id": "0a1b2c3d"}))
+        beside.replace(listed)
+        program = self.root / "bin/claude"
+        other = program.rename(self.root / "listing.py")
+        program.write_text(SHOWS.format(python=sys.executable, root=str(self.root), other=str(other)))
+        program.chmod(0o755)
+        self.hosting = engine.TmuxEngine(engine.folder())
+        self.outer = self.root / "outer"
+
+    def begins(self, columns, rows):
+        here = os.getcwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, here)
+        self.hosting.start(home.cockpit(self.hosting, sys.executable, *home.PROGRAM))
+        self.addCleanup(self.ends)
+        self.addCleanup(self.on_the_outer, "kill-server")
+        client = ["env", "-u", "TMUX", "-u", "TMUX_PANE", "TERM=xterm-256color", "tmux", "-S", str(self.hosting.socket), "-f", str(self.hosting.config), "attach-session", "-t", "=steer-it"]
+        self.assertEqual(self.on_the_outer("new-session", "-d", "-s", "outer", "-x", str(columns), "-y", str(rows), "--", *client).returncode, 0)
+        note = self.sees("atlas", "is taken. Stop that program")
+        self.press("Escape")
+        self.sees("atlas", "[Enter] open", without=("is taken. Stop that program",))
+        return note
+
+    def ends(self):
+        ran = self.hosting.tmux("list-panes", "-a", "-F", "#{pane_pid}").stdout.split() if self.hosting.running() else []
+        self.hosting.stop()
+        self.until(lambda: not any(Path("/proc", each).exists() for each in ran), "a program of the cockpit still runs")
+
+    def on_the_outer(self, *words):
+        return subprocess.run(["tmux", "-S", str(self.outer), "-f", os.devnull, *words], env=engine.bare_environment(), capture_output=True, text=True, timeout=engine.WAIT, check=False)
+
+    def screen(self):
+        return self.on_the_outer("capture-pane", "-p", "-t", "outer").stdout
+
+    def sees(self, *words, without=()):
+        def fits():
+            shown = self.screen()
+            return shown if all(word in shown for word in words) and not any(word in shown for word in without) else ""
+
+        try:
+            return self.until(fits, "")
+        except AssertionError:
+            self.fail(f"{words} without {without} is not on the screen:\n{self.screen()}")
+
+    def press(self, *keys):
+        self.assertEqual(self.on_the_outer("send-keys", "-t", "outer", *keys).returncode, 0)
+
+    def ask(self, *words):
+        said, code = self.agent.run(*words)
+        self.assertEqual(code, 0, said)
+        return said
+
+    def answers_above(self, columns, rows):
+        self.begins(columns, rows)
+        self.ask(*ASK)
+        self.sees("Which names do we use?")
+        self.press("Enter")
+        self.shows(self.sees("Which names do we use?", WHY, *OPTIONS, "recommended", "atlas is at work"))
+        self.until(lambda: self.hosting.tmux("list-clients", "-F", "#{client_key_table}").stdout.strip() == "root", "the session does not take the keys")
+        self.press("h", "i")
+        time.sleep(person_page.SEEN_FOR + 0.2)
+        self.press("M-3")
+        self.shows(self.sees("atlas is at work", without=("Which names do we use?",)))
+        self.press("Enter")
+        self.until(lambda: (self.root / "typed").read_text(), "the session read no line")
+        self.assertEqual((self.root / "typed").read_text(), "hi\n")
+        self.answered(f"Answer: option 3, {OPTIONS[2]}")
+
+    def shows(self, text):
+        if SHOW:
+            print(text, flush=True)
+
+    def test_one_key_answers_above_the_session_in_a_small_window(self):
+        self.answers_above(80, 24)
+
+    def test_one_key_answers_above_the_session_in_a_large_window(self):
+        self.answers_above(160, 50)
+
+    def in_the_tab(self, columns=100, rows=30):
+        self.begins(columns, rows)
+        self.ask(*ASK)
+        self.sees("Which names do we use?")
+        self.press("Enter")
+        self.sees(*OPTIONS, "atlas is at work")
+        time.sleep(person_page.SEEN_FOR + 0.2)
+
+    def click(self, words):
+        shown = self.screen().splitlines()
+        row = next(number for number, line in enumerate(shown, 1) if words in line)
+        for end in "Mm":
+            self.press("-l", f"\x1b[<0;{shown[row - 1].index(words) + 1};{row}{end}")
+
+    def answered(self, words):
+        said = self.until(lambda: (text := self.ask(*STEER, "ask", "--list")).startswith("The person answered your task 1 in STEER-IT.") and text, "the session has no answer", 12)
+        self.shows(said)
+        self.assertIn(words, said)
+
+    def test_a_click_on_an_option_answers_and_the_keyboard_stays_in_the_session(self):
+        self.in_the_tab()
+        self.click(OPTIONS[0])
+        self.sees("atlas is at work", without=("Which names do we use?",))
+        self.until(lambda: self.hosting.tmux("list-clients", "-F", "#{client_key_table}").stdout.strip() == "root", "the session does not take the keys")
+        self.press("o", "k", "Enter")
+        self.until(lambda: (self.root / "typed").read_text(), "the session read no line")
+        self.assertEqual((self.root / "typed").read_text(), "ok\n")
+        self.answered(f"Answer: option 1, {OPTIONS[0]}")
+
+    def test_a_first_answer_can_be_taken_back_and_own_words_go_over_f8_after_the_tab_was_closed(self):
+        self.in_the_tab()
+        self.press("M-1")
+        self.sees("You answered atlas")
+        self.press("F8")
+        self.shows(self.sees("Which names do we use?", OPTIONS[0]))
+        self.press("Enter")
+        self.press("u")
+        self.sees("Your answer is taken back")
+        [tab] = [window for window in self.hosting.windows() if window.name == "atlas"]
+        self.hosting.tmux("kill-window", "-t", tab.handle)
+        self.press("Escape", "Escape", "F12")
+        self.sees("FOR YOU 1", without=("! atlas",))
+        self.press("Enter")
+        self.sees(*OPTIONS, "atlas is at work")
+        self.press("F8")
+        self.sees("Which names do we use?", without=("atlas is at work",))
+        time.sleep(person_page.SEEN_FOR + 0.2)
+        self.press("c")
+        self.press("-l", "both, but ask me in May")
+        self.shows(self.sees("both, but ask me in May"))
+        self.press("Enter")
+        self.answered("Answer: both, but ask me in May")
+
+    def test_f12_goes_back_and_an_open_question_outlives_a_restart_of_the_cockpit(self):
+        self.in_the_tab()
+        self.press("F12")
+        self.sees("FOR YOU 1", without=("atlas is at work",))
+        self.ends()
+        self.on_the_outer("kill-server")
+        self.assertIn("1 tab of the last time is open again", self.begins(100, 30))
+        self.sees("Which names do we use?", "[Enter] open  [Tab]")
+        self.press("Enter")
+        self.sees(*OPTIONS, "atlas is at work")
+        time.sleep(person_page.SEEN_FOR + 0.2)
+        self.press("M-2")
+        self.answered(f"Answer: option 2, {OPTIONS[1]}")
+
+    def test_a_task_to_do_stands_above_nothing_and_one_key_marks_it_done(self):
+        self.begins(100, 30)
+        self.ask(*STEER, "ask", "--json", "--do", "Start the export again", "--command", "make export", "--why", WHY)
+        shown = self.sees("Start the export again")
+        self.shows(shown)
+        self.assertNotIn("asks you", shown)
+        self.press("Enter")
+        self.sees("atlas is at work", without=("Start the export again",))
+        self.press("F12")
+        self.sees("Start the export again")
+        self.press("f")
+        self.shows(self.sees("Start the export again"))
+        self.press("Enter")
+        self.shows(self.sees("make export", WHY))
+        time.sleep(person_page.SEEN_FOR + 0.2)
+        self.press("Enter")
+        self.answered("Answer: done.")
+
+    def test_no_command_of_an_agent_answers_the_question_on_the_screen(self):
+        self.in_the_tab()
+        [box] = [Path(place) for place, _, files in os.walk(self.root) if Path(place).name == "tasks" and "1.json" in files]
+        for words in (
+            ("ask", "--resolve", "ws-1", "--words", "2"), ("ask", "--close", "1", "--note", "the person said yes"), ("ask", "--keep", "1", "--note", "again"),
+            ("cockpit", "choose", "atlas"), ("cockpit", "open", "atlas"), ("cockpit", "send", "atlas", "2"), ("cockpit", "close", "atlas"),
+        ):
+            with self.subTest(words=words):
+                said, code = self.agent.run(*STEER, *words)
+                self.shows(f"{words} {code} {said}")
+                self.assertNotIn("The person answered", said)
+                self.assertNotIn("The person answered", self.ask(*STEER, "ask", "--list"))
+                self.assertEqual(list((box.parent / "given").glob("*")), [])
+        self.sees(*OPTIONS, "atlas is at work")
+        self.assertEqual((self.root / "typed").read_text(), "")
+        time.sleep(person_page.SEEN_FOR + 0.2)
+        self.press("M-2")
+        self.answered(f"Answer: option 2, {OPTIONS[1]}")

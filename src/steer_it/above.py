@@ -7,7 +7,7 @@ from steer_it.person_box import Task
 LEAST_SESSION, LEAST_QUESTION = 8, 4
 WHOLE = engine.alt(0)
 NUMBERS = tuple(engine.alt(number) for number in range(1, 5))
-SENT = "You answered {name}. F8 shows the answer, and u takes it back until the session reads it"
+SENT = "You answered {name}. F8, then u, takes it back until it is read"
 FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
 
 
@@ -94,6 +94,13 @@ class Above:
             self.tasks.leave()
             self.opener.tall = self.share = 0
         self.task = None
+
+    def leave(self) -> Task | None:
+        task = self.task
+        self.opener.undock()
+        self.raised = None
+        self._stop()
+        return task
 
     def back(self) -> None:
         if self.opener.hosting is None or not self.raised:

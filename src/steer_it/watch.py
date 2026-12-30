@@ -368,14 +368,13 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                             above.answer(int(value), view)
                         continue
                     if key == cockpit.FOR_YOU:
-                        asked_now = above.task
-                        opener.undock()
+                        asked_now = above.leave()
                         goals.open = docking = False
                         tasks.turn(view, asked_now)
                         size, collected_at = None, None
                         break
                     if key == CLOSE_KEYS[1]:
-                        opener.undock()
+                        above.leave()
                         docking = False
                         size, collected_at = None, None
                         break
