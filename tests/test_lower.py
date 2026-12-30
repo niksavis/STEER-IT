@@ -59,6 +59,25 @@ class Lower(unittest.TestCase):
             self.assertEqual(shown, ["3"])
             self.assertEqual(drawn(with_usage(staged(4, 1, columns, rows, command=COMMAND, chosen=4)))[1], [])
 
+    def test_a_question_that_is_cut_in_the_small_box_names_the_key_that_shows_all_of_it(self):
+        words = "Do you want me to publish version 7 of the price list as a public page for all of the customers in the north?"
+        for count, times, is_cut in ((4, 1, False), (4, 6, True), (10, 1, True)):
+            for mode in (LIST, TYPE):
+                with self.subTest(count=count, times=times, mode=mode):
+                    stage = with_usage(staged(count, 0, 80, 24, mode))
+                    row, asks = stage.view.rows[0], " ".join([words] * times)
+                    stage.view.rows[0] = replace(row, session=replace(row.session, group=Group.IDLE, text=asks, question=asks, question_read=True))
+                    stage.view.choose(row.number)
+                    text = drawn(stage, 6 if count == 4 else 5)[0]
+                    self.assertEqual("[d] read it all" in text, is_cut and mode == LIST)
+                    self.assertEqual("…" in next(line for line in text.splitlines() if "Do you" in line or "the north?" in line), is_cut and count == 10)
+        stage = with_usage(staged(10, 0, 80, 24))
+        stage.view.rows[0] = replace(stage.view.rows[0], session=replace(stage.view.rows[0].session, group=Group.IDLE, text=words, question=words, question_read=True))
+        stage.view.choose(stage.view.rows[0].number)
+        stage.view.press("d", stage.now)
+        self.assertIn("[Enter] read it all", drawn(stage, 5)[0])
+        self.assertNotIn("read it all", drawn(stage, 6)[0])
+
     def test_only_keys_that_work_are_named(self):
         text, _ = drawn(with_usage(staged(4, 0, 170, 50)))
         for key in ("[w]", "[y]", "[Esc]", "[F12]"):

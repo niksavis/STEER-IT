@@ -84,7 +84,8 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
         if details:
             detailed, view.details = (plan, low), False
             plain = _under(stand, room)
-            if _fuller(_facts(*detailed, 3), _facts(*plain, 2)):
+            more, less = _facts(*detailed, 3), _facts(*plain, 2)
+            if _fuller(more, less) or (more[:2] > less[:2] and more[0] >= less[0] and lower.cuts_a_question(stand, plain[1])):
                 view.details = True
             else:
                 tasks = isinstance(plain[0], listing.Plan) and not listing.hides(plain[0]) and listing.shows_tasks(stand, plain[0])
@@ -109,11 +110,11 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
         listing.draw(canvas, high, plan, stand)
     if opened is not None and stand.mode != stage.LIST:
         canvas.fade(high, high + plan.height - 1)
+    view.details = details
     if opened is None:
         shown += lower.draw(canvas, high + plan.height, low, stand)
     elif low:
         _box(canvas, end - low, end - 1, opened, stand)
-    view.details = details
     if not own_keys:
         lower.last_line(canvas, last, stand)
     if docked and opened:
