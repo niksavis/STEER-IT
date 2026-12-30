@@ -138,20 +138,19 @@ class Attention(unittest.TestCase):
         for columns, rows in ((72, 18), (76, 24), (80, 24), (88, 24), (100, 30), (120, 40), (150, 45)):
             for waiting in (0, 1, 3, 12):
                 for asks in ("", consent.QUESTION, "A short question"):
-                    for calls, asked, here in ((2, 1, 0), (1, 0, 0), (1, 1, 0), (12, 3, 1), (2, 1, 2)):
+                    for calls, here in ((2, 0), (1, 0), (12, 1), (2, 2)):
                         stage = staged(max(waiting + 3, 3) if waiting else 0 if here == 0 else 4, waiting, columns, rows)
                         view = stage.view
                         for row in [row for row in view.rows if not row.waits][:here]:
                             view.rows[view.rows.index(row)] = replace(row, session=replace(row.session, group=Group.IDLE, text="Shall I go on?", fault=""))
-                        view.asks, view.elsewhere, view.waits_elsewhere, view.asked_elsewhere = asks, calls, calls, asked
-                        here = sum(attention.cockpit.asked(row) != "" for row in view.rows)
+                        view.asks, view.elsewhere, view.waits_elsewhere = asks, calls, calls
                         first = crowds.texts(crowds.drawn(view, columns, rows))[0]
-                        with self.subTest(size=(columns, rows), waiting=waiting, asks=asks[:9], calls=calls, asked=asked, here=here):
-                            near = waiting + here + bool(asks)
+                        with self.subTest(size=(columns, rows), waiting=waiting, asks=asks[:9], calls=calls, here=here):
+                            near = waiting + bool(asks)
                             apart = rf"(?<!\d){calls} waiting in another STEER-IT"
                             self.assertRegex(first, rf"(?<!\d){near + calls} waiting|{apart}" if near < 2 else rf"(?<!\d){near + calls} waiting|(?<!\d){near} waiting, {apart}")
                             if near == 1 and f"{near + calls} waiting" not in first:
-                                self.assertRegex(first, r"\S (?:asks|waits), |(?<!\d)1 waiting, ")
+                                self.assertRegex(first, r"\S asks(?: you)?, |(?<!\d)1 waiting, ")
                             if view.unchecked():
                                 self.assertIn(f"{len(view.unchecked())} not checked", first)
                             if view.rows and "ESTION" not in first:
@@ -160,7 +159,7 @@ class Attention(unittest.TestCase):
     def test_a_wait_in_another_steer_it_stands_before_the_page(self):
         stage = staged(4, 0, 80, 24)
         view = stage.view
-        view.asks, view.elsewhere, view.waits_elsewhere, view.asked_elsewhere = consent.QUESTION, 2, 2, 1
+        view.asks, view.elsewhere, view.waits_elsewhere = consent.QUESTION, 2, 2
         self.assertRegex(crowds.texts(crowds.drawn(view, 80, 24))[0], "STEER-IT asks, 2 waiting in another STEER-IT .* front page ")
 
     def test_a_count_that_has_no_room_leaves_a_sign(self):
@@ -172,8 +171,8 @@ class Attention(unittest.TestCase):
         made[-1] = (replace(made[-1][0], group=Group.IDLE, name="tide", text="Shall I go on with the pages?"), {})
         stage = Stage(crowds.view_of(made), crowds.feed_of(View()), crowds.NOW, 120, 40)
         first, asked = drawn(stage)[0]
-        self.assertRegex(first, r"^ front page   (?:tide asks|1 waiting, \d not checked)   6 sessions   ● \d work   .* +\d\d:\d\d $")
-        self.assertRegex(asked, r"^ \? 6  tide asks  \d+m  Shall I go on with the pages\? +$")
+        self.assertRegex(first, r"^ front page   (?:NOTHING WAITING|\d not checked)   6 sessions   ● \d work   .* +\d\d:\d\d $")
+        self.assertRegex(asked, r"^ \? 6  tide may ask  \d+m  Shall I go on with the pages\? +$")
         stage = staged(6, 0, 120, 40)
         self.assertRegex(*drawn(stage)[0], r"^ front page   (?:NOTHING WAITING|\d not checked)   6 sessions   ● \d work   .* +\d\d:\d\d $")
         stage.view.failed = True
@@ -194,7 +193,7 @@ class Attention(unittest.TestCase):
         lines, _ = drawn(staged(9, 1, 168, 59, chosen=4))
         self.assertIn("┏━ 1 waiting, 1 not checked ━", lines[0])
         self.assertRegex(lines[0], r"━ front page   9 sessions   ● 4 work   ○ 3 idle   · 1 no signal   \d\d:\d\d ━┓$")
-        self.assertIn("3  fix-login   waits 1 minute   claude in shop", lines[1])
+        self.assertIn("3  fix-login   asks you 1 minute   claude in shop", lines[1])
         self.assertIn("Run the database migration now?", lines[2])
         self.assertIn("[3] choose   [Enter] open 3 to answer", lines[3])
         self.assertTrue(all("█" in line for line in lines[1:3]))
@@ -205,7 +204,7 @@ class Attention(unittest.TestCase):
                 stage = staged(1, 1, columns, 24)
                 stage.view.rows = [replace(row, session=replace(row.session, name=name, text="")) for row in stage.view.rows]
                 with self.subTest(columns=columns, name=name):
-                    self.assertRegex("\n".join(drawn(stage)[0]), rf"\d  {name}   waits \d+ minutes?\b")
+                    self.assertRegex("\n".join(drawn(stage)[0]), rf"\d  {name}   asks you \d+ minutes?\b")
 
     def test_a_narrow_window_says_what_enter_does(self):
         self.assertRegex(drawn(staged(4, 1, 80, 24, chosen=4))[0][3], r"\[3\](?: choose)?   \[Enter\] open 3 to answer")

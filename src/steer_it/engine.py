@@ -29,6 +29,7 @@ HOSTED = "STEER_IT_HOSTED"
 FROM_COCKPIT = "STEER_IT_FROM_COCKPIT"
 WAIT = 10
 ENDS_WITHIN = 10
+PROVES_FOR = 2
 TURN_WITHIN = 30
 LOOK_EVERY = 0.05
 LONGEST_SOCKET = 100
@@ -43,6 +44,7 @@ LOCKS = "@steer_locks"
 DOCKED = "@docked"
 RUNS = "@steer_runs"
 LOADS = "@steer_loads"
+PROVES = "@steer_proves"
 ENDS = "@steer_ends"
 TOLD = "@steer_told"
 OUTSIDE = "STEER_IT_OUTSIDE"
@@ -168,7 +170,8 @@ TABLES = {"-n": "", "-T opened": "; switch-client -T opened", "-T same": "; swit
 MARKED = """\
 set -g @cockpit {cockpit}
 set -w -t {cockpit} remain-on-exit on
-set-hook -w -t {cockpit} pane-died {{ if -F '#{{&&:#{{session_attached}},#{{==:#{{pane_index}},0}}}}' {{ detach-client -s ={session} }} }}
+set -gu @steer_proves
+set-hook -w -t {cockpit} pane-died {{ if -F '#{{&&:#{{session_attached}},#{{==:#{{pane_index}}#{{@steer_proves}},0}}}}' {{ detach-client -s ={session} }} }}
 """
 TOGGLE = """\
 bind {table} F6 {{ send-keys -t {cockpit}.0 F6 {stay} }}
@@ -234,6 +237,12 @@ class Behind:
     process: str
 
 
+@dataclass(frozen=True)
+class Taken:
+    pane: str
+    signed: str
+
+
 class Engine(Protocol):
     def start(self, cockpit: list[str], version: str = "") -> None: ...
     def attach(self, outside: bool = False) -> int: ...
@@ -249,7 +258,8 @@ class Engine(Protocol):
     def start_behind(self, cockpit: list[str]) -> Behind: ...
     def lives_behind(self, behind: Behind) -> bool: ...
     def tail_behind(self, behind: Behind) -> list[str]: ...
-    def take_over(self, behind: Behind, version: str) -> bool: ...
+    def take_over(self, behind: Behind, version: str) -> Taken | None: ...
+    def proves(self, behind: Behind, taken: Taken) -> bool: ...
     def end_behind(self, behind: Behind | None = None) -> None: ...
     def lay_keys(self) -> None: ...
     def attached(self) -> bool: ...
@@ -544,17 +554,40 @@ class TmuxEngine:
             return []
         return [] if private else lines
 
-    def take_over(self, behind: Behind, version: str) -> bool:
+    def take_over(self, behind: Behind, version: str) -> Taken | None:
         place, signed = f"{self._cockpit()}.0", self._option(RUNS)
         old = self._must("display-message", "-p", "-t", place, "#{pane_id}")
         swaps = f"swap-pane -d -s {behind.pane} -t {place} ; set -gF {RUNS} '#{{{LOADS}}}' ; set -gu {LOADS}"
-        self._must("set", "-g", LOADS, f"{behind.pid} {version}", ";", "if-shell", "-F", "-t", behind.pane, "#{==:#{pane_dead},0}", swaps)
+        taken = Taken(old, signed)
+        self._must("set", "-g", PROVES, "1", ";", "set", "-g", LOADS, f"{behind.pid} {version}", ";", "if-shell", "-F", "-t", behind.pane, "#{==:#{pane_dead},0}", swaps)
         found = self.cockpit()
         if found is not None and found.pid == behind.pid:
-            return True
+            return taken
         if self._must("display-message", "-p", "-t", place, "#{pane_id}") == behind.pane:
-            self._must("swap-pane", "-d", "-s", old, "-t", behind.pane, ";", "set", "-g", RUNS, signed)
-        return False
+            self._give_back(behind, taken)
+        self._must("set", "-gu", PROVES)
+        return None
+
+    def proves(self, behind: Behind, taken: Taken) -> bool:
+        until = time.monotonic() + PROVES_FOR
+        try:
+            while not (ended := self._end_of(behind)) and time.monotonic() < until:
+                time.sleep(LOOK_EVERY)
+        finally:
+            self.tmux("set", "-gu", PROVES)
+        ended = ended or self._end_of(behind)
+        if ended == "1:0":
+            self.tmux("detach-client", "-s", f"={SESSION}")
+        elif ended:
+            self._give_back(behind, taken)
+        return ended in ("", "1:0")
+
+    def _end_of(self, behind: Behind) -> str:
+        said = self._must("display-message", "-p", "-t", behind.pane, "#{pane_dead}:#{pane_dead_status}")
+        return said if said.startswith("1") else ""
+
+    def _give_back(self, behind: Behind, taken: Taken) -> None:
+        self._must("swap-pane", "-d", "-s", taken.pane, "-t", behind.pane, ";", "set", "-g", RUNS, taken.signed)
 
     def end_behind(self, behind: Behind | None = None) -> None:
         self.tmux("kill-session", "-t", f"={BEHIND}")

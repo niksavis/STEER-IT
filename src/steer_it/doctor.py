@@ -133,7 +133,7 @@ def _load(path: Path) -> tuple[object, str | None]:
         return json.loads(path.read_text()), None
     except FileNotFoundError:
         return None, None
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         return None, type(error).__name__
 
 

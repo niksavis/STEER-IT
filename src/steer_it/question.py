@@ -128,14 +128,19 @@ def _move_old() -> None:
         person_box.move_old()
 
 
-def open_by() -> dict[str, tuple[str, float | None]]:
-    _move_old()
+def open_by(moves: bool = True) -> dict[str, tuple[str, float | None]]:
+    if moves:
+        _move_old()
     asked: dict[str, list[tuple[float | None, str]]] = {}
     for task in person_box.every():
         if task.asks and task.is_open:
             for conversation in person_box.conversations(task.key):
                 asked.setdefault(conversation, []).append((task.at(), person_box.safe(task.text)))
     return {session: _oldest(each) for session, each in asked.items()}
+
+
+def asked_before() -> frozenset[str]:
+    return frozenset(conversation for name in {task.key for task in person_box.every()} for conversation in person_box.conversations(name))
 
 
 def stamp() -> tuple[tuple[str, int], ...]:

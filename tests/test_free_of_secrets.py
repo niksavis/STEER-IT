@@ -73,11 +73,11 @@ class Printed(unittest.TestCase):
         for program in ("/opt/bin/steer", "/opt/bin/steer-it"):
             with self.subTest(program=program):
                 own = self.started("orchestrator", program)
-                given = ["--settings", json.dumps({"env": {"BASICLY_TRACKER_SESSION": "plum"}, "hooks": json.loads(own["hooks"])}), "--append-system-prompt", f"{own['system']}\n{claude.facts.NOTICE}"]
+                given = ["--settings", json.dumps({"env": {"BASICLY_TRACKER_SESSION": "plum"}, "hooks": json.loads(own["hooks"])}), "--append-system-prompt", f"{own['system']}\n{claude.facts.NOTICE}\n{claude.facts.TO_THE_PERSON}"]
                 self.assertIn("orchestrator guard", given[1])
                 self.assertEqual(self.shown(*given), (given, ""))
                 own = self.started("overseer", program)
-                given = ["--agent", own["agent"], "--agents", own["agents"], "--append-system-prompt", claude.facts.NOTICE]
+                given = ["--agent", own["agent"], "--agents", own["agents"], "--append-system-prompt", f"{claude.facts.NOTICE}\n{claude.facts.TO_THE_PERSON}"]
                 self.assertEqual(self.shown(*given), (given, ""))
 
     def test_the_hooks_and_the_sentence_that_bring_messages_stay_as_steer_it_wrote_them(self):

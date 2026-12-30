@@ -72,18 +72,18 @@ def number(row: Row) -> int:
 
 
 def tone_of(row: Row) -> str:
-    return HOT if row.waits else cockpit.ASKED if cockpit.asked(row) or row.session.fault else NOW if row.session.group is Group.WORKING else SOFT
+    return HOT if row.waits else cockpit.GUESSED if cockpit.asked(row) else cockpit.ASKED if row.session.fault else NOW if row.session.group is Group.WORKING else SOFT
 
 
 def named(row: Row) -> str:
     tone = tone_of(row)
-    return SOFT if tone == SOFT else strong(tone)
+    return tone if tone in (SOFT, cockpit.GUESSED) else strong(tone)
 
 
 def beside_name(stage: Stage, row: Row) -> tuple[str, str]:
     if coloured():
         return "▌", tint_of(stage, row)[0]
-    return cockpit.state_of(row)[0] if tone_of(row) in (HOT, cockpit.ASKED) else "", ""
+    return cockpit.state_of(row)[0] if tone_of(row) in (HOT, cockpit.ASKED, cockpit.GUESSED) else "", ""
 
 
 def box_of(row: Row) -> str:

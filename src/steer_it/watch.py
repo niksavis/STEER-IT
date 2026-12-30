@@ -19,8 +19,9 @@ from typing import Protocol
 
 from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_load, cockpit_state, cockpit_turn, codex, consent, copilot, engine, exchange_notice, goal, goal_form, goal_page, goal_propose, goal_yes, goals as goal_records, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, person_box, person_page, privacy, progress, prompts, resolver, room_notice, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, version, version_notice, visibility
 from steer_it.cockpit_rules import Place
+from steer_it.guess import USES_ASK
 from steer_it.needs import collect, visible
-from steer_it.question import open_by, stamp
+from steer_it.question import asked_before, open_by, stamp
 from steer_it.session import COULD_NOT_START, NAME, NOT_ON_PATH, Group, Session, SourceError, installed_program, not_started
 from steer_it.start_steps import RECORD_PREFIX
 from steer_it.state import as_saved, folder_stamps, stamps, still_open
@@ -110,6 +111,7 @@ def run(told: str = "", hosting: engine.Engine | None = None, seen: tuple[int, .
         tty.setcbreak(sys.stdin)
         sys.stdout.write(ENTER)
         while (carried := _show_until_quit(before, feed, strips, told, hosting, seen, carried, load is not None)) is not None and load is not None:
+            own_view = privacy.own_view()
             privacy.show_in_own_view(False)
             opening.Opener(hosting).text_gone()
             feed.lanes.save(strips, time.time())
@@ -118,6 +120,7 @@ def run(told: str = "", hosting: engine.Engine | None = None, seen: tuple[int, .
             if not (told := load(carried)):
                 sys.exit(0)
             saves = True
+            privacy.show_in_own_view(own_view)
             _forget_keys()
     except KeyboardInterrupt:
         pass
@@ -186,6 +189,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     tasks = person_page.Tasks(lambda: opener.hosting is not None and opening.of_an_agent(opener.hosting), opener.on_screen, opener.has_tab)
     reading = cockpit_load.restore(carried, view, tasks, mice) if carried else False
     sought = str(carried["chosen"]) if carried else ""
+    seen_before = dict(carried["looked"]) if carried else {}
+    hidden_rounds = 0
     sys.stdout.write(mice.mode() + PASTE_ON)
     aim, digits = Aim(), Digits()
     marked: set[str] = set()
@@ -199,6 +204,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     docking = opener.docked()
     fitted = None
     rest = Rest()
+    beside = in_front = None
+    looked_at: set[cockpit.Key] = set()
     bottom: list[cockpit.Line] = []
     while True:
         saved_at = folder_stamps(), person_box.stamp()
@@ -221,7 +228,10 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 feed.lanes.hide_names()
             privacy.show_in_own_view(shows)
             listed, notes = privacy.hide(sessions + others)
-            acting.away(docking or not opener.cockpit_shown())
+            is_hidden = not opener.cockpit_shown()
+            acting.away(docking or is_hidden)
+            seen_last = opener.seen_last([row.session for row in view.rows] if is_hidden else [])
+            in_front = next((row.key for row in view.rows if row.session is seen_last), None)
             collected_at = time.monotonic()
         new_size = os.get_terminal_size()
         if new_size != size:
@@ -277,6 +287,13 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         view.titles = {str(entry["id"]): str(entry.get("title") or "").removeprefix(RECORD_PREFIX).strip() for entry in known.claims.records or []}
         if sought and (known_again := cockpit_load.find(sought, keys)):
             view.wanted, sought = known_again, ""
+        if seen_before:
+            view.looked |= cockpit_load.seen_again(seen_before, zip(keys, listing), lambda one: known.about(one, found))
+        looks_at = _in_view(is_hidden, beside if docking else view.chosen if reading else None, in_front)
+        if looks_at != looked_at:
+            for viewed in looked_at | looks_at:
+                view.look(viewed)
+            looked_at = looks_at
         view.update(
             listing,
             keys + cockpit.identities(listing[len(listed) :]),
@@ -303,6 +320,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             if rest.settled(chosen_row.session.id or chosen_row.session.tab or chosen_row.session.name if chosen_row else "", time.monotonic()):
                 opener.follow(chosen_row.session if chosen_row else None)
                 docking = opener.docked()
+                beside = chosen_row.key if chosen_row else None
+        beside = beside if docking else None
         feed.update(view.rows, time.time(), view.hidden)
         view.ended_lanes = feed.lanes.ended(time.time())
         feed.lanes.keep(strips, time.time())
@@ -352,9 +371,6 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         lines, seen, named = screen.lines, screen.shown, view.call()
         drawn = _paint(lines, columns, rows, colour, drawn)
         front = screen.page if opened is None else front
-        if carried and opener.hosting:
-            cockpit_load.shows(carried, opener.hosting)
-            carried = None
         if not privacy.own_view():
             opener.text_gone()
         listener.publish(shows := cockpit_state.picture(view, _page(tasks.open, goals.open, typing, docking, reading, front), _box(starter, asks, digits.typed), mice.on, columns, rows, cockpit_turn.part(view, goals), len(tasks.asked)), sessions)
@@ -366,6 +382,12 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         prompts.shown_now(seen, marked)
         watching = reading and not (starter.mode or starter.popup or tasks.open or goals.open)
         wait = min(collected_at + CHECK_EVERY - time.monotonic(), digits.left(time.monotonic()))
+        if carried and opener.hosting:
+            hidden_rounds += 1
+            wait, collected_at = min(wait, cockpit_load.LOOK_EVERY), None
+            if hidden_rounds >= cockpit_load.ROUNDS:
+                cockpit_load.shows(carried, opener.hosting)
+                carried, seen_before = None, {}
         until = time.monotonic() + (min(wait, DOCK_REST) if docking and rest.moving else wait)
         while True:
             left = max(until - time.monotonic(), 0)
@@ -804,6 +826,10 @@ def readable(text: str, lines: list[cockpit.Line]) -> bool:
 
 def question(asking: Question, call: str, starter: Starter) -> str:
     return "" if call or starter.mode else asking.line()
+
+
+def _in_view(hidden: bool, here: cockpit.Key | None, in_front: cockpit.Key | None) -> set[cockpit.Key]:
+    return {one for one in (None if hidden else here, in_front) if one is not None}
 
 
 def _first_look(starter: Starter, opener: opening.Opener, chosen: cockpit.Row | None) -> None:
@@ -1466,6 +1492,7 @@ class Known:
         self.told: dict[tuple[str, str], dict] = {}
         self.asked_stamp: tuple[tuple[str, int], ...] | None = None
         self.asked: dict[str, tuple[str, float | None]] = {}
+        self.asked_before: frozenset[str] = frozenset()
 
     def read(self, sessions: list[Session], again: bool = False) -> needs.Context:
         self.goals.refresh()
@@ -1480,7 +1507,7 @@ class Known:
             self.stamps, self.saved = now, as_saved()
         self.told = still_open(self.saved)
         if (changed := stamp()) != self.asked_stamp:
-            self.asked_stamp, self.asked = changed, open_by()
+            self.asked_stamp, self.asked, self.asked_before = changed, open_by(), asked_before()
         self.claims.live = {name for one in sessions if one.group is not Group.STOPPED for name in (one.name, one.id) if name}
         self.claims.refresh()
         if self.claims.records is not None and led is not None:
@@ -1497,7 +1524,7 @@ class Known:
         waits_for_goals = self.goals_unread and told["role"] == needs.ORCHESTRATOR
         question, at = self.asked.get(session.id, ("", None))
         saved = {"question": question, "asked_at": at, "open": True} if question else {"question": needs.question_of(session, found), "asked_at": needs.asked_at(session, found.told, time.time())}
-        return {**told, **saved, "now": needs.now_of(session, found), "now_at": needs.told_at(session, found), "task": self._task(session, found, told["task"], waits_for_goals)}
+        return {**told, **saved, USES_ASK: session.id in self.asked_before, "now": needs.now_of(session, found), "now_at": needs.told_at(session, found), "task": self._task(session, found, told["task"], waits_for_goals)}
 
     def _task(self, session: Session, found: needs.Context, task: str | None, waits_for_goals: bool) -> str | None:
         if self.claims.undated():

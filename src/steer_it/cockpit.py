@@ -6,15 +6,17 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from itertools import product
 
+from steer_it import guess
 from steer_it.cells import cell_width, width_of
 from steer_it.claude import BUSY, UNSAID
+from steer_it.guess import can_ask, waits
 from steer_it.needs import role_of, visible
 from steer_it.opening import Way
 from steer_it.privacy import CODEX_OR_COPILOT_TOOLS
 from steer_it.progress import Progress
 from steer_it.scrolling import Scroll
 from steer_it.session import Group, Kind, Session, in_a_trial, lives_elsewhere
-from steer_it.transcript import ends_with_a_question, is_classed
+from steer_it.transcript import is_classed
 
 PROMPT_INDENT = 3
 TEXT_AT_LEAST = 8
@@ -40,7 +42,7 @@ NO_GOAL = "no goal set"
 FIRST_KEYS = ("y", "Esc", "b", "Tab", "w", "F6", "Enter", "l")
 NEEDS_YOU = "1;38;5;209"
 NEEDS_LINE, SELECTED_LINE = "38;5;203", "1;38;5;221"
-RUNS, ASKED = "38;5;114", "38;5;179"
+RUNS, ASKED, GUESSED = "38;5;114", "38;5;179", "38;5;252"
 TOOL_COLOURS = {"claude": "38;5;173", "codex": "38;5;75", "copilot": "38;5;141"}
 THIN = "─"
 OTHER = "other"
@@ -48,7 +50,7 @@ LEADS = {"orchestrator": 0, "overseer": 1}
 IDS = re.compile(r"\s*\([a-z][a-z0-9_]*-[a-z0-9]+(?:\.[a-z0-9]+)*(?:[,; ]+[a-z][a-z0-9_]*-[a-z0-9]+(?:\.[a-z0-9]+)*)*\)")
 SHORT_TOOLS = {"claude": "cla", "codex": "cdx", "copilot": "cop"}
 STATES = {
-    Group.WAITING: ("!", "waits", NEEDS_YOU),
+    Group.WAITING: ("!", guess.ASKS_YOU, NEEDS_YOU),
     Group.UNKNOWN: ("·", "no signal", GREY),
     Group.WORKING: ("●", "works", RUNS),
     Group.IDLE: ("○", "idle", GREY),
@@ -111,14 +113,6 @@ def without_ids(text: str) -> str:
     return IDS.sub(lambda found: "" if any(character.isdigit() for character in found[0]) else found[0], text)
 
 
-def waits(session: Session, told: dict) -> bool:
-    return session.group is Group.WAITING or (_asks(session, told) and bool(told.get("question")))
-
-
-def _asks(session: Session, told: dict) -> bool:
-    return session.group is Group.IDLE or (bool(told.get("open")) and session.group is not Group.STOPPED)
-
-
 def _since(session: Session, told: dict) -> float | None:
     if session.wait_began_unseen:
         return None
@@ -179,7 +173,7 @@ class View:
         self.elsewhere = 0
         self.waits_elsewhere = 0
         self.for_you = 0
-        self.asked_elsewhere = 0
+        self.looked: dict[Key, tuple[str, float | None]] = {}
         self.idles = False
         self.folds = False
         self.said = ""
@@ -225,10 +219,10 @@ class View:
         known = {key for key, _ in here}
         self.beyond = away = [Row(key, 0, session, "", about(session), prompts_of(session), listed=False) for key, session in shown if key not in known]
         self.trials = {row.key for row in away if in_a_trial(row.session.pid)}
-        real = self.waiting_away()
-        asks = sum(not row.waits and not row.prompts for row in real)
-        self.elsewhere, self.waits_elsewhere, self.asked_elsewhere = len(away), len(real), asks
-        every = [(key, session, project_of(session) or OTHER, _led(session, about(session))) for key, session in here]
+        self.elsewhere, self.waits_elsewhere = len(away), len(self.waiting_away())
+        live = {key: session for key, session in here if session.group is Group.IDLE or session.question_at is not None}
+        self.looked = {key: seen for key, seen in self.looked.items() if key in live}
+        every = [(key, session, project_of(session) or OTHER, self._seen(key, session, _led(session, about(session)))) for key, session in here]
 
         self._free({key for key, _, _, _ in every}, time.monotonic())
         self._return([(key, session) for key, session, _, _ in every if session.group is not Group.STOPPED])
@@ -261,7 +255,14 @@ class View:
         self._settle()
 
     def waiting_away(self, trials: bool = False) -> list[Row]:
-        return [row for row in self.beyond if (row.key in self.trials) is trials and (row.waits or row.prompts or not row.idle_helper and asked(row))]
+        return [row for row in self.beyond if (row.key in self.trials) is trials and (row.waits or row.prompts)]
+
+    def look(self, key: Key) -> None:
+        for row in (row for row in self.rows if row.key == key):
+            self.looked[row.key] = (guess.in_text(row.session, row.told), row.session.question_at)
+
+    def _seen(self, key: Key, session: Session, told: dict) -> dict:
+        return {**told, guess.LOOKED: True} if self.looked.get(key) == (guess.in_text(session, told), session.question_at) else told
 
     def in_another(self) -> str:
         waits = f"{self.waits_elsewhere} waiting" if self.waits_elsewhere else str(self.elsewhere)
@@ -468,26 +469,25 @@ def tool_of(row: Row, room: int) -> str:
 
 
 def asked(row: Row) -> str:
-    if row.session.group not in (Group.IDLE, Group.WORKING) or row.waits or row.session.fault:
-        return ""
-    if row.session.question or row.session.group is Group.WORKING or (row.session.question_read and row.session.text):
-        return visible(row.session.question).strip()
-    now = row.told.get("now")
-    said = visible(row.session.text or (now if isinstance(now, str) else "")).strip()
-    return said if ends_with_a_question(said) else ""
+    return guess.may_ask(row.session, row.told)
 
 
 def answer_not_read(row: Row) -> bool:
-    return row.session.group is Group.IDLE and (row.listed or not row.idle_helper) and not row.session.fault and not is_classed(visible(row.session.text))
+    return row.session.group is Group.IDLE and (row.listed or not row.idle_helper) and not row.session.fault and not _is_read(row)
+
+
+def _is_read(row: Row) -> bool:
+    said = visible(row.session.text)
+    return is_classed(said) or bool(said.strip()) and bool(row.told.get(guess.USES_ASK) or guess.in_text(row.session, row.told))
 
 
 def works_on(row: Row) -> bool:
-    return row.session.group is Group.WORKING and (row.waits or bool(asked(row)))
+    return row.session.group is Group.WORKING and row.waits
 
 
 def state_of(row: Row) -> tuple[str, str, str]:
     if asked(row):
-        return "?", "asks", ASKED
+        return "?", guess.MAY_ASK, GUESSED
     if row.session.fault and not row.waits:
         return "▲", "error", ASKED
     if not row.waits and answer_not_read(row):
@@ -516,7 +516,7 @@ def _doing(row: Row) -> str:
 
 
 def _question(row: Row) -> str:
-    question = row.told.get("question") if row.session.group is Group.WAITING or _asks(row.session, row.told) else None
+    question = row.told.get("question") if row.session.group is Group.WAITING or can_ask(row.session, row.told) else None
     return f"asks: {question}" if isinstance(question, str) and question else ""
 
 
