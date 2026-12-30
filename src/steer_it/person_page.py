@@ -199,13 +199,15 @@ class Tasks:
         since = self._from(asker, task, now)
         head = Line(clip(f" {self.told}", width), BOLD) if self.told else laid(width, [(1, clip(f"{asker.name} {HEADS[task.kind]}", width - width_of(since) - 4), NEEDS_YOU), (width - width_of(since) - 1, since, GREY)])
         moved = [replace(laid(width, [(1, line, "")]), keys=tuple((first + 1, last + 1, key) for first, last, key in line.keys)) for line in shown]
-        return [head, *moved, *cockpit.key_lines(self._above_bar(task), width, 1)][:room]
+        return [head, *moved, *cockpit.key_lines(self._above_bar(task, width), width, 1)][:room]
 
-    def _above_bar(self, task: Task) -> Bar:
+    def _above_bar(self, task: Task, width: int) -> Bar:
         read = self._read_at[0] == _digest(task)
         if task.options and not read:
             return [("wheel", "read to the end, then answer"), ("F8", "open it on a page"), ("Alt+0", "hide it")]
-        return [*([(f"Alt+1-{len(task.options)}", "answer")] if task.options else []), ("F8", "own words" if task.options else "write the answer"), ("Alt+0", "hide it")]
+        rest = [("F8", "own words" if task.options else "write the answer"), ("Alt+0", "hide it")]
+        bars = [[(f"Alt+1-{len(task.options)}", words), *rest] for words in ("or click: answer", "answer")] if task.options else [rest]
+        return next((bar for bar in bars if sum(len(f" [{key}] {word} ") for key, word in bar) <= width), bars[-1])
 
     def leave(self) -> None:
         self._show(NOWHERE, self.chosen)
@@ -714,7 +716,7 @@ def _choice(number: int, option: str, good: bool, marked: bool, width: int) -> l
         start = f"{'>' if marked else ' '} {key} " if place == 0 else f"{QUOTE if text else '':>6}"
         mark = extra if place == len(said) - 1 else ""
         whole = f"{start}{text}{mark}"
-        marks = ((0, len(whole), SELECTED_LINE),) if marked else (*(((2, 2 + len(key), BOLD),) if place == 0 else ()), *(((len(whole) - len(mark), len(whole), RUNS),) if mark else ()))
+        marks = ((0, len(whole), SELECTED_LINE),) if marked else (*(((2, 2 + len(key), BOLD),) if place == 0 else ()), *(((len(start), len(whole), RUNS),) if good else ()))
         lines.append(Line(whole, "", marks, keys=((2, width_of(whole), str(number)),)))
     return lines
 

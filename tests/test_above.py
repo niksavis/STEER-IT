@@ -58,7 +58,7 @@ class Stands(Hosting):
                 self.assertTrue(self.look())
                 self.assertTrue(self.above.on)
                 self.assertEqual(self.where(), (True, pane))
-                for words in ("atlas", "Which names do we use?", WHY, *OPTIONS, "recommended", "[Alt+1-3] answer"):
+                for words in ("atlas", "Which names do we use?", WHY, *OPTIONS, "recommended", "[Alt+1-3] or click: answer"):
                     self.assertIn(words, self.drawn())
                 self.assertGreaterEqual(int(self._engine("display-message", "-p", "-t", pane, "#{pane_height}")), above.LEAST_SESSION)
                 self.hosting.show(self.tabs["birch"])
@@ -66,6 +66,48 @@ class Stands(Hosting):
                 self.assertFalse(self.above.on)
                 self.assertEqual(self.hosting.shown(), self.tabs["birch"])
                 self.assertIsNone(self.hosting.docked())
+
+    def test_the_recommended_option_has_a_colour_of_its_own_and_none_looks_chosen(self):
+        self.asks()
+        self.goes("atlas")
+        lines = self.above.screen(self.view, time.time(), 100, 30).lines
+        options = {number: next(line for line in lines if line.text.strip().startswith(f"[{number}]")) for number in (1, 2, 3)}
+        for number, line in options.items():
+            with self.subTest(option=number):
+                green = [line.text[start:end].strip() for start, end, style in line.marks if style == cockpit.RUNS]
+                self.assertEqual(green, [f"{OPTIONS[1]}   recommended"] if number == 2 else [])
+                self.assertNotIn(cockpit.SELECTED_LINE, [line.style, *(style for _, _, style in line.marks)])
+                self.assertNotIn(">", line.text)
+
+    def test_the_key_row_names_the_click_until_another_key_needs_the_room(self):
+        self.asks()
+        self.goes("atlas")
+        for columns, words in ((80, "[Alt+1-3] or click: answer"), (56, "[Alt+1-3] answer")):
+            with self.subTest(columns=columns):
+                last = self.above.screen(self.view, time.time(), columns, 30).lines
+                row = next(line.text for line in last if "[Alt+0]" in line.text)
+                for wanted in (words, "[F8] own words", "[Alt+0] hide it"):
+                    self.assertIn(wanted, row)
+
+    def test_the_longest_question_is_whole_at_80_columns_and_the_session_keeps_its_rows(self):
+        long = {name: (f"{name} " + "word " * 60)[: 194 - len(name)] + f" end-{name}" for name in ("ask", "one", "two", "three", "four")}
+        self.asks(options=tuple(list(long.values())[1:]), text=long["ask"])
+        self.assertEqual(self._outer("resize-window", "-t", "outer", "-x", "80", "-y", "24").returncode, 0)
+        wait_until(lambda: self.hosting.height() < 26, "the window to be 24 rows high")
+        self.hosting.show(self.tabs["atlas"])
+        self.tasks.refresh()
+        self.above.look(self.view, 80)
+        self.assertTrue(self.above.on)
+        height = int(self._engine("display-message", "-p", "-t", f"{self.cockpit}.0", "#{pane_height}"))
+        session = int(self._engine("display-message", "-p", "-t", self.where()[1], "#{pane_height}"))
+        self.assertGreaterEqual(session, above.LEAST_SESSION)
+        seen = []
+        for _ in range(30):
+            seen += [line.text for line in self.above.screen(self.view, time.time(), 80, height).lines if line.text not in seen]
+            self.tasks.wheel(1)
+        self.assertEqual([name for name in long if f"end-{name}" not in "\n".join(seen)], [])
+        self.assertEqual({len(text) for text in long.values()}, {199})
+        self.assertIn("recommended", "\n".join(seen))
 
     def test_an_answer_takes_the_question_away_and_types_nothing_into_the_session(self):
         task = self.asks()
@@ -346,7 +388,7 @@ class Stands(Hosting):
                 time.sleep(person_page.SEEN_FOR)
                 away()
                 self.assertTrue(self.above.on)
-                self.assertIn("[Alt+1-3] answer", self.drawn())
+                self.assertIn("[Alt+1-3] or click: answer", self.drawn())
                 self.above.press(engine.alt(1), self.view)
                 self.assertIsNone(person_answer.of(task))
                 self.assertIn(person_page.AGAIN, self.drawn())

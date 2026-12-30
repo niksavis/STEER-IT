@@ -117,7 +117,7 @@ Before and after your answer, the page says how this session hears it. A session
 
 ### A question above its session
 
-When you go to the tab of a session that has an open question for you, the question stands above the session: its text, the reason, the options and the mark `recommended`. This happens each time you open that tab, until the question has an answer. Your keys still go to the session, so you can type there as before. A task of the kind do does not show there.
+When you go to the tab of a session that has an open question for you, the question stands above the session: its text, the reason, the options and the mark `recommended`. The recommended option is green, and no option is chosen before you answer. This happens each time you open that tab, until the question has an answer. Your keys still go to the session, so you can type there as before. A task of the kind do does not show there.
 
 | Key | What it does |
 | --- | --- |
