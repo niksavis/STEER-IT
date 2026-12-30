@@ -143,6 +143,13 @@ class Legends(unittest.TestCase):
                 self.assertIn("answer questions and tasks", text)
                 self.assertEqual("F8 the same as f, from a tab" in text, tabs)
 
+    def test_the_help_names_the_key_for_questions_also_where_only_six_rows_have_room(self):
+        view = View()
+        view.tabs = True
+        text = " ".join(" ".join(line.text for line in openings.keys(view, "turn off", "let the mouse mark text", ["a note"], 80).fill(78, 6)).split())
+        self.assertIn("f answer questions and tasks", text)
+        self.assertIn("F8 the same as f, from a tab", text)
+
 
 if __name__ == "__main__":
     unittest.main()
