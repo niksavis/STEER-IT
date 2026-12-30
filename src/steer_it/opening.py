@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import cells, codex, consent, copilot, dialog, engine, herdr, kept_tabs, privacy, seat, tab_screen, terminal, tracker
+from steer_it import cells, codex, consent, copilot, dialog, engine, fill_in, herdr, idle, kept_tabs, privacy, seat, tab_screen, terminal, tracker
 from steer_it.session import DID_NOT_START, NAME, Group, Kind, Session, SourceError, visible
 
 READ_EVERY = 5.0
@@ -609,6 +609,14 @@ class Opener:
                 found.append(session)
         self.gone = {key: at for key, at in self.gone.items() if read_at - at < GONE_FOR}
         return found
+
+    def fill(self, session: Session, line: str) -> str | None:
+        if session.group is Group.STOPPED or session.tool == "claude" and (session.group in idle.AWAKE or session.pid is not None and idle.listens(session.pid)):
+            return None
+        with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError):
+            self._read_windows()
+        window = self._window(session)
+        return fill_in.NO_ANSWER if window is None or window.ended else fill_in.put(session, window.handle, line)
 
     def _window(self, session: Session) -> engine.Window | None:
         if engine.WINDOW_ID.fullmatch(session.tab) and (there := next((window for window in self.windows.values() if window.handle == session.tab), None)):

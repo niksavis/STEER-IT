@@ -42,6 +42,11 @@ def own(pid: int, began: str, programs: list[str], known: dict[int, processes.Pr
     return found
 
 
+def listens(pid: int) -> bool:
+    place = _place(pid, seen.started(pid), BRING)
+    return any(_holds(process.pid, place) for process in processes.tree(pid, processes.every()))
+
+
 def _words(pid: int) -> list[str]:
     try:
         return Path(f"/proc/{pid}/cmdline").read_text(encoding="utf-8", errors="surrogateescape").removesuffix("\0").split("\0")

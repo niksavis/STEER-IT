@@ -411,6 +411,10 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     key = mouse.arrow(int(value)) if kind == "wheel" else "\r" if kind == "open" else str(value)
                 if tasks.open:
                     if tasks.press(key, clicked):
+                        if told := _handed_over(tasks, view, opener, before, mice.mode()):
+                            starter.take(told)
+                            _draw(drawn, [])
+                            size, collected_at = None, None
                         continue
                     if key == DOCK_KEY:
                         if not _to_the_asker(tasks, view):
@@ -871,6 +875,11 @@ def _paint(lines: list[cockpit.Line], columns: int, rows: int, colour: bool, dra
     painted += [cockpit.painted(cockpit.Line(""), columns, colour)] * (rows - len(painted))
     _draw(painted, drawn)
     return painted
+
+
+def _handed_over(tasks: person_page.Tasks, view: cockpit.View, opener: opening.Opener, before: list, mode: str) -> str | opening.NoWay:
+    over = tasks.take_over(view)
+    return _open(opener, over[0], before, mode) if over and tasks.takes_over(opener.fill(*over)) else ""
 
 
 def _to_the_asker(tasks: person_page.Tasks, view: cockpit.View) -> bool:

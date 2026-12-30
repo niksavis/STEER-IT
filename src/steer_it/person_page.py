@@ -3,14 +3,14 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from steer_it import cockpit, person_answer, person_box, person_give, team
+from steer_it import cockpit, fill_in, person_answer, person_box, person_give, team
 from steer_it.cockpit import BOLD, GREY, NEEDS_YOU, RUNS, SELECTED_LINE, Bar, Line, Row, View, clip, width_of
 from steer_it.goal_form import Field
 from steer_it.needs import age, visible
 from steer_it.person_answer import CHOSEN, DONE, REMOVED, WORDS, Answer
 from steer_it.person_box import ANSWER, DECIDE, DO, NO_SESSION, Task
 from steer_it.scene import Opened, Piece, laid
-from steer_it.session import TOOLS, SourceError
+from steer_it.session import TOOLS, Session, SourceError
 from steer_it.start_panel import CARET, ENTER, ESCAPE, PASTED, pasted_text
 
 KEY = "f"
@@ -45,8 +45,13 @@ LOST = "This text was not sent, because its task is not open now. It goes away w
 NO_WORDS = "Type an answer first"
 NOT_IN_LIST = "This session is not in the list now, so no tab opens"
 NO_TABS = "This STEER-IT runs without tabs, so go to the session yourself"
-BY_ITSELF = "The session hears your answer by itself."
-WHEN_IT_ASKS = "The session reads your answer when it looks for it."
+BY_ITSELF = "The session hears your answer by itself. If it cannot, its tab opens with your answer in the input line."
+WHEN_IT_ASKS = "If the session rests, its tab opens with your answer in the input line. If it works, it reads your answer when it looks for it."
+TAKEN_BACK = "Your answer is taken back. The task is open again"
+STILL_THERE = ". Its text can still stand in the input line of the session. Delete it there"
+IN_THE_LINE = "Your answer stands in the input line of the session. Press Enter there to send it. [Enter] goes there."
+HEARS = "The session hears your answer by itself"
+TO_COPY = "Copy this text into the session:"
 WHEN_OPENED = "This session does not run now. It gets your answer when it is opened again."
 NOBODY = "STEER-IT does not know which session asked this, so no session hears your answer by itself."
 
@@ -83,6 +88,8 @@ class Tasks:
         self.owners: dict[str, list[str]] = {}
         self.drafts: dict[Id, Field] = {}
         self._meant: dict[Id, str] = {}
+        self._over: Id | None = None
+        self.handed: dict[Id, str] = {}
         self._refused, self._on_screen = refused, on_screen
         self._stamp: object = None
         self._shows = ""
@@ -243,7 +250,7 @@ class Tasks:
             self.entered, self.scroll, self.told, self.changed = True, 0, "", False
             self._forget_reading()
         elif not task.is_open:
-            self.told = IS_SENT if _id(task) in self.answers else IS_CLOSED
+            self._to_the_session(task)
         elif task.kind == ANSWER:
             self._write()
         elif task.kind == DO:
@@ -281,7 +288,38 @@ class Tasks:
             return
         self.told, self.typing, self.entered, self.scroll = "", False, True, 0
         self._drop(_id(task))
+        self._over = None if how == REMOVED else _id(task)
         self._again()
+
+    def _to_the_session(self, task: Task) -> None:
+        answer = self.answers.get(_id(task))
+        if self._refused():
+            self.told = _said(SourceError(person_give.ONLY_A_PERSON))
+        elif answer is None or answer.how == REMOVED or person_answer.is_read(task):
+            self.told = IS_SENT if answer else IS_CLOSED
+        else:
+            self.told, self._over = "", _id(task)
+
+    def take_over(self, view: View) -> tuple[Session, str] | None:
+        wanted, self._over = self._over, None
+        task = self.task
+        answer = self.answers.get(wanted) if wanted else None
+        if task is None or answer is None or _id(task) != wanted:
+            return None
+        row = self.asker(task, view).row
+        return (row.session, fill_in.words(task.number, _in_short(answer))) if row else None
+
+    def takes_over(self, why: str | None) -> bool:
+        if self.chosen is None:
+            return False
+        if why is None:
+            self.handed.pop(self.chosen, None)
+            self.told = HEARS
+            return False
+        if why == fill_in.HOLDS and self.handed.get(self.chosen) == "":
+            return True
+        self.handed[self.chosen] = why
+        return not why
 
     def _drop(self, one: Id) -> Field | None:
         self._meant.pop(one, None)
@@ -299,7 +337,8 @@ class Tasks:
             self.told = NOT_HERE if self.away else READ_AGAIN if self.typing else READ_FIRST
         elif self.changed:
             self.told, self.changed, self._read_at = CHANGED, False, (seen, time.monotonic())
-            self._meant.pop(_id(task), None)
+            if _id(task) in self._meant:
+                self._meant[_id(task)] = seen
         elif time.monotonic() - at < SEEN_FOR:
             self.told, self._read_at = AGAIN, (seen, time.monotonic())
         else:
@@ -318,7 +357,7 @@ class Tasks:
             return
         try:
             person_give.take_back(task)
-            self.told = "Your answer is taken back. The task is open again"
+            self.told = TAKEN_BACK + (STILL_THERE if self.handed.pop(_id(task), None) == "" else "")
         except (SourceError, OSError) as error:
             self.told = _said(error)
         self._again()
@@ -403,7 +442,8 @@ class Tasks:
         if not self.shows_task:
             return [("↑↓", "choose"), ("Enter", "open"), out]
         if not task.is_open:
-            return [("u", "take it back"), out] if not person_answer.is_read(task) else [out]
+            goes = [("Enter", "go to the session")] if self._goes_on(task, view) else []
+            return [*goes, ("u", "take it back"), out] if not person_answer.is_read(task) else [out]
         if self._read_at[0] != _digest(task) and self.away:
             return [out]
         if self._read_at[0] != _digest(task):
@@ -414,6 +454,10 @@ class Tasks:
         number = [*([("↑↓", "select")] if self._can_mark else []), *([(f"1-{len(task.options)}", "answer")] if task.options else [])]
         words = [("c", "own words")] if task.kind != ANSWER or not self.entered else []
         return [*number, *enter, *words, ("x", "remove"), ("Tab", "session"), out]
+
+    def _goes_on(self, task: Task, view: View) -> bool:
+        answer = self.answers.get(_id(task))
+        return self.entered and answer is not None and answer.how != REMOVED and self.asker(task, view).row is not None
 
     def opened(self, view: View, now: float) -> Opened:
         task = self.task
@@ -522,7 +566,15 @@ class Tasks:
         said = [Line(f"{QUOTE if place else ''}{row.text}", RUNS) for place, row in enumerate(rows)]
         if person_answer.is_read(task):
             return [*said, *team.wrapped(f"The session has {self._heard(task).replace('read', 'read it at', 1)}.", width, 2)]
-        return [*said, *team.wrapped("Not read yet. [u] takes it back.", width, 2), *team.wrapped("" if asker.way == BY_ITSELF else asker.way, width, 3, GREY)]
+        return [*said, *team.wrapped("Not read yet. [u] takes it back.", width, 2), *self._way_there(task, answer, asker, width)]
+
+    def _way_there(self, task: Task, answer: Answer, asker: Asker, width: int) -> list[Line]:
+        why = self.handed.get(_id(task))
+        if why is None or asker.row is None:
+            return team.wrapped(asker.way if asker.row is None else "", width, 3, GREY)
+        if not why or why == fill_in.WORKS:
+            return team.wrapped(why or IN_THE_LINE, width, 4)
+        return [Line(""), *team.wrapped(f"{why}.", width, 5), Line(""), *team.wrapped(TO_COPY, width, 2), *_quoted(fill_in.words(task.number, _in_short(answer)), width)]
 
     def _written(self, field: Field, width: int) -> list[Line]:
         lines = [Line(f"{field.name}:" if self.typing else f"{field.name}, not sent. [c] goes on", BOLD)]

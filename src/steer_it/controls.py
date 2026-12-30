@@ -119,7 +119,7 @@ ACTIONS = (
     Action("task-read", "task", ("Up", "Down", "PgUp", "PgDn", "Home", "End", "wheel"), "scroll the text of the task", MISSING),
     Action("task-mark", "task", ("Up", "Down"), "select the option above or below; at first the recommended option is selected", PERSON, "the task has options and fits the window"),
     Action("task-choose", "task", ("1", "2", "3", "4"), "answer with this option; the key only counts after the end of the task stood on the screen", PERSON, "the task has options"),
-    Action("task-enter", "task", ("Enter",), "answer with the selected option, say that the work is done, or start to type the answer", PERSON),
+    Action("task-enter", "task", ("Enter",), "answer with the selected option, say that the work is done, or start to type the answer; after the answer, put its text into the input line of a session at rest and go there", PERSON),
     Action("task-write", "task", ("c",), "type an answer in your own words", PERSON),
     Action("task-remove", "task", ("x",), "remove the task without an answer; the session hears that you removed it", PERSON),
     Action("task-take-back", "task", ("u",), "take your answer back", PERSON, "the session has not read the answer"),

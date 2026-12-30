@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import timedelta
 from unittest import mock
 
-from steer_it import cockpit, live, mouse, person_answer, person_box, person_give, person_page, watch
+from steer_it import cockpit, fill_in, live, mouse, person_answer, person_box, person_give, person_page, watch
 from steer_it.person_answer import CHOSEN, DONE, REMOVED, WORDS
 from steer_it.person_box import ANSWER, DECIDE, DO, Task
 from steer_it.session import Group, Session
@@ -593,6 +593,86 @@ class TakesBack(Page):
         self.assertIn("[1] The small one", said)
         self.assertIn("not read yet", said)
         self.assertNotIn("FOR YOU 1", self.press(ESCAPE, size=(80, 24)))
+
+
+class GoesOver(Page):
+    def answers(self, *keys, key=FERN, task=RELEASE):
+        self.add(key, task)
+        self.opens()
+        self.press(ENTER, *keys)
+        return self.page.take_over(self.view)
+
+    def test_each_answer_gives_the_session_and_one_line_with_the_words_of_the_answer(self):
+        for number, (task, keys, words) in enumerate(((RELEASE, "3", "[3] Both on Thursday"), (FOLDER, (ENTER, *"pear", ENTER), "pear"), (SIGN_IN, (ENTER,), "done")), 1):
+            with self.subTest(task.kind):
+                session, line = self.answers(*keys, task=task)
+                self.assertEqual((session.name, line), ("fern", f"Answer to task {number}: {words} | To take it over, run: steer ask --wait"))
+                self.assertIsNone(self.page.take_over(self.view))
+                self.press("x")
+
+    def test_a_removed_task_and_a_closed_session_hand_nothing_over(self):
+        self.assertIsNone(self.answers("x"))
+        self.press(ENTER)
+        self.assertIsNone(self.page.take_over(self.view))
+        self.assertIsNone(self.answers("1", key=CLOSED))
+
+    def test_a_typed_answer_opens_the_session_and_the_page_says_where_it_stands(self):
+        self.answers("1")
+        self.assertTrue(self.page.takes_over(""))
+        self.assertIn("Press Enter there", self.text())
+        self.press(ENTER)
+        self.assertIsNotNone(self.page.take_over(self.view))
+        self.assertTrue(self.page.takes_over(fill_in.HOLDS))
+        self.assertIn("Delete it there", self.press("u"))
+        self.press("2")
+        self.assertFalse(self.page.takes_over(fill_in.HOLDS))
+
+    def test_an_answer_that_was_not_typed_stays_on_the_page_with_the_reason_and_the_text(self):
+        self.answers("1")
+        for why in (fill_in.HOLDS, fill_in.OPEN, fill_in.NO_ANSWER, fill_in.NOT_SEEN):
+            with self.subTest(why):
+                self.assertFalse(self.page.takes_over(why))
+                said = " ".join(self.text(200, 46).replace(person_page.BORDER, " ").split())
+                for part in (why, person_page.TO_COPY, "Answer to task 1: [1] The small one"):
+                    self.assertIn(part, said)
+
+    def test_a_session_that_hears_by_itself_or_works_gets_no_text_to_copy(self):
+        self.answers("1", key=PLUM)
+        self.assertFalse(self.page.takes_over(None))
+        self.assertIn(person_page.HEARS, self.text())
+        self.assertFalse(self.page.takes_over(fill_in.WORKS))
+        self.assertIn("works now", self.text())
+        self.assertNotIn(person_page.TO_COPY, self.text())
+
+    def test_enter_on_a_sent_task_hands_it_over_again_but_not_while_it_is_held(self):
+        self.answers("2")
+        self.assertIn("[Enter] go to the session", self.text())
+        self.press(ENTER)
+        self.assertIsNotNone(self.page.take_over(self.view))
+        self.clock -= 0.5
+        self.press(ENTER)
+        self.assertIsNone(self.page.take_over(self.view))
+
+    def test_a_cockpit_that_an_agent_started_hands_nothing_over(self):
+        self.page = person_page.Tasks(lambda: True)
+        self.add(FERN, RELEASE)
+        person_give.give(self.add(FERN, FOLDER), WORDS, text="pear")
+        self.opens()
+        self.press(DOWN, ENTER)
+        self.clock += 1
+        self.press(ENTER)
+        self.assertIsNone(self.page.take_over(self.view))
+        self.assertIn("only a person", self.page.told.lower())
+
+    def test_the_cockpit_opens_the_tab_only_when_the_text_stands_there(self):
+        for why, opens in (("", 1), (fill_in.OPEN, 0), (None, 0)):
+            with self.subTest(why), mock.patch.object(watch, "_open", return_value="went there") as went:
+                self.answers("1")
+                self.press(ENTER)
+                opener = mock.Mock(fill=mock.Mock(return_value=why))
+                self.assertEqual(watch._handed_over(self.page, self.view, opener, [], ""), "went there" if opens else "")
+                self.assertEqual((opener.fill.call_count, went.call_count), (1, opens))
+                self.press("u", "x")
 
 
 class InTheCockpit(InAWorkspace):
