@@ -6,7 +6,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from steer_it import seen
+from steer_it import cockpit_turn, seen
 from steer_it.session import state_folder
 
 FILE = "actions.jsonl"
@@ -77,9 +77,13 @@ def _known(line: bytes) -> dict | None:
         found = json.loads(line)
     except (ValueError, RecursionError):
         return None
-    if not isinstance(found, dict) or found.get("action") not in ACTIONS or not AT.fullmatch(str(found.get("at"))):
+    if not isinstance(found, dict) or not AT.fullmatch(str(found.get("at"))):
+        return None
+    if (action := found.get("action")) not in (*ACTIONS, *cockpit_turn.ACTIONS):
         return None
     base = {"at": found["at"], "action": found["action"], **({"who": found["who"]} if found.get("who") in (PERSON, LEAD) else {})}
+    if action in cockpit_turn.ACTIONS:
+        return {**base, "value": found["value"]} if found.get("value") in cockpit_turn.VALUES[action] else None
     if isinstance(name := found.get("name"), str):
         return {**base, "name": seen.clean(name, LONGEST_NAME)}
     if found.get("tool") in ("codex", "copilot") and type(found.get("number")) is int:

@@ -158,6 +158,10 @@ class Goals:
     def chosen(self) -> goal_page.Row | None:
         return self.rows[self.place] if self.place < len(self.rows) else None
 
+    @property
+    def scrolls(self) -> bool:
+        return self.entered or self.beside
+
     def turn(self, project: str) -> None:
         self.open, self.scroll, self.wanted, self.entered = not self.open, 0, project, False
 
@@ -188,7 +192,7 @@ class Goals:
         return True
 
     def move(self, step: int) -> None:
-        if self.entered or self.beside:
+        if self.scrolls:
             self.scroll = min(max(self.scroll + step, 0), self.last)
         else:
             self._choose(self.place + step)
