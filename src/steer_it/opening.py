@@ -611,15 +611,17 @@ class Opener:
         return found
 
     def fill(self, session: Session, line: str) -> str | None:
+        if session.tool != "claude":
+            return fill_in.BY_HAND
         if session.group is Group.STOPPED:
             return fill_in.STOPPED
-        if session.tool == "claude" and session.group in idle.AWAKE:
+        if session.group in idle.AWAKE:
             return fill_in.IN_ITS_TURN
-        if session.tool == "claude" and session.pid is not None and idle.listens(session.pid):
+        if session.pid is not None and idle.listens(session.pid):
             return None
         with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError):
             self._read_windows()
-        window = self._window(session) if session.tool == "claude" else next((one for one in self.windows.values() if _runs_in(session, one)), None)
+        window = self._window(session)
         return fill_in.NO_ANSWER if window is None or window.ended else fill_in.put(session, window.handle, line)
 
     def _window(self, session: Session) -> engine.Window | None:

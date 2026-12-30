@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import timedelta
 from unittest import mock
 
-from steer_it import cockpit, fill_in, live, mouse, person_answer, person_box, person_give, person_page, seen, watch
+from steer_it import cockpit, fill_in, live, mouse, person_answer, person_box, person_give, person_page, watch
 from steer_it.person_answer import CHOSEN, DONE, REMOVED, WORDS
 from steer_it.person_box import ANSWER, DECIDE, DO, Task
 from steer_it.session import Group, Session
@@ -34,13 +34,12 @@ class Page(Answers):
         super().setUp()
         self.wall, self.clock = time.time(), 1000.0
         self.enterContext(mock.patch.object(person_page.time, "monotonic", side_effect=lambda: self.clock))
-        self.enterContext(mock.patch.object(cockpit, "lives_elsewhere", return_value=False))
-        self.view = view_of(Session(Group.WORKING, "claude", "plum", "/tmp", "reads the plan", self.wall - 60, id="plum-1"), Session(Group.IDLE, "codex", "fern", "/tmp", "", self.wall - 300, id="fern-1", pid=os.getpid()))
+        self.view = view_of(Session(Group.WORKING, "claude", "plum", "/tmp", "reads the plan", self.wall - 60, id="plum-1"), Session(Group.IDLE, "codex", "fern", "/tmp", "", self.wall - 300, id="fern-1"))
         self.page = person_page.Tasks()
 
     def add(self, key, task):
         added = person_box.add(key, replace(task, opened_at=person_box.stamp_now()))
-        person_box.write(person_box.root() / key / person_box.ABOUT, {"pid": os.getpid(), "conversations": [key.partition("-")[2]]})
+        person_box.write(person_box.root() / key / person_box.ABOUT, {"conversations": [key.partition("-")[2]]})
         return added
 
     def picture(self, columns=110, rows=40):
@@ -597,7 +596,7 @@ class TakesBack(Page):
 
 
 class GoesOver(Page):
-    def answers(self, *keys, key=FERN, task=RELEASE):
+    def answers(self, *keys, key=PLUM, task=RELEASE):
         self.add(key, task)
         self.opens()
         self.press(ENTER, *keys)
@@ -607,30 +606,20 @@ class GoesOver(Page):
         for number, (task, keys, words) in enumerate(((RELEASE, "3", "[3] Both on Thursday"), (FOLDER, (ENTER, *"pear", ENTER), "pear"), (SIGN_IN, (ENTER,), "done")), 1):
             with self.subTest(task.kind):
                 session, line = self.answers(*keys, task=task)
-                self.assertEqual((session.name, line), ("fern", f"Answer to task {number}: {words} | To take it over, run: steer ask --wait"))
+                self.assertEqual((session.name, line), ("plum", f"Answer to task {number}: {words} | To take it over, run: steer ask --wait"))
                 self.assertIsNone(self.page.take_over(self.view))
                 self.press("x")
 
-    def test_a_removed_task_and_a_closed_session_hand_nothing_over(self):
+    def test_codex_copilot_a_removed_task_and_a_closed_session_get_nothing_typed(self):
+        self.assertIsNone(self.answers("1", key=FERN))
+        self.assertNotIn("go to the session", self.text())
+        self.press(ENTER)
+        self.assertIsNone(self.page.take_over(self.view))
+        self.press("u", "x")
         self.assertIsNone(self.answers("x"))
         self.press(ENTER)
         self.assertIsNone(self.page.take_over(self.view))
         self.assertIsNone(self.answers("1", key=CLOSED))
-
-    def test_an_answer_for_codex_goes_to_the_process_of_the_task_and_not_to_a_second_one_with_an_earlier_conversation(self):
-        def codex(name, process):
-            return Session(Group.IDLE, "codex", name, "/tmp", "", self.wall, id=f"{name}-1", pid=process)
-
-        person_give.give(self.add(FERN, RELEASE), CHOSEN, option=1)
-        for first, begun, wanted in ((codex("pear", 1), os.getpid(), "fern"), (codex("pear", None), os.getpid(), "fern"), (codex("pear", 1), 2**22 + 1, None)):
-            with self.subTest(process=first.pid, begun=begun):
-                self.view = view_of(first, codex("fern", os.getpid()))
-                person_box.write(person_box.root() / FERN / person_box.ABOUT, {"pid": begun, "pid_start": seen.started(begun), "conversations": ["pear-1", "fern-1"]})
-                self.page = person_page.Tasks()
-                self.opens()
-                self.press(ENTER, ENTER)
-                over = self.page.take_over(self.view)
-                self.assertEqual(over and over[0].name, wanted)
 
     def test_a_typed_answer_opens_the_session_and_the_page_says_where_it_stands(self):
         self.answers("1")
@@ -643,23 +632,68 @@ class GoesOver(Page):
         self.press("2")
         self.assertFalse(self.page.takes_over(fill_in.HOLDS))
 
+    def said(self):
+        return " ".join(self.text(200, 46).replace(person_page.BORDER, " ").split())
+
+    def test_a_later_try_does_not_forget_that_the_text_was_typed(self):
+        for first, opens in (("", True), (fill_in.NOT_SEEN, False)):
+            for later in (fill_in.HOLDS, fill_in.OPEN, fill_in.IN_ITS_TURN, None):
+                with self.subTest(first=first, later=later):
+                    self.answers("1")
+                    self.assertEqual(self.page.takes_over(first), opens)
+                    before = self.said()
+                    self.assertEqual(self.page.takes_over(later), later is not None)
+                    self.page.told = ""
+                    self.assertEqual(self.said(), before)
+                    self.assertIn("Delete it there", self.press("u"))
+                    self.press("x")
+
+    def test_a_second_answer_does_not_take_the_draft_of_the_person_for_its_own_text(self):
+        self.answers("1")
+        self.assertTrue(self.page.takes_over(""))
+        task = self.page.task
+        reads = person_box.root() / PLUM / person_box.READ / task.file
+        reads.parent.mkdir(exist_ok=True)
+        reads.write_text(json.dumps({"v": 1, "at": person_box.stamp_now()}))
+        person_box.keep(task, "Say it once more")
+        self.now += timedelta(seconds=1)
+        handed, self.page = self.page.handed, person_page.Tasks()
+        self.page.handed = handed
+        self.opens()
+        self.press(ENTER, "2")
+        self.assertIsNotNone(self.page.take_over(self.view))
+        self.assertFalse(self.page.takes_over(fill_in.HOLDS))
+        self.assertIn(fill_in.HOLDS, self.said())
+        self.assertNotIn("Delete it there", self.press("u"))
+
+    def test_an_answer_that_steer_it_never_types_shows_the_text_to_copy(self):
+        hidden = view_of(Session(Group.WORKING, "claude", "plum", "/tmp", "", self.wall))
+        for key, view, why in ((FERN, self.view, fill_in.BY_HAND), (PLUM, hidden, person_page.UNSEEN)):
+            with self.subTest(key):
+                self.view = view
+                self.answers("1", key=key)
+                self.assertIsNone(self.page.take_over(view))
+                for part in (why, person_page.TO_COPY, "[1] The small one | To take it over, run: steer ask --wait"):
+                    self.assertIn(part, self.said())
+                self.press("u", "x")
+
     def test_an_answer_that_was_not_typed_stays_on_the_page_with_the_reason_and_the_text(self):
         self.answers("1")
         for why in (fill_in.HOLDS, fill_in.OPEN, fill_in.NO_ANSWER, fill_in.NOT_SEEN):
             with self.subTest(why):
                 self.assertFalse(self.page.takes_over(why))
-                said = " ".join(self.text(200, 46).replace(person_page.BORDER, " ").split())
+                said = self.said()
                 for part in (why, person_page.TO_COPY, "Answer to task 1: [1] The small one"):
                     self.assertIn(part, said)
 
     def test_a_session_that_hears_by_itself_or_later_gets_no_text_to_copy(self):
-        self.answers("1", key=PLUM)
+        self.answers("1")
         self.assertFalse(self.page.takes_over(None))
         self.assertIn(person_page.HEARS, self.text())
         for why in fill_in.READS_LATER:
             with self.subTest(why):
                 self.assertFalse(self.page.takes_over(why))
-                said = " ".join(self.text(200, 46).replace(person_page.BORDER, " ").split())
+                said = self.said()
                 self.assertIn(why, said)
                 self.assertNotIn(person_page.TO_COPY, said)
 
@@ -674,8 +708,8 @@ class GoesOver(Page):
 
     def test_a_cockpit_that_an_agent_started_hands_nothing_over(self):
         self.page = person_page.Tasks(lambda: True)
-        self.add(FERN, RELEASE)
-        person_give.give(self.add(FERN, FOLDER), WORDS, text="pear")
+        self.add(PLUM, RELEASE)
+        person_give.give(self.add(PLUM, FOLDER), WORDS, text="pear")
         self.opens()
         self.press(DOWN, ENTER)
         self.clock += 1

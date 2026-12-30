@@ -3,15 +3,14 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from steer_it import cockpit, fill_in, lifecycle, person_answer, person_box, person_give, team
+from steer_it import cockpit, fill_in, person_answer, person_box, person_give, team
 from steer_it.cockpit import BOLD, GREY, NEEDS_YOU, RUNS, SELECTED_LINE, Bar, Line, Row, View, clip, width_of
 from steer_it.goal_form import Field
 from steer_it.needs import age, visible
 from steer_it.person_answer import CHOSEN, DONE, REMOVED, WORDS, Answer
 from steer_it.person_box import ANSWER, DECIDE, DO, NO_SESSION, Task
 from steer_it.scene import Opened, Piece, laid
-from steer_it.seen import live
-from steer_it.session import TOOLS, Session, SourceError
+from steer_it.session import TOOLS, Group, Session, SourceError
 from steer_it.start_panel import CARET, ENTER, ESCAPE, PASTED, pasted_text
 
 KEY = "f"
@@ -47,12 +46,14 @@ NO_WORDS = "Type an answer first"
 NOT_IN_LIST = "This session is not in the list now, so no tab opens"
 NO_TABS = "This STEER-IT runs without tabs, so go to the session yourself"
 BY_ITSELF = "The session hears your answer by itself. If it cannot, its tab opens with your answer in the input line."
-WHEN_IT_ASKS = "If the session rests, its tab opens with your answer in the input line. If it works, it reads your answer when it looks for it."
+WHEN_IT_ASKS = "The session reads your answer when it looks for it. After you answer, this page shows a text that you can copy into it."
+REMOVED_WAY = "The session reads this when it looks for it."
+UNSEEN = "STEER-IT typed nothing, because it does not see which session in its list asked this"
 TAKEN_BACK = "Your answer is taken back. The task is open again"
 STILL_THERE = ". Its text can still stand in the input line of the session. Delete it there"
 IN_THE_LINE = "Your answer stands in the input line of the session. Press Enter there to send it. [Enter] goes there."
 HEARS = "The session hears your answer by itself"
-TO_COPY = "Copy this text into the session:"
+TO_COPY = "If your answer stays unread, copy this text into the session:"
 NOBODY = "STEER-IT does not know which session asked this, so no session hears your answer by itself."
 
 type Id = tuple[str, int]
@@ -69,7 +70,17 @@ class Asker:
     def way(self) -> str:
         if self.tool == NO_SESSION:
             return NOBODY
-        return fill_in.STOPPED if self.row is None and not self.unseen else BY_ITSELF if self.tool == "claude" else WHEN_IT_ASKS
+        if self.has_ended:
+            return fill_in.STOPPED
+        return BY_ITSELF if self.takes_text else WHEN_IT_ASKS
+
+    @property
+    def has_ended(self) -> bool:
+        return self.row.session.group is Group.STOPPED if self.row else not self.unseen
+
+    @property
+    def takes_text(self) -> bool:
+        return self.tool == "claude" and self.row is not None
 
 
 class Tasks:
@@ -89,11 +100,9 @@ class Tasks:
         self.drafts: dict[Id, Field] = {}
         self._meant: dict[Id, str] = {}
         self._over: Id | None = None
-        self.handed: dict[Id, str] = {}
+        self.handed: dict[Id, tuple[float, str]] = {}
         self._refused, self._on_screen = refused, on_screen
         self._stamp: object = None
-        self._begun: dict[str, dict] = {}
-        self._above: dict[int, list[int]] = {}
         self._shows = ""
         self._wide = NARROWEST
         self._enter_at = float("-inf")
@@ -102,13 +111,11 @@ class Tasks:
         self._marked: tuple[str, int] = ("", 0)
 
     def refresh(self) -> None:
-        self._above.clear()
         if (stamp := person_box.stamp()) == self._stamp:
             return
         self._stamp = stamp
         found = person_box.every()
         self.owners = {name: person_box.conversations(name) for name in {task.key for task in found}}
-        self._begun = {name: person_box.about(name) for name in self.owners}
         self.asked = tuple(sorted((task for task in found if task.is_open), key=lambda task: (not task.asks, task.at() or 0.0, task.key, task.number)))
         answered = [(task, answer) for task in found if not task.is_open and (answer := person_answer.of(task))]
         recent = sorted((one for one in answered if not person_answer.is_read(one[0]) or person_answer.now() - one[1].at < SENT_FOR), key=lambda one: -one[1].at)
@@ -147,21 +154,10 @@ class Tasks:
         if task := self.task:
             self._marked, self.told = (_digest(task), min(max(self.marked(task) + step, 1), len(task.options))), ""
 
-    def _of_the_box(self, key: str, rows: list[Row]) -> list[Row]:
-        if not live(begun := self._begun.get(key, {})):
-            return []
-        runs = [row for row in rows if (process := row.session.pid) and begun["pid"] in (process, *self._ancestors(process))]
-        return runs or [row for row in rows if row.session.pid is None]
-
-    def _ancestors(self, process: int) -> list[int]:
-        if process not in self._above:
-            self._above[process] = lifecycle.ancestors(process)
-        return self._above[process]
-
     def asker(self, task: Task, view: View) -> Asker:
         tool = task.key.partition("-")[0]
         same = [row for row in [*view.beyond, *view.hidden, *view.rows] if row.session.tool == tool]
-        rows = {row.session.id: row for row in (self._of_the_box(task.key, same) if tool == "codex" else same) if row.session.id}
+        rows = {row.session.id: row for row in same if row.session.id}
         row = next((rows[one] for one in self.owners.get(task.key, []) if one in rows), None)
         unseen = row is None and not all(one.session.id for one in same)
         name = "earlier question" if task.key == NO_SESSION else team.called(row) if row else f"{TOOLS.get(tool, tool)}{'' if unseen else ' (closed)'}"
@@ -321,20 +317,25 @@ class Tasks:
         answer = self.answers.get(wanted) if wanted else None
         if task is None or answer is None or _id(task) != wanted:
             return None
-        row = self.asker(task, view).row
-        return (row.session, fill_in.words(task.number, _in_short(answer))) if row else None
+        asker = self.asker(task, view)
+        return (asker.row.session, fill_in.words(task.number, _in_short(answer))) if asker.row and asker.takes_text else None
 
     def takes_over(self, why: str | None) -> bool:
-        if self.chosen is None:
+        answer = self.answers.get(self.chosen) if self.chosen else None
+        if self.chosen is None or answer is None:
             return False
         if why is None:
-            self.handed.pop(self.chosen, None)
             self.told = HEARS
             return False
-        if why == fill_in.HOLDS and self.handed.get(self.chosen) == "":
+        if why and self._why(self.chosen) in fill_in.TYPED:
             return True
-        self.handed[self.chosen] = why
+        self.handed[self.chosen] = answer.at, why
         return not why
+
+    def _why(self, one: Id) -> str | None:
+        answer = self.answers.get(one)
+        at, why = self.handed.get(one, (None, None))
+        return why if answer and answer.at == at else None
 
     def _drop(self, one: Id) -> Field | None:
         self._meant.pop(one, None)
@@ -371,8 +372,10 @@ class Tasks:
             self.told = _said(SourceError(person_give.ONLY_A_PERSON))
             return
         try:
+            was_typed = self._why(_id(task)) in fill_in.TYPED
             person_give.take_back(task)
-            self.told = TAKEN_BACK + (STILL_THERE if self.handed.pop(_id(task), None) == "" else "")
+            self.handed.pop(_id(task), None)
+            self.told = TAKEN_BACK + (STILL_THERE if was_typed else "")
         except (SourceError, OSError) as error:
             self.told = _said(error)
         self._again()
@@ -472,7 +475,7 @@ class Tasks:
 
     def _goes_on(self, task: Task, view: View) -> bool:
         answer = self.answers.get(_id(task))
-        return self.entered and answer is not None and answer.how != REMOVED and self.asker(task, view).row is not None
+        return self.entered and answer is not None and answer.how != REMOVED and self.asker(task, view).takes_text
 
     def opened(self, view: View, now: float) -> Opened:
         task = self.task
@@ -584,9 +587,11 @@ class Tasks:
         return [*said, *team.wrapped("Not read yet. [u] takes it back.", width, 2), *self._way_there(task, answer, asker, width)]
 
     def _way_there(self, task: Task, answer: Answer, asker: Asker, width: int) -> list[Line]:
-        why = self.handed.get(_id(task))
-        if why is None or asker.row is None:
-            return team.wrapped(asker.way if asker.row is None else "", width, 3, GREY)
+        why = self._why(_id(task)) if asker.takes_text else UNSEEN if asker.tool == "claude" else fill_in.BY_HAND
+        if asker.tool == NO_SESSION or asker.has_ended:
+            return team.wrapped(asker.way, width, 3, GREY)
+        if why is None or answer.how == REMOVED:
+            return team.wrapped(REMOVED_WAY if answer.how == REMOVED else "", width, 3, GREY)
         if not why or why in fill_in.READS_LATER:
             return team.wrapped(why or IN_THE_LINE, width, 4)
         return [Line(""), *team.wrapped(f"{why}.", width, 5), Line(""), *team.wrapped(TO_COPY, width, 2), *_quoted(fill_in.words(task.number, _in_short(answer)), width)]
