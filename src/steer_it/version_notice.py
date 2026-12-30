@@ -27,6 +27,7 @@ def installed() -> Installed | None:
     interpreter = doctor.installed_interpreter()
     if interpreter is None:
         return None
+    interpreter = os.path.join(os.path.realpath(os.path.dirname(interpreter)), os.path.basename(interpreter))
     try:
         said = subprocess.run([interpreter, "-P", "-m", "steer_it", "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=ANSWERS_WITHIN)
     except OSError, subprocess.SubprocessError, ValueError:

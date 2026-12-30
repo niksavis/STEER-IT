@@ -49,6 +49,18 @@ class TheLine(Installs):
         self.assertEqual(self.line(), "STEER-IT 0.0.25 is installed, and this cockpit runs 0.0.24")
         self.assertEqual(self.line(False), "STEER-IT 0.0.25 is installed, this cockpit runs 0.0.24: press q, then run steer")
 
+    def test_the_program_to_load_is_the_one_in_the_folder_of_its_version_and_not_behind_the_link_that_the_next_update_moves(self):
+        self.installs("STEER-IT 0.0.25")
+        versions = self.bin.parent / "versions"
+        real = versions / "new" / "bin"
+        real.mkdir(parents=True)
+        (real.parent / "pyvenv.cfg").touch()
+        for name in ("python", "steer"):
+            (self.bin / name).replace(real / name)
+        (self.bin.parent / "tool").symlink_to(real.parent)
+        (self.bin / "steer").symlink_to(self.bin.parent / "tool" / "bin" / "steer")
+        self.assertEqual(version_notice.newer(), version_notice.Installed(str(real.resolve() / "python"), "0.0.25"))
+
     def test_no_line_without_a_version_that_is_newer(self):
         for says, code in (("STEER-IT 0.0.23", 0), ("STEER-IT 0.0.25rc1 x", 0), ("STEER-IT, run from its source folder, without a version", 0), ("STEER-IT 0.0.25", 1), ("", 0)):
             with self.subTest(says=says, code=code):
