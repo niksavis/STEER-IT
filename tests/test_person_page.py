@@ -120,6 +120,14 @@ class Shows(Page):
         self.opens()
         self.assertEqual(self.page.task.text, FOLDER.text)
 
+    def test_a_session_that_began_a_new_conversation_keeps_its_name_in_an_open_list(self):
+        self.add(PLUM, RELEASE)
+        self.assertRegex(self.opens(), r"decide +plum +0m")
+        self.view = view_of(Session(Group.WORKING, "claude", "plum", "/tmp", "reads the plan", self.wall - 60, id="plum-2"))
+        self.assertRegex(self.text(), r"Claude Code \(closed\)")
+        person_box.goes_on(PLUM, "plum-2")
+        self.assertRegex(self.text(), r"decide +plum +0m")
+
     def test_control_characters_of_a_task_never_reach_the_screen(self):
         task = self.add(PLUM, RELEASE)
         path = person_box.root() / PLUM / person_box.TASKS / f"{task.number}.json"

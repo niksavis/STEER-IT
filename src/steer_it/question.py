@@ -23,6 +23,7 @@ START = ",;:()[]{}\"'`*"
 END = START + "!." + chr(0x2026)
 NOT_YET = "No answer yet. To go on waiting, run steer ask --wait again. The open tasks:"
 NOT_CLOSED = "the task box of the session that asked cannot be changed"
+LOST = "The answer of the person to task {number} cannot be read. To ask again, run steer ask --keep {number} --note TEXT"
 REMOVED = "The person closed it without an answer."
 NO_BOX = "this session has no task box. STEER-IT opens one when it starts a session: steer start --tool codex, or steer start NAME --tool copilot"
 FLAGS = {
@@ -84,7 +85,7 @@ def _read(asks: Asker, waits: bool, as_json: bool) -> None:
     with person_answer.reading(asks.box) as answers:
         read = {task.number for task in answers}
         still = [task for task in person_box.tasks(asks.box) if task.is_open or (task.answered and task.number not in read and not person_answer.is_read(task))]
-        rows = [*map(_answered, answers), *([] if in_time or answers else [NOT_YET]), *map(_told, still)]
+        rows = [*map(_answered, answers), *([] if in_time or answers else [NOT_YET]), *map(_told, still), *(LOST.format(number=task.number) for task in still if task.answered and not person_answer.of(task))]
         _print("\n".join(rows) or "No open task for the person.", [*answers, *still], as_json)
 
 
