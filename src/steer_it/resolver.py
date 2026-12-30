@@ -20,7 +20,7 @@ IGNORE_ALL = b"*\n"
 
 
 class NoWorkspace(SourceError):
-    pass
+    next_step = "steer workspace init FOLDER"
 
 
 class OldWorkspace(SourceError):
@@ -139,12 +139,12 @@ def workspace(start: Path) -> Path:
     found = workspaces(start)
     if not found:
         if old := _holders(start, OLD_FILE):
-            raise OldWorkspace(f"the workspace {old[0]} has no {FILE}. STEER-IT no longer reads {OLD_FILE}. Run steer workspace init {shlex.quote(str(old[0]))}, then copy the [[project]] entries into {FILE}")
+            raise OldWorkspace(f"the workspace {old[0]} has no {FILE}. STEER-IT no longer reads {OLD_FILE}. Run steer workspace init {shlex.quote(str(old[0]))}, then copy the [[project]] entries into {FILE}", next_step=f"steer workspace init {shlex.quote(str(old[0]))}")
         raise NoWorkspace(f"no STEER-IT workspace at or above {start}: no folder holds {FILE}. Make one with: steer workspace init FOLDER")
     if len(found) > 1:
         raise SourceError(f"two STEER-IT workspaces hold {start}: {found[0]} and {found[1]}. Keep one {FILE} and remove the other")
     if not workspace_file(found[0]).is_file():
-        raise NoWorkspace(f"the main checkout {found[0]} has no {FILE}. Make it with: steer workspace init {shlex.quote(str(found[0]))}")
+        raise NoWorkspace(f"the main checkout {found[0]} has no {FILE}. Make it with: steer workspace init {shlex.quote(str(found[0]))}", next_step=f"steer workspace init {shlex.quote(str(found[0]))}")
     projects(found[0])
     return found[0]
 

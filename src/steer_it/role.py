@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TypeGuard
 
 from steer_it import bring, claude, codex, coordinator, decide_repo, idle, lifecycle, needs, privacy, resolver, role_holder, seat
-from steer_it.session import EVENTS, NAMES, ROLES, Group, Session, SourceError, own_program, private, state_folder
+from steer_it.session import EVENTS, NAMES, ROLES, Group, Session, SourceError, WrongUse, own_program, private, state_folder
 from steer_it.transcript import newest_records
 
 FOLDER = Path(".agents") / "roles"
@@ -62,10 +62,10 @@ class NoRoleFile(SourceError):
 
 def check(tool: str, role: str, name: str | None, agent: str | None, cwd: Path | None = None, environ: Mapping[str, str] | None = None, in_cockpit: bool = False) -> Path | None:
     if not NAME.fullmatch(role):
-        raise SourceError(f"steer start refuses --role {role!r}: a role is letters, digits, - and _ only, as in --role reviewer")
+        raise WrongUse(f"steer start refuses --role {role!r}: a role is letters, digits, - and _ only, as in --role reviewer")
     kind = role.casefold()
     if agent:
-        raise SourceError("steer start takes --role or --agent, not both. Run: steer start NAME --role ROLE")
+        raise WrongUse("steer start takes --role or --agent, not both. Run: steer start NAME --role ROLE", next_step="steer start NAME --role ROLE")
     if kind == ORCHESTRATOR:
         _one_orchestrator(in_cockpit)
     here = Path(cwd or os.getcwd())
