@@ -241,6 +241,26 @@ class TakesAnswers(Page):
         self.press(UP, ESCAPE, ENTER)
         self.assertIn("> [2]", self.text())
 
+    def test_a_task_takes_the_whole_small_window_when_it_needs_it_and_shows_all_options(self):
+        long = Task(DECIDE, "May I merge the pull request of the zebra page?", why="Both reviews say PASS", options=("Yes", "No, I look at it first", "No, on Thursday", "Never"), recommended=4, commands=("gh pr merge 12 --merge", "git push origin v2"))
+        for size in ((80, 24), (60, 20), (110, 24)):
+            with self.subTest(size):
+                self.page = person_page.Tasks()
+                key = f"claude-{size[0]}"
+                self.one(key, long, size)
+                said = self.text(*size)
+                for number, option in enumerate(long.options, 1):
+                    self.assertRegex(said, rf"\[{number}\]  {option}")
+                self.assertIn("> [4]", said)
+                for number, option in enumerate(long.options, 1):
+                    (line,) = [line for line in self.picture(*size) if f"[{number}]  {option}" in line.text]
+                    at = line.text.index(option)
+                    self.assertEqual([style for start, end, style in line.marks if start <= at < end and style == person_page.SELECTED_LINE], [person_page.SELECTED_LINE] if number == 4 else [])
+                    self.assertIn(str(number), [key for start, end, key in line.keys if start <= at < end])
+                self.assertEqual(self.page.last, 0)
+                self.press(ENTER, size=size)
+                self.assertEqual(self.given(key), [(CHOSEN, 4, "Never")])
+
     def test_a_decision_shows_each_command_that_it_approves(self):
         size = (80, 24)
         said = self.one(PLUM, Task(DECIDE, "May I merge it?", options=("Yes", "No"), recommended=1, commands=("gh pr merge 12 --merge", "git push origin v2")), size) and self.text(*size)

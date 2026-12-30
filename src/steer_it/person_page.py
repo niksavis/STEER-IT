@@ -354,12 +354,18 @@ class Tasks:
 
         def fill(width: int, room: int) -> list[Line]:
             self.beside = width >= BESIDE
-            told = [Line(f" {line.text}", BOLD) for line in team.wrapped(self.told, width - 2, 2)] if self.told else []
+            told = self._told(width)
             return [*self._filled(task, asker, view, now, width, room - len(told)), *told][:room]
 
+        def needs(width: int) -> int:
+            return len(self._detail(task, asker, width - 4, now)[0]) + len(self._told(width)) if task and asker else 0
+
         if entered and task and asker:
-            return Opened(f"{asker.name} {HEADS[task.kind]}", self._from(asker, task, now), "[Esc] stop writing" if self.typing else "[Esc] list", fill, 999, self.typing)
+            return Opened(f"{asker.name} {HEADS[task.kind]}", self._from(asker, task, now), "[Esc] stop writing" if self.typing else "[Esc] list", fill, 999, self.typing, needs=needs)
         return Opened(f"{TITLE}: {len(self.asked)}", "", f"[Esc] {team.back(view)}", fill, 999)
+
+    def _told(self, width: int) -> list[Line]:
+        return [Line(f" {line.text}", BOLD) for line in team.wrapped(self.told, width - 2, 2)] if self.told else []
 
     def _filled(self, task: Task | None, asker: Asker | None, view: View, now: float, width: int, room: int) -> list[Line]:
         if room < 1:
@@ -426,7 +432,7 @@ class Tasks:
         lines += team.wrapped(f"Why: {task.why}", width, MOST_LINES) if task.why else []
         lines += team.wrapped(f"Still open: {task.kept}", width, MOST_LINES) if task.kept else []
         lines += [Line(f"Record {visible(task.record)}", GREY)] if task.record else []
-        lines += [Line(""), *([Line(EXACTLY)] if task.kind == DECIDE else []), *(line for command in task.commands for line in _command(command, width))] if task.commands else []
+        lines += [Line(""), *([Line(f" {EXACTLY}")] if task.kind == DECIDE else []), *(line for command in task.commands for line in _command(command, width))] if task.commands else []
         marked = self.marked(task) if self.entered and task.is_open and not self.typing else 0
         lines += [Line(""), *(line for number, option in enumerate(task.options, 1) for line in _choice(number, option, number == task.recommended, number == marked, width))] if task.options else []
         end = len(lines)
@@ -521,8 +527,8 @@ def _choice(number: int, option: str, good: bool, marked: bool, width: int) -> l
         start = f"{'>' if marked else ' '} {key} " if place == 0 else " " * 6
         mark = extra if place == len(said) - 1 else ""
         whole = f"{start}{text}{mark}"
-        marks = () if marked else (*(((2, 2 + len(key), BOLD),) if place == 0 else ()), *(((len(whole) - len(mark), len(whole), RUNS),) if mark else ()))
-        lines.append(Line(whole, SELECTED_LINE if marked else "", marks, keys=((2, len(whole), str(number)),)))
+        marks = ((0, len(whole), SELECTED_LINE),) if marked else (*(((2, 2 + len(key), BOLD),) if place == 0 else ()), *(((len(whole) - len(mark), len(whole), RUNS),) if mark else ()))
+        lines.append(Line(whole, "", marks, keys=((2, len(whole), str(number)),)))
     return lines
 
 

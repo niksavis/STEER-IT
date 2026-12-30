@@ -27,6 +27,7 @@ class Opened:
     typing: bool = False
     mode: str = stage.LIST
     least: int = 0
+    needs: Callable[[int], int] = lambda width: 0
 
 
 def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bottom: list[Line], past: live.Feed | None = None, note: str = "", opened: Opened | None = None) -> Screen:
@@ -40,6 +41,7 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
     own = [replace(line, style=f"1;{CALL_EDGE}") if place == 0 else line for place, line in enumerate(cockpit.told_lines(view.asks, columns, max(rows - 4 - len(bottom), 1)))] if view.asks else []
     room = max(rows - 1 - len(bottom) - len(own), 0)
     above = room if opened is None else min(len(view.rows), max(room - 1 - opened.wants, room // 3))
+    above = 0 if opened is not None and opened.needs(columns) > room - 1 - above else above
     row = view.selected()
     asks, read = team.call_lines(row, columns - 4, max(above // 2, above - len(view.rows), 4)) if row and row.prompts and above >= 8 else ([], [])
     view.covered = opened is not None
@@ -102,6 +104,12 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
         wider = next((most for most in range(min(low, opened.least), least, -1) if not listing.hides(listing.plan(stand, room - most, one_line=True))), least)
         plan, low = _listed(stand, room, low, wider, one_line=True)
         low = 0 if docked else room - plan.height
+        if not docked and opened.needs(columns - 2) > low - 2:
+            attention.draw(canvas, 0, 1, stand)
+            _box(canvas, 1, end - 1, opened, stand)
+            lines = canvas.lines()
+            lines[end : end + len(warned)] = warned
+            return Screen(lines, [])
     drawn, view.details = view.details, details
     shown = attention.draw(canvas, 0, high, stand, listing.ended(stand) if columns >= 100 and not view.ended else 0)
     view.details = drawn
