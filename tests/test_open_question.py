@@ -160,11 +160,11 @@ class Open(unittest.TestCase):
                 self.assertEqual([self.asked(), self.asked(idle=True)], ["", ""])
 
     def test_a_later_question_replaces_the_first_one(self):
-        self.add(says(ASKS, 1), NOT_THE_PERSON["another session"], says("May I lock the shed?", 9), NOT_THE_PERSON["a hook"])
-        self.assertEqual(self.open.of(self.path, False), ("May I lock the shed?", 9.0))
+        self.add(says(ASKS, 1), NOT_THE_PERSON["another session"], says("Is the shed locked?", 9), NOT_THE_PERSON["a hook"])
+        self.assertEqual(self.open.of(self.path, False), ("Is the shed locked?", 9.0))
 
     def test_a_question_before_the_next_call_of_the_same_turn_is_not_open(self):
-        self.add(prompt(origin=HUMAN), says("May I lock the shed?"), CALL, RESULT, NOT_THE_PERSON["another session"])
+        self.add(prompt(origin=HUMAN), says("Is the shed locked?"), CALL, RESULT, NOT_THE_PERSON["another session"])
         self.assertEqual([self.asked(), self.asked(idle=True)], ["", ""])
 
     def test_a_line_that_is_only_half_written_is_read_when_it_is_whole(self):
@@ -200,11 +200,36 @@ REQUESTS = {
     "yes or no behind it": "Dig it now? Yes or no.",
     "a request behind the word that nothing is to do": "You don't need to do anything today. Would you like a bench by the pond?",
     "a quote inside a request": 'Do you approve the sign "Who left the gate open?" for the shed?',
+    "a short form of ask": "Is it OK to cut the hedge? It is dry enough now.",
+    "a question about the reader": "Does that work for you? The pond can wait.",
+    "objections": "Any objections? The spade is ready.",
+    "a short sound": "Sound good? The spade is ready.",
+    "an offer": "Want to see the pond first? It is full.",
+    "a polite form": "Mind if I move the bench? It stands in the sun.",
+    "shall": "Shall the hedge go? It is old.",
+    "can we": "Can we move the pond? It leaks.",
+    "could I": "Could I borrow the ladder? The roof leaks.",
+    "did you": "Did you order the seed? The bed is ready.",
+    "are you": "Are you happy with the bench? The paint is still wet.",
+    "have you": "Have you a key for the shed? It is shut.",
+    "do we": "Do we keep the old gate? The new one is here.",
+    "your call": "North or south, your call? Both beds are dug.",
+    "an abbreviation": "Should I plant a herb, e.g. mint? The bed is dug.",
+    "an abbreviation at the end": "Should I plant a herb, e.g. Mint?",
+    "a line break inside": "The gate is painted.\nDo you want me to cut the old hedge and\nkeep the roses? Both are dry.",
+    "choices that ask": "Should I:\n- cut the hedge now?\n- wait for the rain?",
+    "a choice that does nothing": "Should I add the bench?\n- yes, add it\n- no action",
+    "a fact at the end": "I need one fact before I go on. What is the name of the gardener?",
+    "a fact with short choices": "The beds are dug. How many pears?\n- two\n- four",
+    "a fact with yes or no below": "The gate is painted. Is the shed locked?\n\nYes or no.",
+    "a joke at the end has the form of a question": "The scarecrow is up. Who hired this guy?",
 }
 SILENT = {
-    "the joke of the record": "The Orchestrator runs the entire building and he does not have a MAILBOX, chat. Sir, where do we put your letters?",
-    "a joke": "The scarecrow is up. Who hired this guy?",
-    "a joke with a request word in the sentence before": "You can walk on the grass now. What is its name again?",
+    "the joke of the record": "You do not need to do anything now.\n\nThe Orchestrator runs the entire building and he does not have a MAILBOX, chat. Sir, where do we put your letters?",
+    "a joke": "Who hired this guy? The scarecrow is up.",
+    "a joke with a request word in the sentence before": "You can walk on the grass now. What is its name again? The goat ate the sign.",
+    "a question that its next sentence answers": "Should the gate stay open? Yes, the sign says that, so it does now.",
+    "a request form that its next sentence answers": "The pump works. Do I understand it? Absolutely not.",
     "a list of done work": "What changed?\n- the hedge is cut\n- the pond is full",
     "an answer of its own": "**Is it safe?** Yes. I read the label of the tin.",
     "nothing to do behind it": "Should the pond get fish? I decided no.\n\nYou have to do nothing.",
@@ -214,12 +239,24 @@ SILENT = {
     "a block of code": "This is the script:\n```\nshall I go on?\n```",
     "a request far above": "Shall I dig?\n\n" + "\n\n".join(f"The bed {number} is dug." for number in range(12)),
 }
+SHORT_REQUESTS = """
+North or south? Which of them? Which one? Your call? Your choice? Your pick? What will you plant? What would you plant? What can you lift? What could you lift? Can I dig? Could we dig?
+Do I dig? You would like pears? You'd like pears? Is this for you? Want me there? Want to dig? Is it ok? Is that okay? Is this fine? Sounds good? Looks right? Is it all right? Look good?
+Ok? Okay? Go? Agree? Agreed? Approve? Approved? Proceed? Continue? Ready? Merge? Push? Publish? Release? Delete? Any objection? Any preference? Any preferences? Any concern? Any concerns? Any thoughts?
+"""
+ANSWERS = "Yes. Yep. No. Nope. Never. Absolutely. Definitely. Certainly. Of course. Probably not. Certainly not. Definitely not. Of course not."
+NOTHING = (
+    "Nothing for you today. Nothing else for you. Nothing you need. Nothing you have to dig. Nothing you must dig. Nothing needed. Nothing is needed. Nothing waits. Nothing to do. No action. "
+    "You do not need to do it. You don't have to answer. You have to do nothing. You must do nothing. You need to do nothing. You do nothing."
+)
 OLD_RULE = {
     "Die Hecke ist fertig. Soll ich jetzt den Teich graben?": True,
     "Der Teich ist voll.\n\nWer hat den Zaun gestrichen?": True,
     "Der Teich ist voll. Was soll ich als n\u00e4chstes tun?": True,
     "De vijver is klaar. Zal ik nu de heg knippen?": True,
     "Soll ich den Teich graben? Der Spaten steht schon bereit.": False,
+    "Ich habe die und this im Schild ersetzt. Passt das so f\u00fcr dich?": True,
+    "Or qui a pris la pelle? Je ne sais pas.": False,
     "生け垣は終わりました。池を掘りますか？": True,
 }
 
@@ -230,6 +267,14 @@ class Closing(unittest.TestCase):
             for name, answer in cases.items():
                 with self.subTest(name=name):
                     self.assertEqual(bool(transcript.shown_question(answer)), asks)
+
+    def test_each_form_of_a_request_an_answer_and_nothing_to_do_is_known(self):
+        for request in transcript.SENTENCE.split(SHORT_REQUESTS.strip()):
+            with self.subTest(request=request):
+                self.assertTrue(transcript.shown_question(f"{request} The bed is what you see and the gate is shut."))
+        for silent in (f"Should the pond get fish? {said} The gate is shut." for said in transcript.SENTENCE.split(ANSWERS + " " + NOTHING)):
+            with self.subTest(silent=silent):
+                self.assertEqual(transcript.shown_question(silent), "")
 
     def test_codex_and_copilot_answers_are_read_whole(self):
         for name, answer in (REQUESTS | SILENT).items():

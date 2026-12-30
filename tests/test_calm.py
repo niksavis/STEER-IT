@@ -137,7 +137,7 @@ class Calm(unittest.TestCase):
             ("two records, claude", claude_said(NORTH, PLANTED)),
             ("two records, copilot", copilot_said(*copilot_answered(NORTH, PLANTED))),
             ("a question that is no request", codex_said("Who hid the ladder? The shed is empty.")),
-            ("a joke", copilot_said(*copilot_answered("The scarecrow is up. Who hired this guy?"))),
+            ("a joke", copilot_said(*copilot_answered("Who hired this guy? The scarecrow is up."))),
         ):
             with self.subTest(case=case):
                 self.assertEqual((one.group, cockpit.asked(viewed([one]).rows[0])), (Group.IDLE, ""))

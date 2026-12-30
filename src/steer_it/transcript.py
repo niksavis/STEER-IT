@@ -16,24 +16,27 @@ IN_BRACKETS = re.compile(r"\s*\([^()]*\)$")
 ASKS_FOR = r"(?:(?:just|please)\s+)?(?:(?:say|answer|reply|type)\s+)?"
 SHORT_CHOICE = re.compile(rf"(?<=[?？])[*_]*\s+{ASKS_FOR}(?:yes\s+or\s+no|yes\s?/\s?no|y/n|[A-H](?:,\s?[A-H])*,?\s+or\s+[A-H])[.!]?[\s*_]*$", re.IGNORECASE)
 BOLD = re.compile(r"(?<!\*)\*\*(?!\*)")
-CHOICES, CHOICE_WORDS = 6, 4
+CHOICES, CHOICE_WORDS, LISTED_WORDS = 6, 4, 2
 PARAGRAPHS = 12
-SENTENCE = re.compile(r"(?<=[.!?？])[*_)]*\s+")
-QUOTED = re.compile(r"\"[^\"\n]*\"|“[^”\n]*”|`[^`\n]*`|(?<!\w)'[^'\n]*'(?!\w)")
+SENTENCE = re.compile(r"(?<=[.!?？])(?<!\b\w\.)(?<!\bvs\.)[*_)]*\s+")
+QUOTED = re.compile(r"\"[^\"\n]{0,200}\"|“[^”\n]{0,200}”|`[^`\n]{0,200}`|(?<!\w)'[^'\n]{0,200}'(?!\w)")
 FIRST_WORDS = "ok|okay|go|agreed?|approved?|proceed|continue|ready|merge|push|publish|release|delete"
+GOOD = "(?:ok|okay|fine|good|right|all right)"
 REQUEST = re.compile(
-    r"\b(?:may|shall|should|or|(?:can|could) (?:i|we)|(?<!where )(?<!why )do (?:i|we)|(?:do|would|will|did|can|could|are|have) you"
-    rf"|you(?:['’]d| would) like|want me to|which (?:one|of)|your (?:call|choice|pick))\b|^\W*(?:{FIRST_WORDS})\b",
+    r"\b(?:may|shall|should|or|(?:can|could) (?:i|we)|(?<!where )(?<!why )(?<!how )do (?:i|we)|(?:do|would|will|did|can|could|are|have) you"
+    rf"|you(?:['’]d| would) like|for you|want (?:me|to)|mind if|which (?:one|of)|your (?:call|choice|pick)|(?:it|that|this|sounds?|looks?) {GOOD})\b"
+    rf"|^\W*(?:{FIRST_WORDS}|any (?:objections?|preferences?|concerns?|thoughts))\b",
     re.IGNORECASE,
 )
 WHICH = re.compile(r"^\W*which\b", re.IGNORECASE)
 ADVICE = re.compile(r"^\W*(?:if (?:yes|no)|i (?:recommend|suggest)|my (?:recommendation|advice|suggestion))\b", re.IGNORECASE)
+ANSWER = re.compile(r"^\W*(?:(?:yes|yep|no|nope|never|absolutely|definitely|certainly|of course)[.,!:;]|(?:absolutely|definitely|certainly|of course|probably) not\b)", re.IGNORECASE)
 NOTHING_TO_DO = re.compile(
     r"\b(?:nothing (?:else )?(?:for you|you (?:need|have|must)|(?:is )?(?:needed|waits|to do))|no action"
     r"|you (?:do not|don['’]t) (?:need|have) to (?:do|answer)|you (?:(?:have|must|need) (?:to )?)?do nothing)\b",
     re.IGNORECASE,
 )
-ENGLISH = frozenset("the and this that what who where why how which his your you it with not does they said says wrote".split())
+ENGLISH = frozenset("the and this that what who where why how which his your you it with not does they said says wrote are were been have has had would should could did done of for from my we can shall may".split())
 ENGLISH_SHARE = 8
 
 
@@ -106,21 +109,47 @@ def is_classed(line: str) -> bool:
 
 
 def _request_at(written: list[str]) -> int | None:
-    fence, found, read = False, None, []
-    for at, line in enumerate(written):
-        fence ^= line.strip().startswith("```")
-        if not fence and line.strip() and not line.strip().startswith((">", "|", "```")):
-            read.append((at, QUOTED.sub("x", line)))
-    for at, line in read[-PARAGRAPHS:]:
+    read = _paragraphs(written)[-PARAGRAPHS:]
+    if not _is_english(" ".join(line for _, line in read)):
+        return _question_at(written)
+    found, rests = None, False
+    for at, line in read:
         sentences = SENTENCE.split(line)
         for said, after in zip(sentences, [*sentences[1:], ""], strict=True):
-            if NOTHING_TO_DO.search(said):
-                found = None
+            nothing, lead = NOTHING_TO_DO.search(said), MARKDOWN_LEAD.match(said)
+            if nothing and not ends_with_a_question(said) and not (lead and nothing.start() == lead.end()):
+                found, rests = None, True
             asks = REQUEST.search(said) or ADVICE.search(after) or (WHICH.search(said) and not after)
-            if ends_with_a_question(said) and asks:
+            if ends_with_a_question(said) and asks and not ANSWER.search(after):
                 found = at
         found = at if SHORT_CHOICE.search(line) else found
-    return found if found is not None or _is_english(" ".join(line for _, line in read[-PARAGRAPHS:])) else _question_at(written)
+    return _closing(read) if found is None and not rests else found
+
+
+def _closing(read: list[tuple[int, str]]) -> int | None:
+    at, line = next(((at, line) for at, line in reversed(read) if not _is_choice(line)), (None, ""))
+    return at if ends_with_a_question(line) else None
+
+
+def _is_choice(line: str) -> bool:
+    listed = MARKDOWN_LEAD.match(line)
+    short = listed and len(line[listed.end() :].split()) <= LISTED_WORDS
+    return not ends_with_a_question(line) and bool(short or SHORT_CHOICE.search(f"? {line}"))
+
+
+def _paragraphs(written: list[str]) -> list[tuple[int, str]]:
+    fence, read = False, list[tuple[int, str]]()
+    for at, line in enumerate(written):
+        text = line.strip()
+        fence ^= text.startswith("```")
+        if fence or not text or text.startswith((">", "|", "```")):
+            continue
+        before = read[-1][1] if read and read[-1][0] == at - 1 else ""
+        if before and "?" not in before and before[-1] not in ".!:*" and not MARKDOWN_LEAD.match(text):
+            read[-1] = (at, f"{before} {QUOTED.sub('x', text)}")
+        else:
+            read.append((at, QUOTED.sub("x", text)))
+    return read
 
 
 def _is_english(text: str) -> bool:
