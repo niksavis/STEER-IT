@@ -337,6 +337,10 @@ class Opener:
         except (engine.EngineError, OSError, subprocess.SubprocessError):
             return None
 
+    def running(self, session: Session) -> engine.Handle | None:
+        window = self._window(session)
+        return window.handle if window is not None and not window.ended else None
+
     def cockpit_shown(self) -> bool:
         if self.hosting is None:
             return True

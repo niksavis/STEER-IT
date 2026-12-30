@@ -19,10 +19,10 @@ SOURCE = Path(controls.__file__).resolve().parent
 KEYS = {
     "Up": cockpit.UP, "Down": cockpit.DOWN, "Left": start_panel.LEFT, "Right": start_panel.RIGHT, "PgUp": (cockpit.PAGE_UP,), "PgDn": (cockpit.PAGE_DOWN,),
     "Home": cockpit.HOME, "End": cockpit.END, "Enter": start_panel.ENTER, "Tab": ("\t",), "Shift+Tab": (start_panel.BACK_TAB,), "Space": (" ",), "Esc": ("\x1b",),
-    "Del": ("\x1b[3~",), "Backspace": start_panel.ERASE, "Ctrl+U": ("\x15",), "Ctrl+R": ("\x12",), "F6": ("\x1b[17~",), "F7": ("\x1b[18~",), "F8": ("\x1b[19~",), "F12": ("\x1b[24~",),
+    "Del": ("\x1b[3~",), "Backspace": start_panel.ERASE, "Ctrl+U": ("\x15",), "Ctrl+R": ("\x12",), "F6": ("\x1b[17~",), "F7": ("\x1b[18~",), "F8": ("\x1b[19~",), **{f"Alt+{number}": (engine.alt(number),) for number in range(5)}, "F12": ("\x1b[24~",),
 }
 IN_WORDS = {
-    "click on a session", "double click on a session", "click on a key name", "wheel", "click on a tab", "click on a task", "click", "a character", "a pasted text",
+    "click on a session", "double click on a session", "click on a key name", "wheel", "click on a tab", "click on a task", "click on an option", "click", "a character", "a pasted text",
     "any key", "any other key", "Ctrl+C", "F9", "F10",
 }
 BRANCHES = {
@@ -121,6 +121,11 @@ BRANCHES = {
     ("watch._watch", "tasks.open / in_handily or key == DOCK_KEY"): "tasks-session task-session",
     ("person_page.Tasks.opens_its_session", "return key in ENTER and self.shows_task and (not self.typing) and (self.task is not None) and handily.is_from(self.task)"): "tasks-handily task-handily",
     ("watch._watch", "tasks.open / key not in (mouse.KEY, team.ALL_KEYS, 'q')"): "tasks-others task-others",
+    ("watch._watch", "above.on / key == cockpit.FOR_YOU"): "above-open",
+    ("watch._watch", "above.on / key == CLOSE_KEYS[1]"): "docked-close",
+    ("watch._watch", "above.on / key != cockpit.NEXT_WAIT"): "docked-next",
+    ("above.Above.press", "key == WHOLE"): "above-hide",
+    ("above.Above.press", "key in NUMBERS"): "above-answer",
     ("person_page.Tasks.press", "key == cockpit.FOR_YOU"): "task-back task-text-stop",
     ("person_page.Tasks.press", "key == ESCAPE"): "tasks-close task-back",
     ("person_page.Tasks.press", "key == KEY"): "tasks-close task-close",
@@ -136,6 +141,7 @@ BRANCHES = {
 }
 GIVE_NO_MEANING = {"watch.Aim.pressed", "watch.Digits.pressed"}
 READ_ANOTHER_WAY = {
+    "above.Above.press: NUMBERS.index(key)",
     "person_page.Tasks._go: key in ways", "person_page.Tasks._go: key in {**ways, **pages}", "person_page.Tasks._go: ways[key]", "person_page.Tasks._go: {**ways, **pages}[key]", "person_page.Tasks._pick: key.removeprefix(PICK)",
     "person_page.Tasks._type: key.removeprefix(PASTED)", "person_page.Tasks._type: key.startswith(PASTED)", "person_page.Tasks.press: int(key)", "person_page.Tasks.press: key.startswith(PICK)",
     "goal_form.Form._answered: key in steps", "goal_form.Form._answered: steps[key]", "goal_form.opened: KEYS[key]", "goal_form.Field.put: self.text[:self.at] + text", "goal_form.Field.put: len(text)", "watch.Starter._fill: key.startswith(start_panel.PASTED)", "watch.Starter._fill: key.removeprefix(start_panel.PASTED)", "goal_form.Field.press: len(key)", "goal_form.Field.press: key.isprintable()", "watch._watch: key in goal_form.KEYS",
@@ -147,8 +153,8 @@ SCROLLS_GOALS = "goals-open-one goals-line goals-page goals-end goals-project"
 IN_TASKS, IN_TASK = "tasks-close tasks-line tasks-page tasks-open-one tasks-answer", "task-back task-close task-read task-choose task-enter task-write task-remove task-take-back"
 TYPES = "task-text-type"
 CHANGES_GOALS, READS_ON = "goals-add goals-change goals-finish", "goal-read"
-MOUSE = {"wheel": "choose-wheel goals-line keys-click tasks-line task-read task-text-read", "open": "open goals-click tasks-click", "key": "press-by-click goals-others tasks-others tasks-pick", "row": "choose-click goals-click tasks-click"}
-TMUX = {"F6": "tab-waiting", "F7": "tab-scroll docked-scroll", "F8": "tab-tasks", "F9": "tab-near", "F10": "tab-near", "F12": "tab-cockpit", "MouseDown1Status": "tab-click", "DoubleClick1Status": "tab-click", "TripleClick1Status": "tab-click"}
+MOUSE = {"wheel": "choose-wheel goals-line keys-click tasks-line task-read task-text-read above-read", "open": "open goals-click tasks-click", "key": "press-by-click goals-others tasks-others tasks-pick above-answer", "row": "choose-click goals-click tasks-click"}
+TMUX = {"F6": "tab-waiting", "F7": "tab-scroll docked-scroll", "F8": "tab-tasks", "F9": "tab-near", "F10": "tab-near", "F12": "tab-cockpit", "M-{number}": "above-answer above-hide", "MouseDown1Status": "tab-click", "DoubleClick1Status": "tab-click", "TripleClick1Status": "tab-click"}
 READS_THE_KEYBOARD = {"watch._pressed", "watch._until_released"}
 ROWS = {action.name: action for action in controls.ACTIONS}
 
@@ -384,7 +390,7 @@ class TestEachKeyHasAnEntry(unittest.TestCase):
         self.assertEqual(kinds, set(MOUSE))
 
     def test_each_key_that_tmux_takes_has_an_entry(self):
-        self.assertEqual(set(re.findall(r"^bind \{table\} (\S+)", engine.KEY_TABLES + engine.TOGGLE, re.MULTILINE)), set(TMUX))
+        self.assertEqual(set(re.findall(r"^bind \{table\} (\S+)", engine.KEY_TABLES + engine.TOGGLE + engine.ALT_NUMBER, re.MULTILINE)), set(TMUX))
 
     def test_the_keys_that_change_a_goal_are_the_ones_of_the_form(self):
         self.assertEqual(set(goal_form.KEYS), {token for name in CHANGES_GOALS.split() for token in tokens_of(name)})

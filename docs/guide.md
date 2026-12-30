@@ -70,6 +70,7 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `F6` | Go to the session that has waited longest, except the one you look at. It works from the list and from a tab. Pressed again, it goes on to the next one that waits. The key line names it only while another session waits |
 | `F9` `F10` | The previous or next tab. These keys do not reach the session: in a Codex tab, `F9` does not mute the voice |
 | `f` `F8` | Open the list of [the tasks that sessions have for you](#tasks-for-you). `F8` works from a tab too, so it does not reach the session: in a Codex tab, it does not turn the voice on or off |
+| `Alt+1` to `Alt+4`, `Alt+0` | While [a question stands above a session](#a-question-above-its-session): answer it, or hide it. At every other time these keys go to the session |
 | `F7` or the wheel | In a tab: show the earlier output. See [Scroll back and copy](#scroll-back-and-copy) |
 | `h` | Show or hide idle Codex helpers. A helper that has work or a question stays visible |
 | `w` | The same as `F6` in the list |
@@ -108,6 +109,20 @@ Press `f`, or `F8` from a tab. The list has the open tasks of all sessions, also
 The list also shows the open tasks of handily, a plugin of Claude Code, each with the mark `(handily)`. You answer such a task in its session: press `Enter` on the open task and the tab of that session opens. STEER-IT only reads the board files of handily, at most every 5 seconds and at most the newest 200 files, and changes none. A task of a session that was silent for 7 days, or that ended, leaves the list. A file that STEER-IT cannot read is counted under the list with the reason.
 
 An answer counts only when the end of the task was on the screen for 0.4 seconds. So a key that you meant for something else answers nothing. After you answer, the task shows what was sent, and `not read yet` or the time when the session read it.
+
+### A question above its session
+
+When you go to the tab of a session that has an open question for you, the question stands above the session: its text, the reason, the options and the mark `recommended`. This happens each time you open that tab, until the question has an answer. Your keys still go to the session, so you can type there as before. A task of the kind do, and a task of handily, does not show there.
+
+| Key | What it does |
+| --- | --- |
+| `Alt+1` to `Alt+4` or a click on the option | Send this option. The question leaves the screen, and nothing is typed into the session |
+| `F8` | Open the question on the page of the tasks, to answer in your own words. After an answer, take it back there with `u` |
+| `Alt+0` | Show the session in the whole window until you change the tab |
+| The wheel on the question | Scroll a question that is longer than its place |
+| `F12` | Go to the list of the sessions |
+
+The session keeps at least 8 rows. In a window that is too low for that and the question, the session shows alone, and the question waits in the list. When a session has more than one open question, they come one after the other.
 
 ### Open a terminal tab
 

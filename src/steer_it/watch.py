@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, cockpit_turn, codex, consent, copilot, engine, exchange_notice, goal, goal_form, goal_page, goal_propose, goal_yes, goals as goal_records, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, person_box, person_page, privacy, progress, prompts, resolver, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
+from steer_it import above as above_page, asked, cells, claude, cockpit, cockpit_act, cockpit_state, cockpit_turn, codex, consent, copilot, engine, exchange_notice, goal, goal_form, goal_page, goal_propose, goal_yes, goals as goal_records, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, person_box, person_page, privacy, progress, prompts, resolver, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
 from steer_it.cockpit_rules import Place
 from steer_it.needs import collect, visible
 from steer_it.question import open_by, stamp
@@ -170,6 +170,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     signal.signal(signal.SIGWINCH, lambda *_: _wake(waker))
     goals = openings.Goals()
     tasks = person_page.Tasks(lambda: opener.hosting is not None and opening.of_an_agent(opener.hosting))
+    above = above_page.Above(opener, tasks)
     reading = False
     aim, digits = Aim(), Digits()
     marked: set[str] = set()
@@ -276,7 +277,10 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             coloured = view.tints
             kept.keep_tints(coloured)
         _first_look(starter, opener, view.selected() if reading else None)
-        if docking:
+        tasks.refresh()
+        if above.look(view, columns):
+            docking, fitted, drawn = opener.docked(), None, []
+        if docking and not above.on:
             chosen_row = view.selected()
             if rest.settled(chosen_row.session.id or chosen_row.session.tab or chosen_row.session.name if chosen_row else "", time.monotonic()):
                 opener.follow(chosen_row.session if chosen_row else None)
@@ -290,11 +294,10 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         share_of = partial(_share_of, view, feed, columns)
         if not docking:
             opener.share, opener.tall, fitted = share_of(rows), rows, None
-        elif size != fitted:
+        elif not above.on and size != fitted:
             opener.fit(share_of)
             fitted = size
         typing = docking and opener.typing()
-        tasks.refresh()
         opened, bar = _opened(starter, view, chosen_row, tasks, goals, known, found, everything, columns, docking, typing, reading, opener, mice)
         asks = "" if docking or starter.popup or tasks.open else question(asking, view.call(), starter)
         waits = any(row.waits for row in view.rows)
@@ -315,6 +318,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 break
             asks, hidden = "", later(asking, docking, view.call(), opened is None)
         opener.say(signs.words(view, TAB_ROOM))
+        screen = above.screen(view, time.time(), columns, rows) if above.on else screen
         lines, seen, named = screen.lines, screen.shown, view.call()
         drawn = _paint(lines, columns, rows, colour, drawn)
         front = screen.page if opened is None else front
@@ -333,7 +337,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         while True:
             left = max(until - time.monotonic(), 0)
             ready = select.select([sys.stdin, woken], [], [], min(left, STATES_EVERY))[0]
-            if ready or left <= STATES_EVERY or (folder_stamps(), person_box.stamp()) != saved_at:
+            if ready or left <= STATES_EVERY or (folder_stamps(), person_box.stamp()) != saved_at or above.moved():
                 break
             if watching:
                 drawn = _paint(picture().lines, columns, rows, colour, drawn)
@@ -355,6 +359,30 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     _back(view, digits)
                     continue
                 digits.pressed(key)
+                if above.on:
+                    if mouse.is_event(key):
+                        kind, value = mice.act(key, lines, time.monotonic()) or ("", "")
+                        if kind == "wheel":
+                            tasks.wheel(int(value))
+                        elif kind == "key" and value in person_page.CHOICES:
+                            above.answer(int(value), view)
+                        continue
+                    if key == cockpit.FOR_YOU:
+                        asked_now = above.task
+                        opener.undock()
+                        goals.open = docking = False
+                        tasks.turn(view, asked_now)
+                        size, collected_at = None, None
+                        break
+                    if key == CLOSE_KEYS[1]:
+                        opener.undock()
+                        docking = False
+                        size, collected_at = None, None
+                        break
+                    if key != cockpit.NEXT_WAIT:
+                        above.press(key, view)
+                        continue
+                    above.back()
                 if key == cockpit.NEXT_WAIT:
                     in_tab, in_front = opener.in_front([row.session for row in view.rows])
                     if in_tab or not (starter.mode or starter.popup):
