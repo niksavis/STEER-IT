@@ -1,10 +1,9 @@
 import hmac
 import secrets
-import sys
 import time
 from pathlib import Path
 
-from steer_it import caller, entries, seen
+from steer_it import caller, entries, json_answer, seen
 from steer_it.session import SourceError
 
 FOLDER = "ready"
@@ -29,8 +28,7 @@ def answer(code: str) -> int:
                 return 0
         raise SourceError("nobody asked this session with this code in the last 15 minutes, so nothing changed")
     except (SourceError, OSError) as error:
-        print(f"steer: {error}", file=sys.stderr)
-        return 1
+        return json_answer.tell(error)
 
 
 def use(name: str) -> dict:

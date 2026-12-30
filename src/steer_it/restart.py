@@ -12,8 +12,8 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from steer_it import appoint, asked, boxes, caller, claude, delivery, entries, half_way, host_tab, idle, job_count, lifecycle, move, other_list, own_tab, processes, readers, ready, resolver, role, role_holder, seat, seen, start_values, take_over, turn_end
-from steer_it.session import Group, Session, SourceError, environment, state_folder, tokens
+from steer_it import appoint, asked, boxes, caller, claude, delivery, entries, half_way, host_tab, idle, job_count, json_answer, lifecycle, move, other_list, own_tab, processes, readers, ready, resolver, role, role_holder, seat, seen, start_values, take_over, turn_end
+from steer_it.session import Group, OnlyPerson, Session, SourceError, environment, state_folder, tokens
 
 FOLDER = half_way.FOLDER
 WORKER, LEAD = role.WORKER, role.ORCHESTRATOR
@@ -86,13 +86,13 @@ def run(name: str, autocompact: str | None = None, hard: bool = False, role: str
         who = caller.find()
         person = who.person and sys.stdin is not None and sys.stdin.isatty()
         if hard and not person:
-            raise SourceError(f"only a person in a terminal can use --hard. Run it there yourself: steer restart {name} --hard")
+            raise OnlyPerson(f"only a person in a terminal can use --hard. Run it there yourself: steer restart {name} --hard")
         size = tokens(autocompact) if autocompact else None
         if not person:
             take_over.allowed(name, role, who) if role else _caller(name, who)
             answer = ready.use(name)
             if size is not None and not SIZE_BY_AGENTS[0] <= size <= SIZE_BY_AGENTS[1]:
-                raise SourceError(f"only a person in a terminal can use --autocompact {autocompact}. The Orchestrator and the Overseer can use a size from {SIZE_BY_AGENTS[0] // 1000}k to {SIZE_BY_AGENTS[1] // 1000}k")
+                raise OnlyPerson(f"only a person in a terminal can use --autocompact {autocompact}. The Orchestrator and the Overseer can use a size from {SIZE_BY_AGENTS[0] // 1000}k to {SIZE_BY_AGENTS[1] // 1000}k")
         kept = None if role else _ended(name)
         if person and not role and not kept and (found := _left_open(name)):
             if autocompact:
@@ -124,8 +124,7 @@ def run(name: str, autocompact: str | None = None, hard: bool = False, role: str
             return 0
         print("\n".join(again(offer, mode, autocompact, hard, person)))
     except (SourceError, OSError, ValueError) as error:
-        print(f"steer: {error}{USED_UP.format(name=name) if answer else ''}", file=sys.stderr)
-        return 1
+        return json_answer.tell(error, USED_UP.format(name=name) if answer else '')
     return 0
 
 
@@ -133,16 +132,13 @@ def take(name: str | None, choice: str | None = None, role: str | None = None, a
     if role is None and autocompact is None:
         return move.run(name, choice)
     if not name or not role or choice:
-        print(f"steer: STEER-IT takes over a session with: steer move NAME --role {WORKER} [--autocompact SIZE]", file=sys.stderr)
-        return 1
+        return json_answer.tell(json_answer.WrongUse(f"STEER-IT takes over a session with: steer move NAME --role {WORKER} [--autocompact SIZE]", next_step=f"steer move NAME --role {WORKER}"))
     if role == LEAD:
         if autocompact is None:
             return appoint.run(name)
-        print(f"steer: nothing changed. The role {LEAD} changes no size. Run: {role_holder.step(name)}", file=sys.stderr)
-        return 1
+        return json_answer.tell(json_answer.WrongUse(f"nothing changed. The role {LEAD} changes no size. Run: {role_holder.step(name)}", next_step=role_holder.step(name)))
     if role != WORKER:
-        print(f"steer: nothing changed. A session that runs already can only get the role {WORKER} or {LEAD}. For the role {seen.clean(role, 64)}, end this session and start a new one: steer start {shlex.quote(name)} --role {shlex.quote(role)}", file=sys.stderr)
-        return 1
+        return json_answer.tell(json_answer.WrongUse(f"nothing changed. A session that runs already can only get the role {WORKER} or {LEAD}. For the role {seen.clean(role, 64)}, end this session and start a new one: steer start {shlex.quote(name)} --role {shlex.quote(role)}", next_step=f"steer start {shlex.quote(name)} --role {shlex.quote(role)}"))
     return run(name, autocompact, role=role)
 
 
@@ -178,10 +174,10 @@ def _asked(offer: Offer) -> str:
 
 def _caller(name: str, who: caller.Caller, verb: str = "restart") -> None:
     if who.codex_or_copilot:
-        raise SourceError(f"steer {verb} does not run in a Codex or Copilot session")
+        raise OnlyPerson(f"steer {verb} does not run in a Codex or Copilot session")
     listed = claude._entries(move.QUICK_SECONDS) if who.process else []
     if who.process is None or not role_holder.holds(who.process, listed):
-        raise SourceError(f"only a person in a terminal, the Orchestrator or the Overseer can {verb} a session, and {NOT_KNOWN}. Run it in a terminal yourself: steer {verb} {name}{role_holder.way(who.process, listed)}")
+        raise OnlyPerson(f"only a person in a terminal, the Orchestrator or the Overseer can {verb} a session, and {NOT_KNOWN}. Run it in a terminal yourself: steer {verb} {name}{role_holder.way(who.process, listed)}")
 
 
 def _ready(offer: Offer, answer: dict) -> bool:
@@ -195,7 +191,7 @@ def _ready(offer: Offer, answer: dict) -> bool:
     known = NO_COUNT not in offer.unknown
     lost = "" if known else f"STEER-IT cannot count your {NOT_COUNTED}. Each one that still runs ends with the restart and is lost. "
     more = "" if known else f" STEER-IT does not know how many {NOT_COUNTED} {session.name} has."
-    print(f"steer: nothing ended yet. {session.name} has to say first that it is ready.{more} When its turn is over, run this command again; its answer counts for one attempt. Send it this text: Save your work and end your background tasks. {lost}Then run: steer ready {code}", file=sys.stderr)
+    json_answer.tell(json_answer.NotReady(f"nothing ended yet. {session.name} has to say first that it is ready.{more} When its turn is over, run this command again; its answer counts for one attempt. Send it this text: Save your work and end your background tasks. {lost}Then run: steer ready {code}", next_step=f"steer ready {code}"))
     return False
 
 
@@ -215,19 +211,19 @@ def _may_open(name: str, session_id: str, mode: str, last: str, role: str = "") 
     did, command = _named_as(name, "restart", role)
     if not last or mode != last:
         why = f"its last turn ran in {seen.clean(last, 30)} mode, and it would come back in {mode} mode" if last else "STEER-IT does not know the mode of its last turn"
-        raise SourceError(f"{did}: {why}, so it could stand still at its first question. A person can decide it in a terminal: {command}")
+        raise OnlyPerson(f"{did}: {why}, so it could stand still at its first question. A person can decide it in a terminal: {command}")
     if 0 <= time.time() - _by_agents().get(session_id, 0) < AGAIN_AFTER:
-        raise SourceError(f"{did}: an agent restarted it less than {AGAIN_AFTER // 60} minutes ago. A person can decide it in a terminal: {command}")
+        raise OnlyPerson(f"{did}: an agent restarted it less than {AGAIN_AFTER // 60} minutes ago. A person can decide it in a terminal: {command}")
 
 
 def _allowed(name: str, folder: str, ends: Iterable[str], unknown: Iterable[str], verb: str = "restart", role: str = "", doubt: str = "") -> None:
     did, command = _named_as(name, verb, role)
     if not Path(folder).resolve().is_relative_to(resolver.workspace(Path.cwd())):
-        raise SourceError(f"{name} runs outside this workspace. Only a person in a terminal can {'take it over' if role else f'{verb} it'}: {command}")
+        raise OnlyPerson(f"{name} runs outside this workspace. Only a person in a terminal can {'take it over' if role else f'{verb} it'}: {command}")
     if ends or unknown:
         unseen = [each for each in unknown if each != UNSENT]
         reasons = [*(["it would end " + _listed(ends)] if ends else []), *(["STEER-IT cannot see " + _listed(unseen)] if unseen else []), *([_unseen(doubt) if doubt else f"its input line holds {UNSENT}, or STEER-IT cannot read that line"] if UNSENT in unknown else [])]
-        raise SourceError(f"{did}: {', and '.join(reasons)}. A person can decide it in a terminal: {command}")
+        raise OnlyPerson(f"{did}: {', and '.join(reasons)}. A person can decide it in a terminal: {command}")
 
 
 def _by_agents() -> dict[str, float]:
@@ -242,16 +238,16 @@ def _by_an_agent(session_id: str) -> None:
 def may_stop(name: str, tool: str, who: caller.Caller) -> None:
     _caller(name if tool == "claude" else f"{name} --tool {tool}", who, "stop")
     if tool != "claude":
-        raise SourceError(f"{name} did not stop: STEER-IT cannot see what a session of this tool would lose. A person can decide it in a terminal: steer stop {name} --tool {tool}")
+        raise OnlyPerson(f"{name} did not stop: STEER-IT cannot see what a session of this tool would lose. A person can decide it in a terminal: steer stop {name} --tool {tool}")
     entry = claude._background(name)
     session_id, pid, known = str(entry.get("sessionId") or ""), int(entry["pid"]), processes.every()
     below = processes.tree(pid, known)[1:]
     if _is_own(session_id, below):
         raise SourceError(f"{name} did not stop: this command runs in it, and a session cannot stop itself")
     if not (began := move._proven(pid, session_id)):
-        raise SourceError(f"{name} did not stop: STEER-IT cannot prove which process it is. A person can decide it in a terminal: steer stop {name}")
+        raise OnlyPerson(f"{name} did not stop: STEER-IT cannot prove which process it is. A person can decide it in a terminal: steer stop {name}")
     if not entries.used_by(pid):
-        raise SourceError(f"{name} did not stop: {OTHER_LIST}. A person can decide it in a terminal: steer stop {name}")
+        raise OnlyPerson(f"{name} did not stop: {OTHER_LIST}. A person can decide it in a terminal: steer stop {name}")
     folder = str(entry.get("cwd") or "")
     _allowed(name, folder, (), (), "stop")
     unsaved = _unsaved(Path(folder))
@@ -271,7 +267,7 @@ def may_stop(name: str, tool: str, who: caller.Caller) -> None:
     ends += lifecycle.stop_would_end(tool, name, session_id)
     _allowed(name, folder, ends, unknown, "stop", doubt=unseen)
     if unsaved:
-        raise SourceError(f"{name} did not stop: {unsaved}. Let the session save them first. A person can decide it in a terminal: steer stop {name}")
+        raise OnlyPerson(f"{name} did not stop: {unsaved}. Let the session save them first. A person can decide it in a terminal: steer stop {name}")
 
 
 def _line_unseen(name: str, session_id: str, attach_id: str, pid: int) -> str:
@@ -286,7 +282,7 @@ def _line_unseen(name: str, session_id: str, attach_id: str, pid: int) -> str:
     is_shown = bool(tab and shown and not shown.doubt and not tab.unclear)
     left, is_proven = host_tab.unsent_in_herdr(session_id, attach_id, name, pid, listed, is_shown, empty)
     if typed or left:
-        raise SourceError(f"{name} did not stop: {typed or left}. A person can decide it in a terminal: steer stop {name}")
+        raise OnlyPerson(f"{name} did not stop: {typed or left}. A person can decide it in a terminal: steer stop {name}")
     if tab and shown and shown.doubt:
         return shown.doubt
     if is_proven or (not attach_id and not tab and empty):
@@ -497,6 +493,7 @@ def _open_again(kept: dict, person: bool) -> str:
         (state_folder() / FOLDER / seen.path("", "claude", kept["conversation"]).name).unlink(missing_ok=True)
     if not person:
         _by_an_agent(kept["conversation"])
+    json_answer.found(name, kept["conversation"])
     return f"{name} had ended and was not opened again. It opens in {mode} mode{', because ' + because if because else ''}. It goes on now in its tab with the conversation that the list of STEER-IT has: {kept['conversation']}. When it had begun a later one with /clear, that one is saved too. Find it with: claude --resume"
 
 
@@ -757,18 +754,18 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
             left = _clear(offer, late) if hard else _left(offer, late)
             if left and hard:
                 saves(left)
-                raise SourceError(f"{name} ended, and STEER-IT opened nothing, because this still runs: {_listed(map(_shown, left))}. End it yourself: kill {' '.join(str(program.pid) for program in left)}. {then}")
+                raise json_answer.Unsure(f"{name} ended, and STEER-IT opened nothing, because this still runs: {_listed(map(_shown, left))}. End it yourself: kill {' '.join(str(program.pid) for program in left)}. {then}")
             tab = now.tab if now.tab == offer.tab else None
             why = _in_its_tab(tab, session, then, lambda: marks(tab=True), ticket) if tab and not offer.attach_id else NO_TAB
             if why and ticket:
-                raise SourceError(f"{name} ended, and STEER-IT opened nothing: {why}. {then}")
+                raise json_answer.Unsure(f"{name} ended, and STEER-IT opened nothing: {why}. {then}")
             if offer.attach_id:
                 _detached(session, then)
             if why:
                 _still_ended(session, then)
             before = move._ids() if why else None
             if offer.attach_id and (wakes := _opens_in(offer.attach_id, session.folder)) != offer.opens_in:
-                raise SourceError(f"{name} ended, and STEER-IT opened nothing, because the mode in which Claude Code would open it changed during the end, from {offer.opens_in} mode to {wakes} mode. {then}")
+                raise json_answer.Unsure(f"{name} ended, and STEER-IT opened nothing, because the mode in which Claude Code would open it changed during the end, from {offer.opens_in} mode to {wakes} mode. {then}")
             if offer.attach_id:
                 _given(lambda: marks(given=_clock()), name, then)
             opened = move._go_on(session, before, "" if person else then, then) if why else ""
@@ -777,6 +774,7 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
         more = [*([f"This still runs after the end: {_listed(map(_shown, left))}."] if left else []), *_came_back(session)]
         if offer.attach_id and (wakes := _opens_in(opened, session.folder)) != offer.opens_in:
             raise _other_mode(name, offer.opens_in, wakes, more)
+    json_answer.found(name, session.id)
     return [f"{name} goes on with the same conversation in {mode} mode, {_opened(offer, tab, now.host, opened, why)}", f"{session.size}.", *more]
 
 
@@ -827,7 +825,7 @@ def _detached(session: move.Offer, then: str) -> None:
     until = time.monotonic() + DETACHES_WITHIN
     while pid := _window(session):
         if time.monotonic() > until:
-            raise SourceError(f"{session.name} ended, and STEER-IT opened nothing, because the process {pid} can still show it and could start it again. Close its window. {then}")
+            raise json_answer.Unsure(f"{session.name} ended, and STEER-IT opened nothing, because the process {pid} can still show it and could start it again. Close its window. {then}")
         time.sleep(LOOKS_EACH)
 
 
@@ -917,13 +915,13 @@ def _in_its_tab(tab: own_tab.Tab, session: move.Offer, then: str, goes_to_tab: C
 def _start_in_tab(tab: own_tab.Tab, name: str, conversation: str, folder: str, words: list[str], ticket: entries.Ticket, then: str) -> None:
     if why := own_tab.hand_over(tab, conversation, folder, words, ticket):
         entries.give_up(ticket)
-        raise SourceError(f"{name} ended, and STEER-IT opened nothing: {why}. {then}")
+        raise json_answer.Unsure(f"{name} ended, and STEER-IT opened nothing: {why}. {then}")
     try:
         _seen_there(name, lambda: _opened_it(ticket, conversation), then)
         entries.saw(ticket)
     except SourceError:
         if copy := _copy_in(ticket, conversation):
-            raise SourceError(f"{name} ended, and Claude Code opened a copy of its conversation in place of it. The id of the session is {conversation}, the id of the copy is {copy}. The copy is not in the list of STEER-IT and has no role. End the copy in its tab first. {then}") from None
+            raise json_answer.Unsure(f"{name} ended, and Claude Code opened a copy of its conversation in place of it. The id of the session is {conversation}, the id of the copy is {copy}. The copy is not in the list of STEER-IT and has no role. End the copy in its tab first. {then}") from None
         raise
 
 
@@ -955,13 +953,13 @@ def _seen_there(name: str, runs: Callable[[], bool], then: str) -> str:
         except (SourceError, OSError) as error:
             said = f" {error}"
         if time.monotonic() > until:
-            raise SourceError(f"{name} ended and did not come back: its tab took the command that opens it again, but STEER-IT does not see it run yet.{said} Look at its tab first: Claude Code can ask something there. {then}")
+            raise json_answer.Unsure(f"{name} ended and did not come back: its tab took the command that opens it again, but STEER-IT does not see it run yet.{said} Look at its tab first: Claude Code can ask something there. {then}")
         time.sleep(LOOKS_EACH)
 
 
 def _still_ended(session: move.Offer, then: str) -> None:
     if _runs_again(session, then):
-        raise SourceError(f"{session.name} ended, and another program opened it again, so STEER-IT opened nothing. Look at it: steer attach {shlex.quote(session.name)}")
+        raise json_answer.Unsure(f"{session.name} ended, and another program opened it again, so STEER-IT opened nothing. Look at it: steer attach {shlex.quote(session.name)}")
 
 
 def _by_person(name: str) -> str:
@@ -972,7 +970,7 @@ def _runs_again(session: move.Offer, then: str) -> bool:
     try:
         return own_tab.runs(session.id)
     except (SourceError, OSError) as error:
-        raise SourceError(f"{session.name} ended, and STEER-IT opened nothing, because it cannot see if the session runs again: {error} {then}") from None
+        raise json_answer.Unsure(f"{session.name} ended, and STEER-IT opened nothing, because it cannot see if the session runs again: {error} {then}") from None
 
 
 @contextlib.contextmanager
@@ -980,7 +978,7 @@ def _process(session: move.Offer, then: str) -> Iterator[int]:
     try:
         handle = os.pidfd_open(session.pid)
     except OSError:
-        raise SourceError(f"{session.name} ended in the meantime, and STEER-IT opened nothing. {then}") from None
+        raise json_answer.Unsure(f"{session.name} ended in the meantime, and STEER-IT opened nothing. {then}") from None
     try:
         yield handle
     finally:
@@ -1031,7 +1029,7 @@ def _given(write: Callable[[], None], name: str, then: str) -> None:
     try:
         write()
     except OSError as error:
-        raise SourceError(f"{name} ended, and STEER-IT opened nothing, because it could not write its note ({error.strerror}). {then}") from None
+        raise json_answer.Unsure(f"{name} ended, and STEER-IT opened nothing, because it could not write its note ({error.strerror}). {then}") from None
 
 
 @contextlib.contextmanager
@@ -1067,17 +1065,17 @@ def _open_left(place: Path, note: dict) -> list[str]:
         if seen.read(place) != note:
             raise SourceError(f"{name} changed in the meantime. Run the command again")
         if (runs := seat.runs(left.pid, int(left.began))) == seat.UNKNOWN:
-            raise SourceError(f"STEER-IT cannot see if the old process {left.pid} of {name} ended, so STEER-IT opened nothing. The conversation is saved. {_goes_on(note)}")
+            raise json_answer.Unsure(f"STEER-IT cannot see if the old process {left.pid} of {name} ended, so STEER-IT opened nothing. The conversation is saved. {_goes_on(note)}")
         if runs != seat.ENDED:
-            raise SourceError(f"the old process {left.pid} of {name} did not end yet, so STEER-IT opened nothing. If it does not end, end it yourself: kill {left.pid}. {then}")
+            raise json_answer.Unsure(f"the old process {left.pid} of {name} did not end yet, so STEER-IT opened nothing. If it does not end, end it yourself: kill {left.pid}. {then}")
         if still := _living(Program(*each) for each in left.below):
-            raise SourceError(f"{name} ended, and STEER-IT opened nothing, because this still runs: {_listed(map(_shown, still))}. End it yourself: kill {' '.join(str(program.pid) for program in still)}. {then}")
+            raise json_answer.Unsure(f"{name} ended, and STEER-IT opened nothing, because this still runs: {_listed(map(_shown, still))}. End it yourself: kill {' '.join(str(program.pid) for program in still)}. {then}")
         if pid := _with_words(lambda words: ("stop", left.attach_id) in itertools.pairwise(words)):
-            raise SourceError(f"the process {pid} still stops {name} and could stop it again after a new start, so STEER-IT opened nothing. {then}")
+            raise json_answer.Unsure(f"the process {pid} still stops {name} and could stop it again after a new start, so STEER-IT opened nothing. {then}")
         if left.given is not None and 0 <= (since := _clock() - left.given) < LISTED_WITHIN:
             raise SourceError(f"{name} was started {int(since)} seconds ago, and Claude Code does not list it yet, so STEER-IT did not start it a second time. Try again in {int(LISTED_WITHIN - since) + 1} seconds: {again}")
         if pid := half_way.saved_pid(session_id) or _with_words(lambda words: any(word == session_id or word.endswith(f"={session_id}") for word in words)):
-            raise SourceError(f"{name} runs again or starts now in the process {pid}, and Claude Code does not list it, so STEER-IT opened nothing. The conversation is saved. Try again when that process ended ({again}). If it holds another conversation: {_goes_on(note)}")
+            raise json_answer.Unsure(f"{name} runs again or starts now in the process {pid}, and Claude Code does not list it, so STEER-IT opened nothing. The conversation is saved. Try again when that process ended ({again}). If it holds another conversation: {_goes_on(note)}")
         try:
             host = host_tab.of(session_id, left.attach_id, name, listed=_others)
         except SourceError as error:
@@ -1090,7 +1088,7 @@ def _open_left(place: Path, note: dict) -> list[str]:
         _still_ended(session, then)
         before = move._ids()
         if (wakes := _opens_in(left.attach_id, folder)) != left.opens_in:
-            raise SourceError(f"{name} ended in a restart that stopped half way, and STEER-IT opened nothing, because the mode in which Claude Code would open it changed since then, from {left.opens_in} mode to {wakes} mode. The conversation is saved. {_goes_on(note)}")
+            raise json_answer.Unsure(f"{name} ended in a restart that stopped half way, and STEER-IT opened nothing, because the mode in which Claude Code would open it changed since then, from {left.opens_in} mode to {wakes} mode. The conversation is saved. {_goes_on(note)}")
         _given(lambda: seen._replace(place, note | {"given": _clock(), "by": half_way.by_this_one()}), name, then)
         opened = move._go_on(session, before, "", by_hand)
         place.unlink(missing_ok=True)
@@ -1098,6 +1096,7 @@ def _open_left(place: Path, note: dict) -> list[str]:
         if (wakes := _opens_in(opened, folder)) != left.opens_in:
             raise _other_mode(name, left.opens_in, wakes, more)
     there = _shows_there(host, name, session_id, left.attach_id, opened, folder) if host and not host.in_shell else f"in the background. Open it: steer attach {shlex.quote(name)}"
+    json_answer.found(name, session_id)
     return [f"{name} had ended in a restart that stopped half way. It goes on now with the same conversation in {left.opens_in} mode, {there}", *more]
 
 
@@ -1135,6 +1134,8 @@ def _half_way(name: str, person: bool, besides: str = "") -> list[str]:
             if pid is None:
                 open_ones.append((place, note))
             elif note.get("process") != [pid, move._began(pid)]:
+                if person and not besides:
+                    json_answer.no_question()
                 place.unlink(missing_ok=True)
     open_ones.sort(key=lambda found: found[1].get("at") or 0, reverse=True)
     nexts = [_goes_on(note) if person else _by_person(name) for _, note in open_ones]
@@ -1155,7 +1156,7 @@ def _end(offer: Offer, handle: int, hard: bool, saves: Callable[[set[Program]], 
         if _gone(offer, handle, move.ENDS_WITHIN, late, saves):
             return late
         if not hard:
-            raise SourceError(f"{session.name} did not restart: it was told to end and still runs after {move.ENDS_WITHIN:.0f} seconds. STEER-IT opened nothing. A person can end it at once in a terminal: steer restart {session.name} --hard")
+            raise json_answer.Unsure(f"{session.name} did not restart: it was told to end and still runs after {move.ENDS_WITHIN:.0f} seconds. STEER-IT opened nothing. A person can end it at once in a terminal: steer restart {session.name} --hard")
         signal.pidfd_send_signal(handle, signal.SIGKILL)
         if _gone(offer, handle, STOPS_WITHIN, late, saves):
             return late

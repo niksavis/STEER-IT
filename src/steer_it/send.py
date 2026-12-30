@@ -3,7 +3,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steer_it import delivery, goal, north_star, order, register, relay, resolver, stop
+from steer_it import delivery, goal, json_answer, north_star, order, register, relay, resolver, stop
 from steer_it.session import SourceError
 
 STEP = "printed, not sent: steer send delivers only with --deliver. Send the order below to {to} with SendMessage, or with your client's message tool."
@@ -29,8 +29,7 @@ def run(order_: bool, to: str, record: str, goal_text: str, limits: str, proof: 
         text = order.text(to, record, goal_text, stop.limits(limits, found, relayed), proof) + (f"\n{star}" if star else "")
         register.note(to, record)
     except (SourceError, OSError, ValueError) as error:
-        print(f"steer: {error}", file=sys.stderr)
-        return 1
+        return json_answer.tell(error)
     if deliver:
         return _deliver(to, record, text, courier)
     print(STEP.format(to=to))
@@ -42,13 +41,13 @@ def _deliver(to: str, record: str, text: str, courier: Callable[[str, str], deli
     result = courier(to, text)
     if result.state == delivery.NOT_SENT:
         register.refused(to, record, result.reason)
-        print(f"steer: not delivered: {result.reason}", file=sys.stderr)
+        json_answer.tell(SourceError(f"not delivered: {result.reason}"))
         print(STEP.format(to=to))
         print(text)
         return 3
     if result.state != delivery.SENT:
         register.unclear(to, record, result.reason)
-        print(f"steer: {result.reason}", file=sys.stderr)
+        json_answer.tell(json_answer.Unsure(result.reason))
         return 4
     print(f"delivered to {to} in Herdr pane {result.pane}")
     print(text)

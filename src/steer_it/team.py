@@ -132,7 +132,7 @@ def seen(rows: list[Row], columns: int) -> list[str]:
 
 
 def _counted(rows: list[Row]) -> dict[Group, int]:
-    return {group: sum(not row.waits and not asked(row) and row.session.group is group for row in rows) for group in (Group.UNKNOWN, Group.WORKING, Group.IDLE)}
+    return {group: sum(not row.waits and not asked(row) and not row.session.fault and row.session.group is group for row in rows) for group in (Group.UNKNOWN, Group.WORKING, Group.IDLE)}
 
 
 def nobody(view: View) -> str:
@@ -174,7 +174,8 @@ def _more(rows: list[Row], width: int, arrow: str, style: str) -> Line:
         return Line(fit(f"  {arrow} {len(rows)} more waiting", width), NEEDS_LINE)
     parts = " ".join(f"{STATES[group][0]}{count}" for group, count in _counted(rows).items() if count)
     waiting, questions = sum(row.waits for row in rows), sum(bool(asked(row)) for row in rows)
-    return Line(fit(f"  {arrow} {len(rows)} more  {f'!{waiting} ' if waiting else ''}{f'?{questions} ' if questions else ''}{parts}", width), NEEDS_LINE if waiting else style)
+    faults = sum(bool(row.session.fault) and not row.waits for row in rows)
+    return Line(fit(f"  {arrow} {len(rows)} more  {f'!{waiting} ' if waiting else ''}{f'?{questions} ' if questions else ''}{f'▲{faults} ' if faults else ''}{parts}", width), NEEDS_LINE if waiting else style)
 
 
 def since(row: Row, now: float) -> str:

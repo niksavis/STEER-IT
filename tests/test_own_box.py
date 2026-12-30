@@ -1,0 +1,197 @@
+import contextlib
+import json
+import os
+import shlex
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from steer_it import own_box, person_answer, person_box, person_give, role_holder, seat
+from steer_it.person_answer import CHOSEN
+
+ENDS = "@end "
+TOOL = f"""#!/bin/sh
+while read -r line; do
+  eval "$line"
+  echo "{ENDS}$?"
+done
+"""
+
+
+class Tool:
+    def __init__(self, test: unittest.TestCase, top: Path) -> None:
+        self.top = top
+        place = top / "bin" / "claude"
+        place.parent.mkdir(exist_ok=True)
+        place.write_text(TOOL)
+        place.chmod(0o700)
+        self.runs = subprocess.Popen([place], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        test.addCleanup(self.end)
+        self.session = ""
+
+    def end(self) -> None:
+        with contextlib.suppress(OSError):
+            self.runs.stdin.close()
+        self.runs.wait(20)
+        self.runs.stdout.close()
+
+    def is_in(self, session: str) -> None:
+        self.session = session
+        place = self.top / "config" / "sessions" / f"{self.runs.pid}.json"
+        place.parent.mkdir(parents=True, exist_ok=True)
+        place.write_text(json.dumps({"pid": self.runs.pid, "procStart": str(seat.started(self.runs.pid)), "sessionId": session}))
+
+    def run(self, line: str) -> tuple[int, str]:
+        self.runs.stdin.write(line + "\n")
+        self.runs.stdin.flush()
+        said = ""
+        while not (row := self.runs.stdout.readline()).startswith(ENDS):
+            if not row:
+                raise AssertionError(said)
+            said += row
+        return int(row.removeprefix(ENDS)), said
+
+    def steer(self, *words: str, session: str = "") -> tuple[int, str]:
+        return self.run(f"CLAUDE_CODE_SESSION_ID={session or self.session} {shlex.join([sys.executable, '-m', 'steer_it', *words])} </dev/null")
+
+    def hears(self, name: str, session: str = "", **more: str) -> None:
+        event = json.dumps({"hook_event_name": name, "session_id": session or self.session, "cwd": str(self.top), **more})
+        code, said = self.run(f"printf %s {shlex.quote(event)} | {shlex.join([sys.executable, '-m', 'steer_it', 'hook', '--state'])}")
+        if code or said:
+            raise AssertionError(said)
+
+    def begins(self, session: str, source: str) -> None:
+        self.is_in(session)
+        self.hears("SessionStart", source=source)
+
+    def asks(self, record: str = "ws-1") -> None:
+        code, said = self.steer("ask", "--record", record, "--question", "Which lane?", "--options", "keep|remove")
+        if code:
+            raise AssertionError(said)
+
+
+class OwnBox(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.top = Path(folder.name)
+        patch = mock.patch.dict(os.environ, {"XDG_STATE_HOME": f"{folder.name}/state", "CLAUDE_CONFIG_DIR": f"{folder.name}/config"})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def tool(self, session: str = "plum", source: str = "startup") -> Tool:
+        made = Tool(self, self.top)
+        made.begins(session, source)
+        return made
+
+    def open(self) -> dict[str, list[str]]:
+        found: dict[str, list[str]] = {}
+        for task in person_box.every():
+            if task.is_open:
+                found.setdefault(task.key, []).append(task.record or task.text)
+        return found
+
+
+class Cleared(OwnBox):
+    def test_the_session_closes_its_own_question_after_a_clear(self) -> None:
+        for before, after, words in (("plum", "fig", ("--resolve", "ws-1", "--words", "keep")), ("pear", "quince", ("--withdraw", "ws-1"))):
+            with self.subTest(words[0]):
+                tool = self.tool(before)
+                tool.asks()
+                tool.begins(after, "clear")
+                self.assertEqual(self.open(), {f"claude-{after}": ["ws-1"]})
+                code, said = tool.steer("ask", *words)
+                self.assertEqual((code, self.open()), (0, {}), said)
+
+    def test_a_task_that_has_only_a_number_and_an_answer_go_along_through_two_clears(self) -> None:
+        tool = self.tool()
+        self.assertEqual(tool.steer("ask", "--do", "Restart it")[0], 0)
+        tool.asks()
+        tool.begins("fig", "clear")
+        with mock.patch.object(person_give.goal_yes, "in_agent", return_value=False):
+            person_give.give(next(task for task in person_box.tasks("claude-fig") if task.asks), CHOSEN, 1)
+        tool.begins("pear", "clear")
+        self.assertEqual(tool.steer("ask", "--close", "1", "--note", "Not needed")[0], 0)
+        self.assertEqual([(task.record, answer.option) for task, answer in person_answer.unread("claude-pear")], [("ws-1", 1)])
+        self.assertEqual(person_box.keys(), ["claude-pear"])
+
+    def test_a_session_that_was_opened_again_keeps_its_question_through_a_clear(self) -> None:
+        first = self.tool()
+        first.asks()
+        first.end()
+        second = self.tool(source="resume")
+        second.begins("fig", "clear")
+        self.assertEqual(self.open(), {"claude-fig": ["ws-1"]})
+
+
+class Refused(OwnBox):
+    def refuses(self, tool: Tool, session: str = "", ways: int = 1) -> None:
+        for words in (("--withdraw", "ws-1"), ("--resolve", "ws-1", "--words", "keep"), ("--close", "1", "--note", "x"))[:ways]:
+            with self.subTest(words[0]):
+                self.assertEqual(tool.steer("ask", *words, session=session)[0], 1)
+        self.assertEqual(self.open(), {"claude-plum": ["ws-1"]})
+
+    def test_another_session_with_and_without_the_id_of_the_first(self) -> None:
+        self.tool().asks()
+        other = self.tool("fig")
+        self.refuses(other, ways=3)
+        self.refuses(other, session="plum", ways=3)
+        other.begins("pear", "clear")
+        self.refuses(other)
+
+    def test_a_clear_that_another_process_only_tells(self) -> None:
+        self.tool().asks()
+        other = self.tool("fig")
+        for session in ("plum", "pear", "fig"):
+            other.hears("SessionStart", session, source="clear")
+            self.refuses(other)
+
+    def test_a_clear_that_the_file_of_the_tool_does_not_confirm(self) -> None:
+        tool = self.tool()
+        tool.asks()
+        tool.hears("SessionStart", "fig", source="clear")
+        self.assertEqual(self.open(), {"claude-plum": ["ws-1"]})
+
+    def test_another_conversation_in_the_same_process(self) -> None:
+        tool = self.tool()
+        for source in ("resume", "startup", "compact"):
+            with self.subTest(source):
+                tool.begins("plum", "resume")
+                tool.asks()
+                tool.begins("fig", source)
+                self.refuses(tool)
+                tool.begins("pear", "clear")
+                self.refuses(tool)
+
+    def test_a_resume_that_the_file_shows_too_late_and_a_clear_right_after_it(self) -> None:
+        tool = self.tool()
+        tool.asks()
+        tool.hears("SessionStart", "fig", source="resume")
+        tool.begins("pear", "clear")
+        self.refuses(tool)
+
+    def test_a_conversation_that_has_a_box_takes_no_other(self) -> None:
+        tool = self.tool()
+        tool.asks()
+        person_box.make("claude-fig")
+        tool.begins("fig", "clear")
+        self.assertEqual(self.open(), {"claude-plum": ["ws-1"]})
+
+
+class Listed(OwnBox):
+    def test_the_box_of_the_list_wins_while_it_exists_and_then_the_conversation_of_now(self) -> None:
+        tool = self.tool()
+        process = (tool.runs.pid, seat.started(tool.runs.pid))
+        with mock.patch.object(role_holder, "who", return_value={"conversation": "old"}):
+            self.assertEqual(own_box.of(process, "stale"), "claude-plum")
+            person_box.make("claude-old")
+            self.assertEqual(own_box.of(process, "stale"), "claude-old")
+        self.assertEqual(own_box.of(process, "stale"), "claude-plum")
+        self.assertEqual((own_box.of(None, "stale"), own_box.of(None)), ("claude-stale", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

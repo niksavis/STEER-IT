@@ -133,6 +133,25 @@ def about(name: str) -> dict:
     return read(root() / name / ABOUT)
 
 
+def process_of(name: str) -> tuple[object, object]:
+    saved = about(name)
+    return saved.get("pid"), saved.get("pid_start")
+
+
+def belongs(name: str, process: tuple[int, int] | None) -> None:
+    place = root() / name / ABOUT
+    if process is None:
+        place.unlink(missing_ok=True)
+    else:
+        write(place, {"pid": process[0], "pid_start": process[1]})
+
+
+def move(name: str, to: str) -> None:
+    with hold(name):
+        os.rename(root() / name, root() / to)
+    flush(root())
+
+
 def conversations(name: str) -> list[str]:
     tool, _, conversation = name.partition("-")
     if tool != "codex":

@@ -388,7 +388,7 @@ class RealTracker(unittest.TestCase):
         self.steer("workspace", "init", "acme", cwd=self.base)
         started = json.loads(self.steer("ledger", "start", "--title", "Fix the pay button", "--why", "Two clicks make two charges.", "--check", "One charge."))["record"]
         self.steer("ledger", "comment", started, "--text", "The clicks come from a slow page.")
-        for words in (["init", "-q"], ["add", "-A"], ["-c", "user.name=made-up", "-c", "user.email=made-up@example.invalid", "commit", "-q", "-m", f"fix: count clicks once ({started})"]):
+        for words in (["init", "-q"], ["add", "-A"], ["-c", "maintenance.auto=false", "-c", "user.name=made-up", "-c", "user.email=made-up@example.invalid", "commit", "-q", "-m", f"fix: count clicks once ({started})"]):
             subprocess.run(["git", *words], cwd=self.place, env=self.environment, check=True, capture_output=True, timeout=60)
         file = next(path for path in (self.place / ".basicly" / "ledger").rglob("*.jsonl"))
         before = self.files()

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from steer_it import ask_box, caller, person_answer, person_box, role_holder, seen
+from steer_it import ask_box, caller, own_box, person_answer, person_box, seen
 from steer_it.person_box import ANSWER, CLOSED, DECIDE, DO, LONGEST, NO_SESSION, REPLACED, SAID, WITHDRAWN, Task
 from steer_it.report import RECORD
 from steer_it.session import SourceError
@@ -40,6 +40,7 @@ FLAGS = {
 class Asker:
     box: str
     person: bool = False
+    process: tuple[int, int] | None = None
 
     def boxes(self) -> list[str]:
         return person_box.keys() if self.person else list(dict.fromkeys((self.box, NO_SESSION)))
@@ -68,7 +69,9 @@ def run(
         if listed or waits:
             _read(asks, waits, as_json)
         else:
-            _print(*actions[action][1](asks), as_json)
+            said = actions[action][1](asks)
+            own_box.link(asks.process, asks.box)
+            _print(*said, as_json)
     except (SourceError, OSError) as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
@@ -93,10 +96,8 @@ def find() -> Asker:
     asks = caller.find()
     if asks.codex_or_copilot:
         raise SourceError(NO_BOX)
-    if asks.process and (entry := role_holder.who(asks.process)):
-        return Asker(person_box.key("claude", entry["conversation"]))
-    if session := os.environ.get("CLAUDE_CODE_SESSION_ID"):
-        return Asker(person_box.key("claude", session))
+    if name := own_box.of(asks.process, os.environ.get("CLAUDE_CODE_SESSION_ID", "")):
+        return Asker(name, process=asks.process)
     return Asker(NO_SESSION, asks.person)
 
 
