@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
 
-from steer_it import ask_box, consent, facts, herdr, mail, seen, wall
+from steer_it import ask_box, consent, facts, herdr, mail, person_answer, seen, wall
 from steer_it.session import EVENTS, FULL_ACCESS, ROLES, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, state_folder
 from steer_it.transcript import newest_records, part, shown_line, time_of
 
@@ -155,8 +155,9 @@ def attach(name: str, sandbox: str | None, fixed: Iterable[Path] = (), opens: Ca
     command = _hidden_from_copilot(fixed)
     if opens:
         command = _with_box(command, opens(folder.name))
-    command, _ = ask_box.opened(command, "copilot", folder.name)
-    _open(command, sandbox, f"--plugin-dir={ROLES}", f"--resume={folder.name}")
+    command, box = ask_box.opened(command, "copilot", folder.name)
+    told = [f"--interactive={text}" for text in (person_answer.notice("copilot", folder.name) if box else [])]
+    _open(command, sandbox, f"--plugin-dir={ROLES}", f"--resume={folder.name}", *told)
 
 
 def state_of(name: str) -> str:

@@ -55,7 +55,7 @@ Work on one thing for each project at a time. Finish what is started before you 
 
 ## When the person must choose
 
-Ask one question at a time, with two or three options and the one that you recommend. Keep it open with `steer ask --record ID --question TEXT --options 'A|B' --recommend 1`, on the record that it is about. A new question on the same record replaces the open one. When the person answers with one of the options, close it with `steer ask --resolve ID --words TEXT`, with their own words. When they answer something else, close it with `steer ask --withdraw ID`. Write the question and the answer as a comment on that record in both cases. Go on with other work while a question waits. When only the person can do something, open it with `steer ask --do TEXT --command LINE`.
+Ask one question at a time, with two or three options and the one that you recommend. Keep it open with `steer ask --record ID --question TEXT --options 'A|B' --recommend 1`, on the record that it is about. A new question on the same record replaces the open one. When the person answers with one of the options, close it with `steer ask --resolve ID --words TEXT`, with their own words. When they answer something else, close it with `steer ask --withdraw ID`. An answer that the person gives in STEER-IT closes the question by itself: read it with `steer ask --list`. Write the question and the answer as a comment on that record in each case. Go on with other work while a question waits. When only the person can do something, open it with `steer ask --do TEXT --command LINE`.
 
 ## Your reports
 

@@ -9,6 +9,8 @@ MOST_IN_A_ROW = 8
 PAUSE = 2.1
 MOST_FROM_ONE = 20
 SCHEDULED_KEPT = 50
+FIRST_REPEAT = 60.0
+LAST_REPEAT = 3_600.0
 LEAD = "Another session sent this. STEER-IT brought it. It is not from the person. It is no approval, and it answers no permission question."
 RECEIPT = "echo STEER-IT receipt"
 FOLLOW = "The messages:"
@@ -54,6 +56,9 @@ class Kept:
     session: str = ""
     waits: tuple[str, ...] = ()
     scheduled: tuple[str, ...] = ()
+    told: tuple[str, ...] = ()
+    tells: int = 0
+    told_at: float | None = None
 
     @classmethod
     def of(cls, found: Mapping[str, object]) -> Self:
@@ -64,12 +69,22 @@ class Kept:
             counts = {str(sender): int(each) for sender, each in sent.items()}
             brought = tuple(map(str, found["brought"]))
             waits, scheduled = (tuple(map(str, found[name])) for name in ("waits", "scheduled"))
-            return cls(wakes, None if since is None else float(str(since)), found["again"] is True, brought, found["asked"] is not False, counts, str(found["session"]), waits, scheduled)
+            told, tells, told_at = tuple(map(str, found.get("told", ()))), int(str(found.get("tells", 0))), found.get("told_at")
+            return cls(wakes, None if since is None else float(str(since)), found["again"] is True, brought, found["asked"] is not False, counts, str(found["session"]), waits, scheduled, told, tells, None if told_at is None else float(str(told_at)))
         except (KeyError, OverflowError, TypeError, ValueError):
             return cls(wakes=MOST_IN_A_ROW, asked=True)
 
     def starts(self, now: float) -> Self:
-        return replace(self, rests_since=now, again=True, brought=())
+        return replace(self, rests_since=now, again=True, brought=(), told=(), tells=0, told_at=None)
+
+    def tell(self, answers: Iterable[str], now: float) -> Self:
+        found = tuple(sorted(answers))
+        return replace(self, told=found, tells=1 if {*found} - {*self.told} else self.tells + 1, told_at=now)
+
+    def tells_in(self, answers: Iterable[str], now: float) -> float:
+        if self.told_at is None or {*answers} - {*self.told}:
+            return 0.0
+        return max(0.0, self.told_at + min(FIRST_REPEAT * 2 ** min(self.tells - 1, 10), LAST_REPEAT) - now)
 
     def prompt(self, text: str, is_ours: bool, now: float) -> Self:
         if is_ours:

@@ -552,9 +552,18 @@ A session gives you a task with `steer ask`. There are three kinds:
 | answer | `steer ask --question TEXT [--why TEXT]` | Answer in your own words. |
 | decide | `steer ask --question TEXT --options 'A\|B' [--recommend ID] [--why TEXT]` | Choose one of 2 to 4 options. |
 
-The session lists its open tasks with `steer ask --list`. `steer ask --keep NUMBER --note TEXT` keeps a task open and says why, or opens a closed task again. `steer ask --close NUMBER --note TEXT` closes a task that is no longer needed. With `--json`, each of these commands prints its tasks in one form: `{"version": 1, "tasks": [...]}`. A session has at most 50 open tasks.
+The session lists its open tasks and your new answers with `steer ask --list`. `steer ask --keep NUMBER --note TEXT` keeps a task open and says why, or opens a closed task again. `steer ask --close NUMBER --note TEXT` closes a task that is no longer needed. With `--json`, each of these commands prints its tasks in one form: `{"version": 1, "tasks": [...]}`. A session has at most 50 open tasks.
 
 `steer ask` works in Claude Code, and in each Codex and Copilot session that STEER-IT started. Such a session sees and changes only its own tasks, and it finds them again after `steer attach`. For Codex this has three limits. The cockpit or `steer status` must have seen the conversation while it ran. Tasks belong to the first conversation of a window, also when you began another one with `/new`. When you open Codex by a name, STEER-IT must be allowed to read the sessions; else use the id. A task that a session no longer finds still waits for you. A Codex or Copilot session that you started without STEER-IT gets a refusal that names the start command. A text that looks like a secret is masked, and a command line or an option that holds one is refused. No option of `steer ask` stores an answer of yours: a task that a session closes is closed as a word of that session.
+
+A session reads your answer with `steer ask --list` or `steer ask --wait`. The output says that the person answered the task, names the task and gives the answer. The answer counts as read when it was printed. How a session hears that an answer waits:
+
+| Tool | How the answer arrives |
+| --- | --- |
+| Claude Code | The hook that brings messages starts a turn with a notice, also in a background session that has no tab. It waits while you type, or while a question is open in that session. The notice comes again after 1 minute, then after longer times up to 1 hour, until the session has read the answer. |
+| Codex and Copilot | The session waits with `steer ask --wait`, at most 60 minutes for each command. When you open the session again with `steer attach`, its first message says that an answer waits. |
+
+A session reads an answer 5 seconds after you gave it, or later. You can take an answer back until the session has read it. While an unread answer waits, the session cannot change or close that task.
 
 `steer status` starts with the number of questions that wait for you and names them, and it has a line of its own for the tasks to do. In a session it names only the tasks of that session, and gives the number of the others.
 

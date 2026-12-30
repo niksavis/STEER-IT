@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import boxes, entries, facts, mail, mail_inside, person_box, seen, wall
+from steer_it import boxes, entries, facts, goal_yes, mail, mail_inside, person_answer, person_box, person_give, seen, wall
 from tests.test_wall import Workspace
 
 SOURCE = Path(__file__).resolve().parents[1] / "src"
@@ -160,6 +160,24 @@ class InTheWall(Workspace):
                 self.assertEqual(self.ask(one, "--close 1 --note done")[0]["closed"]["how"], "closed")
                 self.assertEqual(self.inside(one, f"{ASK} --do 'Restart it' --command steer")[1], "task 2 for the person opened\n")
         self.assertEqual(person_box.tasks("claude-plum"), [private])
+
+    def test_a_session_in_the_wall_waits_for_the_answer_reads_it_once_and_can_give_none(self) -> None:
+        for tool in ("copilot", "codex"):
+            with self.subTest(tool):
+                before = {place.name for place in person_box.root().glob("*")} if person_box.root().is_dir() else set()
+                one = self.begin("fig" if tool == "copilot" else "", tool=tool)
+                self.ask(one, "--question 'Which tree?' --options 'fig|plum' --recommend 2")
+                name = ({place.name for place in person_box.root().iterdir() if place.is_dir()} - before).pop()
+                task, given = person_box.tasks(name)[0], person_box.root() / name / person_box.GIVEN
+                self.assertNotEqual(self.inside(one, f"echo planted > {given}/{task.file}")[0], 0)
+                self.assertTrue(person_box.tasks(name)[0].is_open)
+                with mock.patch.dict(os.environ, dict.fromkeys(goal_yes.MARKERS, "")):
+                    person_give.give(task, person_answer.CHOSEN, 1)
+                self.assertNotEqual(self.inside(one, f"rm {given}/{task.file}")[0], 0)
+                code, said = self.inside(one, f"{ASK} --wait")
+                self.assertEqual((code, said), (0, "The person answered your task 1 in STEER-IT. Task: Which tree? Answer: option 1, fig\n"))
+                self.assertEqual(self.ask(one, "--list"), [])
+                self.assertTrue(person_answer.is_read(task))
 
     def test_a_session_that_is_opened_again_finds_its_tasks(self) -> None:
         one = self.begin()
