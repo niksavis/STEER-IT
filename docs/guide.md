@@ -86,6 +86,7 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `a` | Show or stop showing what each agent is doing. See [Privacy](#privacy) |
 | `m` | Give the mouse back to the terminal, to mark text |
 | `?` | Show all keys |
+| `c` | Load the installed version of STEER-IT, when the last lines name one that is newer than this cockpit. See [change the cockpit to a newer version](usage.md#change-the-cockpit-to-a-newer-version) |
 | `q` | Quit the cockpit. The sessions in the tabs keep running, and `steer` brings them back, after `steer update` to a newer version in the cockpit of that version. After a restart of the computer it opens the tabs again: see [tabs after a restart](usage.md#tabs-after-a-restart) |
 
 ### Tasks for you

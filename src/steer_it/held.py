@@ -22,6 +22,7 @@ ID = "gate-"
 CUT = "[cut here, read all of it on the page] "
 NEW_LINE = " ⏎ "
 READ_WITHIN = 2
+STOPS_WITHIN = 2
 ADDRESS = re.compile(r"http://localhost:\d{1,5}/")
 BROWSER = "xdg-open"
 WSL_VARIABLES = ("WSL_DISTRO_NAME", "WSL_INTEROP")
@@ -34,9 +35,17 @@ class Held:
         self.found: dict[str, dict] = {}
         self.logged: set[str] | None = None
         self.read_at = time.monotonic()
+        self.over = threading.Event()
+        self.reader: threading.Thread | None = None
 
     def start(self) -> None:
-        threading.Thread(target=self._read_on, daemon=True).start()
+        self.reader = threading.Thread(target=self._read_on, daemon=True)
+        self.reader.start()
+
+    def stop(self) -> None:
+        self.over.set()
+        if self.reader is not None:
+            self.reader.join(STOPS_WITHIN)
 
     def calls(self) -> dict[str, list[dict]]:
         by_session: dict[str, list[dict]] = {}
@@ -70,12 +79,12 @@ class Held:
                 self.logged.remove(name)
 
     def _read_on(self) -> None:
-        while True:
+        while not self.over.is_set():
             try:
                 self.read()
             except Exception:
                 pass
-            time.sleep(READ_EVERY)
+            self.over.wait(READ_EVERY)
 
 
 def joined(sessions: list[Session], calls: dict[str, list[dict]]) -> list[Session]:
