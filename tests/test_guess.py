@@ -6,7 +6,7 @@ from contextlib import redirect_stdout
 from dataclasses import replace
 from unittest import mock
 
-from steer_it import cockpit, engine, facts, guess, herdr, needs, opening, person_box, question, scene, signs
+from steer_it import cockpit, engine, facts, guess, herdr, needs, opening, person_box, question, scene, signs, watch
 from steer_it.cockpit import Line, View
 from steer_it.live import Feed
 from steer_it.session import Group, Session
@@ -103,6 +103,21 @@ class Visited(unittest.TestCase):
             self.assertIs(opener.seen_last([one, other]), one)
             opener.visited = other
             self.assertEqual([opener.seen_last([one, other]) for _ in range(2)], [other, one])
+
+
+class InView(unittest.TestCase):
+    def test_the_sessions_in_view_are_the_one_in_front_and_the_one_beside_the_list_while_the_cockpit_is_in_front(self):
+        fig, plum = ("claude", "fig", "", 0), ("claude", "plum", "", 0)
+        for case, hidden, here, in_front, expected in (
+            ("beside the list", False, fig, None, {fig}),
+            ("another tab is in front of the docked one", True, fig, plum, {plum}),
+            ("a program without a row is in front of the docked one", True, fig, None, set()),
+            ("a tab was opened and left again", False, None, plum, {plum}),
+            ("a tab was opened and left again beside a docked one", False, fig, plum, {fig, plum}),
+            ("only the list", False, None, None, set()),
+        ):
+            with self.subTest(case=case):
+                self.assertEqual(watch._in_view(hidden, here, in_front), expected)
 
 
 class ForAgents(Ask):

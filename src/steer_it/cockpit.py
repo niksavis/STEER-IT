@@ -257,7 +257,7 @@ class View:
     def waiting_away(self, trials: bool = False) -> list[Row]:
         return [row for row in self.beyond if (row.key in self.trials) is trials and (row.waits or row.prompts)]
 
-    def look(self, key: Key | None) -> None:
+    def look(self, key: Key) -> None:
         for row in (row for row in self.rows if row.key == key):
             self.looked[row.key] = (guess.in_text(row.session, row.told), row.session.question_at)
 

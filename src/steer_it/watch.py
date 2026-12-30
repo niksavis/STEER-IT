@@ -184,7 +184,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     docking = opener.docked()
     fitted = None
     rest = Rest()
-    beside = in_front = looked_at = None
+    beside = in_front = None
+    looked_at: set[cockpit.Key] = set()
     bottom: list[cockpit.Line] = []
     while True:
         saved_at = folder_stamps(), person_box.stamp()
@@ -260,10 +261,10 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             if (one.name or one.id) not in starter.stopped:
                 starter.told = f"{visible(one.name or one.id or 'a session')} still runs in the background; x stops it"
         view.titles = {str(entry["id"]): str(entry.get("title") or "").removeprefix(RECORD_PREFIX).strip() for entry in known.claims.records or []}
-        looks_at = beside if docking else view.chosen if reading else in_front
+        looks_at = _in_view(is_hidden, beside if docking else view.chosen if reading else None, in_front)
         if looks_at != looked_at:
-            view.look(looked_at)
-            view.look(looks_at)
+            for key in looked_at | looks_at:
+                view.look(key)
             looked_at = looks_at
         view.update(
             listing,
@@ -783,6 +784,10 @@ def readable(text: str, lines: list[cockpit.Line]) -> bool:
 
 def question(asking: Question, call: str, starter: Starter) -> str:
     return "" if call or starter.mode else asking.line()
+
+
+def _in_view(hidden: bool, here: cockpit.Key | None, in_front: cockpit.Key | None) -> set[cockpit.Key]:
+    return {key for key in (None if hidden else here, in_front) if key is not None}
 
 
 def _first_look(starter: Starter, opener: opening.Opener, chosen: cockpit.Row | None) -> None:

@@ -10,7 +10,8 @@ def waits(session: Session, told: dict) -> bool:
 
 
 def can_ask(session: Session, told: dict) -> bool:
-    return session.group is Group.IDLE or (bool(told.get("open")) and session.group is not Group.STOPPED)
+    unanswered = session.group is Group.WORKING and bool(session.question)
+    return session.group is Group.IDLE or unanswered or (bool(told.get("open")) and session.group is not Group.STOPPED)
 
 
 def in_text(session: Session, told: dict) -> str:

@@ -25,7 +25,7 @@ Use `steer` or `steer-it` for the cockpit and `steer-it-gate` for the gate. [Nam
 - **All sessions** stand below, by project. Each project has a frame and a color of its own. The Orchestrator and the Overseer have their own place.
 - **The state of each session** has a sign and a color. The number, the name and the card of the session have them too:
   - `!` red, `asks you`: it needs you, and STEER-IT knows it. Its card has a heavy frame.
-  - `?` light grey, `may ask`: the text of its last answer looks like a question. This is a guess. Its card has a thick left edge.
+  - `?` light grey, `may ask`: the text of its last answer looks like a question. This is a guess. Its card has a thin left edge.
   - `●` green: it works. Its card has a thin left edge.
   - `▲` amber: its last turn stopped with an error. Its card has a thin left edge.
   - `○` grey: it is idle. Its card has no edge.
