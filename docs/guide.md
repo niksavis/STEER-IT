@@ -98,7 +98,7 @@ Press `f`, or `F8` from a tab. The list has the open tasks of all sessions, also
 | --- | --- |
 | `↑` `↓` | In the list, select a task. In an open task, select an option. When the task is longer than the window, scroll |
 | `PgUp` `PgDn` `Home` `End` | Scroll the task. `PgUp` and `PgDn` also work while you type an answer |
-| `Enter` | Open the selected task. In an open task: send the selected option, say that the work is done, or start to type an answer |
+| `Enter` | Open the selected task. In an open task: send the selected option, say that the work is done, or start to type an answer. In a task that you answered and that is not read yet: go to the tab of the session |
 | `1` to `4` or a click on the option | Send this option |
 | `c` | Type an answer in your own words, for each kind of task. `Enter` sends it. `Esc` stops, and the text stays there until you send it or the cockpit closes. When the session closes the task first, the page shows your text once more, so that you can copy it |
 | `x` | Remove the task without an answer. The session reads that you removed it |
@@ -109,6 +109,10 @@ Press `f`, or `F8` from a tab. The list has the open tasks of all sessions, also
 An open task shows the whole question with all its options. The recommended option is highlighted and selected, so `Enter` sends it. When the session asks for an approval, the task shows each exact command under `You decide on exactly this:`. Each row of text that the session wrote starts with a thin line. In an option, this starts with its second row. So the text of a session cannot look like a command or an option of the page.
 
 An answer counts only when the end of the task was on the screen for half a second, with the cockpit in front of you. When the session changes the task while you read it, the page says so, and the first key that answers does nothing. The page tells you when the window is too narrow for an answer. A second `Enter` counts only after one second, so an `Enter` that you hold down answers nothing. So a key that you meant for something else answers nothing. After you answer, the task shows what was sent, and `not read yet` or the time when the session read it.
+
+Before and after your answer, the page says how this session hears it. A session without the message hooks of STEER-IT gets no notice, and neither does Codex or Copilot: see [how the answer arrives](usage.md#give-the-person-a-task). STEER-IT types nothing into a session. While the answer is not read, the page shows one line of text that you can copy into the session. For an option it holds only the number, and else your own words. It ends with the command that gives the session the whole answer, `steer ask --wait`. The line cuts an answer of more than 400 characters.
+
+`Enter` on that page goes to the tab of the session. When STEER-IT cannot prove which tab belongs to the session, or two running sessions have the same name, it says so and opens nothing.
 
 ### Open a terminal tab
 

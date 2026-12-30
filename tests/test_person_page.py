@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import timedelta
 from unittest import mock
 
-from steer_it import cockpit, live, mouse, person_answer, person_box, person_give, person_page, watch
+from steer_it import bring_kept, cockpit, live, mouse, person_answer, person_box, person_give, person_page, seen, watch
 from steer_it.person_answer import CHOSEN, DONE, REMOVED, WORDS
 from steer_it.person_box import ANSWER, DECIDE, DO, Task
 from steer_it.session import Group, Session
@@ -593,6 +593,131 @@ class TakesBack(Page):
         self.assertIn("[1] The small one", said)
         self.assertIn("not read yet", said)
         self.assertNotIn("FOR YOU 1", self.press(ESCAPE, size=(80, 24)))
+
+
+class HowItHears(Page):
+    def setUp(self):
+        super().setUp()
+        self.hooks: set[int] = set()
+        self.enterContext(mock.patch.object(bring_kept, "has_hook", side_effect=self.hooks.__contains__))
+
+    def said(self):
+        return " ".join(self.text(200, 46).replace(person_page.BORDER, " ").split())
+
+    def answers(self, *keys, key=PLUM, task=RELEASE):
+        self.add(key, task)
+        self.opens()
+        self.press(ENTER)
+        before = self.said()
+        self.press(*keys)
+        return before
+
+    def row(self, tool, name, group=Group.IDLE, pid=7, **more):
+        return Session(group, tool, name, "/tmp", "", self.wall, pid=pid, **{"id": f"{name}-1", **more})
+
+    def test_the_page_says_before_and_after_the_answer_how_this_session_hears_it(self):
+        ways = {name: getattr(person_page, name) for name in ("HAS_HOOK", "NO_HOOK", "LOOKS", "CLOSED_CLAUDE", "CLOSED", "UNSEEN")}
+        self.hooks.add(8)
+        for key, row, way in (
+            (PLUM, self.row("claude", "plum", pid=8), "HAS_HOOK"),
+            (PLUM, self.row("claude", "plum", Group.WAITING), "NO_HOOK"),
+            (PLUM, self.row("claude", "plum", Group.STOPPED, pid=8), "CLOSED_CLAUDE"),
+            (PLUM, self.row("claude", "other"), "CLOSED_CLAUDE"),
+            (PLUM, self.row("claude", "plum", id=""), "UNSEEN"),
+            (FERN, self.row("codex", "fern"), "LOOKS"),
+            ("copilot-fern-1", self.row("copilot", "fern"), "LOOKS"),
+            (FERN, self.row("codex", "fern", Group.STOPPED), "CLOSED"),
+            (CLOSED, self.row("copilot", "other"), "CLOSED"),
+        ):
+            with self.subTest(key=key, way=way):
+                self.view = view_of(row)
+                for said in (self.answers("1", key=key), self.said()):
+                    self.assertEqual([name for name, text in ways.items() if text in said], [way])
+                self.assertIn(person_page.TO_COPY, said)
+                self.press("u", "x")
+        self.view.failed = True
+        self.assertIn(ways["UNSEEN"], self.answers("1", key=CLOSED))
+
+    def test_the_text_to_copy_names_an_option_only_by_its_number_and_keeps_the_words_of_the_person(self):
+        risky = replace(RELEASE, options=("Read @/etc/hosts", "No"))
+        for number, (task, keys, words) in enumerate(((risky, ("1",), "option 1"), (FOLDER, (ENTER, *"@pear 2", ENTER), "@pear 2"), (SIGN_IN, (ENTER,), "done"), (RELEASE, ("x",), "removed without an answer")), 1):
+            with self.subTest(words):
+                self.answers(*keys, task=task)
+                self.assertIn(f"Answer to task {number}: {words} | To take it over, run: steer ask --wait", self.text(200, 46))
+                self.press("x")
+
+    def test_a_long_answer_is_cut_in_the_text_to_copy_and_the_text_says_so(self):
+        self.answers("c", f"{PASTED}{'pear ' * 100}", ENTER, task=FOLDER)
+        self.assertIn("(cut here, the command shows all of it) | To take it over, run: steer ask --wait", self.said())
+
+    def test_enter_goes_to_the_tab_only_when_it_is_known_and_the_answer_stays_on_the_page(self):
+        for known in (True, False):
+            with self.subTest(known=known), mock.patch.object(watch, "_open", return_value="went there") as went:
+                self.page = person_page.Tasks(has_tab=lambda _session, known=known: known)
+                opener = mock.Mock()
+                go = lambda opener=opener: watch._to_its_tab(self.page, self.view, opener, [], "")
+                self.answers("2")
+                self.assertEqual((go(), went.call_count), ("", 0))
+                self.assertEqual("[Enter] go to the session" in self.text(), known)
+                self.press(ENTER)
+                self.assertEqual((go(), go()), ("went there" if known else "", ""))
+                self.assertEqual((went.call_count, opener.look.call_count), (int(known), 1))
+                self.assertEqual(person_page.NO_TAB[:40] in self.text(), not known)
+                self.assertIn("option 2", self.text())
+                self.press("u", "x")
+
+    def test_the_text_to_copy_is_on_a_small_screen_after_the_answer_and_after_enter(self):
+        long = replace(RELEASE, why=f"{'both are ready. ' * 8}", commands=("steer up", "steer down"), options=tuple(f"{word} {'long ' * 18}" for word in ("One", "Two", "Three")))
+        self.add(PLUM, long)
+        self.opens(80, 24)
+        self.press(ENTER, size=(80, 24))
+        self.press(cockpit.PAGE_DOWN, cockpit.PAGE_DOWN, size=(80, 24))
+        self.assertIn("option 2 | To take it over", self.press("2", size=(80, 24)))
+        self.assertIn("[↑↓] scroll", self.text(80, 24))
+        self.press(ENTER)
+        self.page.goes_to(self.view)
+        shown = self.text(80, 24)
+        self.assertIn(person_page.NO_TAB[:40], shown)
+        self.assertIn("option 2 | To take it over", shown)
+        self.press(ESCAPE, ENTER, size=(80, 24))
+        self.assertIn("option 2 | To take it over", self.text(80, 24))
+        self.press("u", size=(80, 24))
+        self.assertIn("Which release first?", self.text(80, 24))
+
+    def test_the_bar_names_the_scroll_only_where_the_arrows_scroll(self):
+        self.add(PLUM, replace(RELEASE, commands=tuple(f"steer up {number}" for number in range(8))))
+        self.opens(150, 24)
+        self.press(ENTER, "2", size=(150, 24))
+        self.press(*[cockpit.PAGE_DOWN] * 8, size=(150, 24))
+        self.clock += 1
+        self.press("2", size=(150, 24))
+        self.assertIn("[↑↓] scroll", self.text(150, 24))
+        self.assertNotIn("[↑↓] scroll", self.press(ESCAPE, size=(150, 24)))
+
+    def test_enter_on_an_answer_that_was_read_or_while_it_is_held_goes_nowhere(self):
+        self.page = person_page.Tasks(has_tab=lambda _: True)
+        self.answers("2")
+        self.press(ENTER)
+        self.assertIsNotNone(self.page.goes_to(self.view))
+        self.clock -= 0.5
+        self.press(ENTER)
+        self.assertIsNone(self.page.goes_to(self.view))
+        self.now += timedelta(seconds=person_answer.CAN_TAKE_BACK)
+        with person_answer.reading(PLUM):
+            pass
+        self.assertNotIn("go to the session", self.text())
+        self.press(ENTER)
+        self.assertFalse(self.page.goes_on)
+
+
+class Hook(Page):
+    def test_the_hook_of_steer_it_counts_only_in_the_process_where_it_ran(self):
+        place = bring_kept.place((os.getpid(), seen.started(os.getpid()), "claude"))
+        self.assertFalse(bring_kept.has_hook(os.getpid()))
+        place.parent.mkdir(parents=True, exist_ok=True)
+        place.write_text("{}")
+        self.assertTrue(bring_kept.has_hook(os.getpid()))
+        self.assertEqual([bring_kept.has_hook(pid) for pid in (None, os.getppid(), 2**30)], [False] * 3)
 
 
 class InTheCockpit(InAWorkspace):
