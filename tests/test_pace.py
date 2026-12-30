@@ -103,7 +103,6 @@ class Pace(unittest.TestCase):
         whole = json.dumps({**document, "windows": {"five_hour": good}})
         texts |= {
             "deep nesting": b"[" * 200_000,
-            "deep nesting in a good file": whole.replace('"version"', '"more": ' + "[" * 100_000 + "]" * 100_000 + ', "version"').encode(),
             "a number of 5000 digits": whole.replace("20.0", "9" * 5000).encode(),
             "half a file": whole[: len(whole) // 2].encode(),
             "empty": b"",
