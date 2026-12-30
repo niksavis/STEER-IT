@@ -156,15 +156,22 @@ def _renew(name: str) -> None:
             if not os.path.lexists(here):
                 continue
             os.rename(here, before)
+        os.chmod(before, 0o700)
         seen._private(here)
-        for each in _numbered(before, KEPT)[-MOST_FILES if is_open else 0:]:
-            if found := _json(before / each):
-                write(here / each, found)
-        _drop(before)
+        every, copied = _numbered(before, KEPT), 0
+        for each in every[-MOST_FILES if is_open else 0:]:
+            try:
+                raw = _bytes(before / each)
+            except OSError:
+                continue
+            _put_down(here / each, raw)
+            copied += 1
+        _flush(here)
+        _drop(before, all_copied=copied == len(every))
 
 
-def _drop(folder: Path) -> None:
-    for each in _names(folder):
+def _drop(folder: Path, all_copied: bool) -> None:
+    for each in _names(folder) if all_copied else ():
         with contextlib.suppress(OSError):
             (folder / each).unlink()
     try:
@@ -179,9 +186,7 @@ def _remove_empty() -> None:
         place = root() / name
         if not (saved := about(name)) or seen.live(saved):
             continue
-        if any(each.endswith(BEFORE) for each in _names(place)):
-            _renew(name)
-        if not _files(name):
+        if not _files(name) and not any(each.endswith(BEFORE) for each in _names(place)):
             with contextlib.suppress(OSError):
                 (place / READ / LOCK).unlink(missing_ok=True)
                 for part in PARTS:
@@ -394,11 +399,17 @@ def _bytes(place: Path) -> bytes:
 
 
 def write(place: Path, record: dict, once: bool = False) -> bool:
+    is_new = _put_down(place, json.dumps(record, sort_keys=True).encode(), once)
+    _flush(place.parent)
+    return is_new
+
+
+def _put_down(place: Path, raw: bytes, once: bool = False) -> bool:
     part = place.parent / f".{secrets.token_hex(16)}.part"
     handle = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | SAFE, 0o600)
     try:
-        with os.fdopen(handle, "w", encoding="utf-8") as file:
-            json.dump(record, file, sort_keys=True)
+        with os.fdopen(handle, "wb") as file:
+            file.write(raw)
             file.flush()
             os.fsync(file.fileno())
         if once:
@@ -408,7 +419,6 @@ def write(place: Path, record: dict, once: bool = False) -> bool:
                 return False
         else:
             os.replace(part, place)
-        _flush(place.parent)
         return True
     finally:
         part.unlink(missing_ok=True)

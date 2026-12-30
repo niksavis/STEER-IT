@@ -182,8 +182,8 @@ class InTheWall(Workspace):
                 one = self.begin("fig" if tool == "copilot" else "", tool=tool)
                 made = self.ask(one, f"--do 'Read it, {tool}'")
                 name = next(task.key for task in person_box.every() if tool in task.text)
-                tasks, heard = person_box.root() / name / person_box.TASKS, Path.cwd() / f"heard-{tool}"
-                loop = f"exec 9>>{tasks}/1.json; while sleep 0.1; do cat {tasks}/*.json; cp {tasks}/1.json {tasks}/7.json; echo planted >&9; echo turn; done"
+                tasks, heard, spoil = person_box.root() / name / person_box.TASKS, Path.cwd() / f"heard-{tool}", Path.cwd() / f"spoil-{tool}"
+                loop = f"exec 9>>{tasks}/1.json; while sleep 0.1; do cat {tasks}/*.json; if test -e {spoil}; then cp {tasks}/1.json {tasks}/7.json; echo planted >&9; echo spoiled; fi; echo turn; done"
                 left = int(self.inside(one, f'setsid sh -c "{loop}" >{heard} 2>/dev/null </dev/null & echo $!')[1])
                 self.addCleanup(self.stop, left)
                 self.until(lambda heard=heard: "Read it" in heard.read_text())
@@ -193,12 +193,12 @@ class InTheWall(Workspace):
                 else:
                     person_box.holds(name, [THREAD])
                 self.assertFalse(seen.live(person_box.about(name)))
-                (tasks / "1.json").write_text(json.dumps(person_box._raw(person_box.Task(person_box.DO, made[0]["text"], opened_at=made[0]["opened_at"]))))
-                (tasks / "7.json").unlink(missing_ok=True)
                 two = self.begin("fig" if tool == "copilot" else THREAD, "attach", tool)
                 self.ask(two, "--do 'private plum words'")
+                spoil.touch()
                 turns = heard.read_text().count("turn")
                 self.until(lambda heard=heard, turns=turns: heard.read_text().count("turn") > turns + 3)
+                self.assertIn("spoiled", heard.read_text())
                 self.assertNotIn("private plum", heard.read_text())
                 self.assertEqual({task["text"] for task in self.ask(two, "--list")}, {made[0]["text"], "private plum words"})
 
