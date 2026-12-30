@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steer_it import bundle, goal, goal_request, goal_set, goals
+from steer_it import bundle, goal, goal_request, goals, seen
 from steer_it.session import SourceError, ledger_write, state_folder
 
 FOLDER, LOCK, FORMAT = "goal-yes", "lock", 1
@@ -70,7 +70,7 @@ def fits(events: Sequence[goals.Event], scan: goal.Scan) -> None:
         texts = {name: getattr(event, name) for name in goals.LONGEST}
         if long := next((name for name, text in texts.items() if name != "text" and "\n" in text), None):
             raise SourceError(f"the goal {event.title!r}: write {long} in one line")
-        if not all(goal_set._shows(line) for text in texts.values() for line in text.split("\n")):
+        if not all(seen.shows(line) for text in texts.values() for line in text.split("\n")):
             raise SourceError(f"the goal {event.title!r} holds characters that a terminal does not show. Write it again without them")
         said = goals.note(event)
         goal._scan("\n".join(texts.values()), scan)

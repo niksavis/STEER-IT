@@ -59,7 +59,7 @@ class Mouse:
             self.last = (float("-inf"), 0, 0, -1)
             return ("open", number) if number else None
         line = lines[place]
-        column = _letter(line.text, column)
+        column = letter_at(line.text, column)
         if key := next((key for start, end, key in line.keys if start <= column < end), None):
             self.last = (now, place, 0, self.reads)
             return ("key", key)
@@ -68,7 +68,7 @@ class Mouse:
         return ("row", row) if row else None
 
 
-def _letter(text: str, column: int) -> int:
+def letter_at(text: str, column: int) -> int:
     across = 0
     for at, letter in enumerate(text):
         across += width_of(letter)

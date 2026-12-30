@@ -295,6 +295,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             fitted = size
         typing = docking and opener.typing()
         tasks.refresh()
+        view.for_you = len(tasks.asked)
         opened, bar = _opened(starter, view, chosen_row, tasks, goals, known, found, everything, columns, docking, typing, reading, opener, mice)
         asks = "" if docking or starter.popup or tasks.open else question(asking, view.call(), starter)
         if sizing.text and (asks or docking or goals.open or tasks.open or starter.popup or starter.mode or view.call()):

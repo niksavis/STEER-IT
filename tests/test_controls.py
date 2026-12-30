@@ -125,7 +125,7 @@ BRANCHES = {
     ("watch._watch", "tasks.open / key not in (mouse.KEY, team.ALL_KEYS, 'q')"): "tasks-others task-others",
     ("person_page.Tasks.press", "key == cockpit.FOR_YOU"): "task-back task-text-stop",
     ("person_page.Tasks.press", "key == ESCAPE"): "tasks-close task-back",
-    ("person_page.Tasks.press", "self.lost and key != ESCAPE"): "task-back",
+    ("person_page.Tasks.press", "self.rescued and key != ESCAPE"): "task-back",
     ("person_page.Tasks.press", "key == KEY"): "tasks-close task-close",
     ("person_page.Tasks.press", "key in ENTER"): "tasks-open-one task-enter",
     ("person_page.Tasks.press", "key in CHOICES"): "tasks-answer task-choose",

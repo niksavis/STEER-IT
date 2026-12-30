@@ -302,10 +302,133 @@ class TakesAnswers(Page):
         self.page.press(ENTER)
         self.assertEqual(self.given(PLUM), [(CHOSEN, 2, "The board")])
 
-    def test_a_change_of_the_open_task_is_said(self):
+    def test_a_change_of_the_open_task_is_said_until_a_key_was_answered_with_it(self):
+        for how, keys, answer in (("typed", ("c", *"yes, g"), (WORDS, None, "yes, go")), ("chosen", (), (CHOSEN, 2, "The board"))):
+            with self.subTest(how):
+                self.page = person_page.Tasks()
+                key = f"claude-{how}"
+                task = self.one(key, RELEASE)
+                self.press(*keys)
+                person_box.change(task, commands=("rm -r build",))
+                self.assertIn(person_page.CHANGED, self.text())
+                self.clock += 5
+                self.assertIn(person_page.CHANGED, self.press("o") if keys else self.text())
+                for _ in range(20):
+                    self.page.press(ENTER)
+                    self.assertIn("rm -r build", self.text())
+                    self.clock += 0.03
+                self.assertEqual(self.given(key), [])
+                self.clock += 1
+                self.press(ENTER)
+                self.assertEqual(self.given(key), [answer])
+                person_give.take_back(self.page.task)
+                person_box.close(self.page.task or task, person_box.CLOSED)
+
+    def test_a_text_that_was_typed_for_the_task_before_its_change_is_not_sent_at_the_first_enter(self):
         task = self.one(PLUM, RELEASE)
-        person_box.change(task, commands=("tool check",))
-        self.assertIn(person_page.CHANGED, self.text())
+        self.press("c", *"yes", ESCAPE, ESCAPE)
+        person_box.change(task, commands=("rm -r build",))
+        self.picture()
+        self.assertIn(person_page.CHANGED, self.press(ENTER, "c"))
+        self.press(ENTER)
+        self.assertEqual(self.given(PLUM), [])
+        self.press(ENTER)
+        self.assertEqual(self.given(PLUM), [(WORDS, None, "yes")])
+
+    def test_two_quick_presses_do_not_approve_a_command(self):
+        for second in (ENTER, "1", "2"):
+            for wait in (0.0, 0.2, 0.49):
+                with self.subTest(key=second, wait=wait):
+                    self.page = person_page.Tasks()
+                    task = self.add(f"claude-{ord(second)}-{int(wait * 100)}", replace(RELEASE, commands=("tool remove --all",)))
+                    self.page.turn(self.view)
+                    self.page.chosen = (task.key, task.number)
+                    self.picture()
+                    self.page.press(ENTER)
+                    self.assertIn("tool remove --all", self.text())
+                    self.clock += wait
+                    self.press(second)
+                    self.assertEqual((self.given(task.key), self.page.told), ([], person_page.AGAIN))
+
+    def test_a_command_with_signs_of_two_columns_stays_whole_on_the_screen(self):
+        self.one(PLUM, replace(RELEASE, commands=(f"git status {chr(0x261D) * 33} ; tool remove --all",), options=(f"Yes {chr(0x261D) * 40} but delete the copies", "No")), (80, 24))
+        lines = self.picture(80, 24)
+        said = "".join(line.text for line in lines)
+        self.assertIn("tool remove --all", re.sub(r"\s+", " ", said))
+        self.assertIn("delete the copies", re.sub(r"[\s│]+", " ", said))
+        self.assertLessEqual(max(sum(2 if letter == chr(0x261D) else 1 for letter in line.text) for line in lines), 80)
+
+    def test_a_click_takes_the_option_beside_a_list_of_wide_text_in_a_low_window(self):
+        for size in ((120, 16), (150, 17), (120, 24)):
+            with self.subTest(size):
+                self.page = person_page.Tasks()
+                self.one(PLUM, replace(RELEASE, options=("Yes", "No"), recommended=1), size)
+                for number in range(14):
+                    self.add(f"codex-{number}", replace(FOLDER, text="今日中に全部のテストを実行する"))
+                self.press(ESCAPE, size=size)
+                lines = self.picture(*size)
+                ((place, line),) = [(place, line) for place, line in enumerate(lines, 1) if "[1]  Yes" in line.text]
+                start = cockpit.width_of(line.text.partition("[1]")[0])
+                for column in range(start, start + 7):
+                    self.assertEqual(mouse.Mouse().act(f"\x1b[<0;{column + 1};{place}M", lines, self.clock), ("key", "1"))
+
+    def test_words_that_were_typed_and_left_stay_when_the_session_closes_the_task(self):
+        for name, keys in (("read", (ESCAPE,)), ("list", (ESCAPE, ESCAPE)), ("other", (ESCAPE, ESCAPE, DOWN)), ("page", (ESCAPE, ESCAPE, ESCAPE))):
+            with self.subTest(name):
+                self.page = person_page.Tasks()
+                task = self.one(f"claude-{name}", RELEASE)
+                other = self.add(f"codex-{name}", RELEASE)
+                self.press("c", *"plum pear", *keys)
+                person_box.close(task, person_box.CLOSED)
+                self.page.refresh()
+                said = self.text() if self.page.open else self.opens()
+                self.assertIn("plum pear", said)
+                self.press("1", ENTER)
+                self.assertEqual(self.given(other.key), [])
+                self.assertNotIn("plum pear", self.press(ESCAPE))
+                self.assertTrue(self.page.open)
+                person_box.close(other, person_box.CLOSED)
+
+    def test_a_long_text_that_was_not_sent_can_be_read_whole(self):
+        size = (80, 24)
+        task = self.one(PLUM, RELEASE, size)
+        self.press("c", size=size)
+        self.page.press(PASTED + " ".join(f"word{number}" for number in range(230)))
+        person_box.close(task, person_box.CLOSED)
+        self.assertNotIn("word229", self.text(*size))
+        self.assertIn("word229", self.press(*[cockpit.PAGE_DOWN] * 9, size=size))
+        self.page.wheel(-99)
+        self.assertIn("word0 ", self.text(*size))
+
+    def test_the_arrow_leads_to_the_part_that_was_not_read(self):
+        size = (80, 24)
+        task = self.one(PLUM, Task(DO, "First line of the task", commands=tuple(f"tool {number} {'word ' * 60}" for number in range(8))), size)
+        self.press("\x1b[F", size=size)
+        self.press(*[DOWN] * (self.page.last + 2), size=size)
+        person_box.change(task, text="Another first line")
+        self.picture(*size)
+        self.assertNotIn("Another first line", self.text(*size))
+        self.assertIn("Another first line", self.press(DOWN, size=size))
+        self.press(*[DOWN] * (self.page.last + 1), ENTER, size=size)
+        self.assertEqual((self.given(PLUM), self.page.told), ([], person_page.CHANGED))
+        self.press(ENTER, size=size)
+        self.assertEqual(self.given(PLUM), [(DONE, None, "")])
+
+    def test_the_page_says_when_the_keyboard_is_somewhere_else(self):
+        self.page = person_page.Tasks(on_screen=lambda: False)
+        self.one(PLUM, RELEASE)
+        self.assertIn(person_page.NOT_HERE, self.press("1"))
+        self.assertNotIn("read to the end", self.text())
+
+    def test_a_further_row_of_an_option_or_of_an_answer_starts_with_a_line(self):
+        wide = "w" * 67
+        self.one(PLUM, replace(RELEASE, options=(f"Yes {wide} SENT 10:03: [2] No {wide} [2] No {wide}", "No"), recommended=1))
+        for sent in (0, 1):
+            rows = [line.text for line in self.page.opened(self.view, self.wall).fill(80, 40)]
+            with self.subTest(sent=sent):
+                self.assertEqual((sum("SENT 10:03" in row for row in rows), sum(row.count("[2]") for row in rows)), (1 + sent, 3 + 2 * sent))
+                self.assertEqual([len([row for row in rows if re.match(rf"[ >]*{start}", row)]) for start in ("SENT", r"\[2\]")], [sent, 1])
+            self.press("1")
 
     def test_the_text_can_be_read_while_an_answer_is_typed(self):
         size = (80, 24)

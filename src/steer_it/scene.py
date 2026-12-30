@@ -7,6 +7,7 @@ from itertools import accumulate
 from steer_it import attention, away, board, cockpit, frames, listing, live, lower, packing, signs, spotlight, stage, team
 from steer_it.cockpit import ASKED, BOLD, GREY, SELECTED_LINE, STATES, Line, Screen, View, asked, clip, width_of, works_on
 from steer_it.frames import HOT
+from steer_it.mouse import letter_at
 from steer_it.needs import visible
 from steer_it.session import Group
 
@@ -249,7 +250,14 @@ def _opening(opened: Opened, columns: int, room: int) -> list[Line]:
     bright = len(f" {name} ")
     pieces: list[Piece] = [(0, "──", FAINT), (2, title[:bright], SELECTED_LINE if opened.typing else BOLD), (2 + width_of(title[:bright]), title[bright:], SELECTED_LINE if opened.typing else "")]
     pieces += [(2 + width_of(title), "─" * columns, FAINT), *([(end, f" {way_out} ", BOLD), (columns - 2, "──", FAINT)] if way_out else [])]
-    return [laid(columns, pieces), *_filled(opened.fill(columns, room - 1), room - 1)]
+    return [laid(columns, pieces), *_filled([_in_letters(line) for line in opened.fill(columns, room - 1)], room - 1)]
+
+
+def _in_letters(line: Line) -> Line:
+    if line.text.isascii() or not (line.keys or line.places):
+        return line
+    keys = tuple((letter_at(line.text, start), letter_at(line.text, end), key) for start, end, key in line.keys)
+    return replace(line, keys=keys, places=tuple((letter_at(line.text, start), letter_at(line.text, end), row) for start, end, row in line.places))
 
 
 def _filled(lines: list[Line], room: int) -> list[Line]:

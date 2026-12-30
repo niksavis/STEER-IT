@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from functools import cache
 
 RESET = "\x1b[0m"
+WIDE = ((0x261D, 0x261D), (0x26F9, 0x26F9), (0x270C, 0x270D), (0x3248, 0x324F), (0x1F3CB, 0x1F3CC), (0x1F574, 0x1F575), (0x1F590, 0x1F590))
 PIECE = re.compile(r"(\x1b\[[0-9;:]*m)|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|\Z)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[^\[\]]?|(.)", re.DOTALL)
 
 
@@ -14,7 +15,9 @@ def coloured() -> bool:
 
 @cache
 def cell_width(character: str) -> int:
-    return 0 if unicodedata.combining(character) else 2 if unicodedata.east_asian_width(character) in "WF" else 1
+    if unicodedata.combining(character) and unicodedata.category(character) != "Mc":
+        return 0
+    return 2 if unicodedata.east_asian_width(character) in "WF" or any(first <= ord(character) <= last for first, last in WIDE) else 1
 
 
 def width_of(text: str) -> int:

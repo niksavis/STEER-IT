@@ -78,6 +78,33 @@ class Words(unittest.TestCase):
     def test_several_wait(self):
         self.check(viewed([asks(), asks("plum"), asked("fig"), session("lime")]), "3 waiting")
 
+    def test_the_tasks_for_the_person_are_counted_and_nothing_waiting_goes(self):
+        cases = (
+            ([session("plum"), rests()], 2, "2 tasks for you"),
+            ([session("plum"), rests()], 1, "1 task for you"),
+            ([asks("plum"), session("lime")], 2, "plum waits, 2 tasks for you"),
+            ([silent("plum"), session("lime")], 2, "2 tasks for you, 1 not checked"),
+        )
+        for sessions, count, words in cases:
+            view = viewed(sessions)
+            view.for_you = count
+            with self.subTest(words):
+                self.check(view, words)
+                self.assertEqual(signs.tone(view), signs.HOT)
+
+    def test_a_task_shows_in_the_first_row_at_each_size_also_when_no_session_runs(self):
+        for sessions, (columns, rows), as_board in product(([session("plum")], []), ((40, 12), *EVERY), (False, True)):
+            view = viewed(sessions)
+            view.for_you = 12
+            with self.subTest(sessions=len(sessions), size=(columns, rows), board=as_board):
+                self.assertIn("12 tasks for you", view_first(view, columns, rows))
+                self.assertNotIn(NOTHING, shown(view, columns, rows, as_board))
+
+    def test_a_narrow_window_counts_waits_and_tasks_together(self):
+        view = viewed([asks(LONG), silent("fig")])
+        view.for_you = 2
+        self.assertEqual([signs.words(view, room) for room in (43, 40, 26)], ["1 waiting, 2 tasks for you, 1 not checked", "3 waiting, 1 not checked", "3 waiting, 1 not checked"])
+
     def test_some_sessions_were_not_read(self):
         self.check(viewed([silent("plum"), silent("fig"), session("lime"), rests("pear")]), "2 not checked")
 

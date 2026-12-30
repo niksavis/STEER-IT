@@ -63,7 +63,7 @@ def _own(canvas: Canvas, top: int, height: int, right: int, stage: Stage, ended:
     if height < 4 or not rest:
         keyed = sum(width_of(key) + 3 for key in keys)
         lead, room = f"! {signs.words(stage.view, right // 2)}: ", right - 2 - keyed
-        if width_of(lead + said_first) > room and signs.known(stage.view) == 1 and not stage.view.unseen():
+        if width_of(lead + said_first) > room and signs.known(stage.view) == 1 and not (stage.view.unseen() or stage.view.for_you):
             lead = "! "
         end = canvas.put(top, 1, lead + clip(said_first, max(room - width_of(lead), LEAST_QUESTION)), strong(NEED), right - 1) + 3
         said(canvas, top, end, right - 1 - end, keys)
