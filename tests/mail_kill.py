@@ -1,4 +1,5 @@
 import errno
+import fcntl
 import json
 import os
 import random
@@ -10,6 +11,7 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
+from typing import IO
 from unittest import mock
 
 from steer_it import mail
@@ -17,7 +19,6 @@ from steer_it import mail
 NAMES = ("O1", "O2", "W1", "W2")
 TURNED = ("Z1", "Z2", "A1", "A2")
 REASON = "The session has ended."
-WAIT = 0.1
 STOPPED = 71
 ONCE, FROM_NOW_ON = 1, 1_000_000
 
@@ -141,14 +142,31 @@ class World:
         _, status = os.waitpid(first, os.WUNTRACED)
         if not os.WIFSTOPPED(status):
             return False
-        second = self.start(other)
-        ends = time.monotonic() + WAIT
-        while time.monotonic() < ends and not os.waitid(os.P_PID, second, os.WEXITED | os.WNOHANG | os.WNOWAIT):
-            time.sleep(0.005)
-        os.kill(first, signal.SIGCONT)
+        second = self.start(self.stops_once_at_a_taken_lock(other))
+        os.waitid(os.P_PID, second, os.WEXITED | os.WSTOPPED | os.WNOWAIT)
+        for child in (first, second):
+            os.kill(child, signal.SIGCONT)
         if any([os.waitpid(child, 0)[1] for child in (first, second)]):
             raise AssertionError("two carriers at the same time ended with an error")
         return True
+
+    @staticmethod
+    def stops_once_at_a_taken_lock(work: Callable[[], None]) -> Callable[[], None]:
+        real = fcntl.flock
+
+        def flock(handle: IO[str], how: int) -> None:
+            try:
+                real(handle, how | fcntl.LOCK_NB)
+            except BlockingIOError:
+                fcntl.flock = real
+                os.kill(os.getpid(), signal.SIGSTOP)
+                real(handle, how)
+
+        def call() -> None:
+            fcntl.flock = flock
+            work()
+
+        return call
 
     def count(self, count: dict[str, int], at: int, with_signal: int, full: int) -> None:
         def before(real: Callable, name: str) -> Callable:
