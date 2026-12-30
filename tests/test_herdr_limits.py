@@ -302,7 +302,7 @@ class Limits(unittest.TestCase):
                 (place / "herdr").write_text(READS)
                 (place / "herdr").chmod(0o755)
                 process, reader, _, _ = desk.watch(columns=80, HERDR_ENV="1", HERDR_TAB_ID="w1:t9")
-                desk.screen_until(reader, " waits", "1 session", "tab w1:t1", tool)
+                desk.screen_until(reader, " asks you", "1 session", "tab w1:t1", tool)
                 desk.quit(process, reader)
 
     def test_the_cockpit_draws_no_control_character_of_a_tab_and_stays_open(self):
@@ -319,7 +319,7 @@ class Limits(unittest.TestCase):
                 (place / "herdr").write_text(READS)
                 (place / "herdr").chmod(0o755)
                 process, reader, _, _ = desk.watch(columns=160, HERDR_ENV="1", HERDR_TAB_ID="w1:t9")
-                drawn = desk.screen_until(reader, " waits", "tab w1:t1", "the tab plum" if label else "the tab w1:t1", "[?] all keys")
+                drawn = desk.screen_until(reader, " asks you", "tab w1:t1", "the tab plum" if label else "the tab w1:t1", "[?] all keys")
                 self.assertNotIn("\x1b]0;OWNED", drawn)
                 desk.quit(process, reader)
 
