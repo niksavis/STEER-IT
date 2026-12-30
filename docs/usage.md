@@ -17,13 +17,14 @@ Use `steer` or `steer-it` for the cockpit and `steer-it-gate` for the gate. [Nam
   - `3 waiting`: several sessions wait or asked.
   - `2 not checked`: STEER-IT could not read these sessions, so it does not know if they wait. Known waits come first, as in `1 waiting, 2 not checked`. A session counts here when it gives no signal, when a running gate server gives no answer, or when the session is idle and STEER-IT could not read its last answer. An answer with a question mark that is not at the end of its last line, with or without a short choice behind it, counts here too. In the list, such a session shows `no signal` or `not read` as its state. When nothing waits in the list, a large window also names these sessions beside the sign. When nothing waits at all and a question was closed in the last hours, the window says beside the sign first that there is nothing to answer, and then when the last question was closed. `sessions not checked` means that a list of sessions could not be read. When Claude Code cannot be asked for its sessions, STEER-IT keeps the last list, says what failed and from what time the list is, and reads it again as soon as Claude Code can be started. When the program `claude` stays missing for 10 minutes, only the message stays.
 
-  STEER-IT finds a question in the text of a session only at the end of its last answer. A short choice may follow it on the same line, such as "Yes or no." or "A, B or C.". After the words above, the first line counts how many sessions work or are idle. In a narrow window these counts give way first, and the number of waits stays.
+  STEER-IT finds a question in the text of a session only at the end of its last answer. A short choice may follow it on the same line, such as "Yes or no." or "A, B or C.". After the words above, the first line counts how many sessions work, are idle or stopped with an error. In a narrow window these counts give way first, and the number of waits stays.
 - **A session that waits for you** stands at the top in a frame with its name and `waits`, or with how many wait. The frame shows its number, its question or command and the key that answers. The longest wait comes first. A wait that only Herdr shows takes its place by the start of its turn, because Herdr gives no time. A session that saved a question with `steer state set --state needs-you --waiting` stands there too, until it saves its next state or, in Claude Code after your yes to the second level, until you type a message there. A question that a session opened with `steer ask` stands there also while the session works on, until the session closes it.
 - **All sessions** stand below, by project. Each project has a frame and a color of its own. The Orchestrator and the Overseer have their own place.
 - **The state of each session** has a sign and a color. The number, the name and the card of the session have them too:
   - `!` red: it waits for you and cannot go on. Its card has a heavy frame.
   - `?` amber: its last answer asks you something. Its card has a thick left edge.
   - `●` green: it works. Its card has a thin left edge.
+  - `▲` amber: its last turn stopped with an error. Its card has a thin left edge.
   - `○` grey: it is idle. Its card has no edge.
 
   With `NO_COLOR` the signs stay, and the timeline shows a wait as `!!!` and a question as `???`.
@@ -75,7 +76,7 @@ It is made for you, in a terminal of your own, and for the Orchestrator that STE
 - When two sessions in the list have the same name, use the id. An ended session that the list folds away does not count as the second one.
 - The cockpit shows who did it and when, for example `Orchestrator chose "plum", 12:40`. For 2 seconds after the change, only Esc and `q` work, so a key that you meant for the session before does nothing to another one. The line then says `Your key did nothing`.
 
-The command prints one line of JSON: `chosen`, and after a refusal `code`, `reason` and, when it is known, `wait`, the seconds after which to try again. The exit code is 1 after a refusal. Each change by a command goes into `actions.jsonl` in the state folder of STEER-IT, with the time and the name of the session or the value, and no text of a conversation. At 1 MB the oldest lines go.
+The command prints one line of JSON: `version`, `chosen`, and after a refusal `code`, `reason` and, when it is known, `wait`, the seconds after which to try again. The exit code is 1 after a refusal. Each change by a command goes into `actions.jsonl` in the state folder of STEER-IT, with the time and the name of the session or the value, and no text of a conversation. At 1 MB the oldest lines go.
 
 `steer cockpit choose` sends its message only to a cockpit that a person opened in a terminal, or to the one that runs with the tabs of STEER-IT, also when `steer cockpit open` started it. A program of the same user that pretends to be a cockpit at a terminal of its own can still get that message, with the name of a session in it.
 
@@ -341,6 +342,38 @@ CODE stands in the first line of each message. It is the number of the message a
 
 When the vendor resets the 7-day window early, a program that missed the reset can keep saving the old percent, and the highest percent counts. STEER-IT does not guess such a reset from the numbers. Write it into `pace.json` as `"weekly_reset": {"at": "2026-12-24T14:53:46Z", "source": "owner 14:53 UTC"}`. A program with a reading from before that time that did not record the reset itself is then left out of the 7-day window, in `steer pace`, in the cockpit and in the stop of the day. The entry counts only when its time is in the past, inside the running weekly window, and within 10 minutes of a reset that at least one program recorded. `steer pace` prints one line that names the time, the source and the programs left out, or says why the entry has no effect. A snapshot keeps a limited number of readings, so a program that saves the old percent every minute counts again after about 6 hours.
 
+## Control STEER-IT from a program
+
+An agent, a script or a local model can read the answer of a command without guessing from its text. Add `--json` to one of these commands: `start`, `stop`, `restart`, `ready`, `attach`, `move`, `set-aside`, `up`, `send`, `status`, `activity`, `pace`, `pace stop`, `goal start`, and each command of `mail` except `mail wait`. It then prints exactly one line of JSON, and its exit code stays the same. For example, `steer activity on --json` from an agent:
+
+```json
+{"version": 1, "command": "activity", "done": false, "exit": 1, "refused": "only-a-person", "next": "only a person", "said": [], "errors": ["steer: only a person in a terminal can turn this on. Run it there yourself: steer activity on, or press a in your cockpit"]}
+```
+
+- `version`: 1. A new field does not change the number. A field that goes away or gets another meaning does. Ignore a field that you do not know.
+- `command`: the command, without its options.
+- `done` and `exit`: `done` is `true` when the exit code is 0. `exit` is the exit code.
+- `refused`: why the command did not do it, as one of the words below, or `null` when it is done.
+- `next`: the command that helps, or `only a person`. It is `null` when the command is done. A word in capital letters, such as `NAME` or `TEXT`, stands for your own value.
+- `said` and `errors`: the lines that the command prints without `--json`, for a person to read. Their words can change in each version, so do not compare them.
+- `name` and `id`, only for `start` and `restart`: the session that the command started. `id` is `null` when the tool gives the id only later, as for Codex and Copilot in a new Herdr tab. Both are `null` when nothing started.
+
+`refused` is one of these words:
+
+| Word | Meaning | What to do |
+| --- | --- | --- |
+| `only-a-person` | An agent must not do this | Ask the person |
+| `asks-a-question` | The command asks a person a question, and with `--json` nobody can answer it | A person runs it in a terminal without `--json` |
+| `opens-in-this-window` | The command opens a session in the window where it runs | Run `next`, or a person runs it without `--json` |
+| `not-ready` | The session did not say yet that its work is saved | That session itself runs `next`, then try again |
+| `wrong-use` | An option or a value is wrong or missing | Read the help that `next` names |
+| `unsure` | It may have happened, or only a part of it: an order was typed and not confirmed, a session ended and did not open again, or the command broke off | Look first with `next`, read `errors`, and do not repeat it blindly |
+| `not-possible` | Every other reason | Run `next`. It names the command that helps, the list of the sessions, or the help of the command |
+
+A refusal for the first three words comes before the command changes anything. Only `up` with several entries goes on after a refused one: it has then started what `said` names, and the answer holds the first refusal. `--json` gives no more rights: who may run a command is the same with and without it. The Overseer uses `status`, `pace`, `restart` and `ready` without `--json`, because the guard of its session allows only the plain form.
+
+These commands have a JSON form of their own, also with a `version`: `needs --json`, `health --json`, `clean --json`, `cockpit keys --json`, and without an option `cockpit state` and the commands that change or read the open cockpit. `cockpit keys --json` also lists which command does the same as each key. An unknown command name prints the usual text and no JSON.
+
 ## Set up a workspace
 
 `steer setup [FOLDER]` does every step of the set-up in one run and then opens the cockpit. Version 0.0.4 does not have it. Name the folder that holds your projects, or run it there. It runs only for a person in a terminal, and it does this:
@@ -584,6 +617,8 @@ The session lists its open tasks and your new answers with `steer ask --list`. `
 `steer ask` works in Claude Code, and in each Codex and Copilot session that STEER-IT started. Such a session sees and changes only its own tasks, and it finds them again after `steer attach`. For Codex this has three limits. The cockpit or `steer status` must have seen the conversation while it ran. Tasks belong to the first conversation of a window, also when you began another one with `/new`. When you open Codex by a name, STEER-IT must be allowed to read the sessions; else use the id. A task that a session no longer finds still waits for you. A Codex or Copilot session that you started without STEER-IT gets a refusal that names the start command. A text that looks like a secret is masked, and a command line or an option that looks like one is refused. This check looks at the form and not at the meaning: a password in plain words, such as `the password is orchard`, can pass in an option. So never write a secret in a task. No option of `steer ask` stores an answer of yours: a task that a session closes is closed as a word of that session.
 
 You see all tasks in the cockpit and answer them there: press `f`, or `F8` in a tab. See [Tasks for you](guide.md#tasks-for-you). Only a person can answer. No command stores an answer, and a cockpit that an agent started takes none.
+
+In Claude Code, `/clear` begins a new conversation, and the open tasks and answers of the session go along to it. For this, `steer hook --state` must run for the session; `steer start` sets it. After `/resume`, the tasks stay with the conversation that asked them. When a session no longer reaches its task, the task still waits for you.
 
 A session reads your answer with `steer ask --list` or `steer ask --wait`. The output says that the person answered the task, names the task and gives the answer. The answer counts as read when it was printed. How a session hears that an answer waits:
 
