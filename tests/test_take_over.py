@@ -334,7 +334,9 @@ class TakeOver(OwnTab):
 
     def test_a_process_whose_conversation_nobody_saw_holds_no_role(self):
         self.pid = self.window_in_tab()
-        with mock.patch.object(role_holder, "shows", side_effect=SourceError("the list of Claude Code is not readable")), mock.patch.object(restart, "SEEN_WITHIN", 0.5):
+        looks = restart._opened_it
+        unreadable = mock.patch.object(role_holder, "shows", side_effect=SourceError("the list of Claude Code is not readable"))
+        with unreadable, mock.patch.object(restart, "SEEN_WITHIN", 0), mock.patch.object(restart, "_opened_it", lambda *asked: self.entered() and looks(*asked)):
             code, out, err = self.take("y")
             self.assertEqual(code, 1, out)
             self.assertIn("the list of Claude Code is not readable", err)
