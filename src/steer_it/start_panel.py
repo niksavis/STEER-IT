@@ -44,7 +44,7 @@ HINTS = {
 }
 WOKEN = "Other sessions can send it messages, and these can start its work."
 WRITTEN_TO = "Other sessions can send it messages, but these do not start its work."
-ALONE = "Only you give it work: other sessions cannot send it messages."
+ALONE = "Other sessions cannot send it messages with steer mail."
 START, CANCEL = "start", "cancel"
 ESCAPE = "\x1b"
 TAB, BACK_TAB = "\t", "\x1b[Z"
