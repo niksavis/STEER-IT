@@ -1357,7 +1357,7 @@ class Known:
         self.stamps: tuple[tuple[str, int], ...] | None = None
         self.saved: dict[tuple[str, str], dict] = {}
         self.told: dict[tuple[str, str], dict] = {}
-        self.asked_stamp: int | None = None
+        self.asked_stamp: tuple[tuple[str, int], ...] | None = None
         self.asked: dict[str, tuple[str, float | None]] = {}
 
     def read(self, sessions: list[Session], again: bool = False) -> needs.Context:
@@ -1388,7 +1388,7 @@ class Known:
     def about(self, session: Session, found: needs.Context) -> dict:
         told = needs.about(session, found)
         waits_for_goals = self.goals_unread and told["role"] == needs.ORCHESTRATOR
-        question, at = self.asked.get(session.id, ("", None)) if session.tool == "claude" else ("", None)
+        question, at = self.asked.get(session.id, ("", None))
         saved = {"question": question, "asked_at": at, "open": True} if question else {"question": needs.question_of(session, found), "asked_at": needs.asked_at(session, found.told, time.time())}
         return {**told, **saved, "now": needs.now_of(session, found), "now_at": needs.told_at(session, found), "task": self._task(session, found, told["task"], waits_for_goals)}
 

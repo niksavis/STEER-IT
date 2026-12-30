@@ -1,5 +1,7 @@
+import contextlib
 import json
 import os
+import re
 import sys
 import uuid
 from collections import Counter
@@ -7,7 +9,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
 
-from steer_it import consent, facts, herdr, memory_place, repository, tracker, wall
+from steer_it import ask_box, consent, facts, herdr, lifecycle, memory_place, person_box, repository, tracker, wall
 from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, not_started, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder, tokens
 from steer_it.transcript import TAIL_BYTES, newest_records, part, shown_line, time_of
 
@@ -25,11 +27,14 @@ HOME_FOLDER = "Codex cannot start at the top of the home folder. Start it in a p
 HELPER = "a helper of another conversation"
 BEGUN_BY = {Kind.STARTED: HELPER, Kind.BACKGROUND: "started with codex exec"}
 NOT_KNOWN = "who started it is not known"
+NO_THREAD = "steer: this name does not tell which conversation it is, so steer ask --list does not show its earlier tasks. Open it with its id to see them."
+THREAD = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 PROFILES = {SANDBOX: ":workspace", READ: ":read-only"}
 
 
 def read() -> list[Session]:
     running = _running()
+    _note_boxes(running)
     threads = Counter(running.values())
     reads = consent.read_sessions()
     sessions = [
@@ -38,6 +43,18 @@ def read() -> list[Session]:
         for session, process in running.items()
     ]
     return herdr.with_unlisted(herdr.with_waiting(sessions, "codex", _tabs(running)), list(running.values()), "codex", reads)
+
+
+def _note_boxes(running: dict[Session, int]) -> None:
+    with contextlib.suppress(OSError):
+        boxes = person_box.running()
+        threads: dict[str, list[str]] = {}
+        for session, process in running.items() if boxes else ():
+            name = next((boxes[pid] for pid in (process, *lifecycle.ancestors(process)) if pid in boxes), "")
+            if name and session.kind is not Kind.STARTED:
+                threads.setdefault(name, []).append(session.id)
+        for name, held in threads.items():
+            person_box.holds(name, held)
 
 
 def tabs() -> dict[str, str]:
@@ -156,7 +173,7 @@ def start(
         options.extend(["-c", f"developer_instructions={instructions}"])
     if prompt:
         options.extend(["--", facts.before(prompt_text(prompt), facts.NOT_PRIVATE)])
-    command = _command(sandbox, fixed=fixed)
+    command = _command(sandbox, fixed=fixed, thread="")
     started("")
     _run(command, options)
 
@@ -211,7 +228,9 @@ def attach(name: str, sandbox: str | None, fixed: Iterable[Path] = ()) -> None:
     sandbox = sandbox or READ
     if sandbox == READ:
         print(READS, file=sys.stderr, flush=True)
-    _open(sandbox, [name], "resume", fixed=fixed)
+    if not (known := _thread(name)):
+        print(NO_THREAD, file=sys.stderr, flush=True)
+    _open(sandbox, [known or name], "resume", fixed=fixed, thread=known)
 
 
 def saved(thread: str) -> bool:
@@ -240,7 +259,7 @@ def stop(name: str) -> str:
     return name
 
 
-def _limits(sandbox: str, fixed: Iterable[Path] = ()) -> list[str]:
+def _limits(sandbox: str, fixed: Iterable[Path] = (), box: Path | None = None) -> list[str]:
     files = {facts.PRIVATE: "deny", facts.OPEN: "read", facts.FROM_COPILOT: "read"}
     if sandbox == SANDBOX:
         files[facts.FROM_CODEX] = "write"
@@ -258,20 +277,24 @@ def _limits(sandbox: str, fixed: Iterable[Path] = ()) -> list[str]:
     rules |= {str(place): "read" for place in repository.kept(here, fixed)}
     if sandbox == SANDBOX:
         rules |= {str(ledger): "write" for ledger in wall.ledgers(fixed, "codex")}
+    if box:
+        rules |= {str(box / part): "write" if is_open else "read" for part, is_open in person_box.PARTS.items()}
     rules = ",".join(f"{json.dumps(path)}={json.dumps(access)}" for path, access in rules.items())
     profile = f"permissions.steer-it={{extends={json.dumps(PROFILES[sandbox])},filesystem={{{rules}}}}}"
     return [*ASKS_THE_PERSON, "-c", f'sandbox_mode="{sandbox}"', "-c", 'default_permissions="steer-it"', "-c", profile]
 
 
-def _open(sandbox: str | None, last: list[str], *action: str, fixed: Iterable[Path] = ()) -> None:
-    _run(_command(sandbox, *action, fixed=fixed), last)
+def _open(sandbox: str | None, last: list[str], *action: str, fixed: Iterable[Path] = (), thread: str | None = None) -> None:
+    _run(_command(sandbox, *action, fixed=fixed, thread=thread), last)
 
 
-def _command(sandbox: str | None, *action: str, fixed: Iterable[Path] = ()) -> list[str]:
+def _command(sandbox: str | None, *action: str, fixed: Iterable[Path] = (), thread: str | None = None) -> list[str]:
     _refuse_home()
     fixed = list(fixed)
-    limits = [ALONE, *(NO_LIMITS if sandbox == FULL_ACCESS else _limits(sandbox or SANDBOX, fixed)), *ASKS]
-    command = [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders()), fixed), *action, *limits]
+    around = wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders()), fixed)
+    around, box = (around, None) if thread is None else ask_box.opened(around, "codex", thread)
+    limits = [ALONE, *(NO_LIMITS if sandbox == FULL_ACCESS else _limits(sandbox or SANDBOX, fixed, box)), *ASKS]
+    command = [*around, *action, *limits]
     if sandbox != FULL_ACCESS:
         print(APPROVES, file=sys.stderr, flush=True)
     return command
@@ -344,6 +367,18 @@ def _state(path: Path) -> tuple[Group, str, float | None, float | None]:
             return Group.UNKNOWN, "", time_of(record), active
     unused = path.stat().st_size <= TAIL_BYTES
     return Group.IDLE if unused else Group.UNKNOWN, "", None, active
+
+
+def _thread(name: str) -> str:
+    if THREAD.fullmatch(name):
+        return name
+    if not consent.read_sessions():
+        return ""
+    names: dict[object, object] = {}
+    for record in newest_records(_home() / "session_index.jsonl"):
+        names.setdefault(record.get("id"), record.get("thread_name"))
+    found = [thread for thread, given in names.items() if given == name and isinstance(thread, str) and THREAD.fullmatch(thread)]
+    return found[0] if len(found) == 1 else ""
 
 
 def _name(home: Path, thread: str) -> str:

@@ -2118,7 +2118,7 @@ class NeedsCommand(unittest.TestCase):
         def limits(sandbox):
             write = f',"{folder}/facts-codex"="write"' if sandbox == "workspace" else ""
             hidden = "".join(f',"{place.resolve()}"="deny"' for place in (private, self.desk / ".steer-it-private", self.root / ".claude", self.root / ".copilot"))
-            profile = f'{{extends=":{sandbox}",filesystem={{"{folder}/facts"="deny","{folder}/facts-open"="read","{folder}/facts-copilot"="read"{write},"{folder.parent}/basicly-tracker/vaults"="deny","{folder.parent}/basicly-briefs"="deny"{hidden}}}}}'
+            profile = f'{{extends=":{sandbox}",filesystem={{"{folder}/facts"="deny","{folder}/facts-open"="read","{folder}/facts-copilot"="read"{write},"{folder.parent}/basicly-tracker/vaults"="deny","{folder.parent}/basicly-briefs"="deny"{hidden},"BOX/tasks"="write","BOX/read"="write","BOX/given"="read"}}}}'
             mode = "workspace-write" if write else sandbox
             return f'--no-daemon -c approvals_reviewer="user" -c sandbox_mode="{mode}" -c default_permissions="steer-it" -c permissions.steer-it={profile} --ask-for-approval on-request'
 
@@ -2147,7 +2147,11 @@ class NeedsCommand(unittest.TestCase):
         started, writes, reads, resumed, resumed_alone, resumed_reads, resumed_writes, stopped = (self.root / "calls").read_text().splitlines()
         full = "--no-daemon --sandbox danger-full-access --ask-for-approval on-request"
         self.assertTrue(started.startswith("--dev-bind / / ") and f" --tmpfs {self.root.resolve()} " in started and started.endswith(f" --remount-ro {folder.resolve()} --remount-ro {self.root.resolve()} --remount-ro {self.desk.resolve()} -- codex {full}"))
-        writes, reads, resumed_alone, resumed_reads, resumed_writes = (call.partition(" -- codex ")[2] for call in (writes, reads, resumed_alone, resumed_reads, resumed_writes))
+        box = re.compile(rf"{re.escape(str(folder.resolve()))}/asks/codex-[0-9a-f]{{32}}(?=/)")
+        for call in (started, writes, reads, resumed, resumed_alone, resumed_reads, resumed_writes):
+            self.assertEqual(len(set(box.findall(call))), 1)
+            self.assertIn(" --bind BOX/tasks BOX/tasks --bind BOX/read BOX/read --ro-bind BOX/given BOX/given --remount-ro ", box.sub("BOX", call))
+        writes, reads, resumed_alone, resumed_reads, resumed_writes = (box.sub("BOX", call.partition(" -- codex ")[2]) for call in (writes, reads, resumed_alone, resumed_reads, resumed_writes))
         self.assertIn(f"--tmpfs {folder.resolve()} ", started)
         self.assertIn(f"--bind {folder.resolve()}/facts-codex ", started)
         self.assertTrue(resumed.endswith(f" -- codex resume {full} 0a1b"))
