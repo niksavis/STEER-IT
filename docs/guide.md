@@ -80,8 +80,9 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `s` | Start a session: Claude Code, Codex or Copilot. Or open a [terminal tab](#open-a-terminal-tab) |
 | `x` or `Del` | Ask to stop the selected session. Wait for the prompt, then press `y` to confirm or `n` to cancel. For a hosted Codex session, this closes its tab and keeps the conversation unarchived. |
 | `b` | Goals and tasks of the workspace; there, `a`, `c` and `x` [add, change and end a goal](goals.md#add-change-or-end-a-goal-in-the-cockpit) |
-| `g` | Let the sessions go on that the marked line above the keys names. They hold back messages because one session sent 20. Press it again for the next ones |
+| `g` | Let the sessions go on that the marked line above the keys names. They hold back messages because one session sent 20. Press it again for the next ones. It also takes the line of a [room](#give-the-orchestrator-room-for-a-day-alone) that ended away |
 | `v` | Read the goal that an agent proposes, when the last lines name one. See [goals that an agent proposes](goals.md#goals-that-an-agent-proposes) |
+| `r` | Give the selected session [room](#give-the-orchestrator-room-for-a-day-alone) for more messages, or end its room. It asks first |
 | `a` | Show or stop showing what each agent is doing. See [Privacy](#privacy) |
 | `m` | Give the mouse back to the terminal, to mark text |
 | `?` | Show all keys |
@@ -151,6 +152,21 @@ steer start Overseer --role overseer
 [Roles](roles.md) says how to start a worker and how to choose the tool, the model and your own text. See [what works across tools today](design/metaharness.md) for the limits of automatic delivery.
 
 When you leave sessions alone for long, look at the cockpit from time to time. After 20 messages from one sender without a word of yours in the receiving session, the next ones wait. No message is lost. A marked line above the keys names the sessions. Press `g` to let the named ones go on. Then the next ones show, if there are more. Or write in the receiving session. [Messages between sessions](usage.md#send-messages-between-sessions) says why.
+
+### Give the Orchestrator room for a day alone
+
+An Orchestrator that leads workers for hours needs more than 20 messages from one sender. Give it room before you leave:
+
+1. Select the Orchestrator in the cockpit and press `r`.
+2. Read the question above the keys. `r` changes the size: 8 hours and 200 messages, 4 hours and 100, or 12 hours and 400.
+3. Press `y`. A line above the keys shows until when the room lasts and how many of its messages are used.
+
+`steer mail room Orchestrator --hours 8 --messages 200` in a terminal does the same, and `--end` ends the room. Only you can give or end it. A coding agent is refused.
+
+- The messages from and to that session use the room. Only one session has room at a time. Messages between two other sessions keep the limit of 20.
+- A full day alone brings at most the messages of the room, 200 or the number that you chose, 400 at most, plus 20 from each sender to each receiver. Each message can start a turn, and a turn uses your plan.
+- When 98% of the 5-hour window of Claude Code is used, the room rests until the next window, and the line says so. The normal limit still brings messages. When STEER-IT finds no new reading, the line says "usage unknown" and the room works up to its number of messages.
+- When the room ends, the limit of 20 holds again. One line says so, and `g` takes it away and lets the sessions go on that it names.
 
 ## Privacy
 

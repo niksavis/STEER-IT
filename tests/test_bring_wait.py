@@ -729,6 +729,3 @@ class Hooks(Boxes):
         scheduled = added["PostToolUse"][1]
         self.assertEqual((scheduled["matcher"], sorted(scheduled["hooks"][0])), ("CronCreate|ScheduleWakeup", ["command", "timeout", "type"]))
         self.assertNotIn("permissions", json.dumps(added))
-
-
-del Waits

@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, clean, cockpit_change, cockpit_choose, cockpit_state, cockpit_tab, cockpit_turn, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_propose, goal_set, goal_start, goals, health, home, hook, idle, json_answer, keepalive, kept_tabs, ledger, lessons, mail_command, memory, memory_entries, migration, move, needs, note_command, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
+from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, clean, cockpit_change, cockpit_choose, cockpit_state, cockpit_tab, cockpit_turn, consent, control, controls, coordinator, decision, doctor, engine, facts, goal_propose, goal_set, goal_start, goals, guard, health, home, hook, idle, json_answer, keepalive, kept_tabs, ledger, lessons, mail_command, memory, memory_entries, migration, move, needs, note_command, overseer, own_tab, pace, prompts, question, ready, report, restart, room, room_command, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -304,6 +304,12 @@ def main() -> int:
         command.set_defaults(run=run)
         json_answer.add(command)
     changes.add_parser("wait", help=f"for the hooks of a Claude Code session with a box: wait until a message can be brought to it, then print it and end with exit code {bring.WAKES}; reads the hook event on stdin").set_defaults(run=bring_wait.run)
+    command = changes.add_parser("room", help="let more messages than the limit from one sender go to and from the session NAME for a time; only for a person in a terminal")
+    command.set_defaults(run=room_command.run)
+    command.add_argument("name", metavar="NAME")
+    command.add_argument("--hours", type=int, default=room.HOURS[0], help=f"how long, 1 to {room.MOST_HOURS}; {room.HOURS[0]} when you name none")
+    command.add_argument("--messages", type=int, default=room.MESSAGES[0], help=f"how many messages, 1 to {room.MOST_MESSAGES}; {room.MESSAGES[0]} when you name none")
+    command.add_argument("--end", action="store_true", help="end the room now; the normal limit then holds again")
     for name, words, run, text in (
         ("accept", "say that this session takes an order or a question", mail_command.accept, None),
         ("decline", "say no to an order or a question, with the reason", mail_command.decline, "reason"),

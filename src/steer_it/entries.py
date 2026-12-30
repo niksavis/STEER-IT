@@ -21,7 +21,7 @@ CLOSED, STARTS = "closed", "starts"
 RUNS, ENDED, UNKNOWN = seat.RUNS, "ended, not opened again", seat.UNKNOWN
 PROCESS = {"pid": int, "began": int, "boot": str}
 GIVEN = ("tool", "role", "parent", "conversation", "folder", "start", "tab")
-TEXTS = ("role", "parent", "conversation", "key")
+TEXTS = ("role", "parent", "conversation", "key", "line")
 FIELDS = {"name", "number", "open", "process", "starter", "key", *GIVEN}
 LARGEST = 1_000_000
 
@@ -42,13 +42,20 @@ def add(name: str, *, tool: str, folder: str, instead: str | None = None, **give
         values = {**dict.fromkeys(GIVEN), **given, "tool": tool, "folder": folder}
         if not _goes_on(old, values, instead):
             boxes.refusal(name)
-        return _begin({**old, **values, "name": name, "number": old.get("number", 0) + 1})
+        line = line_of(old) if _same(old, values, None) else secrets.token_hex(8)
+        return _begin({**old, **values, "name": name, "number": old.get("number", 0) + 1, "line": line})
+
+
+def line_of(entry: dict) -> str:
+    return entry.get("line") or str(entry["number"])
+
+
+def _same(old: dict, new: dict, instead: str | None) -> bool:
+    return bool(old.get("conversation")) and old["conversation"] in (new["conversation"], instead) and old["tool"] == new["tool"]
 
 
 def _goes_on(old: dict, new: dict, instead: str | None) -> bool:
-    if not old.get("conversation") or old["conversation"] not in (new["conversation"], instead) or old["tool"] != new["tool"]:
-        return False
-    return not isinstance(old["start"], dict) or old["start"] == new["start"]
+    return _same(old, new, instead) and (not isinstance(old["start"], dict) or old["start"] == new["start"])
 
 
 def again(name: str, **changes: object) -> Ticket:
@@ -58,15 +65,15 @@ def again(name: str, **changes: object) -> Ticket:
             raise SourceError(f"STEER-IT keeps no open session with the name {name}")
         if why := busy(old):
             raise SourceError(why)
-        return _begin({**old, **changes, "number": old["number"] + 1})
+        return _begin({**old, **changes, "number": old["number"] + 1, "line": line_of(old)})
 
 
-def enter(name: str, number: int, key: str) -> dict:
+def enter(name: str, number: int, key: str, pid: int | None = None) -> dict:
     with _lock():
         entry = read(name)
         if entry is None or not entry["open"] or entry["number"] != number or entry["process"] or not hmac.compare_digest(entry.get("key") or "", _mark(key)):
             raise SourceError(f"nothing starts here, because no start of {name} waits for this process")
-        own = process(os.getpid())
+        own = process(pid or os.getpid())
         if own is None:
             raise SourceError(f"nothing starts here, because STEER-IT cannot read the start time of this process, so it could not tell later whether {name} runs")
         if other := next((each["name"] for each in every()[0] if is_of(each, own)), None):
@@ -87,7 +94,7 @@ def put_back(ticket: Ticket, old: dict) -> None:
     with _lock():
         entry = read(ticket.name)
         if entry and entry["number"] == ticket.number and not entry["process"]:
-            _write(old | {"number": ticket.number, "starter": None, "key": None})
+            _write(old | {"number": ticket.number, "line": line_of(old), "starter": None, "key": None})
 
 
 def saw(ticket: Ticket) -> None:
@@ -95,6 +102,13 @@ def saw(ticket: Ticket) -> None:
         entry = read(ticket.name)
         if entry and entry["number"] == ticket.number and entry["process"]:
             _write(entry | {"unseen": False})
+
+
+def talks(before: dict, conversation: str) -> None:
+    with _lock():
+        entry = read(before["name"])
+        if entry and entry["number"] == before["number"] and entry["process"] == before["process"]:
+            _write(entry | {"conversation": conversation})
 
 
 def not_this_one(ticket: Ticket, wrong: dict) -> None:

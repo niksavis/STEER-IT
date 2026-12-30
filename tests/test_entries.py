@@ -232,8 +232,8 @@ class Entries(unittest.TestCase):
     def test_a_sealed_entry_that_cannot_be_used_is_damage(self) -> None:
         self.left()
         entry = self.kept()
-        missing = [{name: value for name, value in entry.items() if name != gone} for gone in entry if gone != "unseen"]
-        wrong = [{**entry, **change} for change in ({"number": True}, {"number": 0}, {"open": 1}, {"unseen": 0}, {"unseen": None}, {"process": {}}, {"process": {"pid": 7}}, {"starter": 3}, {"name": "W9"}, {"role": 4}, {"key": chr(233)})]
+        missing = [{name: value for name, value in entry.items() if name != gone} for gone in entry if gone not in ("unseen", "line")]
+        wrong = [{**entry, **change} for change in ({"number": True}, {"number": 0}, {"open": 1}, {"unseen": 0}, {"unseen": None}, {"process": {}}, {"process": {"pid": 7}}, {"starter": 3}, {"name": "W9"}, {"role": 4}, {"key": chr(233)}, {"line": 4})]
         deep = [json.dumps(entry)[:-1].encode() + b', "more": ' + b"[" * depth + b"]" * depth + b"}" for depth in (200_000,)]
         texts = [b"", b"[]", b"{", b"\xff", json.dumps(entry)[:-1].encode() + b', "more": ' + b"9" * 5000 + b"}", *deep, *(json.dumps(each).encode() for each in (*missing, *wrong))]
         for text in texts:
