@@ -1,8 +1,10 @@
+import contextlib
 import errno
 import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -12,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import boxes, entries, facts, mail, mail_inside, wall
+from steer_it import boxes, entries, facts, mail, mail_inside, person_box, seen, wall
 from tests.test_wall import Workspace
 
 SOURCE = Path(__file__).resolve().parents[1] / "src"
@@ -27,11 +29,13 @@ import sys
 from pathlib import Path
 from unittest import mock
 from steer_it import control, wall
-temporary, login, work, name = sys.argv[1:]
+temporary, login, work, name, tool = sys.argv[1:]
 with mock.patch.object(wall, "check"), mock.patch.object(wall, "TEMPORARY", Path(temporary)), mock.patch.object(wall, "LOGIN", Path(login)):
-    sys.exit(control.start(name, "copilot", None, True) if work == "start" else control.attach(name, "copilot", None))
+    sys.exit(control.start(name or None, tool, None, True) if work == "start" else control.attach(name, tool, None))
 """
 STEER = f"{sys.executable} -m steer_it mail"
+ASK = f"{sys.executable} -m steer_it ask"
+THREAD = "0199aaaa-bbbb-7ccc-8ddd-eeeeffff0001"
 ALLOWED = "--allow-vendor github"
 
 
@@ -49,8 +53,8 @@ class InTheWall(Workspace):
         self.state = Path(os.environ["XDG_STATE_HOME"])
         mail.make("O1")
 
-    def begin(self, name: str = "fig", work: str = "start") -> subprocess.Popen:
-        words = [sys.executable, "-c", STARTS, str(self.temporary), str(self.login), work, name]
+    def begin(self, name: str = "fig", work: str = "start", tool: str = "copilot") -> subprocess.Popen:
+        words = [sys.executable, "-c", STARTS, str(self.temporary), str(self.login), work, name, tool]
         one = subprocess.Popen(words, env=self.kept, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.addCleanup(self.end, one)
         self.inside(one, "true")
@@ -134,6 +138,83 @@ class InTheWall(Workspace):
         self.assertNotEqual(self.inside(one, f"mount -o remount,rw,bind {own}/in")[0], 0)
         self.assertNotEqual(self.inside(one, f"echo planted > {own}/box.json")[0], 0)
         self.assertNotEqual(self.inside(one, f"ln {own}/given/start.json {own}/out/start")[0], 0)
+
+    def ask(self, one: subprocess.Popen, words: str) -> list[dict]:
+        code, said = self.inside(one, f"{ASK} {words} --json")
+        self.assertEqual(code, 0, said)
+        return json.loads(said)["tasks"]
+
+    def test_a_copilot_and_a_codex_session_keep_tasks_in_their_own_box_and_reach_no_other(self) -> None:
+        private = person_box.add("claude-plum", person_box.Task(person_box.DO, "private words"))
+        for tool in ("copilot", "codex"):
+            one = self.begin("fig" if tool == "copilot" else "", tool=tool)
+            made = self.ask(one, "--question 'Which lane?' --options 'a|b' --recommend 2")
+            name = next(task.key for task in person_box.every() if task.text == "Which lane?" and task.key.startswith(tool))
+            with self.subTest(tool):
+                self.assertEqual(self.ask(one, "--list"), made)
+                self.assertEqual(self.inside(one, f"ls {person_box.root()}; ls {person_box.root() / name}")[1].split(), [name, *sorted(person_box.PARTS)])
+                self.assertNotIn("private", self.inside(one, f"{ASK} --list")[1])
+                self.assertNotEqual(self.inside(one, f"{ASK} --close 9 --note x")[0], 0)
+                for place in (f"{name}/given/1.json", f"{name}/given/x", f"{name}/box.json", f"{name}/x", "claude-plum/tasks/2.json", "claude-plum/given/1.json", "none/tasks/1.json", "ws-1.json"):
+                    self.inside(one, f"mkdir -p $(dirname {person_box.root() / place}); echo planted > {person_box.root() / place}")
+                self.assertEqual([place for place in person_box.root().rglob("*") if place.is_file() and "planted" in place.read_text()], [])
+                self.assertEqual(self.ask(one, "--close 1 --note done")[0]["closed"]["how"], "closed")
+                self.assertEqual(self.inside(one, f"{ASK} --do 'Restart it' --command steer")[1], "task 2 for the person opened\n")
+        self.assertEqual(person_box.tasks("claude-plum"), [private])
+
+    def test_a_session_that_is_opened_again_finds_its_tasks(self) -> None:
+        one = self.begin()
+        made = self.ask(one, "--do 'Restart it'")
+        self.end(one)
+        self.save("fig")
+        self.assertEqual(self.ask(self.begin(work="attach"), "--list"), made)
+        two = self.begin("", tool="codex")
+        made = self.ask(two, "--do 'Read it'")
+        self.assertEqual(self.ask(self.begin("", tool="codex"), "--list"), [])
+        name = next(task.key for task in person_box.every() if task.text == "Read it")
+        person_box.holds(name, [THREAD])
+        self.end(two)
+        self.assertEqual(self.ask(self.begin(THREAD, "attach", "codex"), "--list"), made)
+
+    def test_a_process_that_a_session_left_behind_sees_and_changes_nothing_of_the_box_after_the_next_start(self) -> None:
+        for tool in ("copilot", "codex"):
+            with self.subTest(tool):
+                one = self.begin("fig" if tool == "copilot" else "", tool=tool)
+                made = self.ask(one, f"--do 'Read it, {tool}'")
+                name = next(task.key for task in person_box.every() if tool in task.text)
+                tasks, heard, spoil = person_box.root() / name / person_box.TASKS, Path.cwd() / f"heard-{tool}", Path.cwd() / f"spoil-{tool}"
+                loop = f"exec 9>>{tasks}/1.json; while sleep 0.1; do cat {tasks}/*.json; if test -e {spoil}; then cp {tasks}/1.json {tasks}/7.json; echo planted >&9; echo spoiled; fi; echo turn; done"
+                left = int(self.inside(one, f'setsid sh -c "{loop}" >{heard} 2>/dev/null </dev/null & echo $!')[1])
+                self.addCleanup(self.stop, left)
+                self.until(lambda heard=heard: "Read it" in heard.read_text())
+                self.end(one)
+                if tool == "copilot":
+                    self.save("fig")
+                else:
+                    person_box.holds(name, [THREAD])
+                self.assertFalse(seen.live(person_box.about(name)))
+                two = self.begin("fig" if tool == "copilot" else THREAD, "attach", tool)
+                self.ask(two, "--do 'private plum words'")
+                spoil.touch()
+                turns = heard.read_text().count("turn")
+                self.until(lambda heard=heard, turns=turns: heard.read_text().count("turn") > turns + 3)
+                self.assertIn("spoiled", heard.read_text())
+                self.assertNotIn("private plum", heard.read_text())
+                self.assertEqual({task["text"] for task in self.ask(two, "--list")}, {made[0]["text"], "private plum words"})
+
+    def stop(self, group: int) -> None:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(group, signal.SIGKILL)
+
+    def test_no_variable_and_no_other_tool_gives_a_task_box(self) -> None:
+        other = self.root / "other"
+        person_box.add("claude-plum", person_box.Task(person_box.DO, "Restart it"))
+        shutil.copytree(self.state, other)
+        one = self.begin()
+        for words in (f"XDG_STATE_HOME={other} {ASK} --list", f"CLAUDE_CODE_SESSION_ID=plum XDG_STATE_HOME={other} {ASK} --list", f"echo '{ASK} --list' | codex"):
+            with self.subTest(words):
+                said = self.inside(one, words)[1]
+                self.assertNotIn("Restart it", said)
 
     def test_a_session_without_a_box_sees_no_part_of_the_store(self) -> None:
         one = self.begin("my fig")

@@ -5,7 +5,7 @@ import shutil
 import stat
 import sys
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from fnmatch import fnmatch
 from functools import cache, cached_property
@@ -36,6 +36,7 @@ OLD_SERVER = "an approval server of an older version, with the old name, still r
 MESSAGES = "cc-socks"
 SERVICES = ("bus", "systemd")
 OWN_FOLDERS = (".git", ".agents", ".aws", ".codex")
+MAIL_PARTS = {part: part == "out" for part in mail.PARTS}
 SECRETS = ("CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 ASKING = ("GIT_ASKPASS", "SSH_ASKPASS", "VSCODE_GIT_IPC_HANDLE", "VSCODE_GIT_ASKPASS_NODE", "VSCODE_GIT_ASKPASS_MAIN", "VSCODE_GIT_ASKPASS_EXTRA_ARGS")
 
@@ -581,11 +582,11 @@ def _read_only(folders: list[Path], own: str, mounts: list[Mount]) -> list[str]:
     return [part for place in sorted(places.keys() - needless) for part in (places[place], str(place), str(place))]
 
 
-def with_box(command: list[str], place: Path) -> list[str]:
+def with_box(command: list[str], place: Path, parts: Mapping[str, bool] = MAIL_PARTS) -> list[str]:
     if "--remount-ro" not in command:
         return command
     place, at = place.resolve(), command.index("--remount-ro")
-    binds = [part for each in mail.PARTS for part in ("--bind" if each == "out" else "--ro-bind", str(place / each), str(place / each))]
+    binds = [part for each, is_open in parts.items() for part in ("--bind" if is_open else "--ro-bind", str(place / each), str(place / each))]
     if len(command) + len(binds) > MOST_ARGUMENTS:
         raise SourceError(f"bubblewrap takes {MOST_ARGUMENTS} arguments, and the wall uses {len(command)} already")
     return [*command[:at], *binds, *command[at:]]
