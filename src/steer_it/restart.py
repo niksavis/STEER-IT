@@ -657,7 +657,7 @@ def _losses(session: move.Offer, entry: dict, commands: tuple[Program, ...], tas
         ends.append(f"{due} one-time {'timer that is' if due == 1 else 'timers that are'} due now or in the next {DUE_WITHIN // 60} minutes")
     first, now = start_values.read(session.id), start_values.options(list(session.options))
     if set(start_values._events(first)) - set(start_values._events(now)):
-        ends.append("the hooks of its role")
+        ends.append("the hooks of its role" if first.get("role") else "the hooks of its first start")
     if first.get("text") and not now.get("text"):
         ends.append("the text of its role, which STEER-IT cannot read")
     return tuple(ends), tuple(unknown)

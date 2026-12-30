@@ -622,6 +622,15 @@ class Answered(Waits):
         self.who = listed
         self.assertIn("> rain", self.event("Stop")[1])
 
+    def test_a_message_starts_no_turn_in_the_conversation_that_a_guest_went_back_to(self) -> None:
+        key = self.send("O1", "W1", mail.NOTE, "rain")
+        self.who |= {"guest": True, "conversation": "plum"}
+        for source in ("resume", "startup"):
+            with self.subTest(source=source):
+                self.assertEqual(self.event("SessionStart", source=source, session_id="fig"), (0, ""))
+                self.assertEqual(self.state(key)[0], "stored")
+        self.assertIn("> rain", self.event("SessionStart", source="resume")[1])
+
     def test_the_conversation_of_the_list_wins_over_the_one_of_the_hook(self) -> None:
         person_box.make("claude-fig")
         self.who |= {"conversation": "fig"}
