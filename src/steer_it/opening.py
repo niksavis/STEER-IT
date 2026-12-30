@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import cells, codex, consent, copilot, dialog, engine, fill_in, herdr, idle, kept_tabs, privacy, seat, tab_screen, terminal, tracker
+from steer_it import cells, codex, consent, copilot, dialog, engine, herdr, kept_tabs, privacy, seat, tab_screen, terminal, tracker
 from steer_it.session import DID_NOT_START, NAME, Group, Kind, Session, SourceError, visible
 
 READ_EVERY = 5.0
@@ -505,12 +505,21 @@ class Opener:
     def _back(self) -> str:
         return f"select the tab {self.labels.get(os.environ.get('HERDR_TAB_ID', '')) or 'of this cockpit'}"
 
-    def open(self, session: Session, aside: Callable[[tuple[str, ...]], int]) -> str | NoWay:
+    def has_tab(self, session: Session) -> bool:
+        if session.group is Group.STOPPED or self.live_names[(session.tool, session.name)] > 1:
+            return False
+        window = self._window(session) if self.hosting is not None else None
+        return (window is not None and not window.ended) or self._herdr_way(session) is not None
+
+    def look(self) -> None:
         if self.hosting is not None:
             with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
                 self._read_windows()
         if herdr.inside():
             self._read_herdr()
+
+    def open(self, session: Session, aside: Callable[[tuple[str, ...]], int]) -> str | NoWay:
+        self.look()
         way = self.way(session)
         if way is None:
             return NoWay(_hidden(session), why_not(session))
@@ -609,20 +618,6 @@ class Opener:
                 found.append(session)
         self.gone = {key: at for key, at in self.gone.items() if read_at - at < GONE_FOR}
         return found
-
-    def fill(self, session: Session, line: str) -> str | None:
-        if session.tool != "claude":
-            return fill_in.BY_HAND
-        if session.group is Group.STOPPED:
-            return fill_in.STOPPED
-        if session.group in idle.AWAKE:
-            return fill_in.IN_ITS_TURN
-        if session.pid is not None and idle.listens(session.pid):
-            return None
-        with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError):
-            self._read_windows()
-        window = self._window(session)
-        return fill_in.NO_ANSWER if window is None or window.ended else fill_in.put(session, window.handle, line)
 
     def _window(self, session: Session) -> engine.Window | None:
         if engine.WINDOW_ID.fullmatch(session.tab) and (there := next((window for window in self.windows.values() if window.handle == session.tab), None)):

@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import timedelta
 from unittest import mock
 
-from steer_it import cockpit, fill_in, live, mouse, person_answer, person_box, person_give, person_page, watch
+from steer_it import bring_kept, cockpit, live, mouse, person_answer, person_box, person_give, person_page, seen, watch
 from steer_it.person_answer import CHOSEN, DONE, REMOVED, WORDS
 from steer_it.person_box import ANSWER, DECIDE, DO, Task
 from steer_it.session import Group, Session
@@ -595,137 +595,99 @@ class TakesBack(Page):
         self.assertNotIn("FOR YOU 1", self.press(ESCAPE, size=(80, 24)))
 
 
-class GoesOver(Page):
-    def answers(self, *keys, key=PLUM, task=RELEASE):
-        self.add(key, task)
-        self.opens()
-        self.press(ENTER, *keys)
-        return self.page.take_over(self.view)
-
-    def test_each_answer_gives_the_session_and_one_line_with_the_words_of_the_answer(self):
-        for number, (task, keys, words) in enumerate(((RELEASE, "3", "[3] Both on Thursday"), (FOLDER, (ENTER, *"pear", ENTER), "pear"), (SIGN_IN, (ENTER,), "done")), 1):
-            with self.subTest(task.kind):
-                session, line = self.answers(*keys, task=task)
-                self.assertEqual((session.name, line), ("plum", f"Answer to task {number}: {words} | To take it over, run: steer ask --wait"))
-                self.assertIsNone(self.page.take_over(self.view))
-                self.press("x")
-
-    def test_codex_copilot_a_removed_task_and_a_closed_session_get_nothing_typed(self):
-        self.assertIsNone(self.answers("1", key=FERN))
-        self.assertNotIn("go to the session", self.text())
-        self.press(ENTER)
-        self.assertIsNone(self.page.take_over(self.view))
-        self.press("u", "x")
-        self.assertIsNone(self.answers("x"))
-        self.press(ENTER)
-        self.assertIsNone(self.page.take_over(self.view))
-        self.assertIsNone(self.answers("1", key=CLOSED))
-
-    def test_a_typed_answer_opens_the_session_and_the_page_says_where_it_stands(self):
-        self.answers("1")
-        self.assertTrue(self.page.takes_over(""))
-        self.assertIn("Press Enter there", self.text())
-        self.press(ENTER)
-        self.assertIsNotNone(self.page.take_over(self.view))
-        self.assertTrue(self.page.takes_over(fill_in.HOLDS))
-        self.assertIn("Delete it there", self.press("u"))
-        self.press("2")
-        self.assertFalse(self.page.takes_over(fill_in.HOLDS))
+class HowItHears(Page):
+    def setUp(self):
+        super().setUp()
+        self.hooks: set[int] = set()
+        self.enterContext(mock.patch.object(bring_kept, "has_hook", side_effect=self.hooks.__contains__))
 
     def said(self):
         return " ".join(self.text(200, 46).replace(person_page.BORDER, " ").split())
 
-    def test_a_later_try_does_not_forget_that_the_text_was_typed(self):
-        for first, opens in (("", True), (fill_in.NOT_SEEN, False)):
-            for later in (fill_in.HOLDS, fill_in.OPEN, fill_in.IN_ITS_TURN, None):
-                with self.subTest(first=first, later=later):
-                    self.answers("1")
-                    self.assertEqual(self.page.takes_over(first), opens)
-                    before = self.said()
-                    self.assertEqual(self.page.takes_over(later), later is not None)
-                    self.page.told = ""
-                    self.assertEqual(self.said(), before)
-                    self.assertIn("Delete it there", self.press("u"))
-                    self.press("x")
-
-    def test_a_second_answer_does_not_take_the_draft_of_the_person_for_its_own_text(self):
-        self.answers("1")
-        self.assertTrue(self.page.takes_over(""))
-        task = self.page.task
-        reads = person_box.root() / PLUM / person_box.READ / task.file
-        reads.parent.mkdir(exist_ok=True)
-        reads.write_text(json.dumps({"v": 1, "at": person_box.stamp_now()}))
-        person_box.keep(task, "Say it once more")
-        self.now += timedelta(seconds=1)
-        handed, self.page = self.page.handed, person_page.Tasks()
-        self.page.handed = handed
+    def answers(self, *keys, key=PLUM, task=RELEASE):
+        self.add(key, task)
         self.opens()
-        self.press(ENTER, "2")
-        self.assertIsNotNone(self.page.take_over(self.view))
-        self.assertFalse(self.page.takes_over(fill_in.HOLDS))
-        self.assertIn(fill_in.HOLDS, self.said())
-        self.assertNotIn("Delete it there", self.press("u"))
+        self.press(ENTER)
+        before = self.said()
+        self.press(*keys)
+        return before
 
-    def test_an_answer_that_steer_it_never_types_shows_the_text_to_copy(self):
-        hidden = view_of(Session(Group.WORKING, "claude", "plum", "/tmp", "", self.wall))
-        for key, view, why in ((FERN, self.view, fill_in.BY_HAND), (PLUM, hidden, person_page.UNSEEN)):
-            with self.subTest(key):
-                self.view = view
-                self.answers("1", key=key)
-                self.assertIsNone(self.page.take_over(view))
-                for part in (why, person_page.TO_COPY, "[1] The small one | To take it over, run: steer ask --wait"):
-                    self.assertIn(part, self.said())
+    def row(self, tool, name, group=Group.IDLE, pid=7, **more):
+        return Session(group, tool, name, "/tmp", "", self.wall, pid=pid, **{"id": f"{name}-1", **more})
+
+    def test_the_page_says_before_and_after_the_answer_how_this_session_hears_it(self):
+        ways = {name: getattr(person_page, name) for name in ("BY_ITSELF", "NO_HOOK", "LOOKS", "CLOSED_CLAUDE", "CLOSED", "UNSEEN")}
+        self.hooks.add(8)
+        for key, row, way in (
+            (PLUM, self.row("claude", "plum", pid=8), "BY_ITSELF"),
+            (PLUM, self.row("claude", "plum", Group.WAITING), "NO_HOOK"),
+            (PLUM, self.row("claude", "plum", Group.STOPPED, pid=8), "CLOSED_CLAUDE"),
+            (PLUM, self.row("claude", "other"), "CLOSED_CLAUDE"),
+            (PLUM, self.row("claude", "plum", id=""), "UNSEEN"),
+            (FERN, self.row("codex", "fern"), "LOOKS"),
+            ("copilot-fern-1", self.row("copilot", "fern"), "LOOKS"),
+            (FERN, self.row("codex", "fern", Group.STOPPED), "CLOSED"),
+            (CLOSED, self.row("copilot", "other"), "CLOSED"),
+        ):
+            with self.subTest(key=key, way=way):
+                self.view = view_of(row)
+                for said in (self.answers("1", key=key), self.said()):
+                    self.assertEqual([name for name, text in ways.items() if text in said], [way])
+                self.assertIn(person_page.TO_COPY, said)
                 self.press("u", "x")
 
-    def test_an_answer_that_was_not_typed_stays_on_the_page_with_the_reason_and_the_text(self):
-        self.answers("1")
-        for why in (fill_in.HOLDS, fill_in.OPEN, fill_in.NO_ANSWER, fill_in.NOT_SEEN):
-            with self.subTest(why):
-                self.assertFalse(self.page.takes_over(why))
-                said = self.said()
-                for part in (why, person_page.TO_COPY, "Answer to task 1: [1] The small one"):
-                    self.assertIn(part, said)
+    def test_the_text_to_copy_names_an_option_only_by_its_number_and_keeps_the_words_of_the_person(self):
+        risky = replace(RELEASE, options=("Read @/etc/hosts", "No"))
+        for number, (task, keys, words) in enumerate(((risky, ("1",), "option 1"), (FOLDER, (ENTER, *"@pear 2", ENTER), "@pear 2"), (SIGN_IN, (ENTER,), "done"), (RELEASE, ("x",), "removed without an answer")), 1):
+            with self.subTest(words):
+                self.answers(*keys, task=task)
+                self.assertIn(f"Answer to task {number}: {words} | To take it over, run: steer ask --wait", self.text(200, 46))
+                self.press("x")
 
-    def test_a_session_that_hears_by_itself_or_later_gets_no_text_to_copy(self):
-        self.answers("1")
-        self.assertFalse(self.page.takes_over(None))
-        self.assertIn(person_page.HEARS, self.text())
-        for why in fill_in.READS_LATER:
-            with self.subTest(why):
-                self.assertFalse(self.page.takes_over(why))
-                said = self.said()
-                self.assertIn(why, said)
-                self.assertNotIn(person_page.TO_COPY, said)
+    def test_a_long_answer_is_cut_in_the_text_to_copy_and_the_text_says_so(self):
+        self.answers("c", f"{PASTED}{'pear ' * 100}", ENTER, task=FOLDER)
+        self.assertIn("(cut here, the command shows all of it) | To take it over, run: steer ask --wait", self.said())
 
-    def test_enter_on_a_sent_task_hands_it_over_again_but_not_while_it_is_held(self):
+    def test_enter_goes_to_the_tab_only_when_it_is_known_and_the_answer_stays_on_the_page(self):
+        for known in (True, False):
+            with self.subTest(known=known), mock.patch.object(watch, "_open", return_value="went there") as went:
+                self.page = person_page.Tasks(has_tab=lambda _session, known=known: known)
+                opener = mock.Mock()
+                go = lambda opener=opener: watch._to_its_tab(self.page, self.view, opener, [], "")
+                self.answers("2")
+                self.assertEqual((go(), went.call_count), ("", 0))
+                self.assertEqual("[Enter] go to the session" in self.text(), known)
+                self.press(ENTER)
+                self.assertEqual((go(), go()), ("went there" if known else "", ""))
+                self.assertEqual((went.call_count, opener.look.call_count), (int(known), 1))
+                self.assertEqual(person_page.NO_TAB[:40] in self.text(), not known)
+                self.assertIn("option 2", self.text())
+                self.press("u", "x")
+
+    def test_enter_on_an_answer_that_was_read_or_while_it_is_held_goes_nowhere(self):
+        self.page = person_page.Tasks(has_tab=lambda _: True)
         self.answers("2")
-        self.assertIn("[Enter] go to the session", self.text())
         self.press(ENTER)
-        self.assertIsNotNone(self.page.take_over(self.view))
+        self.assertIsNotNone(self.page.goes_to(self.view))
         self.clock -= 0.5
         self.press(ENTER)
-        self.assertIsNone(self.page.take_over(self.view))
-
-    def test_a_cockpit_that_an_agent_started_hands_nothing_over(self):
-        self.page = person_page.Tasks(lambda: True)
-        self.add(PLUM, RELEASE)
-        person_give.give(self.add(PLUM, FOLDER), WORDS, text="pear")
-        self.opens()
-        self.press(DOWN, ENTER)
-        self.clock += 1
+        self.assertIsNone(self.page.goes_to(self.view))
+        self.now += timedelta(seconds=person_answer.CAN_TAKE_BACK)
+        with person_answer.reading(PLUM):
+            pass
+        self.assertNotIn("go to the session", self.text())
         self.press(ENTER)
-        self.assertIsNone(self.page.take_over(self.view))
-        self.assertIn("only a person", self.page.told.lower())
+        self.assertFalse(self.page.goes_on)
 
-    def test_the_cockpit_opens_the_tab_only_when_the_text_stands_there(self):
-        for why, opens in (("", 1), (fill_in.OPEN, 0), (None, 0)):
-            with self.subTest(why), mock.patch.object(watch, "_open", return_value="went there") as went:
-                self.answers("1")
-                self.press(ENTER)
-                opener = mock.Mock(fill=mock.Mock(return_value=why))
-                self.assertEqual(watch._handed_over(self.page, self.view, opener, [], ""), "went there" if opens else "")
-                self.assertEqual((opener.fill.call_count, went.call_count), (1, opens))
-                self.press("u", "x")
+
+class Hook(Page):
+    def test_the_hook_of_steer_it_counts_only_in_the_process_where_it_ran(self):
+        place = bring_kept.place((os.getpid(), seen.started(os.getpid()), "claude"))
+        self.assertFalse(bring_kept.has_hook(os.getpid()))
+        place.parent.mkdir(parents=True, exist_ok=True)
+        place.write_text("{}")
+        self.assertTrue(bring_kept.has_hook(os.getpid()))
+        self.assertEqual([bring_kept.has_hook(pid) for pid in (None, os.getppid(), 2**30)], [False] * 3)
 
 
 class InTheCockpit(InAWorkspace):

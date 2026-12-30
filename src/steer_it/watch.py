@@ -169,7 +169,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     acting = cockpit_act.Acting(listener.actions)
     signal.signal(signal.SIGWINCH, lambda *_: _wake(waker))
     goals = openings.Goals()
-    tasks = person_page.Tasks(lambda: opener.hosting is not None and opening.of_an_agent(opener.hosting), opener.on_screen)
+    tasks = person_page.Tasks(lambda: opener.hosting is not None and opening.of_an_agent(opener.hosting), opener.on_screen, opener.has_tab)
     reading = False
     aim, digits = Aim(), Digits()
     marked: set[str] = set()
@@ -411,7 +411,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     key = mouse.arrow(int(value)) if kind == "wheel" else "\r" if kind == "open" else str(value)
                 if tasks.open:
                     if tasks.press(key, clicked):
-                        if told := _handed_over(tasks, view, opener, before, mice.mode()):
+                        if told := _to_its_tab(tasks, view, opener, before, mice.mode()):
                             starter.take(told)
                             _draw(drawn, [])
                             size, collected_at = None, None
@@ -877,9 +877,12 @@ def _paint(lines: list[cockpit.Line], columns: int, rows: int, colour: bool, dra
     return painted
 
 
-def _handed_over(tasks: person_page.Tasks, view: cockpit.View, opener: opening.Opener, before: list, mode: str) -> str | opening.NoWay:
-    over = tasks.take_over(view)
-    return _open(opener, over[0], before, mode) if over and tasks.takes_over(opener.fill(*over)) else ""
+def _to_its_tab(tasks: person_page.Tasks, view: cockpit.View, opener: opening.Opener, before: list, mode: str) -> str | opening.NoWay:
+    if not tasks.goes_on:
+        return ""
+    opener.look()
+    session = tasks.goes_to(view)
+    return _open(opener, session, before, mode) if session else ""
 
 
 def _to_the_asker(tasks: person_page.Tasks, view: cockpit.View) -> bool:
