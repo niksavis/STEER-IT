@@ -261,6 +261,8 @@ def state_words(stage: Stage, row: Row, room: int) -> list[tuple[str, str]]:
         return [(words, ASKED), (time_of, ASKED)]
     if row.waits:
         return [(f"! {state_of(row)[1].upper()}", strong(NEED)), (time_of, strong(NEED))]
+    if row.session.fault:
+        return [("▲ error", ASKED), (time_of, ASKED)]
     if still is not None:
         return [("◐ quiet", TEXT), (time_of, TEXT)]
     if row.session.group is Group.WORKING:
@@ -277,7 +279,7 @@ def _strip(canvas: Canvas, stage: Stage, cells: dict[str, tuple[int, int]], top:
         if chosen:
             canvas.put(place, 0, "█", PICK)
     number, tint = str(stage_number(row)), tint_of(stage, row)[0]
-    tone = NEED if row.waits else ASKED if asked(row) else NOW if row.session.group is Group.WORKING else SOFT
+    tone = NEED if row.waits else ASKED if asked(row) or row.session.fault else NOW if row.session.group is Group.WORKING else SOFT
     at, width = cells["no"]
     first = at + width - 1 - len(number)
     canvas.put(line, first, number, strong(tone))
@@ -372,9 +374,9 @@ def _hidden(plan: Plan, stage: Stage) -> list[str]:
     shown = {one.key for _, one in [*plan.first, *plan.seen] if isinstance(one, Row)}
     rows = [row for row in stage.view.rows if row.key in {*plan.order, *plan.tucked} - shown]
     asking = [row for row in rows if asked(row)]
-    groups = Counter("waits" if row.waits else row.session.group for row in rows if row not in asking)
+    groups = Counter("waits" if row.waits else "error" if row.session.fault else row.session.group for row in rows if row not in asking)
     parts = [f"{len(asking)} ask{'s' if len(asking) == 1 else ''}"] if asking else []
-    parts += [f"{groups[kind]} {word}" for kind, word in (("waits", "waiting"), (Group.WORKING, "work"), (Group.IDLE, "idle"), (Group.UNKNOWN, "no signal"), (Group.STOPPED, "ended")) if groups[kind]]
+    parts += [f"{groups[kind]} {word}" for kind, word in (("waits", "waiting"), (Group.WORKING, "work"), (Group.IDLE, "idle"), ("error", "with an error"), (Group.UNKNOWN, "no signal"), (Group.STOPPED, "ended")) if groups[kind]]
     first = [f"{len(rows)} hidden: {parts[0]}, {len(rows) - len(asking)} more"] if asking and len(parts) > 1 else []
     return [f"{len(rows)} hidden: {', '.join(parts)}", *first, f"{len(rows)} hidden"] if rows else []
 
