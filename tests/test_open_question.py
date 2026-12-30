@@ -1,3 +1,4 @@
+import itertools
 import json
 import tempfile
 import unittest
@@ -198,6 +199,15 @@ REQUESTS = {
     "a request behind a colon": "**One thing is open:** should the pond get six fish? Nothing dies while you think.",
     "advice behind it": "Which seed? I recommend the oats.",
     "yes or no behind it": "Dig it now? Yes or no.",
+    "which with a paragraph behind it": "Which bed is first?\n\nThe spade stands in the shed since this morning.",
+    "an abbreviation of versus": "Should I plant pears vs. oats? The bed is dug.",
+    "a request eleven paragraphs up": "Shall I dig?\n\n" + "\n\n".join(f"The bed {number} is dug." for number in range(11)),
+    "a request in a list below a line": "Still open\n- Ready? The spade is here.",
+    "which below a line that opens it": "One thing is open:\nWhich bed is first?\n\nThe spade stands in the shed since this morning.",
+    "which below a bold line": "**Open**\nWhich bed is first?\n\nThe spade stands in the shed since this morning.",
+    "a question below a whole sentence": "Yes, the sign says that.\nShall I dig? The spade is ready.",
+    "not both": "Why not both?\n- the hedge in the morning\n- the pond in the evening",
+    "work that is to be done": "What is to be done?\n- the hedge in the morning\n- the pond in the evening",
     "a request behind the word that nothing is to do": "You don't need to do anything today. Would you like a bench by the pond?",
     "a quote inside a request": 'Do you approve the sign "Who left the gate open?" for the shed?',
     "a short form of ask": "Is it OK to cut the hedge? It is dry enough now.",
@@ -222,15 +232,38 @@ REQUESTS = {
     "a fact at the end": "I need one fact before I go on. What is the name of the gardener?",
     "a fact with short choices": "The beds are dug. How many pears?\n- two\n- four",
     "a fact with yes or no below": "The gate is painted. Is the shed locked?\n\nYes or no.",
+    "nothing to do for the writer": "I have nothing to do until the key is here. Where is the key?",
+    "nothing to do on the side of the writer": "There is nothing else to do on my side. Where is the next bed?",
+    "no action of a thing": "The pump takes no action at night. Is that intended?",
+    "no action of the writer behind a request": "Shall I cut the hedge? I take no action before that.",
+    "a fact with a short line below": "The bed is dug. Where is the key of the shed?\n\nWaiting for you.",
+    "a fact with yes or no in brackets below": "The bed is dug. Is the pump on?\n\n(yes/no)",
+    "a fact with yes or no behind it and more below": "Is the pump still on? Yes or no.\n\nThe rest of the work is done and the gate is painted.",
+    "long numbered choices": "The bed is dug. How to go on?\n1. Fill the pond before the rain\n2. Wait for the new pump",
+    "long choices": "What is the right order?\n- Fill the pond before the hedge\n- Cut the hedge before the pond",
+    "reasons below a request without a request word": "Open the garden today?\n- The gate is painted\n- The pond is full",
+    "a next step in the form of done work": "What is next?\n- Raised beds for the pears\n- Raised beds for the oats",
+    "a block of code on one line": "This opens the gate:\n```lift the latch```\nShall I oil it?",
+    "a list of files above": "Changed files:\n- beds/north/pear_tree.txt\n- beds/north/oat_field.txt\n- beds/south/mint_corner.txt\n- signs/gate_words.txt\nShould I keep them? All 40 pears are ripe.",
+    "a text with a file that has no folder": "Read pears.txt oats.txt mint.txt hedge.txt pond.txt gate.txt. Shall I burn it? Rain comes soon.",
+    "another language that shares a word with English": "Skal jeg grave dammen?\n- for nu kun den lille\n- for alle fiskene",
     "a joke at the end has the form of a question": "The scarecrow is up. Who hired this guy?",
 }
 SILENT = {
     "the joke of the record": "You do not need to do anything now.\n\nThe Orchestrator runs the entire building and he does not have a MAILBOX, chat. Sir, where do we put your letters?",
+    "a riddle of the writer": "Why do I dig here? The goat knows it.",
+    "a riddle of the garden": "How do we stand this? The goat sings.",
     "a joke": "Who hired this guy? The scarecrow is up.",
     "a joke with a request word in the sentence before": "You can walk on the grass now. What is its name again? The goat ate the sign.",
     "a question that its next sentence answers": "Should the gate stay open? Yes, the sign says that, so it does now.",
     "a request form that its next sentence answers": "The pump works. Do I understand it? Absolutely not.",
     "a list of done work": "What changed?\n- the hedge is cut\n- the pond is full",
+    "a numbered list of done work": "What changed?\n1. The hedge is cut to the ground\n2. The pond is full of water",
+    "a list of done work below how": "How does the garden look now?\n- Painted the gate in red\n- Cut the long hedge",
+    "a list of reasons": "The pump stopped. Why did it stop?\n- the pipe was full of leaves",
+    "a list of news": "What is new?\n- the pond has six fish",
+    "nothing to do and a joke": "The gate is red, no action needed. Who hired this guy?",
+    "nothing to do for the reader": "You have nothing to do now. Who hired this guy?",
     "an answer of its own": "**Is it safe?** Yes. I read the label of the tin.",
     "nothing to do behind it": "Should the pond get fish? I decided no.\n\nYou have to do nothing.",
     "a quote": 'The sign says "May I enter?" and the gate is shut.',
@@ -246,9 +279,14 @@ Ok? Okay? Go? Agree? Agreed? Approve? Approved? Proceed? Continue? Ready? Merge?
 """
 ANSWERS = "Yes. Yep. No. Nope. Never. Absolutely. Definitely. Certainly. Of course. Probably not. Certainly not. Definitely not. Of course not."
 NOTHING = (
-    "Nothing for you today. Nothing else for you. Nothing you need. Nothing you have to dig. Nothing you must dig. Nothing needed. Nothing is needed. Nothing waits. Nothing to do. No action. "
-    "You do not need to do it. You don't have to answer. You have to do nothing. You must do nothing. You need to do nothing. You do nothing."
+    "Nothing for you today. Nothing else for you. Nothing you need. Nothing you have to dig. Nothing you must dig. Nothing needed. Nothing is needed. Nothing waits. Nothing to do. No action. Nothing to do here. Nothing to do today. No action needed from you. There is nothing to do right now. There's nothing to do for you. Nothing to do on your side. No action is needed. No action required. "
+    "You do not need to do anything. You have nothing to do. You don't have to act. You don't have to answer. You have to do nothing. You must do nothing. You need to do nothing. You do nothing."
 )
+TOLD = (
+    "What changed? What happened? What was done? What was fixed? What was found? Which bed was fixed? How was it done? Who was found? "
+    "What did I do? What did we do? What did it do? What did this do? Why? What is new? What's new?"
+)
+DONE = "Painted built made wrote put set cut ran"
 OLD_RULE = {
     "Die Hecke ist fertig. Soll ich jetzt den Teich graben?": True,
     "Der Teich ist voll.\n\nWer hat den Zaun gestrichen?": True,
@@ -272,9 +310,21 @@ class Closing(unittest.TestCase):
         for request in transcript.SENTENCE.split(SHORT_REQUESTS.strip()):
             with self.subTest(request=request):
                 self.assertTrue(transcript.shown_question(f"{request} The bed is what you see and the gate is shut."))
+        for advice in ("If yes, I dig.", "If no, I rest.", "I recommend it.", "I suggest it.", "My recommendation is oats.", "My advice is oats.", "My suggestion is oats."):
+            with self.subTest(advice=advice):
+                self.assertTrue(transcript.shown_question(f"What is the best seed? {advice}"))
         for silent in (f"Should the pond get fish? {said} The gate is shut." for said in transcript.SENTENCE.split(ANSWERS + " " + NOTHING)):
             with self.subTest(silent=silent):
                 self.assertEqual(transcript.shown_question(silent), "")
+
+    def test_a_question_that_its_list_of_done_work_answers_is_silent(self):
+        for asked in transcript.SENTENCE.split(TOLD):
+            with self.subTest(asked=asked):
+                self.assertEqual(transcript.shown_question(f"The gate is shut. {asked}\n- the hedge is lower than before"), "")
+                self.assertTrue(transcript.shown_question(f"The gate is shut. {asked}\n\nWaiting for you."))
+        for asked, done in itertools.product(("What is this?", "How is it?"), DONE.split()):
+            with self.subTest(asked=asked, done=done):
+                self.assertEqual(transcript.shown_question(f"The gate is shut. {asked}\n- {done} the long hedge"), "")
 
     def test_codex_and_copilot_answers_are_read_whole(self):
         for name, answer in (REQUESTS | SILENT).items():
@@ -297,6 +347,7 @@ class Closing(unittest.TestCase):
             ("**Shall I go on?**", "Shall I go on?"),
             ("Shall I go on? (yes or no)", "Shall I go on? (yes or no)"),
             ("Shall I go on?\n\nYes or no.", "Shall I go on?"),
+            ("Shall I go on?\nThe pond is full of water now", "Shall I go on?"),
             ("Which hedge is first?\n- the long one behind the old shed\n- the short one beside the new gate", "Which hedge is first?"),
             ("Shall I go on? I did not start the engine yet.", "Shall I go on? I did not start the engine yet."),
             ("Shall I go on?\n\nI did not start the engine yet.", "Shall I go on?"),
