@@ -1,10 +1,10 @@
 import contextlib
 import fcntl
-import math
 import time
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
+from typing import NamedTuple
 
 from steer_it import entries, pace, seen
 from steer_it.session import SourceError, private
@@ -14,6 +14,8 @@ HOURS, MESSAGES = (8, 4, 12), (200, 100, 400)
 MOST_HOURS, MOST_MESSAGES = 24, 400
 RESTS_FROM = 98.0
 HOUR = 3600
+LATEST = 100_000_000_000
+ENDS_WITHIN = 1.0
 TIME, MESSAGES_USED, CLOSED = "its time is over", "its number is reached", "its session ended"
 
 
@@ -33,6 +35,11 @@ class Room:
         return 0 if self.ended(now) or rests(percent) else self.most - self.used
 
 
+class Holder(NamedTuple):
+    entry: dict
+    ran: bool
+
+
 def place() -> Path:
     return entries.folder().parent / FILE
 
@@ -42,8 +49,8 @@ def read() -> Room | None:
     try:
         room = Room(**found)
         whole = all(type(each) is int for each in (room.most, room.used)) and all(isinstance(each, str) for each in (room.holder, room.line))
-        times = all(type(each) in (int, float) and math.isfinite(each) for each in (room.given, room.until))
-    except (TypeError, OverflowError):
+        times = all(type(each) in (int, float) and 0 <= each < LATEST for each in (room.given, room.until))
+    except TypeError:
         return None
     sound = whole and times and room.holder and 0 <= room.used and 0 < room.most <= MOST_MESSAGES and room.until - room.given <= MOST_HOURS * HOUR
     return room if sound else None
@@ -130,15 +137,28 @@ def end(name: str) -> bool:
     return ended
 
 
-def stopped(name: str, conversation: str) -> None:
-    def stops(room: Room | None) -> Room | None:
-        if room is None:
-            return None
-        entry = entries.read(room.holder)
-        return replace(room, line="") if room.holder == name or (entry and entry["conversation"] == conversation) else room
-
+def before_a_stop() -> Holder | None:
     with contextlib.suppress(SourceError, OSError, ValueError):
-        _change(stops)
+        room = read()
+        entry = entries.read(room.holder) if room and _is_held(room) else None
+        return Holder(entry, entries.state(entry) == entries.RUNS) if entry else None
+    return None
+
+
+def stopped(holder: Holder | None, name: str, conversation: str, tool: str) -> None:
+    if holder is None or holder.entry["tool"] != tool:
+        return
+    entry = holder.entry
+    if name == entry["name"] or conversation == entry["conversation"] or (holder.ran and _ends(entry["process"])):
+        with contextlib.suppress(SourceError, OSError, ValueError):
+            _change(lambda room: replace(room, line="") if room and (room.holder, room.line) == (entry["name"], entries.line_of(entry)) else room)
+
+
+def _ends(process: dict) -> bool:
+    until = time.monotonic() + ENDS_WITHIN
+    while (found := entries.now(process)) == entries.RUNS and time.monotonic() < until:
+        time.sleep(0.05)
+    return found == entries.ENDED
 
 
 def put_away(over: Room) -> None:

@@ -450,10 +450,11 @@ def _stop(name: str, tool: str, reason: str | None = None) -> None:
         herdr.close(tab)
         tab, name = None, session or name
         end = _patient(end) if not session or codex.saved(session) else _ended
+    holder = room.before_a_stop()
     with _event_log() as log:
         ended = end(name)
         _write(log, "stop", tool, ended, said=said)
-    room.stopped(name, ended)
+    room.stopped(holder, name, ended, tool)
     if tool == "claude":
         half_way.forget(ended)
         background_list.end(name)

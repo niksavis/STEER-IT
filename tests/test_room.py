@@ -1,12 +1,13 @@
 import contextlib
 import json
 import os
+import subprocess
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from unittest import mock
 
-from steer_it import boxes, bring, bring_wait, control, entries, mail, pace, room
+from steer_it import boxes, bring, bring_wait, control, entries, mail, pace, room, room_notice
 from steer_it.session import SourceError
 from tests.test_bring_wait import OWNER, Waits
 
@@ -159,19 +160,56 @@ class File(Held):
     def test_steer_stop_ends_the_room_by_name_by_id_and_by_a_new_name(self) -> None:
         for tool, typed in (("claude", "CHIEF"), ("copilot", "CHIEF"), ("copilot", "oak"), ("claude", "BOSS")):
             with self.subTest(tool=tool, typed=typed):
+                self.uses(tool)
                 room.give("CHIEF", 8, 200)
-                self.stop(typed, tool, "oak")
+                self.stop(typed, tool, lambda _: "oak")
                 self.assertEqual((room.left("W3", "CHIEF"), room.why_over(room.read(), time.time())), (0, room.CLOSED))
 
     def test_the_stop_of_another_session_leaves_the_room(self) -> None:
         room.give("CHIEF", 8, 200)
-        self.stop("W3", "claude", "elm")
+        self.stop("W3", "claude", lambda _: "elm")
         self.assertEqual(room.left("W3", "CHIEF"), 200)
 
-    def stop(self, typed: str, tool: str, conversation: str) -> None:
+    def test_a_stop_by_the_id_of_a_second_conversation_ends_the_room_when_the_process_ended(self) -> None:
+        for late in (False, True):
+            with self.subTest(late=late):
+                running = self.runs_in_copilot()
+                room.give("CHIEF", 8, 200)
+                self.calls = [lambda: None, lambda running=running: self.kill(running)] if late else []
+                self.stop("fir", "copilot", lambda _, now=None if late else running: self.kill(now) or "fir")
+                self.assertEqual((room.left("W3", "CHIEF"), room.why_over(room.read(), time.time())), (0, room.CLOSED))
+
+    def test_the_room_stays_while_the_process_of_its_holder_still_runs(self) -> None:
+        self.runs_in_copilot()
+        room.give("CHIEF", 8, 200)
+        with mock.patch.object(room, "ENDS_WITHIN", 0.1):
+            self.stop("fir", "copilot", lambda _: "fir")
+        self.assertEqual(room.left("W3", "CHIEF"), 200)
+
+    def test_a_stop_of_the_same_name_in_another_tool_leaves_the_room(self) -> None:
+        self.runs_in_copilot()
+        room.give("CHIEF", 8, 200)
+        self.stop("CHIEF", "claude", lambda _: "fir")
+        self.assertEqual(room.left("W3", "CHIEF"), 200)
+
+    def uses(self, tool: str, **changes: object) -> None:
+        entries._write(entries.read("CHIEF") | {"tool": tool, **changes})
+
+    def runs_in_copilot(self) -> subprocess.Popen:
+        running = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(self.kill, running)
+        self.uses("copilot", process=entries.process(running.pid))
+        return running
+
+    def kill(self, running: subprocess.Popen | None) -> None:
+        if running:
+            running.kill()
+            running.wait()
+
+    def stop(self, typed: str, tool: str, end: Callable[[str], str]) -> None:
         with (
             mock.patch.object(control.caller, "find", return_value=mock.Mock(person=True)),
-            mock.patch.object(control, "_action", return_value=lambda _name: conversation),
+            mock.patch.object(control, "_action", return_value=end),
             mock.patch.object(control.herdr, "find", return_value=None),
             mock.patch.object(control, "_end_record"),
         ):
@@ -187,8 +225,10 @@ class File(Held):
     def test_a_number_that_no_clock_has_is_no_room(self) -> None:
         room.give("CHIEF", 8, 200)
         kept = json.loads(room.place().read_text())
-        room.place().write_text(json.dumps(kept | {"given": 10**400}))
-        self.assertIsNone(room.read())
+        for given, until in ((10**400, kept["until"]), (kept["given"], -1e300), (1e300, 1e300), (-1e300, -1e300), (float("nan"), kept["until"])):
+            with self.subTest(given=str(given)[:9], until=until):
+                room.place().write_text(json.dumps(kept | {"given": given, "until": until}))
+                self.assertEqual((room.read(), room_notice.told({})), (None, ("", None)))
 
     def test_the_file_lies_beside_the_list_and_only_the_person_reads_it(self) -> None:
         room.give("CHIEF", 8, 200)
