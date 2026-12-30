@@ -22,6 +22,7 @@ CURLY = chr(0x2019)
 START = ",;:()[]{}\"'`*"
 END = START + "!." + chr(0x2026)
 NOT_YET = "No answer yet. To go on waiting, run steer ask --wait again. The open tasks:"
+NOT_CLOSED = "the task box of the session that asked cannot be changed"
 REMOVED = "The person closed it without an answer."
 NO_BOX = "this session has no task box. STEER-IT opens one when it starts a session: steer start --tool codex, or steer start NAME --tool copilot"
 FLAGS = {
@@ -81,7 +82,8 @@ def run(
 def _read(asks: Asker, waits: bool, as_json: bool) -> None:
     in_time = not waits or person_answer.wait(asks.box)
     with person_answer.reading(asks.box) as answers:
-        still = [task for task in person_box.tasks(asks.box) if task.is_open]
+        read = {task.number for task in answers}
+        still = [task for task in person_box.tasks(asks.box) if task.is_open or (task.answered and task.number not in read and not person_answer.is_read(task))]
         rows = [*map(_answered, answers), *([] if in_time or answers else [NOT_YET]), *map(_told, still)]
         _print("\n".join(rows) or "No open task for the person.", [*answers, *still], as_json)
 
@@ -188,7 +190,16 @@ def _replace(asks: Asker, made: Task, is_older: Callable[[Task], bool]) -> None:
         for task in person_box.tasks(name):
             if task.record == made.record and task.is_open and is_older(task):
                 with contextlib.suppress(SourceError):
-                    person_box.close(task, REPLACED)
+                    _shut(asks, task, REPLACED)
+
+
+def _shut(asks: Asker, task: Task, how: str, **more: str) -> Task:
+    if task.key == asks.box:
+        return person_box.close(task, how, **more)
+    try:
+        return person_box.close(task, how, waits=False, **more)
+    except OSError:
+        raise SourceError(NOT_CLOSED) from None
 
 
 def _keep(asks: Asker, number: int, note: str) -> tuple[str, list[Task]]:
@@ -240,11 +251,19 @@ def _resolve(asks: Asker, record: str, words: str) -> tuple[str, list[Task]]:
             said += f" and holds words beyond a plain choice ({seen.clean(' '.join(beyond), LONGEST)})"
         raise SourceError(f"the reply for {record} is ambiguous: {said}. Ask again with the options: {_shown(choices, good)}")
     text = choices[named[0]]
-    return f"{record}: option {named[0]} ({text})", [person_box.close(task, SAID, option=named[0], text=text, words=person_box.safe(words))]
+    return f"{record}: option {named[0]} ({text})", [_shut(asks, task, SAID, option=named[0], text=text, words=person_box.safe(words))]
 
 
 def _withdraw(asks: Asker, record: str) -> tuple[str, list[Task]]:
-    return f"question for {record} withdrawn", [person_box.close(task, WITHDRAWN) for task in _found(asks.boxes(), record)]
+    closed, problems = [], []
+    for task in _found(asks.boxes(), record):
+        try:
+            closed.append(_shut(asks, task, WITHDRAWN))
+        except SourceError as error:
+            problems.append(str(error))
+    if problems:
+        raise SourceError(f"{len(problems)} of {len(closed) + len(problems)} questions for {record} stay open: {problems[0]}")
+    return f"question for {record} withdrawn", closed
 
 
 def _found(boxes: list[str], record: str) -> list[Task]:

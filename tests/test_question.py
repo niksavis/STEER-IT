@@ -262,6 +262,32 @@ class Tasks(Ask):
             self.run_ask("--withdraw", "ws-1")
         self.assertEqual([task["number"] for task in self.json("--list")], [1])
 
+    def boxes(self):
+        for name in ("codex-plum", "codex-oak", "codex-ash"):
+            person_box.make(name)
+            person_box.add(name, person_box.Task(person_box.DECIDE, "Which lane?", options=("a", "b"), record="ws-1", opened_at=person_box.stamp_now()))
+        os.mkdir(person_box.root() / "codex-oak" / person_box.READ / person_box.LOCK)
+
+    def is_open(self):
+        return {name: person_box.tasks(name)[0].is_open for name in ("codex-plum", "codex-oak", "codex-ash")}
+
+    def as_person(self):
+        return mock.patch.object(question, "find", return_value=question.Asker(person_box.NO_SESSION, person=True))
+
+    def test_a_box_that_another_program_holds_stops_no_command_of_a_person(self):
+        self.boxes()
+        with self.as_person(), person_box.hold("codex-plum"):
+            said = self.run_ask("--withdraw", "ws-1", code=1)
+        self.assertIn("2 of 3 questions for ws-1 stay open", said)
+        self.assertNotIn(str(self.root), said)
+        self.assertEqual(self.is_open(), {"codex-plum": True, "codex-oak": True, "codex-ash": False})
+
+    def test_a_new_question_of_a_person_passes_a_box_that_another_program_holds(self):
+        self.boxes()
+        with self.as_person(), person_box.hold("codex-plum"):
+            self.assertEqual(self.open(), "question for ws-1 opened\n")
+        self.assertEqual(self.is_open(), {"codex-plum": True, "codex-oak": True, "codex-ash": False})
+
     def test_a_task_to_do_does_not_mark_the_session_as_one_that_asks(self):
         self.run_ask("--do", "Restart it")
         self.assertEqual(question.open_by(), {})
