@@ -248,12 +248,12 @@ def _withdraw(asks: Asker, record: str) -> tuple[str, list[Task]]:
 
 def _found(boxes: list[str], record: str) -> list[Task]:
     _checked(record)
-    newest = [max(asked, key=lambda task: (task.at() or 0.0, task.number)) for name in boxes if (asked := [task for task in person_box.tasks(name) if task.asks and task.record == record])]
+    newest = [max(asked, key=lambda task: (task.is_open, task.at() or 0.0, task.number)) for name in boxes if (asked := [task for task in person_box.tasks(name) if task.asks and task.record == record])]
     waits = [task for task in newest if task.how in ("", SAID)]
     if not waits:
         raise SourceError(f"there is no open question for {record}. steer status names the open ones")
-    waits.sort(key=lambda task: (not task.closed, task.at() or 0.0, task.number), reverse=True)
-    return [task for task in waits if not task.closed] or waits[:1]
+    waits.sort(key=lambda task: (task.is_open, task.at() or 0.0, task.number), reverse=True)
+    return [task for task in waits if task.is_open] or waits[:1]
 
 
 def _checked(record: str) -> None:
