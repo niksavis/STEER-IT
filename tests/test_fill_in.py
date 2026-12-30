@@ -102,8 +102,8 @@ class Decides(Stubbed):
         here = replace(FERN, tab=handle, pid=os.getpid())
         self.assertEqual(self.fills(here), ("", 1))
         for group in (Group.WORKING, Group.WAITING):
-            self.assertEqual(self.fills(replace(here, tool="claude", group=group)), (None, 0))
-        self.assertEqual(self.fills(replace(here, group=Group.STOPPED)), (None, 0))
+            self.assertEqual(self.fills(replace(here, tool="claude", group=group)), (fill_in.IN_ITS_TURN, 0))
+        self.assertEqual(self.fills(replace(here, group=Group.STOPPED)), (fill_in.STOPPED, 0))
         resting = replace(here, tool="claude")
         self.assertEqual(self.fills(resting), ("", 1))
         with idle._only((os.getpid(), seen.started(os.getpid()), ""), idle.BRING):

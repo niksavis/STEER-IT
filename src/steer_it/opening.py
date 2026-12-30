@@ -611,7 +611,11 @@ class Opener:
         return found
 
     def fill(self, session: Session, line: str) -> str | None:
-        if session.group is Group.STOPPED or session.tool == "claude" and (session.group in idle.AWAKE or session.pid is not None and idle.listens(session.pid)):
+        if session.group is Group.STOPPED:
+            return fill_in.STOPPED
+        if session.tool == "claude" and session.group in idle.AWAKE:
+            return fill_in.IN_ITS_TURN
+        if session.tool == "claude" and session.pid is not None and idle.listens(session.pid):
             return None
         with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError):
             self._read_windows()

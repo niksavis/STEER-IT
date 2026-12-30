@@ -52,7 +52,6 @@ STILL_THERE = ". Its text can still stand in the input line of the session. Dele
 IN_THE_LINE = "Your answer stands in the input line of the session. Press Enter there to send it. [Enter] goes there."
 HEARS = "The session hears your answer by itself"
 TO_COPY = "Copy this text into the session:"
-WHEN_OPENED = "This session does not run now. It gets your answer when it is opened again."
 NOBODY = "STEER-IT does not know which session asked this, so no session hears your answer by itself."
 
 type Id = tuple[str, int]
@@ -69,7 +68,7 @@ class Asker:
     def way(self) -> str:
         if self.tool == NO_SESSION:
             return NOBODY
-        return WHEN_OPENED if self.row is None and not self.unseen else BY_ITSELF if self.tool == "claude" else WHEN_IT_ASKS
+        return fill_in.STOPPED if self.row is None and not self.unseen else BY_ITSELF if self.tool == "claude" else WHEN_IT_ASKS
 
 
 class Tasks:
@@ -572,7 +571,7 @@ class Tasks:
         why = self.handed.get(_id(task))
         if why is None or asker.row is None:
             return team.wrapped(asker.way if asker.row is None else "", width, 3, GREY)
-        if not why or why == fill_in.WORKS:
+        if not why or why in fill_in.READS_LATER:
             return team.wrapped(why or IN_THE_LINE, width, 4)
         return [Line(""), *team.wrapped(f"{why}.", width, 5), Line(""), *team.wrapped(TO_COPY, width, 2), *_quoted(fill_in.words(task.number, _in_short(answer)), width)]
 

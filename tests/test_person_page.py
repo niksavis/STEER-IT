@@ -636,13 +636,16 @@ class GoesOver(Page):
                 for part in (why, person_page.TO_COPY, "Answer to task 1: [1] The small one"):
                     self.assertIn(part, said)
 
-    def test_a_session_that_hears_by_itself_or_works_gets_no_text_to_copy(self):
+    def test_a_session_that_hears_by_itself_or_later_gets_no_text_to_copy(self):
         self.answers("1", key=PLUM)
         self.assertFalse(self.page.takes_over(None))
         self.assertIn(person_page.HEARS, self.text())
-        self.assertFalse(self.page.takes_over(fill_in.WORKS))
-        self.assertIn("works now", self.text())
-        self.assertNotIn(person_page.TO_COPY, self.text())
+        for why in fill_in.READS_LATER:
+            with self.subTest(why):
+                self.assertFalse(self.page.takes_over(why))
+                said = " ".join(self.text(200, 46).replace(person_page.BORDER, " ").split())
+                self.assertIn(why, said)
+                self.assertNotIn(person_page.TO_COPY, said)
 
     def test_enter_on_a_sent_task_hands_it_over_again_but_not_while_it_is_held(self):
         self.answers("2")
