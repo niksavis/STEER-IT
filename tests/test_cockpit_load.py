@@ -210,6 +210,26 @@ class Loads(Started):
         os.kill(self.hosting.cockpit().pid, 9)
         wait_until(lambda: not self.hosting.attached(), "the terminal to be free")
 
+    def test_an_error_right_after_the_change_keeps_the_new_cockpit_and_frees_the_terminal_at_its_end(self):
+        real, failed = engine.TmuxEngine.cockpit, []
+
+        def fails_once(hosting: engine.TmuxEngine) -> engine.Cockpit | None:
+            found = real(hosting)
+            if not failed and found is not None and found.pid != self.old.pid:
+                failed.append(found.pid)
+                raise engine.EngineError("tmux gave no answer")
+            return found
+
+        self._attach_client()
+        with mock.patch.object(engine, "PROVES_AT_MOST", 1), mock.patch.object(engine.TmuxEngine, "cockpit", fails_once):
+            self.assertIn("tmux gave no answer", self.load(f"{SIGNS} exec sleep 600"))
+        self.assertEqual([self.hosting.cockpit().pid], failed)
+        wait_until(lambda: not self._engine("show-options", "-gqv", engine.PROVES), "the guard to rest")
+        self.nothing_is_left()
+        self.assertTrue(self.hosting.attached())
+        os.kill(failed[0], 9)
+        wait_until(lambda: not self.hosting.attached(), "the terminal to be free")
+
     def test_nothing_changes_when_the_installed_version_is_no_longer_newer(self):
         self.found = None
         self.assertIn(cockpit_load.NOT_NEWER, self.load("exit 9"))

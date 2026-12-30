@@ -130,6 +130,7 @@ def _loaded(hosting: engine.Engine, start: Callable[..., list[str]], carried: Ca
         return "" if swapped else _last_line(hosting, behind) or ENDED_SOON
     finally:
         place.unlink(missing_ok=True)
+        swapped = swapped or behind is not None and hosting.took_over(behind)
         hosting.end_behind(None if swapped else behind)
         if not swapped:
             with contextlib.suppress(engine.EngineError):
