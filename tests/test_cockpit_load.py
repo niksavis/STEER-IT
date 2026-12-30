@@ -53,6 +53,8 @@ def ends(*given):
 cockpit_load.shows = ends"""
 RESTS = """from steer_it import cockpit_rules
 cockpit_rules.TAB_RESTS_FOR = 8.0"""
+PROVES_LONG = """from steer_it import engine
+engine.PROVES_FOR = 4.5"""
 SIGNS = 'rm -f "$STEER_IT_LOADS"; '
 KEY = ("lime", "orchard", "claude", 0)
 
@@ -405,7 +407,7 @@ class InTheCockpit(Started):
             raise
 
     def test_the_command_does_not_say_loaded_before_the_new_version_has_proven_itself(self):
-        old = self.begins()
+        old = self.begins(PROVES_LONG)
         self.leads()
         (question,) = person_box.every()
         person_box.close(question, person_box.CLOSED)

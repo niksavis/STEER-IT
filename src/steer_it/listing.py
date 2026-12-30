@@ -277,7 +277,7 @@ def _strip(canvas: Canvas, stage: Stage, cells: dict[str, tuple[int, int]], top:
     for place in range(top, top + max(high - 1, 1 + two)):
         canvas.places[place].append((0, canvas.columns, row.number))
         if chosen:
-            canvas.put(place, 0, "█", PICK)
+            canvas.put(place, 0, "▌", PICK)
     number, tint = str(stage_number(row)), tint_of(stage, row)[0]
     tone = NEED if row.waits else GUESSED if asked(row) else ASKED if row.session.fault else NOW if row.session.group is Group.WORKING else SOFT
     at, width = cells["no"]

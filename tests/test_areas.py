@@ -99,6 +99,31 @@ class Areas(unittest.TestCase):
                 self.assertEqual(len(walls), 2)
 
 
+class ChosenLine(unittest.TestCase):
+    def test_the_line_beside_the_chosen_session_is_a_half_block_in_every_view(self):
+        for (columns, rows), board, waits in product(((80, 24), (160, 45), (168, 59)), (False, True), (False, True)):
+            for count in (6, 14, 40):
+                with self.subTest(size=(columns, rows), sessions=count, board=board, waits=waits):
+                    stage = staged(count, 3, columns, rows, 2)
+                    stage.view.board = board
+                    row = next(row for row in stage.view.rows if row.waits == waits)
+                    stage.view.choose(row.number)
+                    screen = crowds.drawn(stage.view, columns, rows, stage.feed)
+                    beside = {line.text[start] for line in screen.lines for start, _, style in line.marks if style in (frames.PICK, frames.WHITE) and line.text[start] in "█▌▐" and any(number == row.number and left - 1 <= start <= left + 2 for left, _, number in line.places)}
+                    self.assertTrue(beside)
+                    self.assertLessEqual(beside, {"▌", "▐"} if waits else {"▌"})
+
+    def test_on_the_board_the_line_of_a_chosen_waiting_session_stands_on_the_other_side(self):
+        stage = staged(8, 3, 168, 59, 2)
+        stage.view.board = True
+        for waits, sign in ((True, "▐"), (False, "▌")):
+            with self.subTest(waits=waits):
+                row = next(row for row in stage.view.rows if row.waits == waits)
+                stage.view.choose(row.number)
+                screen = crowds.drawn(stage.view, 168, 59, stage.feed)
+                self.assertEqual({line.text[start] for line in screen.lines for start, _, style in line.marks if style == frames.PICK and line.text[start] in "█▌▐"}, {sign})
+
+
 class OtherSteerIt(unittest.TestCase):
     def view(self, folders: dict[int, str | None], tab: int | None = None, told: dict | None = None, only: int | None = None, prompted: bool = False, **changes: object) -> View:
         held = tempfile.TemporaryDirectory()
