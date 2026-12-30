@@ -883,8 +883,8 @@ def _paint(lines: list[cockpit.Line], columns: int, rows: int, colour: bool, dra
 
 def _to_the_asker(tasks: person_page.Tasks, view: cockpit.View) -> bool:
     row = tasks.asker(tasks.task, view).row if tasks.task else None
-    if not view.tabs or row is None or not view.choose(row.number):
-        tasks.told = person_page.NOT_IN_LIST
+    if row is None or not view.tabs or not view.choose(row.number):
+        tasks.told = person_page.NO_TABS if row and not view.tabs else person_page.NOT_IN_LIST
         return False
     tasks.leave()
     return True

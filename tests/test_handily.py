@@ -132,12 +132,12 @@ class Refuses(Files):
         os.mkfifo(self.folder / "j.json")
         said = self.opens(150, 46)
         self.assertEqual([key for key, *_ in self.rows()], ["handily-plum-1"])
-        for part in ("handily: 3 files not read (another v)", "1 file not read (another format)", "1 file not read (another writer)", "1 file not read (over 64 KiB)", "5 files not read (not readable)"):
+        for part in ("handily: 3 files not read (another version)", "1 file not read (another format)", "1 file not read (another writer)", "1 file not read (over 64 KiB)", "5 files not read (not readable)"):
             self.assertIn(part, said)
 
     def test_the_page_names_them_also_when_no_task_is_open(self):
         self.board("a", ASKS, v=2)
-        self.assertRegex(self.opens(80, 24), r"No session has a task for you\.[^/]*1 file not read \(another v\)")
+        self.assertRegex(self.opens(80, 24), r"No session has a task for you\.[^/]*1 file not read \(another version\)")
 
     def test_a_file_that_is_read_in_the_middle_of_a_write_keeps_its_tasks_once(self):
         self.board("plum-1", ASKS)

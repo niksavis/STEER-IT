@@ -119,7 +119,7 @@ def _read(place: Path, size: int) -> Board:
         return Board(session, refused=UNREADABLE)
     for field, wanted in FORM.items():
         if type(found.get(field)) is not type(wanted) or found[field] != wanted:
-            return Board(session, refused=f"another {field}")
+            return Board(session, refused=f"another {'version' if field == 'v' else field}")
     at, listed, name = _seconds(found.get("updated_at")), found.get("for_person"), found.get("name")
     if found.get("session") != session or at is None or not isinstance(listed, list) or not isinstance(name, str):
         return Board(session, refused=UNREADABLE)
