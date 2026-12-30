@@ -59,7 +59,7 @@ class Acting:
         return before + cockpit.clip(shown.name, max(room - cockpit.width_of(before + after), 0)) + after
 
     def look(self) -> None:
-        if (stamp := cockpit_log.stamp()) == self.stamp:
+        if self.chosen or self.turned or (stamp := cockpit_log.stamp()) == self.stamp:
             return
         self.stamp, before, self.newest = stamp, self.newest, _newest()
         if (newest := self.newest) and newest != before:
@@ -82,6 +82,7 @@ class Acting:
         if step is None:
             self.turned = False
             return None
+        self.look()
         try:
             cockpit_log.keep(step.about)
         except OSError:

@@ -51,7 +51,7 @@ With the mouse, a click selects a session, two clicks within 0.4 seconds open it
 - `box`: what stands in front of the page, or `null`: `panel`, `goal` for the form of a goal, `goal-question` for its question, `stop`, `keys`, `note`, `question` or `number`. `page` is then the page that you see again when the box closes.
 - `chosen`: the tool, the number and the session id of the selected session, or `null` when no session is selected. For Codex and Copilot the id is `null`.
 - `toggles`, `size` and `at`: what is switched on, the size of the window, and the time of the picture.
-- `part`: the visible part when a list or an opened goal is longer than the window: `first`, `last` and `of`. It counts the sessions of the list and the lines of the goal. It is `null` when everything shows.
+- `part`: the visible part when a list or an opened goal is longer than the window: `first`, `last` and `of`. It counts the sessions of the list and the lines of the goal. It is `null` when everything shows, and in a window that is too small to scroll the list.
 - `actions`: the last 20 actions of the commands below, each with its time. `who` says if the Orchestrator or a person did it. `choose`, `open`, `send` and `close` have the name of the session; a Codex or Copilot session has its tool and its number in place of a name. `show`, `set`, `scroll` and `back` have a `value`, for example `usage off`.
 - `tabs`: the name of each background session of Claude Code that has a tab open, as `steer cockpit open` and `steer up` make them.
 
@@ -82,7 +82,7 @@ These commands change the page of the open cockpit, as your keys do:
 
 The rules of `choose` hold for them too: who may run them, the 10 seconds after your last key, the limit of 5 tries, the line with the name and the time, and the 2 seconds after a change. These rules come on top:
 
-- While a session waits for you, only `back` works.
+- While a session in the list waits for your permission or your choice, only `back` works. A session in another STEER-IT and a session that ended with a question do not count.
 - When you press a key on the page of goals, or opened it yourself, the page is yours. Every action is refused until you close it.
 - A change by a command ends with the cockpit. The next start shows the settings that you chose last.
 - No command changes the mouse. With the mouse off, the cockpit does not see your clicks, so it could not know that you use it.
