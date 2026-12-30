@@ -29,6 +29,7 @@ BEFORE = ".before"
 HASH = re.compile(r"(?<![\w-])(?:[0-9a-f]{40}|[0-9a-f]{64})(?![\w-])")
 SPOKEN = re.compile(rf"(?i)(?:{NAMES})(?=[\w-]*\s+[^\s:=])")
 WALLED = ("codex-", "copilot-")
+BUSY = "the session that asked uses its tasks at this moment. Try again"
 LARGEST = 32_768
 MOST_OPEN, MOST_FILES, MOST_COMMANDS = 50, 500, 8
 LONGEST, LONGEST_COMMAND = 200, 400
@@ -274,10 +275,12 @@ def _has_room(before: list[Task]) -> None:
         raise SourceError(FULL)
 
 
-def change(task: Task, **values: object) -> Task:
-    with hold(task.key):
-        if (root() / task.key / GIVEN / task.file).exists() and not (root() / task.key / READ / task.file).exists():
-            raise SourceError(f"the person answered task {task.number} already. Read the answer first: steer ask --list")
+def change(task: Task, waits: bool = True, **values: object) -> Task:
+    with hold(task.key, waits) as is_held:
+        if not is_held:
+            raise SourceError(BUSY)
+        if os.path.lexists(root() / task.key / GIVEN / task.file) and not os.path.lexists(root() / task.key / READ / task.file):
+            raise SourceError(f"the person answered task {task.number} already. Read the answer first: steer ask --wait")
         return save(replace(task, **values))
 
 
@@ -286,8 +289,8 @@ def save(task: Task) -> Task:
     return task
 
 
-def close(task: Task, how: str, **more: str) -> Task:
-    return change(task, closed=tuple({"how": how, "at": stamp_now(), **more}.items()))
+def close(task: Task, how: str, waits: bool = True, **more: str) -> Task:
+    return change(task, waits, closed=tuple({"how": how, "at": stamp_now(), **more}.items()))
 
 
 def stamp() -> tuple[tuple[str, int], ...]:
