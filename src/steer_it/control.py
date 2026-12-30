@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import sys
 import tempfile
 import time
@@ -10,8 +11,8 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TextIO
 
-from steer_it import caller, claude, codex, copilot, copilot_list, engine, half_way, herdr, lifecycle, resolver, restart, role, role_choice, role_holder, seen, start_values, still_runs, tracker, up_tab, wall
-from steer_it.session import FULL_ACCESS, NAMES, SourceError, check_state_folder, private, prompt_text, state_folder
+from steer_it import caller, claude, codex, copilot, copilot_list, engine, half_way, herdr, json_answer, lifecycle, resolver, restart, role, role_choice, role_holder, seen, start_values, still_runs, tracker, up_tab, wall
+from steer_it.session import FULL_ACCESS, NAMES, OnlyPerson, SourceError, check_state_folder, private, prompt_text, state_folder
 
 DRIVERS = {"claude": claude, "codex": codex, "copilot": copilot}
 SANDBOXES = ("read-only", "workspace-write")
@@ -50,7 +51,7 @@ def start(
             kept = None if task.get("prompt") == asked else task.get("prompt")
         if effort is not None:
             if tool == "claude" and effort not in claude.EFFORTS:
-                raise SourceError(f"Invalid --effort for claude. Choose from {', '.join(claude.EFFORTS)}.")
+                raise json_answer.WrongUse(f"Invalid --effort for claude. Choose from {', '.join(claude.EFFORTS)}.", next_step="steer start --help")
             task["effort"] = effort
         _full_access(tool, sandbox)
         _check_tracker_session()
@@ -60,10 +61,11 @@ def start(
             role.check(tool, str(task["role"]), name, task.get("agent"), in_cockpit=in_cockpit)
         elif task.get("agent"):
             role.check_agent(str(task["agent"]), in_cockpit=in_cockpit)
+        if tabs is None and (hosted or (tool in NEED_WINDOW and (here or not herdr.inside()))):
+            json_answer.opens_here()
     except SourceError as error:
         _end_kept(kept)
-        print(f"steer: {error}", file=sys.stderr)
-        return 1
+        return json_answer.tell(error)
     try:
         if tabs is not None:
             return _refusable(_start_in_own_tab, tabs, str(name), tool, sandbox, task)
@@ -88,7 +90,7 @@ def _to_save(tool: str, given: dict[str, str | None]) -> Callable[[], None]:
     if str(given.get("role") or "").casefold() not in role_choice.KINDS:
         raise SourceError(SAVE_NEEDS_A_ROLE)
     if any(variable in os.environ for variable in tracker.AGENTS):
-        raise SourceError(SAVE_FOR_A_PERSON)
+        raise OnlyPerson(SAVE_FOR_A_PERSON)
     message = prompt_text(str(given["prompt"])) if given.get("prompt") else ""
     chosen = {"tool": tool, "message": message, **{option: given.get(option) or "" for option in role_choice.OF_THE_TOOL}}
     kind = str(given["role"])
@@ -114,7 +116,7 @@ def _full_access(tool: str, sandbox: str | None) -> None:
     if tool == "claude":
         raise SourceError("--full-access is for Codex and Copilot. Claude Code uses its own permission settings.")
     if any(variable in os.environ for variable in tracker.AGENTS):
-        raise SourceError(FULL_ACCESS_FOR_A_PERSON)
+        raise OnlyPerson(FULL_ACCESS_FOR_A_PERSON)
     print(f"steer: {FULL_ACCESS_SAID.format(tool=tool)}", file=sys.stderr)
 
 
@@ -123,7 +125,8 @@ def _check_tracker_session() -> None:
     if value is not None and not TRACKER_NAME.fullmatch(value):
         raise SourceError(
             f"{claude.TRACKER_SESSION} must be 1 to 128 letters, digits, dots, underscores or hyphens, "
-            f"starting with a letter or digit. Run: {claude.TRACKER_SESSION}=NAME steer start NAME"
+            f"starting with a letter or digit. Run: {claude.TRACKER_SESSION}=NAME steer start NAME",
+            next_step=f"{claude.TRACKER_SESSION}=NAME steer start NAME",
         )
 
 
@@ -141,6 +144,7 @@ def _attach(name: str, tool: str, sandbox: str | None) -> None:
     if tool != "claude":
         check_state_folder()
     _full_access(tool, sandbox)
+    json_answer.opens_here(f"steer cockpit open {shlex.quote(name)}" if tool == "claude" else "")
     attach = _action(tool, "attach")
     if tool == "codex" and (first := role.first_start(name)):
         with _event_log() as log:
@@ -207,8 +211,7 @@ def _refusable(action, *arguments, **named) -> int:
     try:
         action(*arguments, **named)
     except SourceError as error:
-        print(f"steer: {error}", file=sys.stderr)
-        return 1
+        return json_answer.tell(error)
     return 0
 
 
@@ -237,6 +240,7 @@ def _start_one(name: str | None, tool: str, sandbox: str | None, task: dict[str,
         def started(session: str) -> tuple[str, int] | None:
             nonlocal conversation
             conversation = session
+            json_answer.found(name, session)
             listed = copilot_list.begin(name, session) if tool == "copilot" and name else None
             _write(log, "start", tool, session, kind, name)
             if tool == "claude":
@@ -299,7 +303,7 @@ def _clear(tool: str, name: str) -> None:
         if record is None or record["state"] == "ended":
             return
         if claude.pid(name) is not None:
-            raise SourceError(f"{name} is {record['state']}. Stop it first: {lifecycle.stop_command(session)}")
+            raise SourceError(f"{name} is {record['state']}. Stop it first: {lifecycle.stop_command(session)}", next_step=lifecycle.stop_command(session))
         here = _worktree_here() if any(effect["kind"] == "worktree" for effect in record["effects"]) else None
         stays = ""
         with still_runs.by_conversation() as now:
@@ -364,6 +368,7 @@ def _start_in_tab(
     except BaseException:
         _end_kept(given.get("prompt"))
         raise
+    json_answer.found(name, None)
     print(" ".join([f"{name or tool} opens in a new Herdr tab.", *(["It saves the choices when the session begins."] if began else []), *_hints(tool, given)]))
 
 
@@ -458,7 +463,7 @@ def _stop(name: str, tool: str, reason: str | None = None) -> None:
 def _agent(name: str, tool: str, who: caller.Caller, why: str) -> dict[str, str]:
     restart.may_stop(name, tool, who)
     if not why:
-        raise SourceError(f"{name} did not stop: an agent says why it closes a session. Run: steer stop {name} --reason TEXT")
+        raise SourceError(f"{name} did not stop: an agent says why it closes a session. Run: steer stop {name} --reason TEXT", next_step=f"steer stop {name} --reason TEXT")
     own, session = role_holder.named(who.process, claude._entries())
     return {"by": seen.clean(own or session, 64), "by_session": session}
 

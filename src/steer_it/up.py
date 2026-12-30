@@ -4,7 +4,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-from steer_it import claude, codex, control, copilot, herdr, resolver, role, role_choice, role_holder, up_tab, wall
+from steer_it import claude, codex, control, copilot, herdr, json_answer, resolver, role, role_choice, role_holder, up_tab, wall
 from steer_it.session import FULL_ACCESS, SourceError, check_state_folder, checked_name, tokens
 
 TASK = ("prompt", "agent", "role", "model", "effort", "autocompact")
@@ -25,8 +25,7 @@ def run(file: str) -> int:
         tabs, why_not = up_tab.of_steer_it()
         due = up_tab.due(tabs) if tabs or not (why_not or herdr.inside()) else []
     except SourceError as error:
-        print(f"steer: {error}", file=sys.stderr)
-        return 1
+        return json_answer.tell(error)
     if why_not and any(entry["tool"] == "claude" and "here" not in entry for entry in entries) and not herdr.inside():
         print(f"steer: {why_not} Claude Code sessions start in the background.", file=sys.stderr)
     failed = False
@@ -37,7 +36,7 @@ def run(file: str) -> int:
             else:
                 failed |= _open(entry, running, tabs, why_not)
         except SourceError as error:
-            print(f"steer: {entry['name']} was not started. {error}", file=sys.stderr)
+            json_answer.tell(error, before=f"{entry['name']} was not started. ")
             failed = True
     return int(failed)
 
@@ -90,6 +89,7 @@ def _open_here(entry: dict[str, str], runs: bool) -> bool:
     if runs:
         print(f"{entry['name']} runs already.")
         return False
+    json_answer.opens_here()
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise SourceError("It opens in this window. Run steer up in a terminal.")
     task = {option: entry[option] for option in TASK if option in entry}

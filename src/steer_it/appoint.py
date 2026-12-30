@@ -1,8 +1,8 @@
 import shlex
 import sys
 
-from steer_it import caller, claude, entries, move, role, role_holder, seen
-from steer_it.session import SourceError
+from steer_it import caller, claude, entries, json_answer, move, role, role_holder, seen
+from steer_it.session import OnlyPerson, SourceError
 
 LETS = (
     "What changes: {name} can restart and stop other sessions, give a running session the role worker and run steer decide, without asking you each time, also after its own restart. "
@@ -16,13 +16,12 @@ def run(name: str) -> int:
     try:
         return _run(name)
     except (SourceError, OSError, ValueError) as error:
-        print(f"steer: {error}", file=sys.stderr)
-        return 1
+        return json_answer.tell(error)
 
 
 def _run(name: str) -> int:
     if not caller.find().person or sys.stdin is None or not sys.stdin.isatty():
-        raise SourceError(f"nothing changed. Only a person in a terminal gives the role {role.ORCHESTRATOR}. Run it in a terminal yourself: {role_holder.step(name)}")
+        raise OnlyPerson(f"nothing changed. Only a person in a terminal gives the role {role.ORCHESTRATOR}. Run it in a terminal yourself: {role_holder.step(name)}")
     session, process, listed = _chosen(name)
     if role_holder.leads(process, listed):
         print(f"{name} is the Orchestrator already. Nothing changed.")

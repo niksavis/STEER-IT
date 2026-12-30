@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from steer_it import bring_kept, caller, copilot_list, entries, mail, mail_inside, role_holder, seen
+from steer_it import bring_kept, caller, copilot_list, entries, json_answer, mail, mail_inside, role_holder, seen
 from steer_it.masking import masked
 from steer_it.session import SourceError
 
@@ -110,11 +110,9 @@ def _run(work: Callable[[Box], None]) -> int:
             entries.mend()
         work(box)
     except SourceError as error:
-        print(f"steer: {error}", file=sys.stderr)
-        return 1
+        return json_answer.tell(error)
     except OSError as error:
-        print(f"steer: the box of this session cannot be read or written: {error.strerror or type(error).__name__}", file=sys.stderr)
-        return 1
+        return json_answer.tell(SourceError(f"the box of this session cannot be read or written: {error.strerror or type(error).__name__}"))
     return 0
 
 
@@ -137,7 +135,7 @@ def _permission(again: list[str], to: str, first: str, text: str, allowed: str |
         if allowed == VENDOR:
             return
         words = " ".join(map(_quoted, ["steer", "mail", *again, ALLOW, VENDOR, *(["--"] if text.startswith("-") else []), first, text]))
-        raise SourceError(f"{told}. Nothing is stored. Send it nothing private. When this text may go there, run: {words}")
+        raise SourceError(f"{told}. Nothing is stored. Send it nothing private. When this text may go there, run: {words}", next_step=words)
 
     return may_go
 

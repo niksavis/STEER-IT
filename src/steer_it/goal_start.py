@@ -4,8 +4,8 @@ import tomllib
 from datetime import date
 from pathlib import Path
 
-from steer_it import goal, goal_request, goal_set, goal_yes, goals, report, resolver
-from steer_it.session import SourceError, ledger_write
+from steer_it import goal, goal_request, goal_set, goal_yes, goals, json_answer, report, resolver
+from steer_it.session import OnlyPerson, SourceError, ledger_write
 
 COMMAND = "steer goal start --file FILE"
 LARGEST, WIDTH = 262_144, 96
@@ -22,7 +22,8 @@ class Runs(SourceError):
 def start(file: str) -> int:
     try:
         if goal_yes.in_agent():
-            raise SourceError(f"only a person says yes to a goal, so this does not run inside a coding agent. Run it yourself in the workspace: {COMMAND}. Open a new terminal for it, because a command with ! in the chat of an agent does not count")
+            raise OnlyPerson(f"only a person says yes to a goal, so this does not run inside a coding agent. Run it yourself in the workspace: {COMMAND}. Open a new terminal for it, because a command with ! in the chat of an agent does not count")
+        json_answer.no_question()
         if not goal_request.terminal():
             raise SourceError(f"{COMMAND} asks you, so it needs a terminal. Run it yourself, in a terminal in the workspace")
         root = resolver.workspace(Path.cwd())
@@ -36,8 +37,7 @@ def start(file: str) -> int:
         print("\nsteer: you stopped before an answer. No goal was started", file=sys.stderr)
         return goal_set.PENDING
     except goal_set.UNREADABLE as error:
-        print(f"steer: {error}", file=sys.stderr)
-        return 1
+        return json_answer.tell(error)
     if said not in goal_set.YES:
         print("No goal was started." if said in goal_set.NO else "That was not yes or no, so no goal was started.")
         return 0 if said in goal_set.NO else goal_set.PENDING
@@ -48,8 +48,7 @@ def _kept(root: Path, events: list[goals.Event]) -> int:
     try:
         _new(root, events)
     except Runs as error:
-        print(f"steer: {error}", file=sys.stderr)
-        return 1
+        return json_answer.tell(error)
     except goal_set.UNREADABLE:
         pass
     try:

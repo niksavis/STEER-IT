@@ -67,7 +67,7 @@ It is made for you, in a terminal of your own, and for the Orchestrator that STE
 - When two sessions in the list have the same name, use the id. An ended session that the list folds away does not count as the second one.
 - The cockpit shows who did it and when, for example `Orchestrator chose "plum", 12:40`. For 2 seconds after the change, only Esc and `q` work, so a key that you meant for the session before does nothing to another one. The line then says `Your key did nothing`.
 
-The command prints one line of JSON: `chosen`, and after a refusal `code`, `reason` and, when it is known, `wait`, the seconds after which to try again. The exit code is 1 after a refusal. Each change by a command goes into `actions.jsonl` in the state folder of STEER-IT, with the time and the name of the session or the value, and no text of a conversation. At 1 MB the oldest lines go.
+The command prints one line of JSON: `version`, `chosen`, and after a refusal `code`, `reason` and, when it is known, `wait`, the seconds after which to try again. The exit code is 1 after a refusal. Each change by a command goes into `actions.jsonl` in the state folder of STEER-IT, with the time and the name of the session or the value, and no text of a conversation. At 1 MB the oldest lines go.
 
 `steer cockpit choose` sends its message only to a cockpit that a person opened in a terminal, or to the one that runs with the tabs of STEER-IT, also when `steer cockpit open` started it. A program of the same user that pretends to be a cockpit at a terminal of its own can still get that message, with the name of a session in it.
 
@@ -332,6 +332,38 @@ CODE stands in the first line of each message. It is the number of the message a
 `steer pace` prints the used percent and the reset time of the 5-hour and 7-day usage windows of Claude Code. It reads usage snapshots that the status line of Claude Code must save. STEER-IT does not write them. They stand in `$BASICLY_USAGE_SNAPSHOT_DIR` or the basicly state folder. It refuses when no 5-hour reading is under 10 minutes old. It also prints the burn of the 5-hour window, the use of the 7-day window today against its daily budget, and one advice: start, hold or close idle. From 50% 7-day use the weekly guard binds. `pace.json` in the STEER-IT state folder can set another guard and a stop for a day, for example `{"weekly_guard_from_pct": 50, "stops": {"2026-12-10": {"percent": 97, "source": "owner 18:00 UTC"}}}`. `steer pace stop --percent 97 --source 'owner 18:00 UTC' [--day YYYY-MM-DD]` writes that stop of a day, today when `--day` is left out.
 
 When the vendor resets the 7-day window early, a program that missed the reset can keep saving the old percent, and the highest percent counts. STEER-IT does not guess such a reset from the numbers. Write it into `pace.json` as `"weekly_reset": {"at": "2026-12-24T14:53:46Z", "source": "owner 14:53 UTC"}`. A program with a reading from before that time that did not record the reset itself is then left out of the 7-day window, in `steer pace`, in the cockpit and in the stop of the day. The entry counts only when its time is in the past, inside the running weekly window, and within 10 minutes of a reset that at least one program recorded. `steer pace` prints one line that names the time, the source and the programs left out, or says why the entry has no effect. A snapshot keeps a limited number of readings, so a program that saves the old percent every minute counts again after about 6 hours.
+
+## Control STEER-IT from a program
+
+An agent, a script or a local model can read the answer of a command without guessing from its text. Add `--json` to one of these commands: `start`, `stop`, `restart`, `ready`, `attach`, `move`, `set-aside`, `up`, `send`, `status`, `activity`, `pace`, `pace stop`, `goal start`, and each command of `mail`. It then prints exactly one line of JSON, and its exit code stays the same. For example, `steer activity on --json` from an agent:
+
+```json
+{"version": 1, "command": "activity", "done": false, "exit": 1, "refused": "only-a-person", "next": "only a person", "said": [], "errors": ["steer: only a person in a terminal can turn this on. Run it there yourself: steer activity on, or press a in your cockpit"]}
+```
+
+- `version`: 1. A new field does not change the number. A field that goes away or gets another meaning does. Ignore a field that you do not know.
+- `command`: the command, without its options.
+- `done` and `exit`: `done` is `true` when the exit code is 0. `exit` is the exit code.
+- `refused`: why the command did not do it, as one of the words below, or `null` when it is done.
+- `next`: the command that helps, or `only a person`. It is `null` when the command is done. A word in capital letters, such as `NAME` or `TEXT`, stands for your own value.
+- `said` and `errors`: the lines that the command prints without `--json`, for a person to read. Their words can change in each version, so do not compare them.
+- `name` and `id`, only for `start` and `restart`: the session that the command started. `id` is `null` when the tool gives the id only later, as for Codex and Copilot in a new Herdr tab. Both are `null` when nothing started.
+
+`refused` is one of these words:
+
+| Word | Meaning | What to do |
+| --- | --- | --- |
+| `only-a-person` | An agent must not do this | Ask the person |
+| `asks-a-question` | The command asks a person a question, and with `--json` nobody can answer it | A person runs it in a terminal without `--json` |
+| `opens-in-this-window` | The command opens a session in the window where it runs | Run `next`, or a person runs it without `--json` |
+| `not-ready` | The session did not say yet that its work is saved | That session itself runs `next`, then try again |
+| `wrong-use` | An option or a value is wrong or missing | Read the help that `next` names |
+| `unsure` | It may have happened: an order was typed and not confirmed, or the command broke off | Look first, and do not repeat it blindly |
+| `not-possible` | Every other reason | Run `next`. It names the command that helps, or the list of the sessions |
+
+A refusal for the first three words comes before the command changes anything. `--json` gives no more rights: who may run a command is the same with and without it.
+
+These commands have a JSON form of their own, also with a `version`: `needs --json`, `health --json`, `clean --json`, `cockpit keys --json`, and without an option `cockpit state` and the commands that change or read the open cockpit. `cockpit keys --json` also lists which command does the same as each key. An unknown command name prints the usual text and no JSON.
 
 ## Set up a workspace
 

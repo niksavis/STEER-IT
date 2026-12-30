@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
 
-from steer_it import consent, facts, herdr, mail, seen, wall
+from steer_it import consent, facts, herdr, json_answer, mail, seen, wall
 from steer_it.session import EVENTS, FULL_ACCESS, ROLES, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, state_folder
 from steer_it.transcript import newest_records, part, shown_line, time_of
 
@@ -106,7 +106,7 @@ def check(
     autocompact: str | None = None,
 ) -> None:
     if not name:
-        raise SourceError("give the session a name. Run: steer start NAME --tool copilot")
+        raise json_answer.WrongUse("give the session a name. Run: steer start NAME --tool copilot", next_step="steer start NAME --tool copilot")
     if agent:
         raise SourceError("--agent is for Claude Code. Start Copilot without it.")
     if autocompact:

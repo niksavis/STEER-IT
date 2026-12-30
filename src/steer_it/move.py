@@ -11,9 +11,9 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from steer_it import asked, claude, consent, free_of_secrets, host_tab, idle, processes, role, seen, start_values, tracker
+from steer_it import asked, claude, consent, free_of_secrets, host_tab, idle, json_answer, processes, role, seen, start_values, tracker
 from steer_it.processes import SHELLS
-from steer_it.session import TRACKER_SESSION, SourceError, run_tool, state_folder
+from steer_it.session import TRACKER_SESSION, OnlyPerson, SourceError, run_tool, state_folder
 
 SETTING = "move_sessions"
 ASK, ALWAYS = "ask", "always"
@@ -302,6 +302,7 @@ def _job(attach_id: str) -> dict:
 
 
 def _answer(question: str) -> str:
+    json_answer.no_question()
     try:
         return input(question).strip().lower()
     except EOFError:
@@ -412,7 +413,9 @@ def _others(pid: int) -> list[tuple[int, str]]:
 def run(name: str | None, choice: str | None) -> int:
     try:
         if not sys.stdin.isatty() or any(variable in os.environ for variable in tracker.AGENTS):
-            raise SourceError("only a person in a terminal can move a session. Run it there yourself: steer move NAME")
+            raise OnlyPerson("only a person in a terminal can move a session. Run it there yourself: steer move NAME")
+        if name:
+            json_answer.opens_here()
         if choice:
             save(choice)
             print(f"{SETTING} is {choice} now.")
@@ -421,8 +424,7 @@ def run(name: str | None, choice: str | None) -> int:
         elif not choice:
             print(f"{SETTING} is {setting()}. Change it with: steer move --setting {ASK} or {ALWAYS}")
     except (SourceError, OSError, ValueError) as error:
-        print(f"steer: {error}", file=sys.stderr)
-        return 1
+        return json_answer.tell(error)
     return 0
 
 

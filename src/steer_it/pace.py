@@ -1,12 +1,11 @@
 import json
 import math
 import os
-import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steer_it import weekly_reset
+from steer_it import json_answer, weekly_reset
 from steer_it.session import SourceError, private, state_folder
 
 FORMAT = "basicly.usage-snapshot"
@@ -57,8 +56,7 @@ def show() -> int:
     try:
         print(report(now()))
     except SourceError as error:
-        print(f"steer: {error}", file=sys.stderr)
-        return 1
+        return json_answer.tell(error)
     return 0
 
 
@@ -89,11 +87,9 @@ def set_stop(percent: float, source: str, day: str | None) -> int:
         if datetime.strptime(day, "%Y-%m-%d").date().isoformat() != day:
             raise ValueError
     except ValueError:
-        print(f"steer: --day {day!r} is not a UTC day YYYY-MM-DD. Run: steer pace stop --percent 97 --source 'owner 18:00 UTC' --day 2026-12-10", file=sys.stderr)
-        return 1
+        return json_answer.tell(json_answer.WrongUse(f"--day {day!r} is not a UTC day YYYY-MM-DD. Run: steer pace stop --percent 97 --source 'owner 18:00 UTC' --day 2026-12-10", next_step="steer pace stop --help"))
     if not _number(percent) or not 0 < percent <= 100 or not source.strip():
-        print("steer: steer pace stop needs --percent above 0 and at most 100 and a --source that names who set it. Run: steer pace stop --percent 97 --source 'owner 18:00 UTC'", file=sys.stderr)
-        return 1
+        return json_answer.tell(json_answer.WrongUse("steer pace stop needs --percent above 0 and at most 100 and a --source that names who set it. Run: steer pace stop --percent 97 --source 'owner 18:00 UTC'", next_step="steer pace stop --help"))
     try:
         settings = _settings()
         stops = settings.setdefault("stops", {})
@@ -106,8 +102,7 @@ def set_stop(percent: float, source: str, day: str | None) -> int:
             out.write(json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
         os.replace(part, settings_path())
     except (SourceError, OSError) as error:
-        print(f"steer: {error}", file=sys.stderr)
-        return 1
+        return json_answer.tell(error)
     print(f"steer pace: the stop of {day} is {float(percent):.1f}% ({source.strip()}), in {settings_path()}")
     return 0
 

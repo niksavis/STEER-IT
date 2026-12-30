@@ -31,8 +31,21 @@ FULL_ACCESS = "full-access"
 
 
 class SourceError(Exception):
+    reason = "not-possible"
+    next_step = "steer needs --json"
+
+    def __init__(self, *text: object, next_step: str = "") -> None:
+        super().__init__(*text)
+        if next_step:
+            self.next_step = next_step
+
     def __str__(self) -> str:
         return "".join(letter if letter.isprintable() or letter in "\n\t" else "?" for letter in super().__str__())
+
+
+class OnlyPerson(SourceError):
+    reason = "only-a-person"
+    next_step = "only a person"
 
 
 def visible(text: str) -> str:

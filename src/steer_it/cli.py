@@ -157,6 +157,7 @@ def main() -> int:
     changes.add_parser("confirm", help="show each goal that waits for the owner and ask yes or no; runs only in a terminal of the owner").set_defaults(run=goal_set.confirm)
     command = changes.add_parser("start", help="show the goals of a file, ask once and start them; each runs until a person ends it; runs only in a terminal of the owner")
     command.set_defaults(run=goal_start.start)
+    json_answer.add(command)
     command.add_argument("--file", required=True, help="a TOML file with each goal as [[goal]] and each part as [[goal.part]]")
     command = changes.add_parser("propose", help="propose a new, changed, reached or stopped goal from a coding agent; a person answers in the cockpit, and no goal changes before that")
     command.set_defaults(run=goal_propose.propose, ended="")
@@ -356,8 +357,7 @@ def main() -> int:
                 action="store_true",
                 help="for Claude Code; steer stop then ends the trun runs of this linked worktree and removes it",
             )
-        if name != "attach":
-            json_answer.add(command)
+        json_answer.add(command)
         if name == "stop":
             command.add_argument("--reason", metavar="TEXT", help="why the session ends, in one line; the log and steer status show it. An agent has to give it")
         else:
@@ -393,6 +393,7 @@ def main() -> int:
     command.add_argument("ids", nargs="+")
     command = commands.add_parser("move", help="bring a Claude Code session that runs in another window into STEER-IT; it ends there first")
     command.set_defaults(run=restart.take)
+    json_answer.add(command)
     command.add_argument("name", type=_name, nargs="?", help="the name of the session")
     command.add_argument("--role", help="worker: open the session again in its own tab as a worker, so that STEER-IT knows it from then on and can restart it; orchestrator: make this session the Orchestrator where it is, only for a person; a session that runs already gets no other role")
     command.add_argument("--autocompact", metavar="SIZE", help="with --role: the autocompact size after it, such as 200k")
@@ -512,15 +513,14 @@ def main() -> int:
     ):
         changes.add_parser(name, help=text).set_defaults(run=run)
     changes.add_parser("serve").set_defaults(run=verifier.run_serve)
-    arguments = vars(parser.parse_args())
+    arguments = vars(json_answer.parsed(parser))
     if arguments["command"] == "up" and arguments["file"] is None:
         arguments["file"] = migration.up_file()
     answers, command, run = arguments.pop("answers", None), arguments.pop("command"), arguments.pop("run")
 
     def work() -> int:
         if why := start_steps.refusal(command):
-            print(f"steer: {why}", file=sys.stderr)
-            return 1
+            return json_answer.tell(SourceError(why, next_step=why.rpartition(start_steps.FIRST)[2].removesuffix(start_steps.WHICH)))
         return run(**arguments)
 
     return json_answer.give(answers, work) if answers else work()

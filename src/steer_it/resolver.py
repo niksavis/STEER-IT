@@ -20,7 +20,7 @@ IGNORE_ALL = b"*\n"
 
 
 class NoWorkspace(SourceError):
-    pass
+    next_step = "steer workspace init FOLDER"
 
 
 class OldWorkspace(SourceError):

@@ -487,7 +487,7 @@ def find(reader: str, short: str) -> dict:
     except FileNotFoundError:
         if any(_exists(_part(reader, part) / f"{key}~{WITHDRAWN}") for part in ("in", "ended")):
             raise SourceError(_too_late(_load(_part(reader, "ended") / key))) from None
-        raise SourceError(f"no open message has the CODE {short}. To list the open ones, run: steer mail read") from None
+        raise SourceError(f"no open message has the CODE {short}. To list the open ones, run: steer mail read", next_step="steer mail read") from None
 
 
 def _key(short: str) -> str:

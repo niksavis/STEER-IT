@@ -10,7 +10,7 @@ from glob import escape
 from itertools import islice
 from pathlib import Path
 
-from steer_it import asked, beside, beside_build, bring, consent, facts, state as saved_state
+from steer_it import asked, beside, beside_build, bring, consent, facts, json_answer, state as saved_state
 from steer_it.masking import masked_lines
 from steer_it.open_question import OpenQuestions
 from steer_it.session import Call, Group, Kind, Latest, Session, SourceError, environment, not_started, prompt_text, run_as_itself, run_tool, tokens
@@ -64,7 +64,7 @@ def start(
     hooks: str | None = None,
 ) -> None:
     if not name:
-        raise SourceError("give the session a name. Run: steer start NAME")
+        raise json_answer.WrongUse("give the session a name. Run: steer start NAME", next_step="steer start NAME")
     _refuse_sandbox(sandbox)
     if _named(name):
         raise SourceError(f"a running session has the name {name}. Choose another name, or run: steer attach {name}")
