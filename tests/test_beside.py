@@ -286,7 +286,8 @@ class Ending(Second):
             place.write_text(json.dumps(text))
 
     def end(self, code: int = 0, running: bool = False) -> tuple[str, str]:
-        def stop(name: str, tool: str) -> int:
+        def stop(name: str, tool: str, reason: str) -> int:
+            self.assertEqual(reason, "the second STEER-IT trial ends")
             self.stopped.append((name, tool))
             return code
 

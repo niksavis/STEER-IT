@@ -76,7 +76,7 @@ def _end(name: str) -> int:
     others = [window for window in windows if not window.key.startswith(VIEWS)]
     if others and consent.by_an_agent():
         raise SourceError(f"{name} has open tabs of Codex or Copilot, or a start that goes on, and STEER-IT cannot see what they would lose. A person can end them in a terminal: steer beside {name} --end")
-    if left := _end_sessions():
+    if left := _end_sessions(name):
         print(f"steer: {name} still runs, because these sessions did not end: {', '.join(left)}. End them, then run this again", file=sys.stderr)
         return 1
     if verifier._alive():
@@ -90,12 +90,12 @@ def _end(name: str) -> int:
     return 0
 
 
-def _end_sessions() -> list[str]:
+def _end_sessions(name: str) -> list[str]:
     left = []
     for entry in _sessions():
         session, named = str(entry.get("sessionId")), str(entry.get("name") or entry.get("sessionId"))
         alone = entry.get("kind") == "background" and claude.session_ids(named) == [session]
-        if alone and _is_own(entry) and control.stop(named, "claude") == 0:
+        if alone and _is_own(entry) and control.stop(named, "claude", f"the second STEER-IT {name} ends") == 0:
             print(f"Ended {named}")
         else:
             left.append(named)

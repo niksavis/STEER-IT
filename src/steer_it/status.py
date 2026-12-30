@@ -4,12 +4,14 @@ from datetime import datetime
 from pathlib import Path
 
 from steer_it import deferred, entries, facts, goal_request, needs, overload, privacy, question, role_holder, seat, seen, start_values, state, tracker, visibility
-from steer_it.session import Group, Session
+from steer_it.session import EVENTS, Group, Session, state_folder
+from steer_it.transcript import newest_records
 
 MEANS = {Group.WAITING: "needs-you", Group.WORKING: "working", Group.IDLE: "idle", Group.STOPPED: "stopped"}
 EITHER = "working or needs-you"
 TEXTS = ("item", "now", "next", "waiting")
 NUDGE_AFTER = 60 * 60
+CLOSED_FOR = 24 * 60 * 60
 STILL = (Group.WAITING, Group.STOPPED)
 
 
@@ -25,11 +27,19 @@ def lines() -> tuple[str, list[str]]:
     sessions, problems = needs.collect(needs.TOOLS, every=True)
     shown, notes = privacy.hide(sessions)
     pairs = sorted(zip(sessions, shown), key=lambda pair: pair[0].since or 0, reverse=True)
-    return "".join([*(f"{line}\n" for line in (*_stopped(), *question.lines(), *goal_request.lines(f"{seen.now():%Y-%m-%d}"))), report(pairs, reported(), time.time(), prompted()), *_unknown(pairs), *(f"\n\n{note}" for note in notes), *(f"\n\n{wrong}" for wrong in entries.every()[1]), f"\n{seat.line()}", *(f"\n{line}" for line in (*deferred.lines(), overload.line(Path("."))) if line)]), problems
+    return "".join([*(f"{line}\n" for line in (*_stopped(), *question.lines(), *goal_request.lines(f"{seen.now():%Y-%m-%d}"))), report(pairs, reported(), time.time(), prompted()), *_unknown(pairs), *_closed(time.time()), *(f"\n\n{note}" for note in notes), *(f"\n\n{wrong}" for wrong in entries.every()[1]), f"\n{seat.line()}", *(f"\n{line}" for line in (*deferred.lines(), overload.line(Path("."))) if line)]), problems
 
 
 def _stopped() -> list[str]:
     return [] if facts._codex_or_copilot() else visibility.lines(tracker.vaults())
+
+
+def _closed(now: float) -> list[str]:
+    if facts._codex_or_copilot():
+        return []
+    found = [one for one in newest_records(state_folder() / EVENTS) if one.get("event") == "stop" and one.get("by_session") and isinstance(one.get("time"), int | float) and 0 <= now - one["time"] < CLOSED_FOR]
+    rows = [f"\n{needs.visible(str(one.get('tool')))} {needs.visible(str(one.get('name')))}: {needs.age(one['time'], now)} ago by {needs.visible(str(one.get('by')))}, because: {needs.visible(str(one.get('reason')))}" for one in found]
+    return ["\n\nClosed by an agent in the last 24 hours:", *rows] if rows else []
 
 
 def reported() -> dict[tuple[str, str], dict]:
