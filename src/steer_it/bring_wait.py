@@ -254,9 +254,10 @@ def _is_seen_elsewhere(own: int, name: str, session: str) -> bool:
 def _marks(owner: bring_kept.Owner) -> list[int]:
     boxes = mail._boxes()
     folders = [boxes / name / part for name in mail._names(boxes) for part in ("out", "in")]
-    session = bring_kept.read(owner).session
-    box = person_box.root() / f"{bring_kept.TOOL}-{session}"
-    return [mail._changed(each) for each in (*folders, bring_kept.place(owner), *((box / person_box.GIVEN, box / person_box.READ) if session else ()))]
+    box = ""
+    with contextlib.suppress(Exception):
+        box = own_box.of(owner[:2], bring_kept.read(owner).session)
+    return [mail._changed(each) for each in (*folders, bring_kept.place(owner), *((person_box.root() / box / part for part in (person_box.GIVEN, person_box.READ)) if box else ()))]
 
 
 def _change(owner: bring_kept.Owner, work: Callable[[bring.Kept], bring.Kept]) -> bring.Kept:

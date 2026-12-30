@@ -1,4 +1,5 @@
 import contextlib
+import functools
 import io
 import itertools
 import json
@@ -573,6 +574,21 @@ class Answered(Waits):
         self.assertTrue(self.notices())
         self.assertGreaterEqual(self.now - 1001.0, person_answer.CAN_TAKE_BACK)
         self.assertLess(self.now - 1001.0, person_answer.CAN_TAKE_BACK + bring_wait.GRACE + 1)
+
+    def test_a_session_that_began_a_new_conversation_hears_it_as_soon(self) -> None:
+        for listed in (True, False):
+            with self.subTest(listed=listed):
+                self.about["sessionId"] = "fig"
+                if listed:
+                    self.who = {"name": "W1", "number": 1, "conversation": "plum"}
+                else:
+                    self.who = None
+                    person_box.goes_on("claude-plum", "fig")
+                began, task = self.now, self.asks()
+                self.calls = [lambda: None, functools.partial(self.answers, task)]
+                self.assertTrue(self.notices("SessionStart", session_id="fig", source="clear"))
+                self.assertLess(self.now - began, person_answer.CAN_TAKE_BACK + bring_wait.GRACE + 2)
+                self.reads_it()
 
     def test_a_working_and_a_started_session_hear_it_too(self) -> None:
         self.answers()
