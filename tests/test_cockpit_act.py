@@ -69,6 +69,32 @@ class Choosing(unittest.TestCase):
                 self.acting.look()
                 self.assertEqual(self.acting.text(100), "")
 
+    def test_the_line_of_an_action_stays_when_a_tab_was_opened_right_before_it(self):
+        for number, (action, said) in enumerate((({"op": "show", "page": "goals"}, "opened the goals"), ({"op": "back"}, "closed the goals"), ({"name": "lime"}, 'chose "lime"'))):
+            with self.subTest(action):
+                self.now += 100
+                cockpit_log.keep({"action": "open", "who": cockpit_log.LEAD, "name": f"plum-{number}"})
+                self.assertNotIn("code", self.ask(action, redraw=self.looks_and_draws))
+                self.acting.look()
+                self.assertRegex(self.acting.text(100), rf"^Orchestrator {said}, [0-9]{{2}}:[0-9]{{2}}$")
+
+    def test_a_tab_that_opens_before_the_action_is_drawn_is_told_after_the_drawing(self):
+        seen = []
+
+        def redraw():
+            cockpit_log.keep({"action": "open", "who": cockpit_log.LEAD, "name": "plum"})
+            self.looks_and_draws()
+            seen.append(self.acting.text(100))
+
+        self.ask({"op": "show", "page": "goals"}, redraw=redraw)
+        self.assertRegex(seen[0], "^Orchestrator opened the goals, ")
+        self.acting.look()
+        self.assertRegex(self.acting.text(100), '^Orchestrator opened the tab "plum", ')
+
+    def looks_and_draws(self):
+        self.acting.look()
+        self.draw()
+
     def test_the_page_says_nothing_of_a_person_or_of_what_happened_before_it_opened(self):
         cockpit_log.keep({"action": "open", "who": cockpit_log.LEAD, "name": "plum"})
         acting = cockpit_act.Acting(self.actions, lambda: self.now)
