@@ -223,7 +223,7 @@ class Stands(Hosting):
             for _ in range(3):
                 self.look()
                 self.assertIn("Delete the old backups?", self.drawn())
-                time.sleep(above.LET_GO_FOR * 0.6)
+                time.sleep(above.LET_GO_FOR * 0.4)
                 self.above.press(engine.alt(1), self.view)
             self.assertIn(above.LET_GO, self.drawn())
             self.assertEqual([person_answer.of(task) is None for task in tasks], [False, True])

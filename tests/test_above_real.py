@@ -44,6 +44,10 @@ if sys.argv[1:2] == ["attach"]:
 sys.argv[0] = {other!r}
 runpy.run_path({other!r}, run_name="__main__")
 """
+WITH_TIMES = """import runpy
+from steer_it import above
+above.LET_GO_FOR, above.CLICKS_AGAIN = {let_go}, {clicks}
+runpy.run_module("steer_it", run_name="__main__", alter_sys=True)"""
 
 
 class InTheCockpit(test_cockpit_state.InAWorkspace):
@@ -74,7 +78,8 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         here = os.getcwd()
         os.chdir(self.root)
         self.addCleanup(os.chdir, here)
-        self.hosting.start(home.cockpit(self.hosting, sys.executable, *home.PROGRAM))
+        program = ("-P", "-c", WITH_TIMES.format(let_go=above.LET_GO_FOR, clicks=above.CLICKS_AGAIN))
+        self.hosting.start(home.cockpit(self.hosting, sys.executable, *program))
         self.addCleanup(self.ends)
         self.addCleanup(self.on_the_outer, "kill-server")
         client = ["env", "-u", "TMUX", "-u", "TMUX_PANE", "TERM=xterm-256color", "tmux", "-S", str(self.hosting.socket), "-f", str(self.hosting.config), "attach-session", "-t", "=steer-it"]
@@ -439,6 +444,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         return int(self.hosting.tmux("display-message", "-p", "-t", f"{self.hosting.tmux('show-options', '-gqv', '@cockpit').stdout.strip()}.0", "#{pane_pid}").stdout)
 
     def held_down(self, repeats):
+        self.enterContext(mock.patch.object(above, "LET_GO_FOR", 5.0))
         self.questions()
         first, second = self.asks(), self.asks(seen="(+1 more)")
         self.press("Enter")
@@ -484,7 +490,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
                 else:
                     time.sleep(engine.LET_GO_FOR + 1)
                 sent, ends = len(self.given()) + last, threading.Event()
-                again = threading.Thread(target=lambda: [self.press("M-1") or ends.wait(0.8) for _ in range(12) if not ends.is_set()])
+                again = threading.Thread(target=lambda: [self.press("M-1") for _ in iter(lambda: ends.wait(0.8), True)])
                 again.start()
                 try:
                     time.sleep(engine.LET_GO_FOR + 0.5)
@@ -502,6 +508,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
                 self.sees("atlas is at work", without=(question,))
 
     def test_the_second_click_of_a_slow_double_click_chooses_nothing_in_the_list(self):
+        self.enterContext(mock.patch.object(above, "CLICKS_AGAIN", 6.0))
         for name in ("birch", "cedar", "daisy", "elder", "fir"):
             Agent(self, name)
         self.read = self.asked = 0
