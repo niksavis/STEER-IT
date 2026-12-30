@@ -208,11 +208,20 @@ def _read(box: Box) -> None:
         new = sum(one.how != mail.STILL_OPEN or not one.was_read for one in left)
         known = f"{new} of them new to this session" if new else "and this session had all of them already"
         print(f"\nNot shown: {len(left)} {'message' if len(left) == 1 else 'messages'}, {known}. The next ones come with: steer mail read", flush=True)
+    _name(wrong)
+    json_answer.when_printed(lambda: _mark(box, handed, wrong))
+
+
+def _mark(box: Box, handed: list[mail.Handed], named: list[str]) -> None:
     box.read(handed)
     try:
-        wrong += box.carry()
+        wrong = box.carry()
     except OSError as error:
-        wrong.append(error.strerror or type(error).__name__)
+        wrong = [error.strerror or type(error).__name__]
+    _name([each for each in wrong if each not in named])
+
+
+def _name(wrong: list[str]) -> None:
     each = list(dict.fromkeys(wrong))
     _warn(each[:BOXES_NAMED])
     if more := len(each[BOXES_NAMED:]):

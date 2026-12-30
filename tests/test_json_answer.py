@@ -52,6 +52,28 @@ def given(work) -> dict:
     return answer
 
 
+@contextlib.contextmanager
+def closed_output():
+    reads, writes = os.pipe()
+    os.close(reads)
+    out = os.fdopen(writes, "w")
+    try:
+        yield out, BrokenPipeError
+    finally:
+        with contextlib.suppress(BrokenPipeError):
+            out.close()
+
+
+class Ends(io.StringIO):
+    def write(self, text: str) -> int:
+        raise KeyboardInterrupt
+
+
+@contextlib.contextmanager
+def ended_program():
+    yield Ends(), KeyboardInterrupt
+
+
 def refused_by(work) -> dict:
     def told():
         try:
@@ -346,6 +368,32 @@ class Mail(test_mail.Boxes):
                 self.assertTrue(answer["said"])
         answer = self.answer("W1", "answer", "9-O1", "plum")
         self.assertEqual((answer["exit"], answer["refused"]), (1, "not-possible"))
+
+    def test_a_message_whose_answer_is_not_printed_comes_again(self):
+        self.enterContext(mock.patch.object(mail_command, "me", return_value=("W1", 1)))
+        self.enterContext(mock.patch.object(mail_command, "RULES", self.rules))
+        for kind in (test_mail.mail.NOTE, test_mail.mail.QUESTION):
+            for ends in (closed_output, ended_program):
+                with self.subTest(kind=kind, ends=ends.__name__):
+                    text = f"{kind} {ends.__name__}"
+                    key = self.send("O1", "W1", kind, text)
+                    with ends() as (out, error), self.assertRaises(error), mock.patch.object(sys, "argv", ["steer", "mail", "read", "--json"]), contextlib.redirect_stdout(out):
+                        cli.main()
+                    self.assertEqual(self.state(key), ("delivered", "not known if read"))
+                    self.assertIn(text, "\n".join(answered("mail", "read")["said"]))
+                    self.assertEqual(self.state(key), ("read", ""))
+        self.assertNotIn(f"{test_mail.mail.NOTE} ", "\n".join(answered("mail", "read")["said"]))
+
+    def test_a_mark_that_fails_after_the_answer_leaves_the_message_open(self):
+        self.enterContext(mock.patch.object(mail_command, "me", return_value=("W1", 1)))
+        self.enterContext(mock.patch.object(mail_command, "RULES", self.rules))
+        self.send("O1", "W1", test_mail.mail.NOTE, "plum")
+        with mock.patch.object(test_mail.mail, "tell", side_effect=OSError(28, "No space left on device")):
+            code, out, err = ran("mail", "read", "--json")
+        self.assertEqual((code, json.loads(out)["exit"], out.count("\n")), (0, 0, 1))
+        self.assertIn("No space left on device", err)
+        self.assertNotIn("Traceback", err)
+        self.assertIn("plum", "\n".join(answered("mail", "read")["said"]))
 
 
 class Given(unittest.TestCase):

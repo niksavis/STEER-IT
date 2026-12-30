@@ -45,6 +45,7 @@ class _Kept:
     refused: SourceError | None = None
     name: str | None = None
     id: str | None = None
+    after: Callable[[], None] | None = None
 
 
 _kept: _Kept | None = None
@@ -89,7 +90,19 @@ def give(command: str, work: Callable[[], int]) -> int:
         finally:
             _kept = None
         _print(command, code, _lines(said), _lines(errors), kept)
+    if kept.after:
+        try:
+            kept.after()
+        except (SourceError, OSError) as error:
+            tell(error if isinstance(error, SourceError) else SourceError(error.strerror or type(error).__name__), before="the answer is printed, but the step after it failed: ")
     return code
+
+
+def when_printed(step: Callable[[], None]) -> None:
+    if _kept is None:
+        step()
+    else:
+        _kept.after = step
 
 
 def tell(error: Exception, more: str = "", before: str = "") -> int:
