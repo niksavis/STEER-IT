@@ -3,7 +3,7 @@ import unittest
 from unittest import mock
 
 from steer_it import board, frames, lanes, openings, scene, spotlight, team
-from steer_it.cockpit import ASKED, View
+from steer_it.cockpit import GUESSED, View
 from steer_it.session import Group
 from steer_it.stage import Stage
 from tests import test_areas
@@ -117,8 +117,8 @@ class Legends(unittest.TestCase):
         for columns, leads in ((team.SIDE_BY_SIDE, False), (team.SIDE_BY_SIDE - 1, True)):
             lines = openings.keys(View(), "turn off", "let the mouse mark text", [], columns).fill(columns, 60)
             with self.subTest(columns=columns):
-                asked = next(line for line in lines if "its last answer asks" in line.text)
-                self.assertIn(f"1;{ASKED}", [style for _, _, style in asked.marks])
+                asked = next(line for line in lines if "it may ask, a guess" in line.text)
+                self.assertIn(GUESSED, [style for _, _, style in asked.marks])
                 self.assertEqual(any(team.LEAD in line.text for line in lines), leads)
 
     def test_the_help_in_a_small_window_keeps_each_key_and_says_which_text_is_hidden(self):

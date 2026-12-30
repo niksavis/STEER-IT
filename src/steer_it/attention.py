@@ -5,6 +5,7 @@ from steer_it import cockpit, letters, signs, team
 from steer_it.cells import width_of
 from steer_it.cockpit import PRESSED, Row, View, clip, middle
 from steer_it.frames import IDLE, NEED, NOW, PICK, SOFT, TEXT, WHITE, Canvas, strong
+from steer_it.guess import ASKS_YOU, MAY_ASK
 from steer_it.needs import visible
 from steer_it.phrases import folded
 from steer_it.session import Group
@@ -130,13 +131,13 @@ def draw(canvas: Canvas, top: int, height: int, stage: Stage, ended: int = 0) ->
 def _asked(canvas: Canvas, line: int, right: int, asking: list[Row], stage: Stage) -> None:
     row, lasted = asking[0], stage.lasted(asking[0])
     canvas.places[line].append((1, right, row.number))
-    at = canvas.put(line, 1, f"? {number(row)}", strong(cockpit.ASKED)) + 2
-    at = canvas.put(line, at, f"{middle(team.called(row), NAME_ROOM)} asks", strong(cockpit.ASKED)) + 2
-    at = canvas.put(line, at, span(lasted) if lasted is not None else "", strong(cockpit.ASKED)) + 2
+    at = canvas.put(line, 1, f"? {number(row)}", cockpit.GUESSED) + 2
+    at = canvas.put(line, at, f"{middle(team.called(row), NAME_ROOM)} {MAY_ASK}", cockpit.GUESSED) + 2
+    at = canvas.put(line, at, span(lasted) if lasted is not None else "", SOFT) + 2
     more = f"+{len(asking) - 1} more" if len(asking) > 1 else ""
     room = right - at - (width_of(more) + 2 if more else 0)
-    at = canvas.put(line, at, clip(cockpit.asked(row), room), TEXT, room) + 2
-    canvas.put(line, at, more, strong(WHITE))
+    at = canvas.put(line, at, clip(cockpit.asked(row), room), SOFT, room) + 2
+    canvas.put(line, at, more, SOFT)
 
 
 def _one(canvas: Canvas, top: int, right: int, height: int, row: Row, stage: Stage) -> list[str]:
@@ -145,7 +146,7 @@ def _one(canvas: Canvas, top: int, right: int, height: int, row: Row, stage: Sta
         canvas.places[top + line].append((1, right, row.number))
     asks = team.question(row)
     count = [(f"asks 1 of {len(row.prompts)}", strong(WHITE))] if len(row.prompts) > 1 else []
-    named = [(f"{number(row)}  {team.called(row)}", strong(NEED)), (f"waits {_long(lasted)}" if lasted is not None else "waits", strong(WHITE)), *count, (place_of(row), SOFT)]
+    named = [(f"{number(row)}  {team.called(row)}", strong(NEED)), (f"{ASKS_YOU} {_long(lasted)}" if lasted is not None else ASKS_YOU, strong(WHITE)), *count, (place_of(row), SOFT)]
     beside = right - 7 - max(width_of(asks), _size(named[:2]))
     large = signs.large(stage.view, beside)[0] if height >= letters.height() else ""
     at = letters.draw(canvas, top, 3, large, NEED) + 3 if large else 3
@@ -248,11 +249,10 @@ def _fitting(pieces: Pieces, room: int, least: int) -> Pieces:
 
 
 def _calls(stage: Stage, lead: Pieces) -> tuple[Pieces, Pieces, Pieces]:
-    asking = [row for row in signs.waiting(stage.view) if not row.waits]
-    single = signs.one(stage.view)
-    if not asking or _asking(stage) or single and lead and " ".join(single) in lead[0][0]:
+    asking = [row for row in stage.view.rows if cockpit.asked(row)]
+    if not asking or _asking(stage):
         return lead, lead, lead
-    long, brief = ((_asks(asking, room), strong(cockpit.ASKED)) for room in (stage.columns // 2, 0))
+    long, brief = ((_asks(asking, room), cockpit.GUESSED) for room in (stage.columns // 2, 0))
     return [*lead, long], [*lead, brief], lead
 
 
@@ -305,13 +305,12 @@ def _sum(stage: Stage) -> str:
 
 
 def _asks(asking: list[Row], room: int) -> str:
-    verb = "asks" if len(asking) == 1 else "ask"
     for named in range(len(asking), 0, -1):
         more = f" and {len(asking) - named} more" if named < len(asking) else ""
-        said = f"? {', '.join(f'{number(row)} {team.called(row)}' for row in asking[:named])}{more} {verb}"
+        said = f"? {', '.join(f'{number(row)} {team.called(row)}' for row in asking[:named])}{more} {MAY_ASK}"
         if width_of(said) <= room:
             return said
-    return f"? session{'' if len(asking) == 1 else 's'} {', '.join(str(number(row)) for row in asking[:4])}{', …' if len(asking) > 4 else ''} {verb}"
+    return f"? session{'' if len(asking) == 1 else 's'} {', '.join(str(number(row)) for row in asking[:4])}{', …' if len(asking) > 4 else ''} {MAY_ASK}"
 
 
 def _page(stage: Stage) -> Pieces:

@@ -1,7 +1,8 @@
 from steer_it import away, letters, team
 from steer_it.cells import width_of
-from steer_it.cockpit import ASKED, Row, View, answer_not_read, asked, middle
+from steer_it.cockpit import ASKED, Row, View, answer_not_read, middle
 from steer_it.frames import HOT, SOFT, WHITE
+from steer_it.guess import ASKS_YOU
 from steer_it.needs import visible
 from steer_it.session import Group
 
@@ -11,7 +12,7 @@ LEAST_NAME = 6
 
 
 def waiting(view: View) -> list[Row]:
-    return [row for row in view.rows if row.waits or asked(row)]
+    return [row for row in view.rows if row.waits]
 
 
 def words(view: View, room: int | None = None) -> str:
@@ -32,9 +33,9 @@ def large(view: View, room: int, most: int = 1, beside: int = 0) -> tuple[str, i
 
 
 def tone(view: View) -> str:
-    if view.asks or view.for_you or any(row.waits for row in view.rows):
+    if view.asks or view.for_you or waiting(view):
         return HOT
-    if waiting(view) or view.waits_elsewhere:
+    if view.waits_elsewhere:
         return ASKED
     return WHITE if view.unseen() else SOFT
 
@@ -64,7 +65,7 @@ def one(view: View) -> tuple[str, str] | None:
         return None
     if not rows:
         return OWN, "asks"
-    return rows[0].name or f"session {rows[0].number}", "waits" if rows[0].waits else "asks"
+    return rows[0].name or f"session {rows[0].number}", ASKS_YOU
 
 
 def _unread(view: View) -> list[str]:
