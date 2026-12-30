@@ -19,7 +19,7 @@ class Packed(unittest.TestCase):
                         self.assertTrue(row.waits, row.name)
                         self.assertRegex("\n".join(texts(screen)), rf"┃! *{row.number}  {row.name}")
                         continue
-                    self.assertRegex(cells[0], rf"[ █] *{row.number}[!●◐○·?] {row.name[:2]}")
+                    self.assertRegex(cells[0], rf"[ █] *{row.number}[!●◐○·?][ ▌]{row.name[:2]}")
                     self.assertIn(cockpit.tool_of(row, 3), cells[0])
                     self.assertRegex(cells[0], r"\d+[mh]")
 

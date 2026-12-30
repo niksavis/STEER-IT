@@ -131,7 +131,7 @@ def _asked(canvas: Canvas, line: int, right: int, asking: list[Row], stage: Stag
     row, lasted = asking[0], stage.lasted(asking[0])
     canvas.places[line].append((1, right, row.number))
     at = canvas.put(line, 1, f"? {number(row)}", strong(cockpit.ASKED)) + 2
-    at = canvas.put(line, at, f"{middle(team.called(row), NAME_ROOM)} asks", strong(WHITE)) + 2
+    at = canvas.put(line, at, f"{middle(team.called(row), NAME_ROOM)} asks", strong(cockpit.ASKED)) + 2
     at = canvas.put(line, at, span(lasted) if lasted is not None else "", strong(cockpit.ASKED)) + 2
     more = f"+{len(asking) - 1} more" if len(asking) > 1 else ""
     room = right - at - (width_of(more) + 2 if more else 0)
