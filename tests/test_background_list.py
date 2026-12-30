@@ -137,7 +137,20 @@ class Starts(Background):
         self.assertEqual(self.who(one), ("CHIEF", "oak"))
         self.assertIn("Stop", json.loads(given["hooks"]))
 
-    def test_no_other_start_changes(self) -> None:
+    def test_each_other_claude_code_session_hears_answers_and_gets_no_box(self) -> None:
+        one = self.session("oak")
+        for task in ({}, {"agent": "gardener"}, {"role": "reviewer"}, {"role": "worker"}, {"role": "overseer"}):
+            with self.subTest(task=task):
+                given = self.start("W1", **task)
+                commands = {event: [hook["command"] for each in entries for hook in each["hooks"]] for event, entries in json.loads(given["hooks"]).items()}
+                for event in ("SessionStart", "UserPromptSubmit", "Stop"):
+                    self.assertEqual([sum(words in command for command in commands[event]) for words in ("hook --state", "mail wait")], [1, 1], event)
+                self.assertNotIn(bring.TOLD, given.get("system") or "")
+                self.assertIsNone(self.who(one))
+        for tool in ("codex", "copilot"):
+            self.assertNotIn("hooks", self.start("W1", tool))
+
+    def test_no_other_start_takes_messages(self) -> None:
         one = self.session("oak")
         for name, tool, task in (("W1", "claude", {}), (None, "claude", {"role": "orchestrator"}), ("CHIEF", "copilot", {"role": "orchestrator"})):
             with self.subTest(name=name, tool=tool):

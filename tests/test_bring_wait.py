@@ -608,6 +608,20 @@ class Answered(Waits):
         self.now, self.who = self.now + 10, None
         self.assertTrue(self.notices("SessionStart", source="startup"))
 
+    def test_a_message_starts_no_turn_of_a_session_that_is_in_no_list(self) -> None:
+        key = self.send("O1", "W1", mail.NOTE, "rain")
+        listed, self.who = self.who, None
+        self.assertFalse(self.notices())
+        for name, more in (("SessionStart", {"source": "startup"}), ("UserPromptSubmit", {"prompt": "go on"}), ("Stop", {})):
+            with self.subTest(name):
+                self.assertEqual(self.event(name, **more), (0, ""))
+                self.assertEqual(self.state(key)[0], "stored")
+        self.answers()
+        self.now += 10
+        self.assertTrue(self.notices())
+        self.who = listed
+        self.assertIn("> rain", self.event("Stop")[1])
+
     def test_the_conversation_of_the_list_wins_over_the_one_of_the_hook(self) -> None:
         person_box.make("claude-fig")
         self.who |= {"conversation": "fig"}

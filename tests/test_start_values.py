@@ -255,7 +255,7 @@ class Start(Kept):
         with mock.patch.object(claude, "start", side_effect=begin), mock.patch.object(control.role, "task", return_value={**{key: value for key, value in given.items() if key != "role"}, "system": WRITTEN, "hooks": GUARD}), mock.patch.object(control, "_clear"), mock.patch.object(control, "_book"), contextlib.redirect_stdout(io.StringIO()):
             control._start_one("plum", "claude", None, given, None, began=lambda: None)
         kept = start_values.read(IDENTITY)
-        self.assertEqual({key: kept[key] for key in ("role", "model", "effort", "autocompact", "hooks", "text", "process")}, {"role": "reviewer", "model": "small", "effort": "high", "autocompact": 150_000, "hooks": ["PreToolUse"], "text": True, "process": [window.pid, move._began(window.pid)]})
+        self.assertEqual({key: kept[key] for key in ("role", "model", "effort", "autocompact", "hooks", "text", "process")}, {"role": "reviewer", "model": "small", "effort": "high", "autocompact": 150_000, "hooks": ["PermissionRequest", "PostToolUse", "PreToolUse", "SessionStart", "Stop", "UserPromptSubmit"], "text": True, "process": [window.pid, move._began(window.pid)]})
         self.assertNotIn(WRITTEN, self.text())
         self.assertNotIn(str(prompt), self.text())
         self.assertEqual(start_values._place(IDENTITY).stat().st_mode & 0o777, 0o600)
