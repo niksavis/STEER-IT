@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TypeGuard
 
 from steer_it import bring, claude, codex, coordinator, decide_repo, idle, lifecycle, needs, privacy, resolver, role_holder, seat
-from steer_it.session import EVENTS, NAMES, ROLES, Group, Session, SourceError, own_program, private, state_folder
+from steer_it.session import EVENTS, NAMES, ROLES, Group, Session, SourceError, WrongUse, own_program, private, state_folder
 from steer_it.transcript import newest_records
 
 FOLDER = Path(".agents") / "roles"
@@ -62,10 +62,10 @@ class NoRoleFile(SourceError):
 
 def check(tool: str, role: str, name: str | None, agent: str | None, cwd: Path | None = None, environ: Mapping[str, str] | None = None, in_cockpit: bool = False) -> Path | None:
     if not NAME.fullmatch(role):
-        raise SourceError(f"steer start refuses --role {role!r}: a role is letters, digits, - and _ only, as in --role reviewer")
+        raise WrongUse(f"steer start refuses --role {role!r}: a role is letters, digits, - and _ only, as in --role reviewer")
     kind = role.casefold()
     if agent:
-        raise SourceError("steer start takes --role or --agent, not both. Run: steer start NAME --role ROLE")
+        raise WrongUse("steer start takes --role or --agent, not both. Run: steer start NAME --role ROLE", next_step="steer start NAME --role ROLE")
     if kind == ORCHESTRATOR:
         _one_orchestrator(in_cockpit)
     here = Path(cwd or os.getcwd())
@@ -373,17 +373,25 @@ def _holder(place: Path) -> int | None:
 
 
 def _one_orchestrator(in_cockpit: bool = False) -> None:
-    starts, known = _starts(), role_holder.known()
-    for session in _live(ORCHESTRATOR):
-        reserved = session.tool == "claude" and (session.name == "Orchestrator" or session.id == known)
-        if reserved or _role_of(session, _start_of(session, starts), []) == ORCHESTRATOR:
-            named = (privacy.seen(session).id[:8] or privacy.unnamed(session)) if in_cockpit else session.id[:8]
-            raise SourceError(
-                f"steer start refuses --role orchestrator: a live Orchestrator session holds that role ({named}); "
-                "send the request to it instead of starting a second one"
-            )
+    if session := other_orchestrator():
+        named = (privacy.seen(session).id[:8] or privacy.unnamed(session)) if in_cockpit else session.id[:8]
+        raise SourceError(
+            f"steer start refuses --role orchestrator: a live Orchestrator session holds that role ({named}); "
+            "send the request to it instead of starting a second one"
+        )
     if _starts_now():
         raise SourceError("steer start refuses --role orchestrator: another Orchestrator starts now or waits for its first message; use that session instead of starting a second one")
+
+
+def other_orchestrator(but: str = "") -> Session | None:
+    starts, known = _starts(), role_holder.known()
+    for session in _live(ORCHESTRATOR):
+        if but and session.tool == "claude" and session.id == but:
+            continue
+        reserved = session.tool == "claude" and (session.name == "Orchestrator" or session.id == known)
+        if reserved or _role_of(session, _start_of(session, starts), []) == ORCHESTRATOR:
+            return session
+    return None
 
 
 def _live(kind: str = WORKER) -> list[Session]:

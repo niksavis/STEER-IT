@@ -49,7 +49,7 @@ class Words(unittest.TestCase):
                 large = {call.args[3] for call in drawn.call_args_list} | {call.args[4] for call in cut.call_args_list}
                 if columns >= 150 and not as_board:
                     self.assertIn(words.upper(), large)
-                for sign in large - {row.name.upper() for row in view.rows}:
+                for sign in large - {f"{row.number} {row.name}".upper() for row in view.rows}:
                     self.assertTrue(sign == words.upper() or re.match(r"\d+ WAITING", sign), large)
                     self.assertEqual("NOT CHECKED" in sign, "not checked" in words, large)
                 self.assertEqual(NOTHING in text or NOTHING in large, words == NOTHING, text)
@@ -63,12 +63,12 @@ class Words(unittest.TestCase):
         self.check(viewed([session("plum"), rests()]), NOTHING)
 
     def test_one_session_asks(self):
-        self.check(viewed([asks(), session("plum")]), "Orchestrator asks")
+        self.check(viewed([asks(), session("plum")]), "Orchestrator waits")
         self.check(viewed([asked("Orchestrator"), session("plum")]), "Orchestrator asks")
 
     def test_one_session_waits_without_a_question(self):
-        self.check(viewed([asks(text=""), session("plum")]), "Orchestrator is waiting")
-        self.check(viewed([asks(text="did not start; its tab shows why"), session("plum")]), "Orchestrator is waiting")
+        self.check(viewed([asks(text=""), session("plum")]), "Orchestrator waits")
+        self.check(viewed([asks(text="did not start; its tab shows why"), session("plum")]), "Orchestrator waits")
 
     def test_the_way_to_a_session_follows_its_tool_in_one_sentence(self):
         text = shown(viewed([asks(), session("plum"), rests()]), 80, 24, False)
@@ -101,7 +101,7 @@ class Words(unittest.TestCase):
             with self.subTest(whole=whole, size=(columns, rows), board=as_board), mock.patch.object(letters, "draw", wraps=letters.draw) as drawn:
                 text = shown(view, columns, rows, as_board)
                 large = {call.args[3] for call in drawn.call_args_list}
-                self.assertLessEqual({one for one in large if "WAITING" in one or "ASKS" in one}, {whole, view_named(view)})
+                self.assertLessEqual({one for one in large if "WAITING" in one or "WAITS" in one or "ASKS" in one}, {whole, view_named(view)})
                 if columns == 170 and "SESSIONS" not in whole:
                     self.assertTrue(large, text)
 
@@ -172,7 +172,7 @@ class Words(unittest.TestCase):
         long = [asks(LONG), session("plum")]
         for columns, rows in EVERY:
             with self.subTest(size=(columns, rows)):
-                self.assertRegex(view_first(viewed(long), columns, rows), r"the-\S*…\S* asks|orchard asks")
+                self.assertRegex(view_first(viewed(long), columns, rows), r"the-\S*…\S* waits|orchard waits")
                 self.assertIn("1 waiting, 2 not checked", view_first(viewed([asks(LONG), silent("plum"), silent("fig")]), columns, rows))
                 self.assertIn("12 waiting", view_first(viewed([asks(f"{LONG}-{at}") for at in range(12)]), columns, rows))
 
@@ -181,12 +181,12 @@ class Signs(unittest.TestCase):
     def test_the_words_of_the_tab_line_keep_the_verb_in_a_short_room(self):
         view = viewed([asks(LONG)])
         said = signs.words(view, 24)
-        self.assertTrue(said.endswith(" asks"))
+        self.assertTrue(said.endswith(" waits"))
         self.assertLessEqual(len(said), 24)
 
     def test_a_session_without_a_name_is_named_by_its_number(self):
         view = viewed([asks("")])
-        self.assertEqual(signs.words(view), f"session {view.rows[0].number} asks")
+        self.assertEqual(signs.words(view), f"session {view.rows[0].number} waits")
 
 
 if __name__ == "__main__":

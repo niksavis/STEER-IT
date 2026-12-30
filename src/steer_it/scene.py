@@ -31,6 +31,7 @@ class Opened:
 
 def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bottom: list[Line], past: live.Feed | None = None, note: str = "", opened: Opened | None = None) -> Screen:
     feed = past or live.Feed(now)
+    view.scroll.drawn = False
     apart = away.lines(view, columns, rows)
     if fits(columns, rows):
         mode = stage.LIST if opened is None else opened.mode
@@ -84,7 +85,8 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
         if details:
             detailed, view.details = (plan, low), False
             plain = _under(stand, room)
-            if _fuller(_facts(*detailed, 3), _facts(*plain, 2)):
+            more, less = _facts(*detailed, 3), _facts(*plain, 2)
+            if _fuller(more, less) or (more[:2] > less[:2] and more[0] >= less[0] and lower.cuts_a_question(stand, plain[1])):
                 view.details = True
             else:
                 tasks = isinstance(plain[0], listing.Plan) and not listing.hides(plain[0]) and listing.shows_tasks(stand, plain[0])
@@ -109,11 +111,11 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
         listing.draw(canvas, high, plan, stand)
     if opened is not None and stand.mode != stage.LIST:
         canvas.fade(high, high + plan.height - 1)
+    view.details = details
     if opened is None:
         shown += lower.draw(canvas, high + plan.height, low, stand)
     elif low:
         _box(canvas, end - low, end - 1, opened, stand)
-    view.details = details
     if not own_keys:
         lower.last_line(canvas, last, stand)
     if docked and opened:
@@ -312,7 +314,9 @@ def _head(view: View, feed: live.Feed, now: float, columns: int, note: str) -> L
         left += [*ended, *page]
     else:
         left += [*page, *(ended if view.ended else [])]
-        groups = Counter(row.session.group for row in view.rows if not row.waits and (not asked(row) or works_on(row)))
+        groups = Counter(row.session.group for row in view.rows if not row.waits and not row.session.fault and (not asked(row) or works_on(row)))
+        faults = sum(bool(row.session.fault) and not row.waits for row in view.rows)
+        left += [(f"▲ {faults} with an error", ASKED)] if faults else []
         left += [(f"{STATES[group][0]} {groups[group]} {STATES[group][1] if groups[group] == 1 or group is not Group.WORKING else 'work'}", STATES[group][2]) for group in (Group.WORKING, Group.IDLE, Group.UNKNOWN) if groups[group]]
         left += [] if view.ended else ended
         left += [(f"{len(view.hidden)} idle helpers", GREY)] if view.hidden else []

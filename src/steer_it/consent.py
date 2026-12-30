@@ -6,8 +6,8 @@ import tempfile
 import tomllib
 from pathlib import Path
 
-from steer_it import migration, tracker
-from steer_it.session import state_folder
+from steer_it import json_answer, migration, tracker
+from steer_it.session import OnlyPerson, SourceError, state_folder
 
 NAME, MORE = "read_sessions", "read_answers"
 KEY = "a"
@@ -175,13 +175,11 @@ def _mark() -> None:
 
 def run(state: str) -> int:
     if state != "off" and (not sys.stdin.isatty() or by_an_agent()):
-        print("steer: only a person in a terminal can turn this on. Run it there yourself: steer activity on, or press a in your cockpit", file=sys.stderr)
-        return 1
+        return json_answer.tell(OnlyPerson("only a person in a terminal can turn this on. Run it there yourself: steer activity on, or press a in your cockpit"))
     unkept = _put_more(state == "all") if state == "all" or (state == "on" and _more()) else ""
     told = unkept or _saved(state != "off")
     if told not in (ON, ON_ALL, OFF):
-        print(f"steer: {told}", file=sys.stderr)
-        return 1
+        return json_answer.tell(SourceError(told))
     print(told)
     return 0
 

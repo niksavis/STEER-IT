@@ -1,15 +1,15 @@
 import time
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from steer_it import scrolling, stage, team, timeline
-from steer_it.cockpit import ASKED, STATES, Key, Row, asked, clip, middle, state_of, tool_of, width_of, works_on
+from steer_it.cockpit import ASKED, Key, Row, asked, clip, middle, state_of, tool_of, width_of, works_on
 from steer_it.frames import FRAME, IDLE, NEED, NOW, PICK, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.needs import visible
 from steer_it.phrases import told, whole
 from steer_it.scrolling import Window
 from steer_it.session import Group, Kind
-from steer_it.stage import Stage, box_of, project_tint, span, tint_of
+from steer_it.stage import Stage, box_of, named, project_tint, span, tint_of
 
 BAND, ROW, LINE = "band", "row", "line"
 CORAL = "coral"
@@ -46,6 +46,7 @@ class Plan:
     singles: frozenset[Key] = frozenset()
     left: int = 0
     folds: bool = False
+    scroll: scrolling.Scroll = field(default_factory=scrolling.Scroll)
 
     @property
     def seen(self) -> list[Item]:
@@ -174,7 +175,7 @@ def _planned(stage: Stage, room: int, first: list[Item], rest: list[Item], least
     order = order or tuple(row.key for row in rows)
     needed = _needed(first, rest, least)
     if needed <= room:
-        stage.view.scroll.window(_scrolled(rest, least), least * len(rest), _chosen(stage))
+        _, scroll = stage.view.scroll.planned(_scrolled(rest, least), least * len(rest), _chosen(stage))
         free = needed if one_line else room
         each, more = divmod(free - _needed(first, rest, 0), max(len(rows), 1))
         most, breaks = 4 if stage.view.details else 3, sum(isinstance(one, Band) for _, one in rest) + 1
@@ -188,7 +189,7 @@ def _planned(stage: Stage, room: int, first: list[Item], rest: list[Item], least
         spread = min(more, (SPARE if each < 2 else SPARE - 1) * breaks)
         gaps = tuple(spread // breaks + (place < spread % breaks) for place in range(breaks))
         heights = {row.key: each + (row.key in apart) + (place < more - spread) for place, row in enumerate(rows)}
-        return Plan(first, rest, free, heights, 1 if singles else each, gaps=gaps, order=order, tucked=tucked, singles=singles)
+        return Plan(first, rest, free, heights, 1 if singles else each, gaps=gaps, order=order, tucked=tucked, singles=singles, scroll=scroll)
     space = room - FIXED
     taken = sum(least if kind == ROW else 1 for kind, _ in first)
     before = _count(first)
@@ -196,8 +197,8 @@ def _planned(stage: Stage, room: int, first: list[Item], rest: list[Item], least
         out = max(place for place, (_, one) in enumerate(first) if place and not (isinstance(one, Row) and one.key == stage.view.chosen))
         taken -= least if first[out][0] == ROW else 1
         first = [*first[:out], *first[out + 1 :]]
-    window = stage.view.scroll.window(_scrolled(rest, least), max(space - taken, 1), _chosen(stage))
-    return Plan(first, rest, room, {row.key: least for row in rows}, least, window, order=order, tucked=tucked, singles=singles, left=before - _count(first))
+    window, scroll = stage.view.scroll.planned(_scrolled(rest, least), max(space - taken, 1), _chosen(stage))
+    return Plan(first, rest, room, {row.key: least for row in rows}, least, window, order=order, tucked=tucked, singles=singles, left=before - _count(first), scroll=scroll)
 
 
 def _chosen(stage: Stage) -> int:
@@ -254,12 +255,14 @@ def stage_number(row: Row) -> int:
 def state_words(stage: Stage, row: Row, room: int) -> list[tuple[str, str]]:
     still = stage.still(row)
     lasted = span(stage.lasted(row) if still is None else still)
-    time_of = lasted if width_of(lasted) + 12 <= room or not row.waits or asked(row) else lasted.partition(" ")[0]
+    time_of = lasted if width_of(lasted) + 13 <= room or not row.waits or asked(row) else lasted.partition(" ")[0]
     if asked(row):
         words = "? asks, works" if works_on(row) and width_of(time_of) + 15 <= room else "? asks"
         return [(words, ASKED), (time_of, ASKED)]
     if row.waits:
         return [(f"! {state_of(row)[1].upper()}", strong(NEED)), (time_of, strong(NEED))]
+    if row.session.fault:
+        return [("▲ error", ASKED), (time_of, ASKED)]
     if still is not None:
         return [("◐ quiet", TEXT), (time_of, TEXT)]
     if row.session.group is Group.WORKING:
@@ -276,14 +279,14 @@ def _strip(canvas: Canvas, stage: Stage, cells: dict[str, tuple[int, int]], top:
         if chosen:
             canvas.put(place, 0, "█", PICK)
     number, tint = str(stage_number(row)), tint_of(stage, row)[0]
-    tone = NEED if row.waits else ASKED if asked(row) else NOW if row.session.group is Group.WORKING else SOFT
+    tone = NEED if row.waits else ASKED if asked(row) or row.session.fault else NOW if row.session.group is Group.WORKING else SOFT
     at, width = cells["no"]
     first = at + width - 1 - len(number)
     canvas.put(line, first, number, strong(tone))
     if stage.typed and number.startswith(stage.typed) and not chosen:
         canvas.put(line, first, stage.typed, UNDERLINED)
     at, width = cells["name"]
-    canvas.put(line, at + 1, middle(team.called(row), width - 2), strong(PICK if chosen else NEED if row.waits else tint))
+    canvas.put(line, at + 1, middle(team.called(row), width - 2), named(row))
     at, end = cells["state"][0] + 1, sum(cells["state"])
     for text, style in state_words(stage, row, end - at):
         at = canvas.put(line, at, text, style, max(end - at, 0)) + 1
@@ -371,9 +374,9 @@ def _hidden(plan: Plan, stage: Stage) -> list[str]:
     shown = {one.key for _, one in [*plan.first, *plan.seen] if isinstance(one, Row)}
     rows = [row for row in stage.view.rows if row.key in {*plan.order, *plan.tucked} - shown]
     asking = [row for row in rows if asked(row)]
-    groups = Counter("waits" if row.waits else row.session.group for row in rows if row not in asking)
+    groups = Counter("waits" if row.waits else "error" if row.session.fault else row.session.group for row in rows if row not in asking)
     parts = [f"{len(asking)} ask{'s' if len(asking) == 1 else ''}"] if asking else []
-    parts += [f"{groups[kind]} {word}" for kind, word in (("waits", "waiting"), (Group.WORKING, "work"), (Group.IDLE, "idle"), (Group.UNKNOWN, "no signal"), (Group.STOPPED, "ended")) if groups[kind]]
+    parts += [f"{groups[kind]} {word}" for kind, word in (("waits", "waiting"), (Group.WORKING, "work"), (Group.IDLE, "idle"), ("error", "with an error"), (Group.UNKNOWN, "no signal"), (Group.STOPPED, "ended")) if groups[kind]]
     first = [f"{len(rows)} hidden: {parts[0]}, {len(rows) - len(asking)} more"] if asking and len(parts) > 1 else []
     return [f"{len(rows)} hidden: {', '.join(parts)}", *first, f"{len(rows)} hidden"] if rows else []
 
@@ -445,5 +448,6 @@ def draw(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> None:
     elif plan.tucked and not any(isinstance(one, Band) and one.folds for _, one in plan.rest):
         tail.append(("i", f"show {len(plan.tucked)} idle", "i"))
     view.up, view.down = 0, 0
+    view.scroll = plan.scroll
     view.order, view.tucked, view.folds = plan.order, plan.tucked, plan.folds
     _table(canvas, stage, plan, top, tail)

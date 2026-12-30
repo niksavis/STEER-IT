@@ -101,6 +101,13 @@ class LiveTest(unittest.TestCase):
             live.keep(usage, changes)
             self.assertEqual((live.usage_shown(), live.changes_shown()), (usage, changes))
 
+    def test_one_choice_is_kept_and_the_others_stay(self):
+        live.keep(False, True)
+        live.keep(details=True)
+        self.assertEqual((live.usage_shown(), live.changes_shown()), (False, True))
+        live.keep(usage=True)
+        self.assertEqual((live.usage_shown(), live.changes_shown()), (True, True))
+
 
 if __name__ == "__main__":
     unittest.main()

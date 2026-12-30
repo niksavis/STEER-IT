@@ -12,7 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from steer_it import beside, caller, cockpit, cockpit_log, cockpit_reach, cockpit_words, engine, needs, privacy, role_holder
+from steer_it import beside, caller, cockpit, cockpit_log, cockpit_reach, cockpit_tab, cockpit_turn, cockpit_words, engine, needs, privacy, role_holder, up_tab
 from steer_it.cockpit_peer import Peer
 from steer_it.cockpit_rules import Asked, HandOver, Limits, Refusal
 from steer_it.session import Session, SourceError
@@ -25,7 +25,6 @@ READ_WITHIN = 1.0
 ANSWER_WITHIN = 5.0
 FRESH_FOR = 5.0
 WAITING = 8
-PERSON, LEAD = "A person", "Orchestrator"
 
 
 class Latest(NamedTuple):
@@ -39,7 +38,7 @@ def run() -> int:
         if caller.find().codex_or_copilot:
             raise SourceError(cockpit_words.WORDS[cockpit_words.CODEX])
         screen, missing = _asked()
-    except SourceError as error:
+    except (SourceError, *up_tab.FAILED) as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
     listed, code = needs.as_json()
@@ -50,20 +49,21 @@ def run() -> int:
 def _asked() -> tuple[dict | None, str | None]:
     reply = cockpit_reach.ask(MESSAGE, ANSWER_WITHIN)
     if screen := cockpit_reach.screen(reply.get("screen")):
-        return {**screen, "actions": cockpit_log.last()}, None
+        return {**screen, "actions": cockpit_log.last(), "tabs": cockpit_tab.tabs()}, None
     code = cockpit_reach.code(reply)
     if code in cockpit_words.REFUSED:
         raise SourceError(cockpit_words.WORDS[code])
     return None, cockpit_words.WORDS[code]
 
 
-def picture(view: cockpit.View, page: str, box: str | None, mouse: bool, columns: int, rows: int) -> dict:
+def picture(view: cockpit.View, page: str, box: str | None, mouse: bool, columns: int, rows: int, part: dict | None = None) -> dict:
     row = view.selected()
     return {
         "page": page,
         "box": box,
         "chosen": chosen(row) if row else None,
         "toggles": {"usage": view.usage, "details": view.details, "changes": view.changes, "ended": view.ended, "helpers": view.helpers, "idle": view.idles, "mouse": mouse},
+        "part": part,
         "size": {"columns": columns, "rows": rows},
         "at": round(time.time(), 3),
     }
@@ -79,7 +79,11 @@ def action(line: bytes) -> dict | None:
         found = json.loads(line)
     except (ValueError, RecursionError):
         return None
-    if not isinstance(found, dict) or found.get("op") != CHOOSE or len(found) != 2:
+    if not isinstance(found, dict):
+        return None
+    if cockpit_turn.known(found):
+        return found
+    if found.get("op") != CHOOSE or len(found) != 2:
         return None
     name = found.get("name")
     return found if (isinstance(name, str) and name) or found.get("next_waiting") is True or found.get("role") == "orchestrator" else None
@@ -192,7 +196,7 @@ class Listener:
             only = cockpit_words.ONLY if asked is None else cockpit_words.ONLY_LEAD
             return {"code": only if listed or who.process is None else cockpit_words.NOT_LISTED}
         if asked is not None:
-            return self._act(Asked(asked, PERSON if who.person else LEAD, lambda: _still_waits(peer, connection)), who.process)
+            return self._act(Asked(asked, cockpit_log.PERSON if who.person else cockpit_log.LEAD, lambda: _still_waits(peer, connection)), who.process)
         if latest is None or time.monotonic() - latest.at > FRESH_FOR:
             return {"code": cockpit_words.STILL}
         return {"screen": latest.screen}

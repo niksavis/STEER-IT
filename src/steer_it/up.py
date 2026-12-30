@@ -4,37 +4,49 @@ import sys
 import tomllib
 from pathlib import Path
 
-from steer_it import claude, codex, control, copilot, herdr, resolver, role, role_choice, role_holder, up_tab, wall
+from steer_it import claude, codex, control, copilot, herdr, json_answer, resolver, role, role_choice, role_holder, up_tab, wall
 from steer_it.session import FULL_ACCESS, SourceError, check_state_folder, checked_name, tokens
 
 TASK = ("prompt", "agent", "role", "model", "effort", "autocompact")
 FIELDS = {"name", "folder", "tool", "here", "access", *TASK}
 FULL = "full"
+COMES_BACK = "{name} is not started: its tab {tab} comes back in STEER-IT with its conversation. When STEER-IT is not open, run steer."
 
 
 def run(file: str) -> int:
     try:
         check_state_folder()
-        control.reap()
         path = Path(file).absolute()
+        if json_answer.asked():
+            _no_window(path)
+        control.reap()
         entries = _read(path)
         if any(entry["tool"] in control.NEED_WINDOW for entry in entries):
             wall.refuse_linked_start(path)
         running = claude.names() if any(entry["tool"] == "claude" for entry in entries) else set()
         tabs, why_not = up_tab.of_steer_it()
+        due = up_tab.due(tabs) if tabs or not (why_not or herdr.inside()) else []
     except SourceError as error:
-        print(f"steer: {error}", file=sys.stderr)
-        return 1
+        return json_answer.tell(error)
     if why_not and any(entry["tool"] == "claude" and "here" not in entry for entry in entries) and not herdr.inside():
         print(f"steer: {why_not} Claude Code sessions start in the background.", file=sys.stderr)
     failed = False
     for entry in sorted(entries, key=lambda entry: "here" in entry):
         try:
-            failed |= _open(entry, running, tabs, why_not)
+            if tab := next((tab for tab in due if up_tab.fits(tab, entry["name"], entry["tool"], Path(entry["folder"]))), None):
+                print(COMES_BACK.format(name=entry["name"], tab=tab.name))
+            else:
+                failed |= _open(entry, running, tabs, why_not)
         except SourceError as error:
-            print(f"steer: {entry['name']} was not started. {error}", file=sys.stderr)
+            json_answer.tell(error, before=f"{entry['name']} was not started. ")
             failed = True
     return int(failed)
+
+
+def _no_window(path: Path) -> None:
+    here = {entry["name"] for entry in _read(path) if "here" in entry}
+    if here and here - claude.names():
+        json_answer.opens_here()
 
 
 def _open(entry: dict[str, str], running: set[str], tabs: up_tab.Tabs | None = None, why_not: str = "") -> bool:
@@ -71,7 +83,7 @@ def _open(entry: dict[str, str], running: set[str], tabs: up_tab.Tabs | None = N
             resolver.workspace(Path.cwd())
             print(f"{name} ran before. It opens again.")
             return bool(control.open_again(name, tool, access, tabs))
-    if tool == "codex" and codex.runs_in(Path(entry["folder"]).resolve()):
+    if tool == "codex" and (codex.runs_in(Path(entry["folder"]).resolve()) or (tabs and tabs.by_hand(Path(entry["folder"])))):
         print(f"{name}: a Codex session runs in its folder already.{kept}")
         return False
     task = {option: entry[option] for option in TASK if option in entry}
@@ -107,7 +119,7 @@ def _read(path: Path) -> list[dict[str, str]]:
     try:
         entries = tomllib.loads(path.read_text()).get("session")
     except FileNotFoundError:
-        raise SourceError(f"steer up finds no file {path}. Write it with one [[session]] entry and a name for each session, or name another file: steer up FILE") from None
+        raise SourceError(f"steer up finds no file {path}. Write it with one [[session]] entry and a name for each session, or name another file: steer up FILE", next_step="steer up FILE") from None
     except (OSError, ValueError) as error:
         raise SourceError(f"cannot read {path.name}: {error}") from None
     if not isinstance(entries, list) or not entries or not all(isinstance(entry, dict) for entry in entries):

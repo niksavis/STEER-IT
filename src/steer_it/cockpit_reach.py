@@ -2,6 +2,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import time
 from pathlib import Path
 
@@ -29,7 +30,7 @@ def ask(message: dict, within: float, lost: str = cockpit_words.NO_ANSWER) -> di
             connection.settimeout(within)
             connection.connect(str(place() / "socket"))
             with Peer(connection) as peer:
-                if not _of_a_person(peer):
+                if not _of_a_person(peer) and not _in_own_tabs(peer):
                     return {"code": cockpit_words.RECEIVER}
                 sent = True
                 connection.sendall(json.dumps(message).encode("ascii") + b"\n")
@@ -43,6 +44,14 @@ def ask(message: dict, within: float, lost: str = cockpit_words.NO_ANSWER) -> di
 
 def _of_a_person(peer: Peer) -> bool:
     return peer.user == os.getuid() and caller.is_cockpit(peer.pid) and caller.of(peer.pid).person and peer.same()
+
+
+def _in_own_tabs(peer: Peer) -> bool:
+    try:
+        found = engine.TmuxEngine(engine.folder()).cockpit()
+    except (engine.EngineError, subprocess.SubprocessError):
+        return False
+    return peer.user == os.getuid() and found is not None and found.pid == peer.pid and caller.is_cockpit(peer.pid) and peer.same()
 
 
 def _line(connection: socket.socket, until: float) -> bytes:
@@ -68,7 +77,7 @@ def wait(reply: dict) -> int | None:
 
 
 def screen(found: object) -> dict | None:
-    if not isinstance(found, dict) or found.keys() != {"page", "box", "chosen", "toggles", "size", "at"}:
+    if not isinstance(found, dict) or found.keys() != {"page", "box", "chosen", "toggles", "part", "size", "at"}:
         return None
     toggles, size, at = found["toggles"], found["size"], found["at"]
     known = (
@@ -76,6 +85,7 @@ def screen(found: object) -> dict | None:
         and (found["box"] is None or found["box"] in BOXES)
         and (found["chosen"] is None or chosen(found["chosen"]) is not None)
         and isinstance(toggles, dict) and toggles.keys() == set(TOGGLES) and all(isinstance(on, bool) for on in toggles.values())
+        and (found["part"] is None or _part(found["part"]))
         and isinstance(size, dict) and size.keys() == {"columns", "rows"} and all(_number(each) for each in size.values())
         and isinstance(at, float)
     )
@@ -87,6 +97,10 @@ def chosen(found: object) -> dict | None:
         return None
     own = found["id"]
     return found if found["tool"] in TOOLS and _number(found["number"]) and (own is None or (isinstance(own, str) and ID.fullmatch(own))) else None
+
+
+def _part(found: object) -> bool:
+    return isinstance(found, dict) and found.keys() == {"first", "last", "of"} and all(_number(each) for each in found.values()) and 1 <= found["first"] <= found["last"] + 1 <= found["of"] + 1
 
 
 def _number(found: object) -> bool:

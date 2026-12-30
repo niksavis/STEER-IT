@@ -1,12 +1,12 @@
 from dataclasses import dataclass
 
 from steer_it import listing, stage, team, timeline
-from steer_it.cockpit import Row, asked, middle, tool_of, width_of
-from steer_it.frames import FRAME, NEED, NOW, PICK, SOFT, TEXT, Canvas, strong
+from steer_it.cells import coloured
+from steer_it.cockpit import Row, middle, tool_of, width_of
+from steer_it.frames import FRAME, NOW, PICK, SOFT, TEXT, Canvas, strong
 from steer_it.needs import visible
 from steer_it.scrolling import Item
-from steer_it.session import Group
-from steer_it.stage import Stage, box_of, project_tint, span, tint_of
+from steer_it.stage import Stage, beside_name, box_of, named, project_tint, span
 
 LANES, WHOLE, ANY = "lanes", "whole names", "any"
 LEAST_CELL, WORDS_FROM = 19, 40
@@ -106,7 +106,7 @@ def draw(canvas: Canvas, top: int, packed: Packed, stand: Stage) -> None:
             end = canvas.put(line, left + 1, middle(visible(one), size - lane - 4), strong(tint)) + 1
             canvas.across(line, end, left + size - lane - 2, tint) if end < left + size - lane - 2 else None
             continue
-        _cell(canvas, line, left, widths, one, stand)
+        _cell(canvas, line, left, widths, one, any(isinstance(other, str) for other in packed.entries), stand)
         if lane:
             timeline.lane(canvas, line, left + size - lane, lane, one, stand, solid=False)
     left = min(1 + (packed.across - 1) * widths.size + size - lane, canvas.columns - LEGEND)
@@ -120,7 +120,7 @@ def _age(stand: Stage, row: Row, words: bool) -> str:
     return lasted if words else lasted.partition(" ")[0]
 
 
-def _cell(canvas: Canvas, line: int, left: int, widths: Widths, row: Row, stand: Stage) -> None:
+def _cell(canvas: Canvas, line: int, left: int, widths: Widths, row: Row, grouped: bool, stand: Stage) -> None:
     digits, names, ages = widths.digits, widths.names, widths.ages
     chosen, number = row.key == stand.view.chosen, str(stage.number(row))
     canvas.places[line].append((left, left + widths.size - widths.gap, row.number))
@@ -128,15 +128,18 @@ def _cell(canvas: Canvas, line: int, left: int, widths: Widths, row: Row, stand:
         canvas.put(line, left, "█", PICK)
     (said, style), _ = listing.state_words(stand, row, 0)
     sign, _, word = said.partition(" ")
-    at = left + 1
-    canvas.put(line, at + digits - len(number), number, style if row.waits or asked(row) or row.session.group is Group.WORKING else SOFT)
+    at, look = left + 1, named(row)
+    canvas.put(line, at + digits - len(number), number, look)
     if stand.typed and number.startswith(stand.typed) and not chosen:
         canvas.put(line, at + digits - len(number), stand.typed, listing.UNDERLINED)
-    at = canvas.put(line, at + digits, sign, style) + 1
-    canvas.put(line, at, middle(team.called(row), names), strong(PICK if chosen else NEED if row.waits else tint_of(stand, row)[0]))
+    at = canvas.put(line, at + digits, sign, look)
+    if not grouped or not coloured():
+        canvas.put(line, at, *beside_name(stand, row))
+    at += 1
+    canvas.put(line, at, middle(team.called(row), names), named(row))
     at += names + 1
     if widths.words:
-        canvas.put(line, at, middle(word, WORD), style)
+        canvas.put(line, at, middle(word, WORD), look)
         at += WORD + 1
         canvas.put(line, at, f"{_age(stand, row, True):>{ages}}", style if style != strong(NOW) else NOW)
         canvas.put(line, at + ages + 1, tool_of(row, TOOLS), SOFT)

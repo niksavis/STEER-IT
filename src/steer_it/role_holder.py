@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from steer_it import claude, entries, seat, seen
-from steer_it.session import SourceError, state_folder
+from steer_it.session import NAME, SourceError, state_folder
 
 FILE = "orchestrator.json"
 OVERSEERS = "overseers.json"
@@ -96,6 +96,30 @@ def lead(process: tuple[int, int], listed: Iterable[dict]) -> str:
     if held and seat.runs(*held) == seat.UNKNOWN:
         raise SourceError(f"STEER-IT cannot tell if the Orchestrator {session[:8] or 'without an id'} still runs in process {held[0]}, so it proves no session as Orchestrator. Look at the sessions first: steer needs")
     return ""
+
+
+def held_by_another(process: tuple[int, int]) -> bool:
+    kept = _older(_place())
+    if kept and not _is_process(kept.get("process")):
+        raise _unread(_place())
+    return bool(kept) and kept.get("process") != [*process] and not _ended(kept.get("process"))
+
+
+def named(process: tuple[int, int] | None, listed: Iterable[dict]) -> tuple[str, str]:
+    found = [entry for entry in listed if process and entry.get("pid") == process[0]]
+    return (str(found[0].get("name") or ""), str(found[0].get("sessionId") or "")) if len(found) == 1 else ("", "")
+
+
+def step(name: str) -> str:
+    return f"steer move {shlex.quote(seen.clean(name, 64)) if name else 'NAME'} --role {seen.ORCHESTRATOR.casefold()}"
+
+
+def way(process: tuple[int, int] | None, listed: Iterable[dict]) -> str:
+    if process is None:
+        return ""
+    own = named(process, listed)[0]
+    first = "" if not own or NAME.fullmatch(own) else f", after a new name for it with /rename in its window, because no command of STEER-IT takes the name {seen.clean(own, 64)}"
+    return f". A person makes this session the Orchestrator once, in a terminal{first}, and it goes on: {step('' if first else own)}"
 
 
 def _own(process: tuple[int, int], listed: Iterable[dict]) -> str:

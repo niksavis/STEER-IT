@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from steer_it import facts, goals, lessons, memory, memory_sources
+from steer_it.memory_entries import ENTRIES
 from steer_it.memory_sources import COMMITS, GOALS, LESSONS, NOTES, RECORDS, Item, NotThere, Passage
 from steer_it.session import SourceError
 
@@ -387,9 +388,9 @@ class RealTracker(unittest.TestCase):
         self.steer("workspace", "init", "acme", cwd=self.base)
         started = json.loads(self.steer("ledger", "start", "--title", "Fix the pay button", "--why", "Two clicks make two charges.", "--check", "One charge."))["record"]
         self.steer("ledger", "comment", started, "--text", "The clicks come from a slow page.")
-        for words in (["init", "-q"], ["add", "-A"], ["-c", "user.name=made-up", "-c", "user.email=made-up@example.invalid", "commit", "-q", "-m", f"fix: count clicks once ({started})"]):
+        for words in (["init", "-q"], ["add", "-A"], ["-c", "maintenance.auto=false", "-c", "user.name=made-up", "-c", "user.email=made-up@example.invalid", "commit", "-q", "-m", f"fix: count clicks once ({started})"]):
             subprocess.run(["git", *words], cwd=self.place, env=self.environment, check=True, capture_output=True, timeout=60)
-        file = next(path for path in (self.place / ".basicly" / "ledger").rglob("*") if path.is_file())
+        file = next(path for path in (self.place / ".basicly" / "ledger").rglob("*.jsonl"))
         before = self.files()
         answer = json.loads(self.steer("memory", "ask", "slow", "clicks", "--file", str(file.relative_to(self.place))))
         self.assertEqual(self.files(), before)
@@ -418,8 +419,8 @@ class RealTracker(unittest.TestCase):
             with self.subTest(locked.name):
                 answer = json.loads(self.steer("memory", "ask", "frost"))
                 self.assertEqual(sorted(hit["title"] for hit in answer["hits"]), ["Count the frost in acme", "Count the frost in plum"])
-                [failed] = answer["unreadable"]
-                self.assertEqual((failed["source"], failed["why"].partition(": ")[0]), (RECORDS, "kiwi"))
+                failed = {each["source"]: each["why"].partition(": ")[0] for each in answer["unreadable"]}
+                self.assertEqual(failed, {RECORDS: "kiwi", **({ENTRIES: "kiwi"} if locked.name == "kiwi" else {})})
                 inside = json.loads(self.steer("memory", "ask", "frost", cwd=self.place / "plum"))
                 self.assertEqual(([hit["title"] for hit in inside["hits"]], inside.get("unreadable")), (["Count the frost in plum"], None))
             locked.chmod(0o700)

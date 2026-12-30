@@ -7,11 +7,12 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator
-from dataclasses import replace
+from dataclasses import asdict, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import bring, bring_kept, bring_wait, engine, host_tab, idle, mail, processes, role
+from steer_it import bring, bring_kept, bring_wait, engine, goal_yes, host_tab, idle, mail, person_answer, person_box, person_give, processes, role
 from steer_it.session import SourceError, state_folder
 from tests.test_mail import Boxes
 
@@ -537,6 +538,137 @@ class Again(Waits):
     def test_a_compaction_is_no_new_start(self) -> None:
         self.event("SessionStart", lives=2, source="compact")
         self.assertFalse(bring_kept.read(OWNER).again)
+
+
+class Answered(Waits):
+    def setUp(self) -> None:
+        super().setUp()
+        for patch in (
+            mock.patch.dict(os.environ, dict.fromkeys(goal_yes.MARKERS, "")),
+            mock.patch.object(person_answer.seen, "now", side_effect=lambda: datetime.fromtimestamp(self.now, UTC)),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+        person_box.make("claude-plum")
+        self.task = self.asks()
+
+    def asks(self, key: str = "claude-plum") -> person_box.Task:
+        return person_box.add(key, person_box.Task(person_box.DECIDE, "Which tree?", options=("the fig", "the plum")))
+
+    def answers(self, task: person_box.Task | None = None) -> None:
+        person_give.give(task or self.task, person_answer.CHOSEN, 2)
+
+    def notices(self, name: str = "Stop", **more: object) -> bool:
+        code, said = self.event(name, **more)
+        self.assertEqual(code == bring.WAKES, "steer ask --list" in said)
+        self.assertNotIn("the plum", said)
+        return code == bring.WAKES
+
+    def reads_it(self) -> None:
+        with person_answer.reading("claude-plum") as found:
+            self.assertTrue(found)
+
+    def test_an_answer_wakes_the_session_after_the_time_to_take_it_back_and_the_notice_does_not_hold_it(self) -> None:
+        self.calls = [lambda: None, self.answers]
+        self.assertTrue(self.notices())
+        self.assertGreaterEqual(self.now - 1001.0, person_answer.CAN_TAKE_BACK)
+        self.assertLess(self.now - 1001.0, person_answer.CAN_TAKE_BACK + bring_wait.GRACE + 1)
+
+    def test_a_working_and_a_started_session_hear_it_too(self) -> None:
+        self.answers()
+        self.now += 10
+        for name, more in (("UserPromptSubmit", {"prompt": "go on"}), ("SessionStart", {"source": "resume"})):
+            with self.subTest(name):
+                bring_wait._change(OWNER, lambda _: bring.Kept())
+                self.assertTrue(self.notices(name, **more))
+
+    def test_a_session_that_is_in_no_list_hears_it(self) -> None:
+        self.answers()
+        self.now, self.who = self.now + 10, None
+        self.assertTrue(self.notices("SessionStart", source="startup"))
+
+    def test_the_conversation_of_the_list_wins_over_the_one_of_the_hook(self) -> None:
+        person_box.make("claude-fig")
+        self.who |= {"conversation": "fig"}
+        self.answers()
+        self.now += 10
+        self.assertFalse(self.notices("SessionStart", source="startup"))
+        self.answers(self.asks("claude-fig"))
+        self.now += 10
+        self.assertTrue(self.notices())
+
+    def test_an_answer_that_was_taken_back_or_read_wakes_nobody(self) -> None:
+        self.answers()
+        person_give.take_back(self.task)
+        self.assertFalse(self.notices())
+        self.answers()
+        self.now += 10
+        self.reads_it()
+        self.assertFalse(self.notices())
+
+    def test_it_comes_again_after_a_growing_time_until_it_is_read(self) -> None:
+        self.answers()
+        self.now += 10
+        self.assertTrue(self.notices())
+        waited = []
+        for _ in range(8):
+            before = self.now
+            while not self.notices(lives=400):
+                self.assertLess(self.now - before, 4000)
+            waited.append(self.now - before)
+        for time_waited, meant in zip(waited, (60, 120, 240, 480, 960, 1920, 3600, 3600), strict=True):
+            self.assertAlmostEqual(time_waited, meant, delta=2)
+        self.reads_it()
+        self.assertFalse(self.notices(lives=400))
+
+    def test_a_second_answer_does_not_wait_for_the_time_of_the_first(self) -> None:
+        self.answers()
+        self.now += 10
+        self.assertTrue(self.notices())
+        self.assertFalse(self.notices(lives=10))
+        self.answers(self.asks())
+        before = self.now
+        self.assertTrue(self.notices())
+        self.assertLess(self.now - before, 9)
+
+    def test_typed_text_a_question_or_no_tab_holds_it_back(self) -> None:
+        self.answers()
+        self.now += 10
+        for screen, tab in ((host_tab.Screen("❯ hel", "hel"), TAB), (host_tab.Screen(None, doubt="a menu"), TAB), (CLEAR, None), (CLEAR, replace(TAB, waits=True))):
+            with self.subTest(screen=screen, tab=tab):
+                self.screens, self.tab = [screen], tab
+                self.assertFalse(self.notices(lives=8))
+        self.screens, self.tab = [CLEAR], TAB
+        self.assertTrue(self.notices())
+
+    def test_a_background_session_without_a_tab_is_woken_only_when_no_view_is_open_and_no_question_waits(self) -> None:
+        self.answers()
+        self.now, self.tab = self.now + 10, None
+        for about, others, wakes in (
+            ({"status": "waiting"}, {}, False), ({}, {12: ["claude", "attach", "plum"]}, False), ({"kind": "interactive"}, {}, False), ({"sessionId": "fig"}, {}, False),
+            ({"status": "busy"}, {}, True), ({"status": "idle"}, {OWNER[0]: ["claude", "attach", "plum"]}, True),
+        ):
+            with self.subTest(about=about, others=others):
+                bring_wait._change(OWNER, lambda _: bring.Kept())
+                self.about, self.others = {"sessionId": "plum", "name": "W1", "kind": "bg", "jobId": "plum", "status": "idle", **about}, others
+                self.assertEqual(self.notices(lives=8), wakes)
+
+    def test_it_takes_nothing_from_the_messages(self) -> None:
+        self.answers()
+        self.now += 10
+        key = self.send("O1", "W1", mail.NOTE, "rain")
+        self.assertTrue(self.notices())
+        self.assertEqual((bring_kept.read(OWNER).wakes, bring_kept.read(OWNER).sent, self.state(key)[0]), (0, {}, "stored"))
+        self.assertIn("> rain", self.event("Stop")[1])
+
+    def test_an_error_in_the_box_does_not_stop_the_messages(self) -> None:
+        self.send("O1", "W1", mail.NOTE, "rain")
+        with mock.patch.object(person_answer, "unread", side_effect=OSError("gone")):
+            self.assertIn("> rain", self.event("Stop")[1])
+
+    def test_a_state_of_the_version_before_is_read(self) -> None:
+        old = {name: value for name, value in asdict(bring.Kept(wakes=3, session="plum")).items() if not name.startswith("tel") and name not in ("told", "told_at")}
+        self.assertEqual(bring.Kept.of(old), bring.Kept(wakes=3, session="plum"))
 
 
 class Hooks(Boxes):

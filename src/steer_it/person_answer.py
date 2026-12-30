@@ -1,0 +1,91 @@
+import contextlib
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+
+from steer_it import person_box, seen
+from steer_it.person_box import ANSWER, DECIDE, DO, GIVEN, LONGEST, READ, Task
+from steer_it.session import SourceError
+
+CHOSEN, WORDS, DONE, REMOVED = "chosen", "words", "done", "removed"
+FITS = {DO: (DONE, WORDS, REMOVED), ANSWER: (WORDS, REMOVED), DECIDE: (CHOSEN, WORDS, REMOVED)}
+ANSWERED = "answered"
+CAN_TAKE_BACK = 5.0
+WAITS_FOR = timedelta(minutes=60)
+LOOKS = 1.0
+NOTICE = "This is a notice of STEER-IT and no message of another session. The person answered a task of this session. The answer is not in this notice. To read it, run exactly this command: {command}"
+
+
+@dataclass(frozen=True)
+class Answer:
+    how: str
+    at: float
+    option: int | None = None
+    text: str = ""
+
+    def is_ready(self) -> bool:
+        return self.ready_in() <= 0
+
+    def ready_in(self) -> float:
+        since = now() - self.at
+        return CAN_TAKE_BACK - since if 0 <= since < CAN_TAKE_BACK else 0.0
+
+
+def unread(name: str) -> list[tuple[Task, Answer]]:
+    return [(task, answer) for task in person_box.tasks(name) if task.answered and not is_read(task) and (answer := of(task))]
+
+
+def of(task: Task) -> Answer | None:
+    found = person_box.read(person_box.root() / task.key / GIVEN / task.file)
+    how, option, text, at = (found.get(name) for name in ("how", "option", "text", "at"))
+    if how not in FITS[task.kind] or not isinstance(at, int | float) or not isinstance(text, str):
+        return None
+    if (how == CHOSEN) != (type(option) is int and 1 <= option <= len(task.options)):
+        return None
+    return Answer(str(how), float(at), option if how == CHOSEN else None, text)
+
+
+@contextlib.contextmanager
+def reading(name: str) -> Iterator[list[Task]]:
+    if not (person_box.root() / name / READ).is_dir():
+        yield []
+        return
+    with person_box.hold(name):
+        found = [_told(task, answer) for task, answer in unread(name) if answer.is_ready()]
+        yield found
+        for task in found:
+            person_box.write(person_box.root() / name / READ / task.file, {"v": seen.FORMAT, "at": person_box.stamp_now()}, once=True)
+            person_box.save(replace(task, closed=tuple((field, value[:LONGEST]) for field, value in task.closed)))
+
+
+def wait(name: str) -> bool:
+    ends = time.monotonic() + WAITS_FOR.total_seconds()
+    while time.monotonic() < ends:
+        found = unread(name)
+        if any(answer.is_ready() for _, answer in found):
+            return True
+        if not found and not any(task.is_open for task in person_box.tasks(name)):
+            return True
+        time.sleep(LOOKS)
+    return False
+
+
+def notice(tool: str, conversation: str) -> list[str]:
+    with contextlib.suppress(SourceError, OSError):
+        if (name := person_box.of(tool, conversation)) and unread(name):
+            return [NOTICE.format(command="steer ask --wait")]
+    return []
+
+
+def is_read(task: Task) -> bool:
+    return (person_box.root() / task.key / READ / task.file).exists()
+
+
+def _told(task: Task, answer: Answer) -> Task:
+    said = {"how": ANSWERED, "answer": answer.how, "option": str(answer.option or ""), "text": answer.text, "at": datetime.fromtimestamp(answer.at, UTC).isoformat(timespec="seconds")}
+    return replace(task, closed=tuple(said.items()))
+
+
+def now() -> float:
+    return seen.now().timestamp()

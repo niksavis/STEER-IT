@@ -11,9 +11,9 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from steer_it import asked, claude, consent, free_of_secrets, host_tab, idle, processes, role, seen, start_values, tracker
+from steer_it import asked, claude, consent, free_of_secrets, host_tab, idle, json_answer, processes, role, seen, start_values, tracker
 from steer_it.processes import SHELLS
-from steer_it.session import TRACKER_SESSION, SourceError, run_tool, state_folder
+from steer_it.session import TRACKER_SESSION, OnlyPerson, SourceError, run_tool, state_folder
 
 SETTING = "move_sessions"
 ASK, ALWAYS = "ask", "always"
@@ -191,7 +191,7 @@ def here(offer: Offer, mode: str = "") -> Moved:
                     raise SourceError(_ended(chosen)) from None
                 is_ended = bool(select.select([handle], [], [], ENDS_WITHIN)[0])
             if not is_ended:
-                raise SourceError(f"{offer.name} did not move: it was told to end and still runs after {ENDS_WITHIN:.0f} seconds. STEER-IT opened nothing. Look at its window. When it has ended there: {_go_on_by_hand(chosen)}")
+                raise json_answer.Unsure(f"{offer.name} did not move: it was told to end and still runs after {ENDS_WITHIN:.0f} seconds. STEER-IT opened nothing. Look at its window. When it has ended there: {_go_on_by_hand(chosen)}")
         finally:
             os.close(handle)
         opened = _go_on(chosen, _ids())
@@ -273,10 +273,10 @@ def _go_on(offer: Offer, before: set[str] | None, then: str = "", by_hand: str =
         if own := next((entry for entry in found if claude.opened(entry, offer.id)), None):
             return str(own["id"])
         if copy := next((entry for entry in found if _is_copy(entry, offer, before)), None):
-            raise SourceError(f"{offer.name} ended, and Claude Code opened a copy of its conversation in place of it. The id of the session is {offer.id}, the id of the copy is {seen.clean(str(copy.get('sessionId')), 64)}. The conversation of the session is saved. Look at the copy: claude attach {shlex.quote(seen.clean(str(copy['id']), 64))}")
+            raise json_answer.Unsure(f"{offer.name} ended, and Claude Code opened a copy of its conversation in place of it. The id of the session is {offer.id}, the id of the copy is {seen.clean(str(copy.get('sessionId')), 64)}. The conversation of the session is saved. Look at the copy: claude attach {shlex.quote(seen.clean(str(copy['id']), 64))}")
         if time.monotonic() > deadline:
             late = "When it shows up later, look at its mode before you go on, because it can be another one than before. " if offer.keeps else ""
-            raise SourceError(f"{offer.name} ended and did not come back: STEER-IT does not see it run again{f'. {late}{then}' if then else f'. {said or "claude agents does not show it as open."} {late}{by_hand or _go_on_by_hand(offer)}'}")
+            raise json_answer.Unsure(f"{offer.name} ended and did not come back: STEER-IT does not see it run again{f'. {late}{then}' if then else f'. {said or "claude agents does not show it as open."} {late}{by_hand or _go_on_by_hand(offer)}'}")
         time.sleep(0.2)
 
 
@@ -302,6 +302,7 @@ def _job(attach_id: str) -> dict:
 
 
 def _answer(question: str) -> str:
+    json_answer.no_question()
     try:
         return input(question).strip().lower()
     except EOFError:
@@ -412,7 +413,9 @@ def _others(pid: int) -> list[tuple[int, str]]:
 def run(name: str | None, choice: str | None) -> int:
     try:
         if not sys.stdin.isatty() or any(variable in os.environ for variable in tracker.AGENTS):
-            raise SourceError("only a person in a terminal can move a session. Run it there yourself: steer move NAME")
+            raise OnlyPerson("only a person in a terminal can move a session. Run it there yourself: steer move NAME")
+        if name:
+            json_answer.opens_here()
         if choice:
             save(choice)
             print(f"{SETTING} is {choice} now.")
@@ -421,8 +424,7 @@ def run(name: str | None, choice: str | None) -> int:
         elif not choice:
             print(f"{SETTING} is {setting()}. Change it with: steer move --setting {ASK} or {ALWAYS}")
     except (SourceError, OSError, ValueError) as error:
-        print(f"steer: {error}", file=sys.stderr)
-        return 1
+        return json_answer.tell(error)
     return 0
 
 

@@ -14,6 +14,7 @@ VARIABLE = "CLAUDE_CODE_SESSION_ID"
 REMINDER_SECONDS = 2
 RECORD = "RECORD"
 WHICH = f", where {RECORD} is the one whose title starts with {RECORD_PREFIX!r}"
+FIRST = ". Run first: "
 REMINDER = "Start steps not done in this Orchestrator session: run {program} brief {record} before you answer the person or order anything{which}. {program} {gated} refuse until it ran."
 
 
@@ -33,7 +34,7 @@ def refusal(command: str) -> str | None:
     named, which = _record(brief)
     why = f"a {source} at {began.isoformat(timespec='seconds')} came after the last brief" if _when(brief.get("at")) and began else "this Orchestrator session has not read its orchestration record"
     program = own_program()
-    return f"{program} {command} refuses: {why}. Run first: {program} brief {named}{which}"
+    return f"{program} {command} refuses: {why}{FIRST}{program} brief {named}{which}"
 
 
 def at_prompt(event: dict) -> Iterator[str]:
