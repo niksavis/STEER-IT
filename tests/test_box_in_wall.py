@@ -186,7 +186,7 @@ class InTheWall(Workspace):
                 loop = f"exec 9>>{tasks}/1.json; while sleep 0.1; do cat {tasks}/*.json; if test -e {spoil}; then cp {tasks}/1.json {tasks}/7.json; echo planted >&9; echo spoiled; fi; echo turn; done"
                 left = int(self.inside(one, f'setsid sh -c "{loop}" >{heard} 2>/dev/null </dev/null & echo $!')[1])
                 self.addCleanup(self.stop, left)
-                self.until(lambda heard=heard: "Read it" in heard.read_text())
+                self.until(lambda heard=heard: heard.exists() and "Read it" in heard.read_text())
                 self.end(one)
                 if tool == "copilot":
                     self.save("fig")
