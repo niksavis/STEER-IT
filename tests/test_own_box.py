@@ -19,6 +19,24 @@ while read -r line; do
   echo "{ENDS}$?"
 done
 """
+WAITS = """
+import sys
+from pathlib import Path
+from steer_it import cli, person_answer
+
+place, wait = Path(sys.argv.pop()), person_answer.wait
+
+
+def waits(name):
+    place.with_suffix(".new").write_text(name + "\\n")
+    place.with_suffix(".new").rename(place)
+    return wait(name)
+
+
+person_answer.wait = waits
+sys.argv[1:] = ["ask", "--wait"]
+raise SystemExit(cli.main())
+"""
 
 
 class Tool:
@@ -145,7 +163,10 @@ class Cleared(OwnBox):
         tool = self.tool()
         tool.asks()
         said = self.top / "said"
-        tool.run(f"CLAUDE_CODE_SESSION_ID=plum {shlex.join([sys.executable, '-m', 'steer_it', 'ask', '--wait'])} </dev/null >{shlex.quote(str(said))} 2>&1 & waits=$!")
+        found, waits = self.top / "found", self.top / "waits.py"
+        waits.write_text(WAITS)
+        tool.run(f"CLAUDE_CODE_SESSION_ID=plum {shlex.join([sys.executable, str(waits), str(found)])} </dev/null >{shlex.quote(str(said))} 2>&1 & waits=$!")
+        self.assertEqual(tool.run(f"while kill -0 $waits && [ ! -e {shlex.quote(str(found))} ]; do sleep 0.05; done; cat {shlex.quote(str(found))}"), (0, "claude-plum\n"))
         tool.begins("fig", "clear")
         self.assertEqual(tool.run("kill -0 $waits")[0], 0)
         at = person_answer.now() - person_answer.CAN_TAKE_BACK
