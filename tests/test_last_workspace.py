@@ -185,7 +185,7 @@ class LastWorkspace(Started):
     def test_the_cockpit_changes_to_the_last_workspace_when_the_person_leaves_it_with_q(self):
         runs = []
 
-        def run(told: str, _hosting: engine.TmuxEngine, _seen: tuple[int, ...]) -> int:
+        def run(told: str, _hosting: engine.TmuxEngine, _seen: tuple[int, ...], *_: object) -> int:
             runs.append((Path.cwd(), told))
             if len(runs) == 2:
                 last_workspace.save(self.other)

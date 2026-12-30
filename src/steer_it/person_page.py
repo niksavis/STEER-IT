@@ -157,6 +157,18 @@ class Tasks:
         name = "earlier question" if task.key == NO_SESSION else team.called(row) if row else f"{TOOLS.get(tool, tool)}{'' if unseen else ' (closed)'}"
         return Asker(visible(name), tool, row, unseen)
 
+    def typed(self) -> dict[str, object]:
+        drafts = [[*one, field.text, field.at, self._meant.get(one, "")] for one, field in self.drafts.items()]
+        return {"chosen": self.chosen, "drafts": drafts, "lost": [[field.text, field.at] for field in self.lost]}
+
+    def put_back(self, typed: dict) -> None:
+        self.chosen = _known(*typed["chosen"]) if typed["chosen"] else None
+        for key, number, text, at, meant in typed["drafts"]:
+            self.drafts[_known(key, number)] = _draft(text, at)
+            if meant:
+                self._meant[key, number] = str(meant)
+        self.lost = [_draft(text, at) for text, at in typed["lost"]]
+
     def turn(self, view: View, task: Task | None = None) -> None:
         self.leave()
         self.refresh()
@@ -313,7 +325,7 @@ class Tasks:
 
     def _write(self) -> None:
         if (task := self.task) and self.shows_task and self._takes_answer(task):
-            self.drafts.setdefault(_id(task), Field("Your answer", longest=person_give.LONGEST_WORDS))
+            self.drafts.setdefault(_id(task), _draft())
             self.changed = self._meant.setdefault(_id(task), _digest(task)) != _digest(task)
             self._show(PAGE, self.chosen, stays=True)
             self.typing = self.follows = True
@@ -648,6 +660,20 @@ def _clickable(line: Line, way: str) -> Line:
 
 def _verb(task: Task) -> str:
     return "asks" if task.asks else "has a task for you"
+
+
+def _known(key: object, number: object) -> Id:
+    if not isinstance(key, str) or type(number) is not int:
+        raise ValueError
+    return key, number
+
+
+def _draft(text: str = "", at: int = 0) -> Field:
+    if not isinstance(text, str) or type(at) is not int or not 0 <= at <= len(text):
+        raise ValueError
+    field = Field("Your answer", text, person_give.LONGEST_WORDS)
+    field.at = at
+    return field
 
 
 def _id(task: Task) -> Id:
