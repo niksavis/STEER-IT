@@ -16,7 +16,7 @@ from tests import test_team as crowds
 SIZES = ((150, 46), (168, 59), (170, 56), (250, 80))
 PROJECTS = ("orchard-planner", "ox", "harbour", "mill", "granary", "weather-station")
 GOAL = "Each part of the plan has an owner, a date and a check that a person can read without help."
-CHOSEN = "▌"
+EDGES = ("▌", "┃", "█")
 TITLE = "Print the delivery note with the address of the customer and the number of boxes"
 
 
@@ -52,8 +52,8 @@ def crossings(stage: Stage) -> list[str]:
         for line in range(top, bottom + 1):
             text = "".join(glyph or " " for glyph in canvas.glyphs[line][left : right + 1])
             walls = [at for at in range(left, right + 1) if at in (left, right) or all(canvas.links.get((line, at), [0, 0])[:2])]
-            beside = [at + step for at in walls for step in (-1, 1) if left < at + step < right] if top < line < bottom else []
-            if any(canvas.glyphs[line][at] is not None for at in walls) or any(canvas.glyphs[line][at] not in (None, " ", CHOSEN) for at in beside):
+            beside = [(at + step, (None, " ", *EDGES) if step > 0 else (None, " ")) for at in walls for step in (-1, 1) if left < at + step < right] if top < line < bottom else []
+            if any(canvas.glyphs[line][at] is not None for at in walls) or any(canvas.glyphs[line][at] not in allowed for at, allowed in beside):
                 wrong.append(f"{stage.columns}x{stage.rows}, line {line}, columns {left} to {right}: {text}")
     return wrong
 
@@ -77,7 +77,7 @@ class Areas(unittest.TestCase):
         for line, places in enumerate(canvas.places):
             for left, right, number in places:
                 if number == row.number:
-                    cells[line] = "".join(glyph or " " for glyph in canvas.glyphs[line][left:right]).strip()
+                    cells[line] = "".join(glyph or " " for glyph in canvas.glyphs[line][left:right]).strip(" ▌┃")
         lines = [cells[line] for line in sorted(cells)]
         label = lines.index("last step")
         finished = next(place for place, line in enumerate(lines) if line.startswith("✓"))

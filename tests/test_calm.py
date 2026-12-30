@@ -166,7 +166,7 @@ class Calm(unittest.TestCase):
 
     def test_a_held_call_of_a_session_without_a_signal_is_shown(self):
         for group in (Group.UNKNOWN, Group.WORKING):
-            self.check(viewed([session("plum"), session("lime", group, tool="codex")], {"id-lime": [{**CALL, "session": "id-lime"}]}), "make the-bill", words="lime asks")
+            self.check(viewed([session("plum"), session("lime", group, tool="codex")], {"id-lime": [{**CALL, "session": "id-lime"}]}), "make the-bill", words="lime waits")
 
     def test_a_wait_in_another_steer_it_is_said_by_each_sign(self):
         for group, text in ((Group.WAITING, "permission prompt"), (Group.IDLE, NORTH)):

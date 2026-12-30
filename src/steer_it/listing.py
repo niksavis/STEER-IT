@@ -3,13 +3,13 @@ from collections import Counter
 from dataclasses import dataclass, replace
 
 from steer_it import scrolling, stage, team, timeline
-from steer_it.cockpit import ASKED, STATES, Key, Row, asked, clip, middle, state_of, tool_of, width_of, works_on
+from steer_it.cockpit import ASKED, Key, Row, asked, clip, middle, state_of, tool_of, width_of, works_on
 from steer_it.frames import FRAME, IDLE, NEED, NOW, PICK, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.needs import visible
 from steer_it.phrases import told, whole
 from steer_it.scrolling import Window
 from steer_it.session import Group, Kind
-from steer_it.stage import Stage, box_of, project_tint, span, tint_of
+from steer_it.stage import Stage, box_of, named, project_tint, span, tint_of
 
 BAND, ROW, LINE = "band", "row", "line"
 CORAL = "coral"
@@ -254,7 +254,7 @@ def stage_number(row: Row) -> int:
 def state_words(stage: Stage, row: Row, room: int) -> list[tuple[str, str]]:
     still = stage.still(row)
     lasted = span(stage.lasted(row) if still is None else still)
-    time_of = lasted if width_of(lasted) + 12 <= room or not row.waits or asked(row) else lasted.partition(" ")[0]
+    time_of = lasted if width_of(lasted) + 13 <= room or not row.waits or asked(row) else lasted.partition(" ")[0]
     if asked(row):
         words = "? asks, works" if works_on(row) and width_of(time_of) + 15 <= room else "? asks"
         return [(words, ASKED), (time_of, ASKED)]
@@ -283,7 +283,7 @@ def _strip(canvas: Canvas, stage: Stage, cells: dict[str, tuple[int, int]], top:
     if stage.typed and number.startswith(stage.typed) and not chosen:
         canvas.put(line, first, stage.typed, UNDERLINED)
     at, width = cells["name"]
-    canvas.put(line, at + 1, middle(team.called(row), width - 2), strong(PICK if chosen else NEED if row.waits else tint))
+    canvas.put(line, at + 1, middle(team.called(row), width - 2), named(row))
     at, end = cells["state"][0] + 1, sum(cells["state"])
     for text, style in state_words(stage, row, end - at):
         at = canvas.put(line, at, text, style, max(end - at, 0)) + 1

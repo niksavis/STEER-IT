@@ -657,8 +657,8 @@ class NeedsCommand(unittest.TestCase):
         process, reader, terminal, _ = self.watch(columns=200, cwd=workspace)
         screen = self.screen_until(reader, "keep the orchard green", "\x1b[?2026l")
         self.quit(process, reader)
-        self.assertRegex(screen, r"(?s)━ Orchestrator asks ━.*Orchestrator +waits.*permission prompt")
-        self.assertRegex(screen, r"(?s)━ ORCHESTRATOR ━.*Orchestrator +! ASKS")
+        self.assertRegex(screen, r"(?s)━ Orchestrator waits ━.*Orchestrator +waits.*permission prompt")
+        self.assertRegex(screen, r"(?s)━ ORCHESTRATOR ━.*Orchestrator +! WAITS")
         self.assertRegex(screen, r"Task +orchard-12")
         self.assertRegex(screen, r"Goal +keep the orchard green")
 
@@ -1457,7 +1457,7 @@ class NeedsCommand(unittest.TestCase):
         work = self.press(reader, began, (b"\x1b[D", "GOALS AND TASKS  work"), (b"", "run the farm"), (b"", "Fix the fence"))
         self.quit(process, reader)
         self.assertRegex(work, r"(?s)No running session has taken a task of the tracker.*Left behind, the session that took it has ended  1\b.*dev-3 +Plan the harvest +left by pear.*Can start, nobody has taken it  1\b.*dev-5 +Fix the fence")
-        self.assertRegex(orchard, r"(?s)Goal +State +Closed tasks +Since.*► orchard: no goal set.*- lime +not read.*orchard-7 +Water the trees")
+        self.assertRegex(orchard, r"(?s)Goal +State +Closed tasks +Since.*► orchard: no goal set.*○ lime +not read.*orchard-7 +Water the trees")
         for hidden in ("Old work", "Blocked work"):
             self.assertNotIn(hidden, work + orchard)
 
@@ -1546,7 +1546,7 @@ class NeedsCommand(unittest.TestCase):
         self.press(reader, began, (b"", "[?] all keys"))
         output = self.press(reader, began, (b"b", "GOALS AND TASKS  orchard"), (b"", "Mend the gate"))
         self.quit(process, reader)
-        self.assertRegex(output, r"(?s)- pear +not read.*orchard-8 +Prune the hedge.*Left behind.*orchard-9 +Mend the gate")
+        self.assertRegex(output, r"(?s)○ pear +not read.*orchard-8 +Prune the hedge.*Left behind.*orchard-9 +Mend the gate")
         self.assertNotIn("0a1b2c3d", output)
 
     def scroll_workspace(self):
@@ -2668,11 +2668,11 @@ esac""",
                 over, thread, decided = self.held_call(book, f"water {name} twice", name)
                 answer = "answer on http://localhost:8799/"
                 output = self.screen_until(reader, f"water {name} twice", "its approval page", *([answer] if label == "fig" else []))
-                self.assertIn(f"━ {label} asks ━", output)
+                self.assertIn(f"━ {label} waits ━", output)
                 if label != "fig":
                     os.write(reader, b"\x1b[17~")
                     output += self.screen_until(reader, answer)
-                self.assertRegex(output, rf"\d  {label} +! ASKS ")
+                self.assertRegex(output, rf"\d  {label} +! WAITS ")
                 self.assertIn(f"Bash: water {name} twice", output)
                 self.assertRegex(output, r"prompt gate-[0-9a-f]+ +Bash")
                 self.assertIn("answer on http://localhost:8799/", output)
@@ -2835,7 +2835,7 @@ esac""",
         over.set()
         thread.join(5)
         self.assertEqual(decided, ["deny"])
-        self.screen_until(reader, "━ lime asks ━")
+        self.screen_until(reader, "━ lime waits ━")
         self.assertNotIn("open this address", self.drawn_again(reader, terminal, 26))
         self.quit(process, reader)
 
@@ -2940,7 +2940,7 @@ esac""",
         for number in range(5):
             self.assertIn(f"water{number} tree0000", screen)
         for number in range(5):
-            self.assertRegex(screen, rf"{number + 1} +plum{number} +! ASKS")
+            self.assertRegex(screen, rf"{number + 1} +plum{number} +! WAITS")
         self.assertRegex(screen, r"6 +lime +○ not read")
         self.assertIn("○ 1 idle", screen)
 
@@ -3063,7 +3063,7 @@ esac""",
         for stop in stops:
             with self.subTest(stop=stop):
                 process, reader, terminal, before = self.watch()
-                self.assertIn("━ lime asks ━", self.screen_until(reader, "permission prompt"))
+                self.assertIn("━ lime waits ━", self.screen_until(reader, "permission prompt"))
                 stop(process, reader)
                 self.assertEqual(process.wait(timeout=10), 0)
                 self.assertTrue(self.screen_until(reader, "\x1b[?1049l").endswith("\x1b[?7h\x1b[?25h\x1b[?1049l"))
@@ -3091,24 +3091,24 @@ esac""",
         _, reader, _, _ = self.watch()
         output = self.screen_until(reader, "plum", "[?] all keys")
         self.assertIn("━ 1 waiting, 1 not checked ━", output)
-        self.assertRegex(output, r"█ +3  plum +! ASKS")
+        self.assertRegex(output, r"█ +3  plum +! WAITS")
         rows = self.rows_of(output, (r"plum +waits", r"fig +● ", r"lime +○ not read"))
         self.assertEqual(rows, sorted(rows))
 
     def test_watch_pages_the_list_with_the_page_keys(self):
         self.fake_claude(json.dumps([session(number, f"tree-{number:02}", status="idle") for number in range(1, 41)]))
         process, reader, _, _ = self.watch(columns=100, rows=13)
-        first = self.screen_until(reader, "▶  1 - tree-01 ", " more")
+        first = self.screen_until(reader, "▶  1 ○ tree-01 ", " more")
         self.assertNotIn("tree-40", first)
         os.write(reader, b"\x1b[6~")
-        paged = self.screen_until(reader, "▶", " - tree-", " more")
-        chosen = int(re.findall(r"▶ +\d+ - tree-(\d+) ", paged)[-1])
+        paged = self.screen_until(reader, "▶", " ○ tree-", " more")
+        chosen = int(re.findall(r"▶ +\d+ ○ tree-(\d+) ", paged)[-1])
         self.assertGreater(chosen, 5)
         os.write(reader, b"\x1b[5~")
-        back = int(re.findall(r"▶ +\d+ - tree-(\d+) ", self.screen_until(reader, "▶", " - tree-", " more"))[-1])
+        back = int(re.findall(r"▶ +\d+ ○ tree-(\d+) ", self.screen_until(reader, "▶", " ○ tree-", " more"))[-1])
         self.assertLess(back, chosen)
         os.write(reader, b"\x1b[5~")
-        self.screen_until(reader, "▶  1 - tree-01 ")
+        self.screen_until(reader, "▶  1 ○ tree-01 ")
         self.quit(process, reader)
 
     def test_watch_keeps_the_strips_when_it_quits(self):
@@ -3122,7 +3122,7 @@ esac""",
             with self.subTest(stop=stop):
                 self.fake_claude(json.dumps([session(1, "lime", status="waiting", waitingFor="permission prompt")]))
                 process, reader, _, _ = self.watch(columns=120, rows=40)
-                self.screen_until(reader, "━ lime asks ━")
+                self.screen_until(reader, "━ lime waits ━")
                 self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
                 (self.root / "sessions" / "1.json").write_text(json.dumps({"sessionId": "id-1", "statusUpdatedAt": time.time() * 1000}))
                 self.screen_until(reader, "lime ", "○ not read 0m")
@@ -3137,7 +3137,7 @@ esac""",
         history = self.root / ".local" / "state" / "steer-it" / "strips.json"
         self.fake_claude(json.dumps([session(1, "lime", status="waiting", waitingFor="permission prompt")]))
         process, reader, _, _ = self.watch(columns=120, rows=40)
-        self.screen_until(reader, "━ lime asks ━")
+        self.screen_until(reader, "━ lime waits ━")
         self.fake_claude(json.dumps([session(1, "lime", status="busy")]))
         (self.root / "sessions" / "1.json").write_text(json.dumps({"sessionId": "id-1", "statusUpdatedAt": time.time() * 1000}))
         self.screen_until(reader, "lime ", "● works")

@@ -206,7 +206,7 @@ class Board(unittest.TestCase):
         stage.view.rows[place] = replace(row, told={**row.told, "question": "north or south?", "asked_at": stage.now - 700, "open": True})
         lines = drawn(stage)
         top = "\n".join(lines[: board.PANEL + 2])
-        self.assertIn(f"! {row.session.name} asks", top)
+        self.assertIn(f"! {row.session.name} waits", top)
         self.assertIn("north or south?", top)
         self.assertRegex(top, rf"{number(row)}  \S+.* for 11 min")
         self.assertIn("● works on", "\n".join(lines))

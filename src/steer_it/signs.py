@@ -1,6 +1,6 @@
 from steer_it import away, letters, team
 from steer_it.cells import width_of
-from steer_it.cockpit import ASKED, Row, View, answer_not_read, asked, has_question, middle
+from steer_it.cockpit import ASKED, Row, View, answer_not_read, asked, middle
 from steer_it.frames import HOT, SOFT, WHITE
 from steer_it.needs import visible
 from steer_it.session import Group
@@ -63,8 +63,7 @@ def one(view: View) -> tuple[str, str] | None:
         return None
     if not rows:
         return OWN, "asks"
-    asks = asked(rows[0]) or has_question(rows[0])
-    return rows[0].name or f"session {rows[0].number}", "asks" if asks else "is waiting"
+    return rows[0].name or f"session {rows[0].number}", "waits" if rows[0].waits else "asks"
 
 
 def _unread(view: View) -> list[str]:
