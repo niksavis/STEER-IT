@@ -13,6 +13,13 @@ def place(owner: Owner) -> Path:
     return idle._place(owner[0], owner[1], idle.BRING).with_suffix(".json")
 
 
+def has_hook(pid: int | None) -> bool:
+    try:
+        return pid is not None and place((pid, seen.started(pid), TOOL)).exists()
+    except (SourceError, OSError, ValueError):
+        return False
+
+
 def read(owner: Owner) -> bring.Kept:
     found = place(owner)
     return bring.Kept.of(seen.read(found)) if found.exists() else bring.Kept()

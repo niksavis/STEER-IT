@@ -505,12 +505,24 @@ class Opener:
     def _back(self) -> str:
         return f"select the tab {self.labels.get(os.environ.get('HERDR_TAB_ID', '')) or 'of this cockpit'}"
 
-    def open(self, session: Session, aside: Callable[[tuple[str, ...]], int]) -> str | NoWay:
+    def has_tab(self, session: Session) -> bool:
+        if session.group is Group.STOPPED or self.live_names[(session.tool, session.name)] > 1:
+            return False
+        window = self._window(session) if self.hosting is not None else None
+        if window is not None and not window.ended:
+            return _is_of(session, window)
+        way = self._herdr_way(session)
+        return way is not None and bool(way.pane)
+
+    def look(self) -> None:
         if self.hosting is not None:
             with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
                 self._read_windows()
         if herdr.inside():
             self._read_herdr()
+
+    def open(self, session: Session, aside: Callable[[tuple[str, ...]], int]) -> str | NoWay:
+        self.look()
         way = self.way(session)
         if way is None:
             return NoWay(_hidden(session), why_not(session))
@@ -668,6 +680,11 @@ def _tool_in(window: engine.Window) -> str:
 
 def _process(session: Session) -> int | None:
     return session.pid or (copilot.processes().get(session.id) if session.tool == "copilot" else None)
+
+
+def _is_of(session: Session, window: engine.Window) -> bool:
+    exact = session.attach_id or session.id
+    return bool(exact and window.key == f"{session.tool}:{exact}") or _runs_in(session, window)
 
 
 def _runs_in(session: Session, window: engine.Window) -> bool:

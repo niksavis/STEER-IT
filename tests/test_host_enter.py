@@ -4,6 +4,7 @@ import sys
 import time
 import types
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -249,6 +250,41 @@ class Enter(Stubbed):
             opener.herdr_answered_at -= opening.FORGET_AFTER
             opener._read_herdr()
         self.assertEqual(opener.way(plum()).pane, "w1:p8")
+
+    def test_only_a_tab_that_is_open_and_belongs_to_one_session_counts_as_known(self):
+        self._cockpit()
+        opener = opening.Opener(self.hosting)
+        self.assertIsNotNone(opener.way(plum()))
+        self.assertFalse(opener.has_tab(plum()))
+        self._enter(opener)
+        self.assertTrue(opener.has_tab(plum()))
+        self.assertFalse(opener.has_tab(replace(plum(), group=Group.STOPPED)))
+        opener.live_names[("claude", "plum")] = 2
+        self.assertFalse(opener.has_tab(plum()))
+        opener.live_names.clear()
+        self.hosting.close(self.hosting.windows()[0].handle)
+        opener.look()
+        self.assertFalse(opener.has_tab(plum()))
+        with mock.patch.object(opening.herdr, "session_places", return_value={SESSION_ID: ("w1:t2", "w1:p7")}):
+            opener.look()
+        self.assertTrue(opener.has_tab(plum()))
+
+    def test_a_tab_that_only_has_the_name_of_the_session_does_not_count_as_known(self):
+        self._cockpit()
+        handle = self.hosting.open("plum", ["sleep", "600"], {}, "claude:name:plum")
+        opener = opening.Opener(self.hosting)
+        opener.look()
+        named = replace(plum(), attach_id="", pid=os.getpid())
+        opener.live_names[("claude", "plum")] = 1
+        self.assertIsNotNone(opener._window(named))
+        self.assertFalse(opener.has_tab(named))
+        pane = next(window.pane_pid for window in self.hosting.windows() if window.handle == handle)
+        self.assertTrue(opener.has_tab(replace(named, pid=pane)))
+        with mock.patch.dict(os.environ, {"HERDR_TAB_ID": "w1:t1"}):
+            opener = opening.Opener(None)
+            opener.named = {("claude", "plum"): "w1:t2"}
+            self.assertIsNotNone(opener._herdr_way(plum()))
+            self.assertFalse(opener.has_tab(plum()))
 
     def test_an_ended_session_has_no_way_and_a_session_in_this_tab_gets_no_second_copy(self):
         ended = Session(Group.STOPPED, "claude", "pear", "orchard", "", None, id="0a1b")
