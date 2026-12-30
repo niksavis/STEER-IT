@@ -92,7 +92,7 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 
 A session can give you a task with [`steer ask`](usage.md#give-the-person-a-task). While one is open, the cockpit shows `FOR YOU` and the number of tasks above the key line. In a window of at least 120 columns and 40 rows, it shows up to 5 of them.
 
-Press `f`, or `F8` from a tab. The list has the open tasks of all sessions, also of sessions that do not run now. Under them, `SENT` holds the answers that no session has read yet, and the answers of the last 24 hours. In a window of at least 100 columns, the selected task shows beside the list. When the session closes the task that you look at, no key answers another task until you select one.
+Press `f`, or `F8` from a tab. The list has the open tasks of all sessions, also of sessions that do not run now. Under them, `SENT` holds your 5 newest answers that no session has read yet or that are from the last 24 hours. In a window of at least 100 columns, the selected task shows beside the list. When the session closes the task that you look at, no key answers another task until you select one.
 
 | Key | What it does |
 | --- | --- |
