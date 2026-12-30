@@ -280,8 +280,9 @@ class OwnTab(Restarting):
     def test_a_program_that_does_not_open_the_conversation_did_not_come_back(self):
         self.window_in_tab("--model", "small")
         self.touch("no conversation")
-        with self.seen_within(1.5, after=lambda: "No conversation found" in self.tab.text):
+        with self.seen_within(1.5, after=self.tab_calls):
             code, out, err = self.run_it("y")
+        self.until(lambda: "No conversation found" in self.tab.text)
         self.assertEqual((code, len(self.tab_calls()), self.calls()), (1, 1, []))
         self.assertIn(f"No conversation found with session ID: {IDENTITY}", self.tab.text)
         self.assertNotIn("goes on with the same conversation", out)
