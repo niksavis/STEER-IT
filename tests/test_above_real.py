@@ -514,14 +514,10 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         question = self.asks()
         self.takes_keys()
         time.sleep(person_page.SEEN_FOR + 0.2)
-        shown = self.screen().splitlines()
-        row = next(at for at, line in enumerate(shown, 1) if OPTIONS[0] in line)
-        clicked = [f"\x1b[<0;{shown[row - 1].index(OPTIONS[0]) + 1};{row}{end}" for end in "Mm"]
-        self.press("-l", "".join(clicked))
+        self.click(OPTIONS[0])
         time.sleep(0.4)
-        listed = self.sees("atlas is at work", without=(question,)).splitlines()[row - 1]
-        self.assertRegex(listed, "birch|cedar|daisy|elder|fir")
-        self.press("-l", "".join(clicked))
+        listed = self.sees("atlas is at work", without=(question,)).splitlines()
+        self.click(next(name for name in ("birch", "cedar", "daisy", "elder", "fir") if any(name in line for line in listed)))
         time.sleep(0.6)
         self.assertIsNotNone(self.hosting.place().docked, self.screen())
         self.reads("hi", "h", "i")
