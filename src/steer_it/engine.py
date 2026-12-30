@@ -104,8 +104,8 @@ set -g @steer " F9 F10: tabs  F12: cockpit "
 set -g status-right-length 110
 set -g window-status-separator ""
 set -g window-status-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#{?#{@waits_here},! ,}#W} "
-set -g window-status-current-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#{?#{@waits_here},! ,}#W} "
-set -g window-status-current-style "#{?#{E:@colours},fg=colour235#,bg=colour252#,bold,noreverse#,bold}"
+set -g window-status-current-format "#{?#{E:@colours},#[fg=colour235#,bg=colour252#,bold],#[noreverse#,bold]} #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#{?#{@waits_here},! ,}#W} "
+set -g window-status-current-style default
 set -g window-status-bell-style underscore
 set -g message-style "#{?#{E:@colours},fg=colour221#,bg=colour238#,bold,reverse#,bold}"
 set -g assume-paste-time 0

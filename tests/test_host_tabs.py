@@ -136,6 +136,12 @@ class Bar(Tabs):
                 self.assertEqual(grounds[:at] + grounds[at + len(name) :], [{BAR}] * (100 - len(name)))
                 self.assertNotIn("2", self._style("F12: cockpit") or {"2"})
 
+    def test_no_style_of_a_tab_holds_a_condition_since_tmux_3_2_draws_such_a_style_as_nothing(self):
+        self._cockpit()
+        for name in ("window-status-style", "window-status-current-style", "window-status-bell-style"):
+            with self.subTest(style=name):
+                self.assertNotIn("#{", self._engine("show-options", "-gv", name))
+
     def test_a_message_stands_on_the_same_background_over_the_whole_width(self):
         self._cockpit()
         self._tabs()
