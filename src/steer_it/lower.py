@@ -22,6 +22,7 @@ WIDE_METER = 70
 HERE_ONLY = "this machine"
 OFF = "off, show it with: steer activity on"
 NO_TASK = "no task known"
+READ_ALL = "read it all"
 FIRST = ("Asks", "Asked", "Error", "Goal", "Task")
 
 Fact = tuple[str, str]
@@ -389,9 +390,13 @@ def _small(canvas: Canvas, top: int, height: int, stage: Stage) -> list[str]:
             hot = name in ("Asks", "Error")
             after = canvas.put(at, 2, f"{name} ", strong(NEED) if hot else SOFT)
             lines = folded(value, right - 1 - after)
-            for text in [*lines[: high - 1], clip(" ".join(lines[high - 1 :]), right - 1 - after)]:
+            hint = f" [d] {READ_ALL}" if name == "Asked" and high < len(lines) and stage.mode == LIST and not stage.view.details else ""
+            hint = hint if width_of(hint) * 3 < right - after else ""
+            for text in [*lines[: high - 1], clip(" ".join(lines[high - 1 :]), right - 1 - after - width_of(hint))]:
                 canvas.put(at, after, text, strong(WHITE) if hot else TEXT, right - 1 - after)
                 at += 1
+            if hint:
+                canvas.cap(at - 1, right - width_of(hint), "d", READ_ALL, SOFT, "d")
     end = _title(canvas, top, 0, right, stage)
     if row is not None:
         end = _edges(canvas, top, bottom, right, stage, row, end)

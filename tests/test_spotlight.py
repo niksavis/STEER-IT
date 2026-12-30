@@ -107,6 +107,50 @@ class Spotlight(unittest.TestCase):
                     self.assertEqual(shown, ["3"])
                     self.assertEqual(sum(line.count("since") for line in lines[:12]), 1)
 
+    def test_a_question_that_is_longer_than_its_card_ends_inside_the_card_and_names_the_keys_to_read_it(self):
+        words = "Do you want me to publish version 7 of the price list as a public page for all of the customers in the north?"
+        aims = "Each part of the plan has an owner, a date and a check that a person can read without help. " * 2
+        cut_at = set()
+        for (columns, rows), count, projects, (group, is_chosen), times in product(((150, 46), (160, 50), (380, 58)), (4, 6, 8, 10, 12), (1, 3, 5), ((Group.IDLE, False), (Group.WORKING, True)), (1, 6)):
+            with self.subTest(size=(columns, rows), count=count, projects=projects, group=group, chosen=is_chosen, times=times):
+                stage = test_areas.staged(count, projects, columns, rows)
+                stage.view.goals = dict.fromkeys(stage.view.goals, aims)
+                row = replace(stage.view.rows[3], told={**stage.view.rows[3].told, "task": "Print the delivery note with the address of the customer"})
+                asks = " ".join([words] * times)
+                stage.view.rows[3] = row = replace(row, session=replace(row.session, group=group, text=asks, question=asks, question_read=True))
+                stage.view.choose((row if is_chosen else stage.view.rows[0]).number)
+                canvas, _, _ = painted(stage)
+                card = [(line, left, right) for line, places in enumerate(canvas.places) for left, right, place in places if place == row.number and right - left < columns // 2 and line > 11]
+                if not card:
+                    continue
+                left, right = card[-1][1:]
+                inside = ["".join(glyph or " " for glyph in canvas.glyphs[line][left:right]).strip() for line, start, _ in card if start == left]
+                text = " ".join(inside)
+                below = "".join(glyph or " " for glyph in canvas.glyphs[card[-1][0] + 1][left:right])
+                self.assertNotRegex(below, "[A-Za-z]")
+                self.assertIn("Do you", text)
+                if times == 1 and words in text:
+                    continue
+                cut_at.add((columns, rows))
+                self.assertRegex(text, "Do you.*…")
+                self.assertIn("[d]" if is_chosen else f"[{number(row)}] [d]", text)
+                self.assertEqual(f"[{number(row)}]" in text, not is_chosen)
+        self.assertEqual(len(cut_at), 3)
+
+    def test_the_keys_that_a_cut_question_names_show_all_of_it(self):
+        words = "Do you want me to publish version 7 of the price list as a public page for all of the customers in the north?"
+        for columns, rows in ((150, 46), (160, 50), (380, 58)):
+            with self.subTest(size=(columns, rows)):
+                stage = test_areas.staged(10, 3, columns, rows)
+                row = stage.view.rows[3]
+                stage.view.rows[3] = replace(row, session=replace(row.session, group=Group.IDLE, text=words, question=words, question_read=True))
+                stage.view.choose(row.number)
+                stage.view.press("d", stage.now)
+                screen = scene.draw(stage.view, [], stage.now, columns, rows, [], stage.feed)
+                asked = next(place for place, line in enumerate(screen.lines) if re.search(r"Asked +Do you", line.text))
+                said = " ".join(line.text[1:].partition("┃")[0].removeprefix(" Asked").strip() for line in screen.lines[asked : asked + 3])
+                self.assertIn(words, " ".join(said.split()))
+
     def test_a_question_that_is_cut_allows_no_key(self):
         stage = held(staged(9, 1, 170, 56), "python3 tools/prices.py " + "--supplier north " * 200)
         self.assertEqual(painted(stage)[2], [])
