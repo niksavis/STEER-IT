@@ -11,6 +11,7 @@ from pathlib import Path
 from steer_it import beside, migration
 
 TOOL_SECONDS = 20
+TOOLS = {"claude": "Claude Code", "codex": "Codex", "copilot": "Copilot"}
 PROMPT_BYTES = 120_000
 SIZE = re.compile(r"(?P<count>[0-9]{1,8})(?P<unit>[kKmM]?)")
 UNITS = {"": 1, "k": 1_000, "m": 1_000_000}
@@ -21,6 +22,9 @@ PROGRAMS = ("steer", "steer-it", migration.LEGACY)
 PROCESSES = Path("/proc")
 TERMINALS = ("/dev/pts/", "/dev/tty")
 NAMES = PROGRAMS
+DID_NOT_START = "did not start"
+NOT_ON_PATH = " is not on PATH"
+COULD_NOT_START = " could not start"
 
 
 FULL_ACCESS = "full-access"
@@ -130,11 +134,19 @@ def environment() -> dict[str, str] | None:
     return beside.without(state_folder() / beside.PROGRAM) if beside.name() else None
 
 
+def missing(program: str, error: OSError) -> bool:
+    return isinstance(error, FileNotFoundError) or shutil.which(program, mode=os.F_OK, path=(environment() or os.environ).get("PATH")) is None
+
+
+def not_started(program: str, error: OSError, absent: str) -> str:
+    return absent if missing(program, error) else f"{program}{COULD_NOT_START}: {error.strerror or type(error).__name__}."
+
+
 def run_tool(*command: str, folder: str | None = None) -> None:
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=TOOL_SECONDS, stdin=subprocess.DEVNULL, cwd=folder, env=environment())
-    except FileNotFoundError:
-        raise SourceError(f"{command[0]} is not on PATH. Install it or add it to PATH.") from None
+    except OSError as error:
+        raise SourceError(not_started(command[0], error, f"{command[0]} is not on PATH. Install it or add it to PATH.")) from None
     except subprocess.TimeoutExpired:
         raise SourceError(f"{command[0]} {command[1]} gave no answer in {TOOL_SECONDS} seconds.") from None
     if result.returncode != 0:
@@ -145,6 +157,7 @@ STATE_VARIABLES = ("XDG_STATE_HOME", "BASICLY_TRACKER_STATE")
 VAULT = ".basicly-tracker.toml"
 REDIRECT = Path(".basicly") / "ledger" / "redirect"
 TEMPORARY = "/tmp"
+TEMPORARY_ON_DISK = "/var/tmp"
 TRACKER_SESSION = ("BASICLY_TRACKER_SESSION", "ORCH_SESSION_ID")
 
 
@@ -155,6 +168,7 @@ def run_as_itself(program: str, *arguments: str) -> None:
 
 
 EVENTS = "events.jsonl"
+ROLES = Path(__file__).parent / "roles"
 
 
 def process_folder(pid: int) -> str:
@@ -164,16 +178,33 @@ def process_folder(pid: int) -> str:
         return ""
 
 
-def lives_elsewhere(pid: int | None) -> bool:
-    ours = os.environ.get("XDG_RUNTIME_DIR")
-    if pid is None or not ours:
-        return False
+def _runtime_of(pid: int | None) -> str:
+    if pid is None:
+        return ""
     try:
         variables = (PROCESSES / str(pid) / "environ").read_bytes().split(b"\0")
     except OSError:
+        return ""
+    return os.fsdecode(next((line.partition(b"=")[2] for line in variables if line.startswith(b"XDG_RUNTIME_DIR=")), b""))
+
+
+def lives_elsewhere(pid: int | None) -> bool:
+    ours = os.environ.get("XDG_RUNTIME_DIR")
+    theirs = _runtime_of(pid) if ours else ""
+    return bool(ours and theirs) and os.path.realpath(theirs) != os.path.realpath(ours)
+
+
+def in_a_trial(pid: int | None) -> bool:
+    theirs = _runtime_of(pid)
+    if not theirs.startswith("/"):
         return False
-    theirs = next((line.partition(b"=")[2] for line in variables if line.startswith(b"XDG_RUNTIME_DIR=")), b"")
-    return bool(theirs) and os.path.realpath(os.fsdecode(theirs)) != os.path.realpath(ours)
+    try:
+        ours = tempfile.gettempdir()
+    except OSError:
+        ours = TEMPORARY
+    real = os.path.realpath(theirs) + os.sep
+    places = {os.path.realpath(place) for place in (ours, TEMPORARY, TEMPORARY_ON_DISK)} - {os.sep}
+    return any(real.startswith(place + os.sep) for place in places)
 
 
 def state_folder() -> Path:

@@ -1,6 +1,6 @@
 import json
 
-from steer_it import caller, cockpit_choose, cockpit_reach, cockpit_state, cockpit_turn, cockpit_words
+from steer_it import caller, cockpit_choose, cockpit_reach, cockpit_tab, cockpit_turn, cockpit_words
 
 
 def run(action: str, page: str = "", name: str = "", state: str = "", by: int = 0) -> int:
@@ -17,7 +17,7 @@ def run(action: str, page: str = "", name: str = "", state: str = "", by: int = 
     else:
         code = cockpit_reach.code(reply, cockpit_words.UNSURE)
         about = {"changed": None if code == cockpit_words.UNSURE else False, "page": None, "toggles": None, "part": None}
-    print(json.dumps({**about, "code": code, "wait": cockpit_reach.wait(reply) if code else None, "reason": cockpit_words.WORDS[code] if code else None}))
+    print(json.dumps({"version": cockpit_tab.JSON_VERSION, "action": action, **about, "code": code, "wait": cockpit_reach.wait(reply) if code else None, "reason": cockpit_words.WORDS[code] if code else None}))
     return 1 if code else 0
 
 

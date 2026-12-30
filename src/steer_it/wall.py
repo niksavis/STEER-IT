@@ -11,7 +11,7 @@ from fnmatch import fnmatch
 from functools import cache, cached_property
 from pathlib import Path
 
-from steer_it import beside, beside_build, facts, home_view, migration, repository, resolver, tracker
+from steer_it import beside, beside_build, facts, home_view, mail, memory_place, migration, reach, repository, resolver, tracker
 from steer_it.session import SourceError, state_folder
 
 HOMES = {"claude": ("CLAUDE_CONFIG_DIR", ".claude"), "codex": ("CODEX_HOME", ".codex"), "copilot": ("COPILOT_HOME", ".copilot")}
@@ -242,9 +242,13 @@ class Mount:
 def _mounts() -> list[Mount]:
     found = []
     for line in MOUNTS.read_text().splitlines():
-        number, above, device, inner, target = (re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), part) for part in line.split()[:5])
+        number, above, device, inner, target = map(unescaped, line.split()[:5])
         found.append(Mount(number, above, device, Path(inner), Path(target)))
     return [mount for mount in found if _on_top(str(mount.target), found) is mount]
+
+
+def unescaped(part: str) -> str:
+    return re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), part)
 
 
 def _on_top(place: str, table: list[Mount]) -> Mount:
@@ -577,6 +581,16 @@ def _read_only(folders: list[Path], own: str, mounts: list[Mount]) -> list[str]:
     return [part for place in sorted(places.keys() - needless) for part in (places[place], str(place), str(place))]
 
 
+def with_box(command: list[str], place: Path) -> list[str]:
+    if "--remount-ro" not in command:
+        return command
+    place, at = place.resolve(), command.index("--remount-ro")
+    binds = [part for each in mail.PARTS for part in ("--bind" if each == "out" else "--ro-bind", str(place / each), str(place / each))]
+    if len(command) + len(binds) > MOST_ARGUMENTS:
+        raise SourceError(f"bubblewrap takes {MOST_ARGUMENTS} arguments, and the wall uses {len(command)} already")
+    return [*command[:at], *binds, *command[at:]]
+
+
 def around(program: str, package: str, own: str, folders: Iterable[Path] = (), fixed: Iterable[Path] = ()) -> list[str]:
     check(program, package)
     refuse_linked_start()
@@ -643,7 +657,8 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     for place, link in inside.left_out:
         _say(f"this session does not see the programs in {repository.printable(str(place))}, because the way there goes through the link {repository.printable(str(link))}, which a tool could change. If the link is yours, name the real folder on PATH.")
     known = [*inside.command, *(part for place in opened for part in ("--bind", str(place), str(place)))]
-    command = ["bwrap", "--dev-bind", "/", "/", *parts, *_caches(tool), *known, "--ro-bind", str(settings), str(settings)]
+    tasks_outside = reach.mark(here)
+    command = ["bwrap", "--dev-bind", "/", "/", *(["--setenv", reach.MARK, tasks_outside] if tasks_outside else ["--unsetenv", reach.MARK]), *parts, *_caches(tool), *known, "--ro-bind", str(settings), str(settings)]
     mounts = _mounts()
     caches = _cache_folders(tool)
     doubles = _second_parts(root, shown, mounts) if root else []
@@ -663,6 +678,8 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     for store in facts.NOT_PRIVATE:
         place = str(state / store)
         command += ["--bind" if store == own else "--ro-bind", place, place]
+    if memory := memory_place.opened():
+        command += ["--ro-bind", str(memory.resolve()), str(memory.resolve())]
     if beside.name() and beside_build.place().is_dir():
         command += ["--ro-bind", str(state / beside.PROGRAM), str(state / beside.PROGRAM)]
     if vault:

@@ -8,14 +8,19 @@ import subprocess
 import sys
 import time
 import unittest
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, caller, claude, cli, control, delivery, herdr, hook, idle, lifecycle, move, needs, processes, restart, role, role_holder, seat, seen, start_values, state, tracker, turn_end, watch
+from steer_it import asked, caller, claude, cli, control, delivery, herdr, hook, host_tab, idle, lifecycle, move, needs, processes, restart, role, role_holder, seat, seen, start_values, state, status, tracker, turn_end, watch
 from steer_it.session import Group, SourceError, state_folder
-from tests.test_move import IDENTITY, Window
+from tests.test_move import ATTACH, COPIED, IDENTITY, Window
 
 FOOT = "─────\n ❯ \n─────\n  ⏵⏵ {} on (shift+tab to cycle)"
+
+
+GIVEN = restart.ready.given
 
 
 class Restarting(Window):
@@ -24,7 +29,7 @@ class Restarting(Window):
         for name in (*tracker.AGENTS, "CLAUDE_CODE_SESSION_ID"):
             os.environ.pop(name, None)
         self.above = self.patched(caller, "_above", return_value=[caller.FIRST])
-        self.screen = self.patched(delivery, "shown", return_value=("", True))
+        self.screen = self.patched(delivery, "shown", return_value=("", "w1:p1"))
         self.patched(restart.move, "ENDS_WITHIN", new=0.6)
         self.patched(restart, "STOPS_WITHIN", new=0.4)
         self.patched(restart, "SETTLES_WITHIN", new=0.1)
@@ -33,6 +38,10 @@ class Restarting(Window):
         patch = mock.patch.object(owner, name, **more)
         self.addCleanup(patch.stop)
         return patch.start()
+
+    def in_an_empty_herdr_tab(self):
+        self.patched(herdr, "agents", return_value=[{"agent": "claude", "pane_id": "w1:p1", "agent_session": {"value": IDENTITY}}])
+        self.patched(herdr, "screen", return_value=f"Ready.\n{'─' * 40} {self.name} ─\n❯\xa0\n{'─' * 47}\n  manual mode on")
 
     def touch(self, *names):
         for name in names:
@@ -65,7 +74,7 @@ class Restarting(Window):
             return answers[len(self.asked) - 1]
 
         with mock.patch("sys.stdin.isatty", return_value=person), mock.patch("builtins.input", answer), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = restart.run("plum", **options)
+            code = restart.run(self.name, **options)
         return code, out.getvalue(), err.getvalue()
 
     def below(self, window):
@@ -79,7 +88,7 @@ class Restarting(Window):
         return sorted((state_folder() / restart.FOLDER).glob("*.json"))
 
     def in_seat(self, session="own", **more):
-        seat._put({"session": session, "host": seat.here(), "lease_until": (seat._now() + seat.RENEW).isoformat(), "parent_session": "its-parent", **more})
+        seat._put({"session": session, "host": seat.here(), "lease_until": (seat._now() + seat.RENEW).isoformat(), "parent_session": "its-parent", "pid": os.getpid(), "pid_start": seat.started(os.getpid()), **more})
 
     def in_a_session(self, started_as="overseer"):
         vendor = seen.vendor
@@ -98,6 +107,7 @@ class Restarting(Window):
         self.in_seat()
         self.patched(restart.claude, "_entries", side_effect=lambda *given, **more: [*real(*given, **more), *self.own])
         self.patched(restart.resolver, "workspace", return_value=self.root)
+        self.ready = self.patched(restart.ready, "given", return_value=True)
         self.in_a_session()
 
 
@@ -161,7 +171,7 @@ class Restarts(Restarting):
         window = self.session(status="busy")
         while len(self.below(window)) < 2:
             time.sleep(0.01)
-        self.screen.return_value = ("", False)
+        self.screen.return_value = ("", "")
         code, out, _ = self.run_it("n")
         self.assertEqual(code, 0)
         self.assertIn("This ends: the step that it works on now, sh (process", out)
@@ -379,20 +389,21 @@ class Restarts(Restarting):
             self.assertEqual(restart._new(offer, set()), {restart.Program(51, 11, "late")})
 
     def test_a_background_session_ends_by_its_own_command_and_keeps_its_options(self):
-        window = self.session(kind="background", id="beef1234")
-        self.status(window.pid, move._began(window.pid), jobId="beef1234")
-        self.job("beef1234", "--model", "small", "--permission-mode", "plan")
+        window = self.session(kind="background", id=ATTACH)
+        self.status(window.pid, move._began(window.pid), jobId=ATTACH)
+        self.job(ATTACH, "--model", "small", "--permission-mode", "plan")
+        self.in_an_empty_herdr_tab()
         code, out, err = self.run_it("y")
         self.assertEqual((code, err), (0, ""))
-        self.assertEqual((self.root / "stopped").read_text(), "beef1234")
+        self.assertEqual((self.root / "stopped").read_text(), ATTACH)
         self.assertEqual(self.calls()[0][1:], ["--bg", "--resume", IDENTITY])
         self.assertIn("It goes on in plan mode", out)
         self.assertIn("cannot see it: background tasks, subagents and timers, because steer hook --state kept no count of them at the end of a turn, its tracker session name", out)
 
     def behind(self, *flags, mode="default"):
-        window = self.session(kind="background", id="beef1234")
-        self.status(window.pid, move._began(window.pid), jobId="beef1234")
-        self.job("beef1234", *flags)
+        window = self.session(kind="background", id=ATTACH)
+        self.status(window.pid, move._began(window.pid), jobId=ATTACH)
+        self.job(ATTACH, *flags)
         self.turn(window, mode)
         return window
 
@@ -412,7 +423,7 @@ class Restarts(Restarting):
         window = self.behind("--model", "small", "--autocompact=200k")
         code, _, err = self.run_it(autocompact="300k")
         self.assertEqual(code, 1)
-        for part in ("with 300k it would open a copy under another id", f"claude stop beef1234 && cd {self.root / 'work'} && claude --resume {IDENTITY} --name=plum", "--model small", "--autocompact=300k"):
+        for part in ("with 300k it would open a copy under another id", f"claude stop {ATTACH} && cd {self.root / 'work'} && claude --resume {IDENTITY} --name=plum", "--model small", "--autocompact=300k"):
             self.assertIn(part, err)
         with self.assertRaises(SourceError) as refused:
             restart.look("plum", "300k", person=False)
@@ -427,10 +438,10 @@ class Restarts(Restarting):
             settings.write_text(json.dumps({"permissions": {"defaultMode": mode}}))
 
         def saved(*flags):
-            self.job("beef1234", *flags)
+            self.job(ATTACH, *flags)
 
         def unreadable():
-            (self.root / "home" / "jobs" / "beef1234" / "state.json").write_text("{")
+            (self.root / "home" / "jobs" / ATTACH / "state.json").write_text("{")
 
         plain, plan = ("--model", "small"), ("--model", "small", "--permission-mode=plan")
         for flags, change, given, now, before in (
@@ -472,7 +483,7 @@ class Restarts(Restarting):
         opens = move._go_on
 
         def changes_first(*given):
-            self.job("beef1234", "--model", "small", "--permission-mode=auto")
+            self.job(ATTACH, "--model", "small", "--permission-mode=auto")
             return opens(*given)
 
         with mock.patch.object(move, "_go_on", changes_first):
@@ -486,7 +497,7 @@ class Restarts(Restarting):
         listed = move._ids
 
         def changes_first():
-            self.job("beef1234", "--model", "small", "--permission-mode=auto")
+            self.job(ATTACH, "--model", "small", "--permission-mode=auto")
             return listed()
 
         with mock.patch.object(move, "_ids", changes_first):
@@ -523,6 +534,43 @@ class Restarts(Restarting):
         self.assertIn(f"claude --resume {IDENTITY} --name=plum --permission-mode=manual", str(refused.exception))
         (note,) = self.notes()
         self.assertIn("--permission-mode=manual", note.read_text())
+
+    def test_a_session_without_a_message_ends_for_nobody(self):
+        window = self.session()
+        self.turn(window)
+        self.saves(IDENTITY).unlink()
+        for person, more in ((True, {}), (True, {"hard": True}), (False, {})):
+            with self.subTest(person=person, **more), mock.patch.object(restart.entries, "used_by", return_value=True):
+                with self.assertRaisesRegex(SourceError, "plum did not restart: it has no message yet, so Claude Code saved no conversation"):
+                    restart.look("plum", None, person)
+                if person:
+                    code, _, err = self.run_it("y", **more)
+                    self.assertEqual((code, self.asked, self.calls()), (1, [], []))
+                    self.assertIn("it has no message yet", err)
+                self.assertIsNone(window.poll())
+
+    def test_a_conversation_that_goes_after_the_question_ends_nothing(self):
+        window = self.session()
+        self.turn(window)
+        real = restart._asked
+
+        def then_clears(offer):
+            self.saves(IDENTITY).unlink()
+            return real(offer)
+
+        with mock.patch.object(restart, "_asked", side_effect=then_clears):
+            code, _, err = self.run_it("y")
+        self.assertEqual((code, self.calls(), window.poll()), (1, [], None))
+        self.assertIn("it has no message yet", err)
+
+    def test_a_program_in_the_background_that_does_not_open_the_conversation_did_not_come_back(self):
+        self.turn(self.session())
+        self.touch("no conversation")
+        with mock.patch.object(move, "OPENS_WITHIN", 1.5):
+            code, out, err = self.run_it("y")
+        self.assertEqual((code, len(self.calls())), (1, 1))
+        self.assertNotIn("goes on with the same conversation in", out)
+        self.assertIn("plum ended and did not come back: STEER-IT does not see it run again. claude agents does not show it as open.", err)
 
     def test_each_way_back_of_a_background_session_names_the_mode(self):
         def fails(*given, **more):
@@ -573,7 +621,7 @@ class Restarts(Restarting):
         ):
             with self.subTest(flags=flags, last=last, shown=shown, person=person):
                 self.behind(*flags, mode=last)
-                self.screen.return_value = (shown, True)
+                self.screen.return_value = (shown, "w1:p1")
                 try:
                     text = "\n".join(restart.says(restart.look("plum", person=person), False))
                 except SourceError as error:
@@ -602,7 +650,7 @@ class Restarts(Restarting):
         ):
             with self.subTest(shown=shown, person=person):
                 self.behind("--model", "small", mode="acceptEdits")
-                self.screen.return_value = (shown, True)
+                self.screen.return_value = (shown, "w1:p1")
                 try:
                     text = "\n".join(restart.says(restart.look("plum", person=person), False))
                 except SourceError as error:
@@ -644,7 +692,7 @@ class Restarts(Restarting):
         self.turn(window, tasks=1)
         _, _, err = self.run_it(autocompact="300k")
         self.assertLess(0, err.find("This ends: 1 background task that"))
-        self.assertLess(err.find("This ends: "), err.find("claude stop beef1234 && "))
+        self.assertLess(err.find("This ends: "), err.find(f"claude stop {ATTACH} && "))
         self.assertTrue(err.endswith("--autocompact=300k\n"), err)
 
     def test_a_background_session_without_a_size_is_not_said_to_keep_one(self):
@@ -654,7 +702,7 @@ class Restarts(Restarting):
     def test_a_window_that_was_in_the_background_ends_nothing_and_names_the_way(self):
         window = self.session("--model", "small")
         self.turn(window)
-        self.job("beef1234", "--model", "small")
+        self.job(ATTACH, "--model", "small")
         code, _, err = self.run_it()
         self.assertEqual(code, 1)
         self.assertIn("would open a copy of it under another id. It keeps its id when you open it in a terminal. End it in its window, then run: cd ", err)
@@ -666,7 +714,7 @@ class Restarts(Restarting):
         code, out, err = self.run_it("y")
         self.assertEqual(code, 1)
         self.assertIn(f"opened a copy of its conversation in place of it. The id of the session is {IDENTITY}, the id of the copy is copy.", err)
-        self.assertIn("claude attach c0c0c0c0", err)
+        self.assertIn(f"claude attach {COPIED}", err)
         self.assertNotIn("goes on with the same conversation", out)
 
     def test_the_role_is_free_again_when_the_new_start_fails(self):
@@ -692,6 +740,7 @@ class Restarts(Restarting):
         self.patched(restart.resolver, "workspace", return_value=self.root)
         self.patched(move, "OPENS_WITHIN", new=0)
         self.patched(move, "run_tool", side_effect=SourceError("no such option --model small"))
+        self.patched(restart.ready, "given", return_value=True)
         self.in_a_session()
         said = [self.run_it()[2], self.run_it()[2]]
         self.assertIn("does not see it run again. The conversation is saved. A person can go on with it in a terminal: steer restart plum", said[0])
@@ -798,10 +847,10 @@ class Restarts(Restarting):
         with mock.patch.object(restart.claude, "_entries", side_effect=lambda *given: [*real(*given), *own]):
             with mock.patch.object(restart.resolver, "workspace", return_value=self.root / "elsewhere"):
                 self.assertIn("outside this workspace", self.run_it()[2])
-            with mock.patch.object(restart.resolver, "workspace", return_value=self.root):
-                self.screen.return_value = ("", False)
-                self.assertIn("STEER-IT cannot see text that was typed and not sent", self.run_it()[2])
-                self.screen.return_value = ("", True)
+            with mock.patch.object(restart.resolver, "workspace", return_value=self.root), mock.patch.object(restart.ready, "given", return_value=True):
+                self.screen.return_value = ("", "")
+                self.assertIn("plum did not restart: its input line holds text that was typed and not sent, or STEER-IT cannot read that line. A person", self.run_it()[2])
+                self.screen.return_value = ("", "w1:p1")
                 for held, words in (({"tasks": 1}, "it would end 1 background task that"), ({"timers": 1, "single": (time.time(),)}, "it would end 1 one-time timer that is due now")):
                     self.turn(window, **held)
                     self.assertIn(words, self.run_it()[2])
@@ -836,6 +885,28 @@ class Restarts(Restarting):
         self.assertEqual(code, 0)
         self.assertNotIn("This ends", out)
         self.assertIn(json.dumps(hook), " ".join(self.calls()[0]))
+
+    def test_the_shell_that_waits_for_messages_is_no_loss_beside_the_own_watcher(self):
+        watcher, program = self.watcher(), self.root / "bin" / "waits"
+        wait = "import fcntl, sys, time; held = open(sys.argv[1], 'w'); fcntl.flock(held, fcntl.LOCK_EX); time.sleep(60)"
+        program.write_text(f"#!/bin/sh\nwhile [ ! -e '{self.root}/place' ]; do sleep 0.02; done\nexec {sys.executable} -c \"{wait}\" \"$(cat '{self.root}/place')\"\n")
+        program.chmod(0o755)
+        self.patched(restart.role, "programs", return_value=[str(self.root / "bin" / "steer"), str(program)])
+        (self.root / "hook").write_text(watcher)
+        (self.root / "hook of messages").write_text(idle.bring.hook(str(program)))
+        window = self.session()
+        self.turn(window)
+        self.locked(window)
+        place = idle._place(window.pid, move._began(window.pid), idle.BRING)
+        place.parent.mkdir(parents=True, exist_ok=True)
+        (self.root / "next").write_text(str(place))
+        (self.root / "next").rename(self.root / "place")
+        until = time.monotonic() + 10
+        while not any(idle._holds(each.pid, place) for each in self.below(window)) and time.monotonic() < until:
+            time.sleep(0.02)
+        offer = restart.look("plum", person=False)
+        self.assertGreaterEqual(len(offer.below), 4)
+        self.assertEqual((offer.commands, offer.ends, offer.unknown), ((), (), ()))
 
     def test_a_command_that_only_looks_like_the_own_watcher_is_named(self):
         hook = self.watcher()
@@ -903,7 +974,7 @@ class Restarts(Restarting):
     def test_a_person_can_choose_between_auto_and_manual(self):
         window = self.session("--permission-mode", "auto")
         self.turn(window, "auto")
-        self.screen.return_value = (FOOT.format("auto mode"), True)
+        self.screen.return_value = (FOOT.format("auto mode"), "w1:p1")
         code, out, _ = self.run_it("m")
         self.assertEqual(code, 0)
         self.assertIn("[y] yes, in auto mode  [m] yes, in manual mode  [n] no", self.asked[0])
@@ -945,19 +1016,93 @@ class ByAgents(Restarting):
         self.told = self.patched(herdr, "notify")
         self.patched(herdr, "find", return_value=None)
         self.patched(herdr, "inside", return_value=True)
+        self.in_an_empty_herdr_tab()
 
-    def background(self, mode="default", *flags, **held):
-        window = self.session(f"--permission-mode={mode}", *flags, kind="background", id="c0c0c0c0")
-        self.job("c0c0c0c0", f"--permission-mode={mode}", "--name=plum", *flags)
-        self.status(window.pid, move._began(window.pid), jobId="c0c0c0c0")
+    def background(self, mode="default", *flags, cwd=None, **held):
+        window = self.session(f"--permission-mode={mode}", *flags, kind="background", id=ATTACH, **({"cwd": str(cwd)} if cwd else {}))
+        self.job(ATTACH, f"--permission-mode={mode}", "--name=plum", *flags)
+        self.status(window.pid, move._began(window.pid), jobId=ATTACH)
         self.turn(window, mode, **held)
         return window
 
-    def stop(self, tool="claude"):
+    def stop(self, tool="claude", reason="its task is delivered"):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = control.stop("plum", tool)
+            code = control.stop("plum", tool, reason)
         return code, err.getvalue()
+
+    def stops(self):
+        place = state_folder() / control.role.EVENTS
+        return [one for one in map(json.loads, place.read_text().splitlines()) if one["event"] == "stop"] if place.exists() else []
+
+    def git(self, *words, folder=None):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *words], cwd=folder or self.root, check=True, capture_output=True, env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")})
+
+    def in_a_worktree(self):
+        self.git("init", "-q")
+        self.git("commit", "-q", "--allow-empty", "-m", "first")
+        self.git("worktree", "add", "-q", str(self.root / "lane"))
+        return self.root / "lane"
+
+    def test_the_log_and_the_list_name_who_closed_a_session_and_why(self):
+        self.background()
+        self.assertEqual(self.stop(reason="  delivered\x1b[31m\n"), (0, ""))
+        (kept,) = self.stops()
+        self.assertEqual((kept["name"], kept["by"], kept["by_session"]), ("plum", "Overseer", "own"))
+        self.assertTrue(kept["reason"].startswith("delivered"))
+        self.assertNotIn("\x1b", kept["reason"])
+        with mock.patch.object(status.facts, "_codex_or_copilot", return_value=False):
+            text = "".join(status._closed(time.time() + 60))
+            self.assertIn("Closed by an agent in the last 24 hours:\nclaude plum: 1m ago by Overseer, because: delivered", text)
+            self.assertEqual(status._closed(time.time() + status.CLOSED_FOR + 1), [])
+        with mock.patch.object(status.facts, "_codex_or_copilot", return_value=True):
+            self.assertEqual(status._closed(time.time()), [])
+
+    def test_an_agent_that_gives_no_reason_stops_nothing(self):
+        window = self.background()
+        for reason in (None, "", " \n"):
+            self.assertEqual(self.stop(reason=reason), (1, "steer: plum did not stop: an agent says why it closes a session. Run: steer stop plum --reason TEXT\n"))
+        self.assertIsNone(window.poll())
+        self.as_a_person()
+        with mock.patch.object(caller, "find", return_value=caller.Caller(person=True)):
+            self.assertEqual(self.stop(reason=None), (0, ""))
+        self.assertEqual([(one["by"], "by_session" in one, "reason" in one) for one in self.stops()], [("a person", False, False)])
+        self.assertEqual(status._closed(time.time()), [])
+
+    def test_changes_without_a_commit_in_a_worktree_stop_an_agent_and_not_a_person(self):
+        lane = self.in_a_worktree()
+        window = self.background(cwd=lane)
+        (lane / "new.txt").write_text("work")
+        code, err = self.stop()
+        self.assertEqual(code, 1)
+        self.assertIn(f"plum did not stop: its worktree {lane} holds 1 changed file that no commit has. Let the session save them first. A person can decide it in a terminal: steer stop plum", err)
+        self.assertIsNone(window.poll())
+        with mock.patch.object(caller, "find", return_value=caller.Caller(person=True)):
+            self.assertEqual(self.stop(), (0, ""))
+        self.assertEqual(window.wait(5), -signal.SIGTERM)
+
+    def test_the_changes_of_a_folder_are_judged_only_where_they_belong_to_the_session(self):
+        lane = self.in_a_worktree()
+        self.assertEqual(restart._unsaved(lane), "")
+        self.assertEqual(restart._unsaved(self.root / "gone"), "")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(restart._unsaved(self.root), "")
+        self.assertIn("is a main checkout with", err.getvalue())
+        (lane / "new.txt").write_text("work")
+        with mock.patch.object(restart.readers, "git", return_value=None):
+            self.assertIn("does not tell if", restart._unsaved(lane))
+
+    def test_a_refusal_names_the_one_step_that_gives_the_role(self):
+        self.background()
+        (state_folder() / role_holder.OVERSEERS).unlink()
+        for own, step in (
+            ("plum-2", "A person makes this session the Orchestrator once, in a terminal, and it goes on: steer move plum-2 --role orchestrator"),
+            ("red plum", "in a terminal, after a new name for it with /rename in its window, because no command of STEER-IT takes the name red plum, and it goes on: steer move NAME --role orchestrator"),
+        ):
+            self.own[0]["name"] = own
+            for refused in (self.run_it()[2], self.stop()[1]):
+                self.assertIn(step, refused)
 
     def test_an_agent_names_a_size_only_from_150k_to_500k(self):
         window = self.session()
@@ -988,6 +1133,39 @@ class ByAgents(Restarting):
         self.turn(self.session())
         self.as_a_person()
         self.assertEqual(self.run_it("y")[0], 0)
+
+    def test_an_agent_ends_a_session_outside_the_list_only_after_its_answer(self):
+        self.ready.side_effect = GIVEN
+        window = self.session()
+        self.turn(window)
+        for _ in range(2):
+            code, _, err = self.run_it()
+            self.assertEqual((code, window.poll(), self.calls()), (1, None, []))
+            self.assertIn("nothing ended yet. plum has to say first that it is ready", err)
+        process = (window.pid, int(move._began(window.pid)))
+        with mock.patch.object(restart.ready.caller, "find", return_value=restart.ready.caller.Caller(process=process)):
+            self.assertEqual(restart.ready.answer(err.partition("steer ready ")[2][:8]), 0)
+        self.assertEqual(self.run_it()[0], 0)
+        self.assertEqual(window.wait(5), -signal.SIGTERM)
+
+    def test_the_asked_session_and_the_asker_read_that_background_tasks_are_not_counted(self):
+        self.ready.side_effect = GIVEN
+        window = self.session()
+        lost = "STEER-IT cannot count your background tasks, subagents and timers. Each one that still runs ends with the restart and is lost"
+        self.turn(window)
+        self.assertNotIn(lost, self.run_it()[2])
+        place = next(state_folder().rglob(f"{turn_end.FOLDER}/*.json"))
+        seen._replace(place, seen.read(place) | {"background": None})
+        code, _, err = self.run_it()
+        self.assertEqual((code, window.poll()), (1, None))
+        self.assertIn(lost, err.partition("Send it this text: ")[2])
+        self.assertIn("STEER-IT does not know how many background tasks, subagents and timers plum has", err)
+        process = (window.pid, int(move._began(window.pid)))
+        with mock.patch.object(restart.ready.caller, "find", return_value=restart.ready.caller.Caller(process=process)):
+            self.assertEqual(restart.ready.answer(err.partition("steer ready ")[2][:8]), 0)
+        code, out, _ = self.run_it()
+        self.assertEqual(code, 0)
+        self.assertIn("This can get lost, because STEER-IT cannot see it: background tasks, subagents and timers", out)
 
     def test_a_failed_start_does_not_count_as_a_restart(self):
         self.turn(self.session())
@@ -1121,6 +1299,7 @@ class ByAgents(Restarting):
 
     def test_a_background_session_that_shows_up_late_after_a_restart_by_an_agent_names_the_look_at_its_mode(self):
         self.background("default", "--settings", '{"env": {"BASICLY_TRACKER_SESSION": "plum"}}')
+        self.in_an_empty_herdr_tab()
         with mock.patch.object(move, "OPENS_WITHIN", 0), mock.patch.object(move, "run_tool", side_effect=SourceError("no answer")):
             code, _, err = self.run_it()
         self.assertEqual(code, 1)
@@ -1167,7 +1346,7 @@ class ByAgents(Restarting):
         role_holder.begins("Overseer", "second", second[0])
         self.assertTrue(role_holder.holds(own, entries))
         self.assertFalse(role_holder.holds(second, entries))
-        self.in_seat("second")
+        self.in_seat("second", pid=second[0], pid_start=second[1])
         self.assertFalse(role_holder.holds(own, entries))
         self.assertTrue(role_holder.holds(second, entries))
         for ended in ({"lease_until": ""}, {"lease_until": seat._now().isoformat()}, {"host": "another"}, {"pid": second[0], "pid_start": 1}):
@@ -1211,10 +1390,15 @@ class ByAgents(Restarting):
         self.assertIn("second", seen.read(state_folder() / role_holder.OVERSEERS))
 
     def test_both_roles_keep_the_right_after_a_clear_and_a_restart(self):
-        started, own = seat.started, os.getpid()
+        started, gone, own = seat.started, seat.gone, os.getpid()
+        made_up = lambda pid: pid in (5, 6, 7, 8) and pid != own
         for now in (None, 1):
-            with self.subTest(now=now), mock.patch.object(seat, "started", lambda pid, now=now: now if pid in (5, 6, 7, 8) and pid != own else started(pid)):
+            with self.subTest(now=now), mock.patch.object(seat, "started", lambda pid, now=now: now if made_up(pid) else started(pid)), mock.patch.object(seat, "gone", lambda pid: made_up(pid) or gone(pid)):
                 self.both_roles_keep_the_right()
+
+    def unknown(self, hidden):
+        started, gone = seat.started, seat.gone
+        return mock.patch.multiple(seat, started=lambda pid: None if pid == hidden else started(pid), gone=lambda pid: pid != hidden and gone(pid))
 
     def both_roles_keep_the_right(self):
         own = (os.getpid(), seat.started(os.getpid()))
@@ -1231,7 +1415,8 @@ class ByAgents(Restarting):
         for role_name, kept in (("Orchestrator", lambda: seen.read(state_folder() / role_holder.FILE)), ("Overseer", lambda: seen.read(state_folder() / role_holder.OVERSEERS))):
             record = lambda session, process, role_name=role_name: {"id": session, "process": [*process]} if role_name == "Orchestrator" else {session: [*process]}
             with self.subTest(role_name):
-                (state_folder() / role_holder.OVERSEERS).unlink(missing_ok=True)
+                for left in (role_holder.FILE, role_holder.OVERSEERS):
+                    (state_folder() / left).unlink(missing_ok=True)
                 self.assertEqual(event("other", (7, 70)), {})
                 role_holder.begins(role_name, "first")
                 self.assertEqual(event("other", (7, 70)), record("first", ()))
@@ -1239,6 +1424,8 @@ class ByAgents(Restarting):
                 self.assertEqual(event("other", (5, 50), tool="codex"), record("first", (5, 50)))
                 self.assertEqual(event("other", (5, 51)), record("first", (5, 50)))
                 self.assertEqual(event("second", (5, 50)), record("second", (5, 50)))
+                with self.unknown(5):
+                    self.assertEqual(event("second", (6, 60), "UserPromptSubmit"), record("second", (5, 50)))
                 self.assertEqual(event("second", (6, 60), "UserPromptSubmit"), record("second", (6, 60)))
                 self.assertEqual(event("other", (5, 50)), record("second", (6, 60)))
                 self.assertEqual(event("second", (8, 80), listed_as="other"), record("second", (6, 60)))
@@ -1253,7 +1440,6 @@ class ByAgents(Restarting):
                 self.in_seat("first")
                 self.assertTrue(role_holder.holds(own, [{"sessionId": "first", "pid": own[0]}]))
                 self.assertFalse(role_holder.holds((6, 60), [{"sessionId": "first", "pid": 6}]))
-                (state_folder() / role_holder.FILE).unlink(missing_ok=True)
 
     def test_the_orchestrator_stops_an_idle_session(self):
         self.background()
@@ -1272,9 +1458,9 @@ class ByAgents(Restarting):
             self.assertIn(words, err)
             self.assertIn("A person can decide it in a terminal: steer stop plum", err)
         self.turn(window)
-        self.screen.return_value = (None, False)
-        self.assertIn("STEER-IT cannot see text that was typed and not sent", self.stop()[1])
-        self.screen.return_value = ("", True)
+        self.screen.return_value = (None, "")
+        self.assertIn("plum did not stop: STEER-IT cannot see if there is unsent text: no tab shows its input line. Open one and run this command again: steer cockpit open; steer cockpit open plum. A person", self.stop()[1])
+        self.screen.return_value = ("", "w1:p1")
         with mock.patch.object(restart.resolver, "workspace", return_value=self.root / "elsewhere"):
             self.assertIn("outside this workspace. Only a person in a terminal can stop it", self.stop()[1])
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": IDENTITY}), mock.patch.object(restart, "_caller"):
@@ -1286,6 +1472,169 @@ class ByAgents(Restarting):
         with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "1"}):
             self.assertIn("steer stop does not run in a Codex or Copilot session", self.stop()[1])
         self.assertIsNone(window.poll())
+
+    def counted(self, window, *kinds, began=None, session=None, job=None, **held):
+        since = time.time()
+        self.status(window.pid, began or move._began(window.pid), **{"jobId": ATTACH, "status": "idle", "statusUpdatedAt": since * 1000} | (session or {}))
+        written = datetime.fromtimestamp(since - 0.1, UTC).isoformat().replace("+00:00", "Z")
+        count = {"tasks": len(kinds), "queued": 0, "kinds": list(kinds)} | held
+        self.job(ATTACH, "--permission-mode=default", "--name=plum", **{"tempo": "idle", "updatedAt": written, "inFlight": count} | (job or {}))
+
+    def without_the_hook(self):
+        window = self.background()
+        for kept in state_folder().rglob(f"{turn_end.FOLDER}/*.json"):
+            kept.unlink()
+        return window
+
+    def test_the_count_of_claude_code_lets_an_agent_stop_a_session_without_the_hook(self):
+        window = self.without_the_hook()
+        self.assertIn("steer hook --state kept no count", self.stop()[1])
+        self.assertIsNone(window.poll())
+        self.counted(window)
+        self.assertEqual(self.stop(), (0, ""))
+        self.assertEqual(window.wait(5), -signal.SIGTERM)
+
+    def test_each_open_task_that_claude_code_counts_stops_an_agent_and_is_named(self):
+        window = self.without_the_hook()
+        for kinds, more, words in (
+            (["local_bash"], {}, "it would end 1 open task (a command in the background)"),
+            (["local_agent"], {}, "it would end 1 open task (a subagent)"),
+            (["monitor", "session_cron"], {}, "it would end 2 open tasks (a monitor, a timer)"),
+            (["new\x1b[31m_kind"], {}, "it would end 1 open task (new [31m_kind)"),
+            ([], {"drainableMonitors": 1}, "it would end a monitor"),
+            ([], {"job": {"selfWake": True}}, "it would end a timer"),
+            ([], {"queued": 1}, "it would end 1 message that it has not read"),
+            ([], {"wake": {"at": 1}}, "it would end a timer"),
+        ):
+            with self.subTest(kinds=kinds, more=more):
+                self.counted(window, *kinds, **more)
+                code, err = self.stop()
+                self.assertEqual(code, 1)
+                self.assertIn(words, err)
+                self.assertNotIn("\x1b", err)
+        self.turn(window)
+        self.counted(window, "local_agent")
+        self.assertIn("it would end 1 open task (a subagent)", self.stop()[1])
+        self.turn(window, tasks=1)
+        self.counted(window)
+        self.assertIn("it would end 1 background task that it had when its last turn ended", self.stop()[1])
+        self.assertIsNone(window.poll())
+
+    def test_a_count_that_is_not_proven_stays_unknown(self):
+        window = self.without_the_hook()
+        old = datetime.fromtimestamp(time.time() - 60, UTC).isoformat()
+        for case in (
+            {"job": {"updatedAt": old}},
+            {"job": {"updatedAt": None}},
+            {"job": {"updatedAt": "yesterday"}},
+            {"job": {"updatedAt": "2999-01-01T00:00:00"}},
+            {"job": {"sessionId": "another"}},
+            {"job": {"tempo": "active"}},
+            {"job": {"inFlight": None}},
+            {"session": {"jobId": "another"}},
+            {"session": {"status": "busy"}},
+            {"session": {"statusUpdatedAt": None}},
+            {"session": {"statusUpdatedAt": 10**400}},
+            {"drainableMonitors": "0"},
+            {"drainableMonitors": -1},
+            {"began": "1"},
+            {"tasks": None},
+            {"tasks": False},
+            {"tasks": -1},
+            {"tasks": 1},
+            {"queued": "0"},
+            {"kinds": None},
+            {"kinds": [1], "tasks": 1},
+            {"kinds": ["monitor"]},
+        ):
+            with self.subTest(case=case):
+                self.counted(window, **case)
+                code, err = self.stop()
+                self.assertEqual(code, 1)
+                self.assertIn("STEER-IT cannot see background tasks, subagents and timers" if "began" not in case else "did not stop", err)
+        self.assertIsNone(window.poll())
+
+    def test_an_input_line_that_a_tab_of_steer_it_shows_decides_the_stop(self):
+        window = self.background()
+        self.screen.return_value = (None, "")
+        tab = replace(host_tab.IN_HERDR, pane="%7", in_shell=True)
+        for shown, tab_of, words in (
+            (host_tab.Screen("x", typed="it holds unsent text"), tab, "plum did not stop: it holds unsent text. A person"),
+            (host_tab.Screen(None, doubt="a menu is open"), tab, "STEER-IT cannot see if there is unsent text: a menu is open. A person"),
+            (host_tab.Screen("x"), replace(tab, unclear="another view"), "STEER-IT cannot see if there is unsent text: another view"),
+        ):
+            with self.subTest(words=words), mock.patch.object(host_tab, "of", return_value=tab_of), mock.patch.object(host_tab, "read", return_value=shown):
+                code, err = self.stop()
+                self.assertEqual(code, 1)
+                self.assertIn(words, err)
+        with mock.patch.object(host_tab, "of", return_value=tab), mock.patch.object(host_tab, "read", return_value=host_tab.Screen("x")):
+            for place in ("unsent", "unsent_in_herdr"):
+                with self.subTest(place=place), mock.patch.object(host_tab, place, return_value="another tab holds text" if place == "unsent" else ("another tab holds text", False)):
+                    self.assertIn("plum did not stop: another tab holds text. A person", self.stop()[1])
+            with mock.patch.object(host_tab, "unsent", side_effect=SourceError("the tabs do not answer")):
+                self.assertIn("STEER-IT cannot see if there is unsent text: the tabs do not answer", self.stop()[1])
+            self.assertIsNone(window.poll())
+            self.assertEqual(self.stop(), (0, ""))
+
+    def panes(self, **shown):
+        words = {pid: runs for pid, (_, _, runs) in enumerate(shown.values(), 4_000_000)}
+        self.patched(herdr, "agents", return_value=[{"agent": "claude", "pane_id": pane, "agent_session": {"value": session}} for pane, (session, _, _) in shown.items()])
+        self.patched(herdr, "screen", side_effect=lambda pane, *_: shown[pane][1])
+        self.patched(herdr, "processes", side_effect=lambda pane: {"shell_pid": 1, "foreground_processes": [{"pid": 4_000_000 + [*shown].index(pane)}]})
+        read = host_tab._words
+        self.patched(host_tab, "_words", side_effect=lambda pid: words.get(pid) or read(pid))
+
+    def test_an_empty_line_in_herdr_hides_no_draft_and_no_text_in_another_view(self):
+        window = self.background()
+        real = lambda name: (Path(__file__).parent / "fixtures" / "herdr" / f"{name}.ansi").read_bytes().decode()
+        empty, attached, list_of_all = real("claude-empty-named").replace(" pear ", " plum "), ["claude", "attach", ATTACH], ["claude", "agents"]
+        self.screen.return_value = ("", "one")
+        draft, text = "plum did not stop: its Herdr tab shows a stashed draft", "plum did not stop: its input line in its Herdr tab holds text"
+        for panes, words in (
+            ({"one": (IDENTITY, real("claude-stashed-named"), attached)}, draft),
+            ({"one": (IDENTITY, real("claude-stashed"), attached)}, draft),
+            ({"one": ("", empty, list_of_all), "two": (IDENTITY, real("claude-half-typed"), attached)}, text),
+            ({"one": ("", empty, attached), "two": ("", real("claude-stashed-named"), list_of_all)}, draft),
+            ({"one": ("", real("claude-empty"), list_of_all)}, "STEER-IT cannot see if there is unsent text: no tab shows its input line"),
+        ):
+            with self.subTest(words=words, panes=[*panes]):
+                self.panes(**panes)
+                code, err = self.stop()
+                self.assertEqual(code, 1)
+                self.assertIn(words, err)
+        self.panes(one=("", empty, attached))
+        tab = replace(host_tab.IN_HERDR, pane="%7", in_shell=True)
+        with mock.patch.object(host_tab, "of", return_value=tab):
+            for shown, words in ((host_tab.Screen("x", typed="its tab holds text"), "plum did not stop: its tab holds text"), (host_tab.Screen(None, doubt="a menu is open"), "unsent text: a menu is open")):
+                with self.subTest(words=words), mock.patch.object(host_tab, "read", return_value=shown):
+                    self.assertIn(words, self.stop()[1])
+        self.assertIsNone(window.poll())
+        self.assertEqual(self.stop(), (0, ""))
+
+    def test_work_that_begins_during_the_check_is_seen(self):
+        window, listed = self.background(), restart.claude._entries
+        for of_the_check in ("_unsaved", "_line_unseen"):
+            for change, words in (({"status": "busy"}, "it would end the step that it works on now"), ({"sessionId": "another"}, "another session has the name now")):
+                with self.subTest(of_the_check=of_the_check, change=change):
+                    begun, step = [], getattr(restart, of_the_check)
+                    changed = lambda *given, begun=begun, change=change, **more: [each | change if begun and each.get("name") == "plum" else each for each in listed(*given, **more)]
+                    begins = lambda *given, begun=begun, step=step: (step(*given), begun.append(True))[0]
+                    with mock.patch.object(restart.claude, "_entries", side_effect=changed), mock.patch.object(restart, of_the_check, side_effect=begins):
+                        code, err = self.stop()
+                    self.assertEqual((code, begun), (1, [True]))
+                    self.assertIn(words, err)
+        self.assertIsNone(window.poll())
+        self.assertEqual(self.stop(), (0, ""))
+
+    def test_the_input_line_is_read_after_git(self):
+        self.in_a_worktree()
+        self.background(cwd=self.root / "lane")
+        order = []
+        unsaved, line = restart._unsaved, restart._line_unseen
+        self.patched(restart, "_unsaved", side_effect=lambda *given: (order.append("git"), unsaved(*given))[1])
+        self.patched(restart, "_line_unseen", side_effect=lambda *given: (order.append("line"), line(*given))[1])
+        self.assertEqual(self.stop(), (0, ""))
+        self.assertEqual(order, ["git", "line"])
 
     def test_an_agent_stops_no_session_whose_worktree_still_has_a_background_run(self):
         window = self.background()
@@ -1339,7 +1688,7 @@ class ByAgents(Restarting):
         for terminal, cockpit in ((True, False), (False, True)):
             with self.subTest(terminal=terminal, cockpit=cockpit), mock.patch("sys.stdin.isatty", return_value=terminal), mock.patch.object(caller, "is_cockpit", return_value=cockpit):
                 window = self.background(tasks=1)
-                self.screen.return_value = (None, False)
+                self.screen.return_value = (None, "")
                 self.assertEqual(self.stop(), (0, ""))
                 self.assertEqual(window.wait(5), -signal.SIGTERM)
                 self.end_all()

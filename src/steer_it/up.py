@@ -4,12 +4,13 @@ import sys
 import tomllib
 from pathlib import Path
 
-from steer_it import claude, codex, control, copilot, herdr, resolver, role, role_choice, role_holder, wall
+from steer_it import claude, codex, control, copilot, herdr, resolver, role, role_choice, role_holder, up_tab, wall
 from steer_it.session import FULL_ACCESS, SourceError, check_state_folder, checked_name, tokens
 
 TASK = ("prompt", "agent", "role", "model", "effort", "autocompact")
 FIELDS = {"name", "folder", "tool", "here", "access", *TASK}
 FULL = "full"
+COMES_BACK = "{name} is not started: its tab {tab} comes back in STEER-IT with its conversation. When STEER-IT is not open, run steer."
 
 
 def run(file: str) -> int:
@@ -21,35 +22,46 @@ def run(file: str) -> int:
         if any(entry["tool"] in control.NEED_WINDOW for entry in entries):
             wall.refuse_linked_start(path)
         running = claude.names() if any(entry["tool"] == "claude" for entry in entries) else set()
+        tabs, why_not = up_tab.of_steer_it()
+        due = up_tab.due(tabs) if tabs or not (why_not or herdr.inside()) else []
     except SourceError as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
+    if why_not and any(entry["tool"] == "claude" and "here" not in entry for entry in entries) and not herdr.inside():
+        print(f"steer: {why_not} Claude Code sessions start in the background.", file=sys.stderr)
     failed = False
     for entry in sorted(entries, key=lambda entry: "here" in entry):
         try:
-            failed |= _open(entry, running)
+            if tab := next((tab for tab in due if up_tab.fits(tab, entry["name"], entry["tool"], Path(entry["folder"]))), None):
+                print(COMES_BACK.format(name=entry["name"], tab=tab.name))
+            else:
+                failed |= _open(entry, running, tabs, why_not)
         except SourceError as error:
             print(f"steer: {entry['name']} was not started. {error}", file=sys.stderr)
             failed = True
     return int(failed)
 
 
-def _open(entry: dict[str, str], running: set[str]) -> bool:
+def _open(entry: dict[str, str], running: set[str], tabs: up_tab.Tabs | None = None, why_not: str = "") -> bool:
     name, tool = entry["name"], entry["tool"]
     if "here" in entry:
         return _open_here(entry, name in running)
     if tool == "claude" and name in running:
         print(f"{name} runs already.")
-        return bool(control.show(name, tool))
+        return bool(control.show(name, tool, tabs))
     access = FULL_ACCESS if entry.get("access") == FULL else None
     kept = " It keeps the access that it started with." if access else ""
     if tool in control.NEED_WINDOW:
         wall.refuse_linked_start(Path(entry["folder"]))
-        if not herdr.inside():
+        if tabs is None and not herdr.inside():
             command = "steer start --tool codex" if tool == "codex" else f"steer start {name} --tool {tool}"
             command += " --full-access" if access else ""
-            raise SourceError(f"{tool} opens in a window. Run steer up in Herdr, or: {command}")
+            closed = "STEER-IT is not open with tabs. Run steer in a terminal first, then steer up again in another one."
+            raise SourceError(f"{tool} needs a tab. {why_not or closed} Or: {command}")
         control.DRIVERS[tool].available()
+    if tabs is not None and tabs.has(name, tool, Path(entry["folder"])):
+        print(f"{name} {control.HAS_A_TAB}{kept}")
+        return False
     state = copilot.state_of(name) if tool == "copilot" else "new"
     if state == "unknown":
         raise SourceError(
@@ -63,13 +75,13 @@ def _open(entry: dict[str, str], running: set[str]) -> bool:
         with contextlib.chdir(entry["folder"]):
             resolver.workspace(Path.cwd())
             print(f"{name} ran before. It opens again.")
-            return bool(control.open_again(name, tool, access))
-    if tool == "codex" and codex.runs_in(Path(entry["folder"]).resolve()):
+            return bool(control.open_again(name, tool, access, tabs))
+    if tool == "codex" and (codex.runs_in(Path(entry["folder"]).resolve()) or (tabs and tabs.by_hand(Path(entry["folder"])))):
         print(f"{name}: a Codex session runs in its folder already.{kept}")
         return False
     task = {option: entry[option] for option in TASK if option in entry}
     with contextlib.chdir(entry["folder"]):
-        if control.start(name, tool, access, **task):
+        if control.start(name, tool, access, **({"tabs": tabs} if tabs else {}), **task):
             raise SourceError(f"{tool} refused the start.")
     return False
 

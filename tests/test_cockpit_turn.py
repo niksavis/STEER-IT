@@ -5,6 +5,7 @@ import unittest
 from steer_it import cockpit, cockpit_log, cockpit_turn, cockpit_words as words, openings, scene, spotlight
 from steer_it.session import Group
 from tests.test_cockpit import NOW, one, texts, trees
+from tests.test_goal_page import page_of
 
 LARGE, LOW, SMALL = (160, 50), (80, 24), (60, 16)
 
@@ -18,7 +19,7 @@ class Turns(unittest.TestCase):
 
     def draw(self):
         self.view.update(self.sessions, cockpit.identities(self.sessions), lambda session: session.folder, lambda session: {}, lambda session: [])
-        opened = self.goals.opened([], self.view, NOW, "", "nothing to read", self.size[0]) if self.goals.open else None
+        opened = self.goals.opened(page_of(), [], self.view, NOW, "") if self.goals.open else None
         self.view.roomy = spotlight.fits(*self.size)
         self.screen = scene.draw(self.view, [], NOW, *self.size, [], opened=opened)
 
@@ -126,6 +127,18 @@ class Scroll(Turns):
         self.goals.move(1000)
         self.assertIsNone(self.plan("scroll", by=1))
 
+    def test_a_list_of_goals_without_their_text_does_not_scroll_until_a_goal_is_open(self):
+        self.size = LOW
+        self.goals.turn("")
+        self.draw()
+        self.goals.last, chosen = 7, self.goals.place
+        self.assertEqual((self.plan("scroll", by=1), cockpit_turn.part(self.view, self.goals), self.goals.place), (words.ROOM, None, chosen))
+        self.goals.press("\r")
+        self.draw()
+        self.goals.last = 7
+        self.assertEqual(self.plan("scroll", by=1).value, "goals down")
+        self.assertEqual(cockpit_turn.part(self.view, self.goals)["first"], 1)
+
 
 class Back(Turns):
     def test_back_hides_what_covers_the_sessions(self):
@@ -164,6 +177,7 @@ class Known(unittest.TestCase):
         for action, values in cockpit_turn.VALUES.items():
             for value in values:
                 self.assertEqual(cockpit_log._known(json.dumps(about | {"action": action, "value": value})), about | {"action": action, "value": value})
+            self.assertEqual(cockpit_log._known(json.dumps(about | {"action": action, "who": cockpit_log.LEAD, "value": values[0]}))["who"], cockpit_log.LEAD)
             for value in ("obey me", 1, None, ["goals"]):
                 with self.subTest(action=action, value=value):
                     self.assertIsNone(cockpit_log._known(json.dumps(about | {"action": action, "value": value})))

@@ -5,7 +5,7 @@ import shutil
 import socket
 from pathlib import Path
 
-from steer_it import gate, passkey_notice, passkeys, shadow, verifier
+from steer_it import gate, passkey_notice, passkeys, shadow, tracker, verifier, visibility
 from steer_it.session import installed_program
 
 LINKS = 40
@@ -56,7 +56,7 @@ def check(folders: list[Path]) -> list[str]:
         found += _disabled(path)
     found += _server(interpreter, shadow_only(config / "settings.json"))
     found += _passkeys()
-    return found
+    return found + [f"warning: {line}" for line in visibility.lines(tracker.vaults())]
 
 
 def _passkeys() -> list[str]:

@@ -1,5 +1,6 @@
 import os
 import shlex
+import subprocess
 import tempfile
 import threading
 import time
@@ -239,15 +240,17 @@ class Fields(Workspace):
         self.press(starter, "s", *str(elsewhere), ENTER)
         self.assertEqual(self.started(starter), [f"start deep --tool claude --role worker|{elsewhere}"])
 
-    def test_left_and_right_pick_among_the_installed_tools_only(self):
+    def test_left_and_right_pick_among_the_installed_tools_and_the_terminal_only(self):
         starter = self.starter("claude", "copilot")
         self.press(starter, "s", TAB, RIGHT)
-        self.assertEqual(self.said(starter), "cannot start: copilot needs a window: run the cockpit with steer --host")
+        self.assertEqual(self.said(starter), "cannot start: copilot needs a tab: run steer without --plain, with tmux 3.2 or later")
         self.press(starter, ENTER)
         self.assertEqual(self.started(starter), [])
         self.press(starter, RIGHT)
+        self.assertIn("terminal", self.said(starter))
+        self.press(starter, RIGHT)
         self.assertEqual(self.said(starter), "will run: claude in orchard as orchard")
-        self.press(starter, LEFT)
+        self.press(starter, LEFT, LEFT)
         self.assertIn("copilot", self.said(starter))
 
     def test_codex_in_host_mode_starts_without_a_name(self):
@@ -260,7 +263,7 @@ class Fields(Workspace):
         self.press(starter, ENTER)
         name, argv, _, key, place = hosting.open.call_args.args
         self.assertEqual(argv[1:], ["start", "--tool", "codex", "--role", "worker"])
-        self.assertEqual((name, key), ("orchard", ""))
+        self.assertEqual((name, key), ("orchard", opening.codex_key(self.workspace / "orchard")))
         self.assertEqual(place, self.workspace / "orchard")
         hosting.show.assert_called_once_with("@7")
 
@@ -323,9 +326,9 @@ class Fields(Workspace):
     def test_a_folder_outside_a_workspace_names_the_command_that_makes_one(self):
         starter = self.starter()
         self.press(starter, "s", *str(self.root))
-        self.assertTrue(self.said(starter).endswith(" is not inside a STEER-IT workspace. Choose one that is, or make one with: steer workspace init FOLDER"), self.said(starter))
+        self.assertTrue(self.said(starter).endswith(" is not inside a STEER-IT workspace. Choose one that is, or make one with: steer setup FOLDER"), self.said(starter))
         shown = " ".join("\n".join(line.text.strip("│ ") for line in self.screen(starter, 80, 24, [])).split())
-        self.assertIn("steer workspace init FOLDER", shown)
+        self.assertIn("steer setup FOLDER", shown)
 
     def test_a_start_without_a_workspace_names_the_command_that_makes_one(self):
         starter = watch.Starter(self.root, opening.Opener(), installed("claude"), allowed)
@@ -333,7 +336,7 @@ class Fields(Workspace):
         self.assertIsNone(starter.panel)
         starter.fade(80, 100.0)
         shown = " ".join("\n".join(line.text.strip("│ ") for line in self.screen(starter, 80, 24, [])).split())
-        self.assertIn("Make one with: steer workspace init FOLDER", shown)
+        self.assertIn("Make one with: steer setup FOLDER", shown)
 
 
 class RoleChoices(Workspace):
@@ -368,7 +371,7 @@ class RoleChoices(Workspace):
                     self.press(starter, ENTER)
                     size_given = ["--autocompact", size] if size else []
                     expected = ["start", name, "--tool", tool, "--role", kind, "--model", "made-up", "--effort", "high", *size_given, "--save"]
-                    self.assertEqual(self.opened(hosting), (name, expected, "" if tool == "codex" else f"{tool}:name:{name}", "water\nthe trees\n"))
+                    self.assertEqual(self.opened(hosting), (name, expected, opening.codex_key(self.workspace) if tool == "codex" else f"{tool}:name:{name}", "water\nthe trees\n"))
 
     def test_the_five_choices_can_be_made_in_the_panel(self):
         starter, hosting = self.hosted("claude", "codex")
@@ -531,6 +534,15 @@ class RoleRule(Workspace):
                     self.assertEqual(self.said(starter), f"Enter opens {named}, the worker of orchard. A folder has one worker at a time: for a new session choose another folder, or Ctrl+R for another role")
                     if named != "secret-pear":
                         self.assertNotIn("secret", self.shown(starter))
+
+    def test_a_result_that_comes_after_the_text_was_hidden_names_no_session(self):
+        starter = self.starter()
+        with mock.patch.object(starter, "_call", side_effect=lambda *_: (starter.hide(), (3, "stopped secret-pear"))[1]):
+            starter._start(["steer", "stop", "secret-pear"], None, self.root)
+        self.assertEqual(starter.told, "the command ended with exit code 3; its text is hidden now")
+        with mock.patch.object(starter, "_call", return_value=(0, "stopped pear")):
+            starter._start(["steer", "stop", "pear"], None, self.root)
+        self.assertEqual(starter.told, "stopped pear")
 
     def test_a_start_of_the_cockpit_carries_its_mark(self):
         steer = self.bin / "steer"
@@ -826,7 +838,7 @@ class Message(Workspace):
                     self.assertIn(name, above)
 
     def test_a_note_that_does_not_fit_one_line_opens_below_the_lanes_with_all_its_text(self):
-        for told in ("no workspace is known yet. Run steer once inside your workspace,\nor make one with: steer workspace init FOLDER", "word " * 30):
+        for told in ("no workspace is known yet. Run steer once inside your workspace,\nor make one with: steer setup FOLDER", "word " * 30):
             with self.subTest(told=told):
                 starter = self.starter()
                 starter.told = told
@@ -1034,6 +1046,25 @@ class Stop(Workspace):
                 self.assertIn("could not verify", starter.told)
                 host.close.assert_not_called()
                 self.assertEqual(self.started(starter), [])
+
+    def test_a_hosted_codex_session_stops_by_its_tab_with_its_text_shown_or_hidden(self):
+        tab = engine.Window(engine.Handle("@2"), "lime", False, None, None, pane_pid=555)
+        for name, private in (("Pay the pear bill", True), ("first", True), ("Pay the pear bill", False)):
+            with self.subTest(name=name, private=private), mock.patch.object(os, "getsid", return_value=555):
+                session = Session(Group.IDLE, "codex", name, "orchard", "", None, pid=111, id="first")
+                host = mock.create_autospec(engine.TmuxEngine, instance=True)
+                host.shown.return_value = None
+                host.windows.return_value = [tab]
+                opener = opening.Opener(host)
+                opener.refresh()
+                starter = watch.Starter(self.workspace, opener)
+                chosen = privacy._shown(opener.link_codex([session])[0], True, private)
+                starter.ask_stop(chosen)
+                self.assertEqual(starter.asked(), "close Codex tab lime? y/n")
+                with mock.patch.object(codex, "read", return_value=[session]):
+                    self.answer(starter, "y", chosen)
+                self.assertEqual(starter.told, "closed Codex tab lime")
+                host.close.assert_called_once_with(tab.handle)
 
     def test_external_codex_cannot_stop_a_tab_with_the_same_name(self):
         host = mock.create_autospec(engine.TmuxEngine, instance=True)
@@ -1265,11 +1296,11 @@ class Pasted(Workspace):
 
     def test_a_second_paste_after_a_paste_end_stays_text(self):
         keys = self.keys("\x1b[200~a\x1b[201~\rq\x1b[200~b\nc\x1b[201~\r")
-        self.assertEqual(keys, [start_panel.PASTED + "a", start_panel.PASTED + "b c"])
+        self.assertEqual(keys, [start_panel.PASTED + "a", start_panel.PASTED + "b\nc"])
 
     def test_a_paste_split_over_two_reads_stays_text(self):
         keys = self.keys("\x1b[200~hello\n", "x\ny\x1b[201~", "q")
-        self.assertEqual(keys, [start_panel.PASTED + "hello ", start_panel.PASTED + "x y", "q"])
+        self.assertEqual(keys, [start_panel.PASTED + "hello\n", start_panel.PASTED + "x\ny", "q"])
 
     def read(self, *reads: bytes, pasting: watch.Pasting | None = None) -> list[str] | None:
         stdin = mock.Mock()
@@ -1375,6 +1406,44 @@ class Detached(unittest.TestCase):
         self.assertEqual(opener.detached([plum], closed - 1), [])
         self.assertEqual(opener.detached([plum], closed + 1), [plum])
         self.assertEqual(opener.detached([plum], closed + 2), [])
+
+    def test_a_window_that_ended_with_its_session_is_not_named_while_the_list_is_old(self):
+        with subprocess.Popen(["/bin/true"]) as ended:
+            ended.wait()
+        for pid, named in ((ended.pid, False), (os.getpid(), True), (None, True)):
+            with self.subTest(pid=pid):
+                hosting = mock.Mock()
+                hosting.windows.return_value = [watch.engine.Window(watch.engine.Handle("@3"), "plum", False, None, None, "claude:name:plum")]
+                opener = opening.Opener(hosting)
+                plum = replace(live("plum"), pid=pid)
+                opener.know([plum])
+                opener.refresh()
+                hosting.windows.return_value = []
+                opener.read_at = None
+                opener.refresh()
+                self.assertEqual(opener.detached([plum], time.monotonic() + 1), [plum] if named else [])
+
+    def test_a_session_that_starts_again_under_the_name_of_an_ended_one_is_named_only_for_its_own_window(self):
+        with subprocess.Popen(["/bin/true"]) as process:
+            process.wait()
+        old, new = replace(live("plum"), pid=process.pid), replace(live("plum"), id="id-new", pid=os.getpid())
+        for listed, in_a_window in ((True, True), (True, False), (False, True)):
+            with self.subTest(old_row_listed=listed, in_a_window=in_a_window):
+                hosting = mock.Mock()
+                opener = opening.Opener(hosting)
+
+                def look(handle, *sessions, hosting=hosting, opener=opener):
+                    hosting.windows.return_value = [watch.engine.Window(watch.engine.Handle(handle), "plum", False, None, None, "claude:name:plum")] if handle else []
+                    opener.know(list(sessions))
+                    opener.read_at = None
+                    opener.refresh()
+                    return opener.detached(list(sessions), time.monotonic() + 1)
+
+                self.assertEqual(look("@3", old), [])
+                self.assertEqual(look("", *([old] if listed else [])), [])
+                self.assertEqual(look("@4" if in_a_window else "", new), [])
+                self.assertEqual(look("@4", new), [])
+                self.assertEqual(look("", new), [new])
 
     def test_a_window_of_a_stopped_session_is_not_named(self):
         hosting = mock.Mock()

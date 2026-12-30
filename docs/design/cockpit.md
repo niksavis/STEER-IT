@@ -8,12 +8,13 @@ A person looks at the cockpit for a second, also from across the room, and knows
 
 | Area | What it says |
 | --- | --- |
-| The first row | How many sessions need the person, asked, work or are idle. While no wait and no question is known, only the counts stand there. "Waits not known" stands beside them when STEER-IT knows that it cannot see: the sessions could not be read, a running gate server gives no answer, or no session gives a signal |
-| The top | A frame for the sessions that wait: number, name, how long, the question or the whole command, the reason, the task and the key that answers. Without a known wait and without a question, the number of sessions, or "Nobody is known to need you" while STEER-IT cannot see, in a frame without a signal color |
+| The first row | The words of the sign, then how many sessions work or are idle. "NOTHING WAITING" needs proof: each listed session was read, none waits or asked, and no wait in another STEER-IT is known, except in a trial. One wait has a name, "Orchestrator asks" or "Orchestrator is waiting". Several have a number, "3 waiting". Sessions without proof follow the known waits, "1 waiting, 2 not checked". An idle session has proof only when its last answer was read and any question mark in it stands at the end of its last line, or before a short choice such as "Yes or no." that ends the line. In a narrow window the number never gives way |
+| The top | A frame for the sessions that wait: number, name, how long, the question or the whole command, the reason, the task and the key that answers. The large sign says the words of the first row. For sessions that were not checked, it names them and says why, in a frame without a signal color |
+| The line of tabs | In the tab of a session, the words of the first row while the cockpit runs |
 | The sessions | One frame for each project in its own color. Each session has a number, name, tool, state, time in that state, task and last step. The time starts where the last unbroken bar of the timeline starts. The goal of the project stands after the word goal |
 | The timeline | One lane for each session on one axis, with the hours above and the legend beside it. The window is as short as the oldest bar allows, at most six hours |
 | The selected session | Its task, its last answer or calls, and when it worked |
-| Finished and next | What each project finished today, and what is ready to start |
+| Finished and next | What each project finished today, and its next task. With a goal of today, this is the first free record that the goal names or that is below a named one, by priority and then by age, also when it is in another project. A project without a tracker of its own uses the one of the workspace. When none is free, it says "the goal has no free record", but only when every tracker was read. Without a goal, it is the first record that is ready to start |
 | The usage | One bar for each limit of each tool, with a gap between the bars |
 | The last line | Only keys that work now |
 
@@ -37,6 +38,7 @@ The state that a person chose (view, selected session, open panel) is apart from
 - **No key allows a command.** `y` only opens the page where the passkey allows it.
 - **A number belongs to its session.** It stays when others end and after a restart of the cockpit. Ten minutes after its session ended, it is free again. When numbers moved less than 0.4 seconds ago, a typed digit means the session that the person saw.
 - **Nothing is guessed.** The cockpit never says that no session needs the person, because it cannot find each question in free text. A state that the tool does not report is `no signal`. A value that was not read yet says so. A time stands only where STEER-IT measured it.
+- **An ended session does not stay as a running one.** STEER-IT reads the list of Claude Code again when a session file changes, when the process of a listed session is gone, and at least every 30 seconds. "Still runs in the background" stands only for a session whose process is not known to be gone. The closed tab of an ended session does not count for a new session of the same name that has a tab of its own.
 - **Nothing is dropped.** What does not fit is counted, with the way to reach it.
 - **The view never moves by itself.** A session that starts to wait changes the top, not the place of the others.
 - **The terminal keeps its colors.** STEER-IT sets text colors only.
@@ -48,6 +50,10 @@ A session can hold several records. STEER-IT looks at the records in progress fi
 ## Sessions of another STEER-IT
 
 A test or a second installation can run its own STEER-IT with its own runtime folder. Its sessions get no number, card or lane here. The cockpit counts them in one line. When it cannot read where a session belongs, the session stays in view.
+
+When one of them waits, the sign counts it, the text at the sign gives its name, and a line above the last row says who waits, how to get there, and in which folder. The folder comes last, so that a narrow window cuts it before the way. The way is a command that works in any terminal, `claude attach` with the number of the session, or the window of the session itself. Further waits follow with their names.
+
+A STEER-IT whose runtime folder lies below the temporary folder is a trial. Nobody has to answer a trial, so its waits and its missing signals leave the sign alone. One quiet line names the trial sessions that wait, so that nothing is hidden. A low window gives its rows to the sessions of this cockpit: below 18 rows the quiet line goes, and below 14 rows both go. The first row still counts a real wait. A trial can then be out of sight. A long open question of STEER-IT itself can take the rows of both lines too. A real STEER-IT with its runtime folder in the temporary folder counts as a trial too, because the cockpit knows only the folder.
 
 ## What the person cannot do here yet
 

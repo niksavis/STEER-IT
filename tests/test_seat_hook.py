@@ -169,7 +169,7 @@ class Hook(unittest.TestCase):
         for name in ("SessionStart", "PreToolUse"):
             running, above = {100: 7}, [{"pid": 100, "pid_start": 7}]
             Path(self.folder, "steer-it", seat.FILE).unlink(missing_ok=True)
-            with self.subTest(event=name), mock.patch.object(seat, "started", side_effect=running.get), mock.patch.object(seat, "claude_process", side_effect=lambda _, above=above: above[-1]):
+            with self.subTest(event=name), mock.patch.multiple(seat, started=running.get, gone=lambda pid, running=running: pid not in running), mock.patch.object(seat, "claude_process", side_effect=lambda _, above=above: above[-1]):
                 seat_hook.answer(event("SessionStart"))
                 running.pop(100)
                 self.assertIn("EMPTY, since its process ended", seat.line(NOW))
@@ -198,7 +198,7 @@ class Hook(unittest.TestCase):
             name, parent = stats[pid]
             return f"{pid} ({name}) S {parent} " + " ".join(["0"] * 17) + f" {pid * 10} 0 0"
 
-        with mock.patch.object(seat, "Path", side_effect=lambda text: mock.Mock(read_text=lambda: stat(int(text.split("/")[2])))):
+        with mock.patch.object(seat, "Path", side_effect=lambda text: mock.Mock(read_text=lambda **_: stat(int(text.split("/")[2])))):
             self.assertEqual(seat.claude_process(30), {"pid": 20, "pid_start": 200})
             self.assertEqual(seat.claude_process(40), {})
 

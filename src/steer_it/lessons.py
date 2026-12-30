@@ -1,6 +1,7 @@
 import json
 import os
 import secrets
+import shlex
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,6 +16,10 @@ SCOPES = ("local", "basicly")
 PERSON = "person"
 FIELDS = ("what", "requirement", "enforcement", "record")
 NOT_IN_CODEX_OR_COPILOT = "Lessons are private: steer lessons does not run in a Codex or Copilot session."
+
+
+class NoLessons(SourceError):
+    pass
 
 
 def add(what: str, requirement: str, enforcement: str, record: str, scope: str) -> int:
@@ -49,7 +54,7 @@ def _root(start: Path) -> Path:
     resolver.refuse_two_folders(root, [resolver.LESSONS])
     folder = resolver.private_folder(root, resolver.LESSONS)
     if not folder.is_dir():
-        raise SourceError(f"this workspace has no folder for lessons. Make it with: steer workspace init {root}. It keeps what is there")
+        raise NoLessons(f"this workspace has no folder for lessons. Make it with: steer workspace init {shlex.quote(str(root))}. It keeps what is there")
     return folder
 
 

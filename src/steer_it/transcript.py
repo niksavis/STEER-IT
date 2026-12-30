@@ -1,7 +1,10 @@
 import json
+import os
 import re
+import unicodedata
 from collections.abc import Iterator
 from datetime import datetime
+from glob import escape
 from pathlib import Path
 
 from steer_it.masking import masked_lines
@@ -10,24 +13,45 @@ TAIL_BYTES = 1024 * 1024
 MARKDOWN_LEAD = re.compile(r"^(?:(?:[>#*-]+|\d+\.)\s+)+")
 AFTER_A_QUESTION = re.compile(r"[\s\"'”’»*_)\]]*$")
 IN_BRACKETS = re.compile(r"\s*\([^()]*\)$")
+ASKS_FOR = r"(?:(?:just|please)\s+)?(?:(?:say|answer|reply|type)\s+)?"
+SHORT_CHOICE = re.compile(rf"(?<=[?？])[*_]*\s+{ASKS_FOR}(?:yes\s+or\s+no|yes\s?/\s?no|y/n|[A-H](?:,\s?[A-H])*,?\s+or\s+[A-H])[.!]?[\s*_]*$", re.IGNORECASE)
 BOLD = re.compile(r"(?<!\*)\*\*(?!\*)")
 CHOICES, CHOICE_WORDS = 6, 4
 
 
-def newest_records(path: Path) -> Iterator[dict]:
-    try:
-        with path.open("rb") as transcript:
-            transcript.seek(max(0, path.stat().st_size - TAIL_BYTES))
-            lines = transcript.read().splitlines()
-    except OSError:
-        return
-    for line in reversed(lines):
+def claude_folder() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def conversation(folder: Path, identity: str) -> Path | None:
+    return next((folder / "projects").glob(f"*/{escape(identity)}.jsonl"), None)
+
+
+def newest_records(path: Path, most: int = TAIL_BYTES) -> Iterator[dict]:
+    for line in _newest_lines(path, most):
         try:
             record = json.loads(line)
         except ValueError:
             continue
         if isinstance(record, dict):
             yield record
+
+
+def _newest_lines(path: Path, most: int) -> Iterator[bytes]:
+    try:
+        with path.open("rb") as transcript:
+            place = transcript.seek(0, os.SEEK_END)
+            end = max(0, place - most)
+            rest = b""
+            while place > end:
+                start = max(end, place - TAIL_BYTES)
+                transcript.seek(start)
+                first, *lines = (transcript.read(place - start) + rest).split(b"\n")
+                yield from reversed(lines)
+                rest, place = first, start
+            yield rest
+    except OSError:
+        return
 
 
 def last_line(message: object) -> str:
@@ -55,7 +79,12 @@ def shown_question(message: str) -> str:
 
 
 def ends_with_a_question(line: str) -> bool:
-    return any(AFTER_A_QUESTION.sub("", text).endswith(("?", "？")) for text in (line, IN_BRACKETS.sub("", line.rstrip(" .*_"))))
+    return any(AFTER_A_QUESTION.sub("", text).endswith(("?", "？")) for text in (line, IN_BRACKETS.sub("", line.rstrip(" .*_")), SHORT_CHOICE.sub("", line)))
+
+
+def is_classed(line: str) -> bool:
+    marked = any("QUESTION MARK" in unicodedata.name(letter, "") for letter in line)
+    return bool(line.strip()) and (not marked or ends_with_a_question(line))
 
 
 def _question_at(written: list[str]) -> int | None:

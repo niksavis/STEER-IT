@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from steer_it import processes, seen
-from steer_it.session import SourceError, checked_name, private, state_folder
+from steer_it.session import SourceError, checked_name, not_started, private, state_folder
 
 STATES = ("pending", "starting", "active", "failed", "ending", "ended")
 MOVES = {
@@ -31,6 +31,10 @@ Step = tuple[str, str, Callable[[], None]]
 
 
 class LifecycleError(SourceError):
+    pass
+
+
+class GitNotStarted(LifecycleError):
     pass
 
 
@@ -234,8 +238,8 @@ def linked_worktree(folder: str) -> Path:
             timeout=30,
             stdin=subprocess.DEVNULL,
         )
-    except FileNotFoundError:
-        raise LifecycleError("git is not on PATH, so STEER-IT cannot tell a linked worktree. Install git") from None
+    except OSError as error:
+        raise GitNotStarted(not_started("git", error, "git is not on PATH, so STEER-IT cannot tell a linked worktree. Install git")) from None
     lines = result.stdout.splitlines()
     if result.returncode != 0 or len(lines) != 3:
         raise LifecycleError(f"{folder} is not in a git repository. Start in a linked worktree, or leave out --ends-worktree")
@@ -267,7 +271,7 @@ def ancestors(pid: int) -> list[int]:
     found = []
     while pid > 1 and len(found) < 64:
         try:
-            pid = int(Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rpartition(")")[2].split()[1])
+            pid = int(Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace").rpartition(")")[2].split()[1])
         except (OSError, ValueError, IndexError):
             break
         found.append(pid)
@@ -406,7 +410,7 @@ def _is_booked(text: str) -> bool:
 
 def _started(pid: int) -> float | None:
     try:
-        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
         boot = next(line for line in Path("/proc/stat").read_text(encoding="utf-8").splitlines() if line.startswith("btime "))
     except (OSError, StopIteration):
         return None

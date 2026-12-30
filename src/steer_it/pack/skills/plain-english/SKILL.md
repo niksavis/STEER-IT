@@ -1,0 +1,84 @@
+---
+name: plain-english
+description: 'Writes plain prose: READMEs, docs pages, design docs, release notes. Use when writing or editing text for a reader, or to remove signs of AI writing.'
+---
+# Plain English
+
+Write prose that a reader with a different first language and culture understands on the first pass. The skill covers a README, a landing page, a release note, a design document, a commit body, a tracker record and an error message.
+
+## Rules
+
+Write mostly in the style of ASD-STE100 Simplified Technical English:
+
+- **One word, one meaning.** A synonym reads as a second thing.
+- **Active voice.** "The gate refused the commit", not "the commit was refused".
+- **One fact in each short sentence.** Split a sentence that carries two facts into two sentences, instead of joining them with a dash, a colon or a semicolon. Keep a longer sentence when it carries one fact that needs its words. A hard word limit makes the text choppy.
+- **Keep `a`, `an`, `the` and `that`.** Without them the reader reads the sentence twice.
+- **Three nouns together at most.** "the cost of a lane", not "lane token cost floor".
+- **No idiom, slang or metaphor**, unless this repository defines the term. Idiom does not survive translation.
+- **No `-ing` verb where a plain verb works.** "the gate refuses", not "the gate is refusing".
+- **Write an abbreviation in full the first time.**
+- **Put bad news first.** A correction, a limit, an overrun or a broken assumption goes above the good news.
+- **Mark every number as measured, sourced or assumed.** Name the command for a measured number and the source for a sourced one.
+- **Use the real name.** Write the real file, flag, command or symbol, not a description of it.
+- **Use the short, everyday word.** "use", not "utilize" or "leverage".
+- **Put the condition before the instruction**, and the warning before the step it guards.
+- **Keep "only" and "not" next to the word they change.**
+- **Make every "it", "they" and "this" point at one thing.** Do not let "this" or "which" point at a whole clause.
+- **No slash and no "(s)".** Write "and" or "or", and write the plural.
+- **Never "simply", "easy" or "quickly" in a procedure.** The reader who struggles reads it as blame.
+- **Be specific.** Not "schema changes can cause issues", but "a column rename fails the build".
+- **Hedge once.** Write "may" one time where it is true. This does not replace the measured, sourced or assumed mark, or the word "unknown".
+
+## Pick the document mode first
+
+One document has one mode. Do not mix modes. Split the document and link the parts.
+
+| Mode | Purpose | Write |
+| --- | --- | --- |
+| Tutorial | Learn by doing | Say what the learner builds. Each step shows a visible result, and you say what the learner sees. Explanation gets one clause and a link. |
+| How-to | Steps to a goal | Action only. Assume the reader is competent. Allow forks. Name the guide by its task. |
+| Reference | Facts to look up | Describe only. Be dry and complete. Follow the structure of the thing that you describe. |
+| Explanation | Why it is so | One bounded topic. Give the design decisions, history, limits and alternatives. An opinion goes here and nowhere else. |
+
+A pull request body, a commit body and a tracker record have no mode, but every other rule applies to them. A pull request body is a short briefing that a reviewer reads first. Link a long log instead of pasting it.
+
+## Delete marketing
+
+| Delete | Write |
+| --- | --- |
+| `Four pillars, not a bundle of files` | `Four pillars` |
+| `Read the design, not just the pitch` | `Read the design` |
+| `One command, into any git repo` | `Install into any git repo` |
+| `The process is code, and so is the enforcement` | `The workflow and the gates are code` |
+| `What is unusual here is that …` | the fact |
+
+The pattern is **"X, not Y"**. Test it: name Y and ask who believed it.
+
+- **Keep it when Y is a misreading that a careful reader would make.** "A lane claim is a lease, not ownership" removes an error.
+- **Delete it when Y is a strawman, an unnamed competitor or nothing.** Then it only adds emphasis.
+- **In a title, delete it almost always.** A title names the section.
+
+Also delete the signs of machine-written text. The [AI patterns](references/ai-patterns.md) list them: filler words, empty "-ing" endings, "serves as", forced groups of three, chatbot openers and closers, and a generic conclusion.
+
+Also delete:
+
+- A comma that joins a second clause to a title to make it sound important. Put that clause in the body.
+- `Plenty of projects …`, `What is unusual …`, `The only harness that …`. A comparison is a claim and needs evidence. Measure it or delete it.
+
+## Structure
+
+| Form | Use |
+| --- | --- |
+| Table | Compares two or more things |
+| List | Counts things |
+| Code block | Real output that you copied, never output that you imagined |
+| Paragraph | Explains one thing |
+
+A paragraph that describes a shape does not show it. Draw the shape.
+
+## Before you commit the text
+
+1. Read each sentence as a person with a different first language. Replace a word that works only in your culture.
+2. Check each claim. Every quoted command must exist, every path must resolve, and every transcript must be one you ran.
+3. Scan the text for the [AI patterns](references/ai-patterns.md) and rewrite each match.

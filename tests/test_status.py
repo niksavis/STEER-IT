@@ -7,7 +7,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
-from steer_it import claude, facts, needs, seen, state, status
+from steer_it import claude, facts, half_way, needs, seen, state, status
 from steer_it.session import Group, Session
 
 NOW = 1_800_000_000
@@ -45,6 +45,16 @@ class Status(unittest.TestCase):
         self.assertIn("differs, the vendor state wins", lines[0])
         self.assertEqual(lines[1].split("; reported needs-you")[0], "claude pear: vendor needs-you")
         self.assertNotIn("differs", lines[1])
+
+    def test_a_session_whose_restart_stopped_half_way_names_the_command_that_goes_on(self):
+        place = state.state_folder() / half_way.FOLDER / "0a1b.json"
+        place.parent.mkdir(parents=True)
+        place.write_text(json.dumps(half_way.note("0a1b", "red plum", "/orchard", [1, "1"]) | {"by": None}))
+        with mock.patch.object(claude, "running", return_value=None):
+            left = half_way.with_waiting([session("claude", Group.IDLE, "0c0d", name="pear")])
+        lines = status.report([(one, one) for one in left], {}, NOW).splitlines()
+        self.assertNotIn("half way", lines[0])
+        self.assertIn("claude red plum: vendor needs-you; its restart stopped half way and the conversation is saved, go on in a terminal with: steer restart 'red plum'; reported nothing", lines[1])
 
     def test_a_session_without_a_report_and_a_report_without_a_session(self):
         self.save("gone", "idle", waiting="nothing")

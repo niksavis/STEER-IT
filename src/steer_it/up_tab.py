@@ -1,0 +1,118 @@
+import contextlib
+import os
+import subprocess
+from collections.abc import Iterator
+from pathlib import Path
+
+from steer_it import claude, codex, engine, herdr, host_tab, kept_tabs, opening
+from steer_it.session import SourceError
+
+FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
+SILENT = "The tabs of STEER-IT did not answer: {error}"
+FOLDERS = ("HOME", *herdr.PASSED_ON)
+OTHER_FOLDERS = "The running STEER-IT has another value of {names} than this terminal, so steer up opens nothing in its tabs. Run steer up in a tab of STEER-IT to use the value there."
+NO_FOLDER = "STEER-IT cannot open here, because {error}."
+
+
+class Tabs:
+    def __init__(self, hosting: engine.TmuxEngine) -> None:
+        self.hosting = hosting
+
+    def has(self, name: str, tool: str, folder: Path) -> bool:
+        with _told():
+            return self._has(key(name, tool, folder)) or self._came_back(name, tool, folder)
+
+    def by_hand(self, folder: Path) -> bool:
+        with _told():
+            return self._has(opening.codex_key(folder))
+
+    def start(self, name: str, tool: str, argv: list[str], approves: bool = False) -> bool:
+        return self._open(name, key(name, tool, Path.cwd()), argv, {engine.HOSTED: "1"}, codex.APPROVES_HERE if approves else "")
+
+    def attach(self, name: str, tool: str, argv: list[str]) -> bool:
+        return self._open(name, key(name, tool, Path.cwd()), argv, {})
+
+    def show(self, name: str) -> bool:
+        if (known := claude.in_background(name)) is None:
+            return False
+        session, attached, pid = known
+        with _told():
+            if self._has(opening.started_key("claude", name), f"claude:{attached}"):
+                return False
+        try:
+            if host_tab.of(session, attached, name, pid):
+                return False
+        except host_tab.SeveralTabs:
+            return False
+        return self._open(name, f"claude:{attached}", ["claude", "attach", attached], {})
+
+    def _open(self, name: str, wanted: str, argv: list[str], env: dict[str, str], note: str = "") -> bool:
+        with _told(), self.hosting.turn():
+            if self._has(wanted):
+                return False
+            handle = self.hosting.open(name, argv, env, wanted, Path.cwd())
+            if note:
+                with contextlib.suppress(*FAILED):
+                    self.hosting.note(handle, note)
+        return True
+
+    def _came_back(self, name: str, tool: str, folder: Path) -> bool:
+        kept = kept_tabs.opened(kept_tabs.identity(self.hosting)) if kept_tabs.can_keep() else []
+        there = {window.handle for window in self.hosting.windows() if not window.ended}
+        return any(tab.handle in there and fits(tab, name, tool, folder) for tab in kept)
+
+    def _has(self, *wanted: str) -> bool:
+        return any(window.key in wanted and not window.ended for window in self.hosting.windows())
+
+
+def of_steer_it() -> tuple[Tabs | None, str]:
+    try:
+        hosting = engine.TmuxEngine(engine.folder())
+    except FAILED as error:
+        return None, NO_FOLDER.format(error=error)
+    try:
+        if not hosting.socket.exists() or not hosting.running():
+            return None, ""
+        if herdr.inside() and os.getsid(0) not in {window.pane_pid for window in hosting.windows()}:
+            return None, ""
+        others = other_folders(hosting)
+    except FAILED as error:
+        return None, f"{SILENT.format(error=_words(error))}."
+    return (None, OTHER_FOLDERS.format(names=" and ".join(others))) if others else (Tabs(hosting), "")
+
+
+def other_folders(hosting: engine.TmuxEngine) -> list[str]:
+    return [name for name in FOLDERS if hosting.given(name) != os.environ.get(name, "")]
+
+
+def key(name: str, tool: str, folder: Path) -> str:
+    return opening.codex_key(folder, name) if tool == "codex" else opening.started_key(tool, name)
+
+
+def due(tabs: Tabs | None) -> list[kept_tabs.Tab]:
+    if not kept_tabs.can_keep():
+        return []
+    with _told():
+        return kept_tabs.due(kept_tabs.identity(tabs.hosting) if tabs else "")
+
+
+def fits(tab: kept_tabs.Tab, name: str, tool: str, folder: Path) -> bool:
+    if tab.tool != tool:
+        return False
+    if tool != "codex":
+        in_full = tab.key.startswith(f"{tool}:name:")
+        return in_full and tab.key == key(name, tool, folder) or tab.name == (name if in_full else engine.printable(name))
+    named = tab.key.startswith(opening.CODEX_ENTRY) and not tab.key.endswith(":")
+    return tab.key == key(name, tool, folder) if named else bool(tab.place) and Path(tab.place).resolve() == folder.resolve()
+
+
+@contextlib.contextmanager
+def _told() -> Iterator[None]:
+    try:
+        yield
+    except FAILED as error:
+        raise SourceError(SILENT.format(error=_words(error))) from None
+
+
+def _words(error: Exception) -> str:
+    return f"tmux gave no answer in {engine.WAIT} seconds" if isinstance(error, subprocess.TimeoutExpired) else str(error)

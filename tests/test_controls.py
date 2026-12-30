@@ -13,19 +13,39 @@ from pathlib import Path
 from types import ModuleType
 from unittest import mock
 
-from steer_it import cli, cockpit, controls, engine, mouse, openings, start_panel, watch
+from steer_it import cli, cockpit, controls, engine, goal_form, goals, mouse, openings, start_panel, watch
 
 SOURCE = Path(controls.__file__).resolve().parent
 KEYS = {
     "Up": cockpit.UP, "Down": cockpit.DOWN, "Left": start_panel.LEFT, "Right": start_panel.RIGHT, "PgUp": (cockpit.PAGE_UP,), "PgDn": (cockpit.PAGE_DOWN,),
     "Home": cockpit.HOME, "End": cockpit.END, "Enter": start_panel.ENTER, "Tab": ("\t",), "Shift+Tab": (start_panel.BACK_TAB,), "Space": (" ",), "Esc": ("\x1b",),
-    "Del": ("\x1b[3~",), "Backspace": start_panel.ERASE, "Ctrl+U": ("\x15",), "Ctrl+R": ("\x12",), "F6": ("\x1b[17~",), "F12": ("\x1b[24~",),
+    "Del": ("\x1b[3~",), "Backspace": start_panel.ERASE, "Ctrl+U": ("\x15",), "Ctrl+R": ("\x12",), "F6": ("\x1b[17~",), "F7": ("\x1b[18~",), "F12": ("\x1b[24~",),
 }
 IN_WORDS = {
     "click on a session", "double click on a session", "click on a key name", "wheel", "click on a tab", "click", "a character", "a pasted text",
     "any key", "any other key", "Ctrl+C", "F9", "F10",
 }
 BRANCHES = {
+    ("goal_form.Form.press", "key == ESCAPE"): "goal-close",
+    ("goal_form.Form.press", "key in ENTER"): "goal-check",
+    ("goal_form.Form.press", "key in (TAB, BACK_TAB)"): "goal-field",
+    ("goal_form.Form.press", "key in (TAB, BACK_TAB) / key == TAB"): "goal-field",
+    ("goal_form.Form.press", "key in cockpit.UP + cockpit.DOWN"): "goal-line",
+    ("goal_form.Form.press", "key in cockpit.UP + cockpit.DOWN / key in cockpit.DOWN"): "goal-line",
+    ("goal_form.Field.press", "self.choices / key in RIGHT"): "goal-choice",
+    ("goal_form.Field.press", "self.choices / key in LEFT"): "goal-choice",
+    ("goal_form.Field.press", "not (self.choices) / key in ERASE and self.at"): "goal-erase",
+    ("goal_form.Field.press", "not (self.choices) / key == DELETE"): "goal-erase",
+    ("goal_form.Field.press", "not (self.choices) / key == CLEAR"): "goal-erase",
+    ("goal_form.Field.press", "not (self.choices) / key in LEFT + RIGHT"): "goal-caret",
+    ("goal_form.Field.press", "not (self.choices) / key in LEFT + RIGHT / key in RIGHT"): "goal-caret",
+    ("goal_form.Field.press", "not (self.choices) / key in (*cockpit.HOME, *cockpit.END)"): "goal-caret",
+    ("goal_form.Field.press", "not (self.choices) / key in (*cockpit.HOME, *cockpit.END) / key in cockpit.HOME"): "goal-caret",
+    ("goal_form.Form._answered", "key == 'y'"): "goal-yes",
+    ("goal_form.Form._answered", "key == 'y' and self.blocked"): "goal-yes",
+    ("goal_form.Form._answered", "key == 'y' and self.proposal is not None and (not self.is_read)"): "goal-yes",
+    ("goal_form.Form._answered", "key == 'n' and self.proposal is not None"): "proposal-no",
+    ("goal_form.Form._answered", "key in (ESCAPE, 'n')"): "goal-no",
     ("cockpit.View.press", "key in UP or key in DOWN"): "choose-near",
     ("cockpit.View.press", "key in UP or key in DOWN / rows / not (place is None) / key in UP"): "choose-near",
     ("cockpit.View.press", "key in (PAGE_UP, PAGE_DOWN) and rows"): "choose-page",
@@ -44,6 +64,9 @@ BRANCHES = {
     ("cockpit.View.press", "key == 'e'"): "ended",
     ("consent.Asking.press", "pressed != NO or not self.open()"): "question-no question-no-more",
     ("openings.Goals.press", "key in LEFT_RIGHT"): "goals-project",
+    ("openings.Goals.press", "key in ('\\r', '\\n')"): "goals-open-one",
+    ("openings.Goals.press", "key in ways / key in (*cockpit.UP, *cockpit.DOWN)"): "goals-line",
+    ("openings.Goals.press", "key in ways / key in cockpit.HOME"): "goals-end",
     ("openings.Goals.press", "key in LEFT_RIGHT / key in LEFT_RIGHT[2:]"): "goals-project",
     ("start_panel.Panel.press", "key == ESCAPE"): "panel-cancel",
     ("start_panel.Panel.press", "key in ENTER"): "panel-start panel-worker",
@@ -70,6 +93,9 @@ BRANCHES = {
     ("watch._watch", "key == consent.KEY and (asks or not goals.open)"): "question-yes activity-on activity-off",
     ("watch._watch", "key == team.ALL_KEYS and (not goals.open)"): "all-keys",
     ("watch._watch", "key == passkey_notice.KEY and confirmable"): "passkeys goals-others",
+    ("watch._watch", "key == exchange_notice.KEY and holding"): "let-go-on goals-others",
+    ("watch._watch", "key == goal_propose.KEY and proposed"): "read-proposal goals-others",
+    ("watch._watch", "key == ESCAPE and level == 'goals' and goals.leave()"): "goals-close",
     ("watch._watch", "key == 'b' or (key == ESCAPE and level == 'goals')"): "goals-open goals-close",
     ("watch._watch", "key == ESCAPE and level == 'screen'"): "screen-close",
     ("watch._watch", "key == ' ' and view.big and (not goals.open) and (not reading)"): "cards-or-board",
@@ -88,19 +114,21 @@ BRANCHES = {
     ("watch.Starter.press", "self.stopping is not None / key == 'y' and self._too_soon()"): "stop-yes",
     ("watch.Starter.press", "self.stopping is not None / key == 'y'"): "stop-yes",
     ("watch.Starter.press", "panel is None / key != 's'"): "new-session goals-others",
-    ("watch.Starter.swallows", "self.stopping is not None or self.panel is not None or key not in ANSWERS or (time.monotonic() - self.closed_at >= SWALLOW_FOR)"): "late-answer",
+    ("watch.Starter.swallows", "self.mode or key not in ANSWERS or time.monotonic() - self.closed_at >= SWALLOW_FOR"): "late-answer",
     ("cockpit_rules.Rules.key", "now - self.drawn_at < HOLD_BACK_FOR / return key in STILL_WORK"): "front-page quit",
     ("cockpit_rules.Rules.key", "now - self.drawn_at < HOLD_BACK_FOR / self.held_back = self.held_back or key not in STILL_WORK"): "front-page quit",
 }
 GIVE_NO_MEANING = {"watch.Aim.pressed", "watch.Digits.pressed"}
 READ_ANOTHER_WAY = {
-    "mouse.Mouse.act: EVENT.fullmatch(token)", "mouse.is_event: token.startswith('\\x1b[<')", "openings.Goals.press: key in step", "openings.Goals.press: step[key]",
+    "goal_form.Form._answered: key in steps", "goal_form.Form._answered: steps[key]", "goal_form.opened: KEYS[key]", "goal_form.Field.put: self.text[:self.at] + text", "goal_form.Field.put: len(text)", "watch.Starter._fill: key.startswith(start_panel.PASTED)", "watch.Starter._fill: key.removeprefix(start_panel.PASTED)", "goal_form.Field.press: len(key)", "goal_form.Field.press: key.isprintable()", "watch._watch: key in goal_form.KEYS",
+    "mouse.Mouse.act: EVENT.fullmatch(token)", "mouse.is_event: token.startswith('\\x1b[<')", "openings.Goals.press: key in pages", "openings.Goals.press: key in ways", "openings.Goals.press: pages[key]", "openings.Goals.press: ways[key]",
     "start_panel.Panel._folder: self.typed = key", "start_panel._typed: key not in allowed", "start_panel._typed: key.isprintable()", "start_panel._typed: len(key)",
     "start_panel._typed: text + key", "watch.Digits.key: self.typed + digit", "watch.Starter.press: key.removeprefix(start_panel.PASTED)", "watch.Starter.press: key.startswith(start_panel.PASTED)",
 }
-SCROLLS_GOALS = "goals-line goals-page goals-end goals-project"
+SCROLLS_GOALS = "goals-open-one goals-line goals-page goals-end goals-project"
+CHANGES_GOALS, READS_ON = "goals-add goals-change goals-finish", "goal-read"
 MOUSE = {"wheel": "choose-wheel goals-line keys-click", "open": "open goals-click", "key": "press-by-click goals-others", "row": "choose-click goals-click"}
-TMUX = {"F6": "tab-waiting", "F9": "tab-near", "F10": "tab-near", "F12": "tab-cockpit", "MouseDown1Status": "tab-click", "DoubleClick1Status": "tab-click", "TripleClick1Status": "tab-click"}
+TMUX = {"F6": "tab-waiting", "F7": "tab-scroll docked-scroll", "F9": "tab-near", "F10": "tab-near", "F12": "tab-cockpit", "MouseDown1Status": "tab-click", "DoubleClick1Status": "tab-click", "TripleClick1Status": "tab-click"}
 READS_THE_KEYBOARD = {"watch._pressed", "watch._until_released"}
 ROWS = {action.name: action for action in controls.ACTIONS}
 
@@ -327,8 +355,19 @@ class TestEachKeyHasAnEntry(unittest.TestCase):
     def test_each_key_that_tmux_takes_has_an_entry(self):
         self.assertEqual(set(re.findall(r"^bind \{table\} (\S+)", engine.KEY_TABLES + engine.TOGGLE, re.MULTILINE)), set(TMUX))
 
+    def test_the_keys_that_change_a_goal_are_the_ones_of_the_form(self):
+        self.assertEqual(set(goal_form.KEYS), {token for name in CHANGES_GOALS.split() for token in tokens_of(name)})
+        every = {token for name in ROWS for token in tokens_of(name)}
+        moves = set()
+        for key in every - tokens_of("goal-yes") - tokens_of("goal-no") - tokens_of("proposal-no"):
+            form = goal_form.Form(goal_form.ADD, Path(), goals.History(), [], asks=True, page=3, last=9)
+            form.scroll = 4
+            form.press(key)
+            moves |= {key} if form.scroll != 4 else set()
+        self.assertEqual(moves, tokens_of(READS_ON))
+
     def test_each_entry_is_named_by_the_code_or_has_no_key_of_its_own(self):
-        named = {name for names in [*BRANCHES.values(), *MOUSE.values(), *TMUX.values(), SCROLLS_GOALS] for name in names.split()}
+        named = {name for names in [*BRANCHES.values(), *MOUSE.values(), *TMUX.values(), SCROLLS_GOALS, CHANGES_GOALS, READS_ON] for name in names.split()}
         self.assertEqual(named - set(ROWS), set())
         self.assertEqual({name for name, row in ROWS.items() if name not in named and not set(row.keys) <= IN_WORDS}, set())
         self.assertEqual({key for row in ROWS.values() for key in row.keys if len(key) > 1} - set(KEYS) - IN_WORDS, set())

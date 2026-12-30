@@ -22,7 +22,9 @@ root, words = Path({root!r}), sys.argv[1:]
 if words[0] == "agents":
     print(json.dumps([json.loads(each.read_text()) for each in (root / "listed").glob("*.json")]))
 elif words[0] == "session":
-    (root / "listed" / f"{{os.getpid()}}.json").write_text(json.dumps({{"pid": os.getpid(), "sessionId": words[1], "name": words[2], "kind": "interactive", "status": "busy", "cwd": str(root)}}))
+    beside = root / f"listed-{{os.getpid()}}"
+    beside.write_text(json.dumps({{"pid": os.getpid(), "sessionId": words[1], "name": words[2], "kind": "interactive", "status": "busy", "cwd": str(root)}}))
+    beside.replace(root / "listed" / f"{{os.getpid()}}.json")
     sys.exit(subprocess.run(words[3:]).returncode)
 else:
     with (root / "calls").open("a") as out:
@@ -118,7 +120,7 @@ class WhoStops(unittest.TestCase):
 
     def test_a_cockpit_is_known_by_its_own_program_and_not_by_a_word(self):
         python = "/usr/bin/python3"
-        for words in (["steer"], ["/bin/steer", "watch"], [python, "/bin/steer", "watch"], [python, "-m", "steer_it"], [python, "-X", "dev", "-B", "-m", "steer_it", "watch"], ["steer", "--host"]):
+        for words in (["steer"], ["/bin/steer", "watch"], [python, "/bin/steer", "watch"], [python, "-m", "steer_it"], [python, "-X", "dev", "-B", "-m", "steer_it", "watch"], ["steer", "--host"], ["steer", "--plain"]):
             with self.subTest(words=words):
                 self.assertIn(caller._command(words), caller.COCKPITS)
         for words in ([], ["vim", "steer"], ["cat", "-m", "steer_it"], [python], [python, "notes.py", "steer"], [python, "-c", "pass", "steer"], ["steer", "stop", "plum"]):

@@ -10,17 +10,18 @@ from glob import escape
 from itertools import islice
 from pathlib import Path
 
-from steer_it import asked, beside, beside_build, consent, facts, state as saved_state
+from steer_it import asked, beside, beside_build, bring, consent, facts, state as saved_state
 from steer_it.masking import masked_lines
 from steer_it.open_question import OpenQuestions
-from steer_it.session import Call, Group, Kind, Latest, Session, SourceError, environment, prompt_text, run_as_itself, run_tool, tokens
-from steer_it.transcript import last_lines, newest_records, part, shown_line, time_of
+from steer_it.session import Call, Group, Kind, Latest, Session, SourceError, environment, not_started, prompt_text, run_as_itself, run_tool, tokens
+from steer_it.transcript import claude_folder, conversation, last_lines, newest_records, part, shown_line, time_of
 
 COMMAND = ["claude", "agents", "--json"]
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 TIMEOUT_SECONDS = 20
 LISTED_WITHIN = 10
 BUSY = "busy"
+UNSAID = "open the session to see why, no reason given"
 WAITS_FOR_A_SCRIPT = "Poll"
 PERMISSION, INPUT = "permission prompt", "input needed"
 CARRIERS = ("Agent", "Task", "Workflow", "REPL", WAITS_FOR_A_SCRIPT)
@@ -45,7 +46,7 @@ def live_identities() -> list[Session]:
 
 def read() -> list[Session]:
     questions = asked.read()
-    tasks = {identity for (tool, identity), told in saved_state.reported().items() if tool == "claude" and told.get("item")}
+    tasks = {identity for (tool, identity), told in saved_state.as_saved().items() if tool == "claude" and told.get("item")}
     return [session for entry in _entries(every=True) if (session := _session(entry, questions, tasks))]
 
 
@@ -98,7 +99,7 @@ def open_here(name: str, prompt: str | None = None, hooks: str | None = None, **
 
 
 def added_text(given: str) -> str:
-    return given.replace(facts.NOTICE, "").replace(TRUN, "").strip()
+    return given.replace(facts.NOTICE, "").replace(TRUN, "").replace(bring.TOLD, "").strip()
 
 
 def _options(name: str, prompt: str | None, system: str | None = None, **chosen: str | None) -> list[str]:
@@ -147,8 +148,17 @@ def pid(name: str) -> int | None:
     return int(found[0]["pid"]) if len(found) == 1 else None
 
 
+def in_background(name: str) -> tuple[str, str, int] | None:
+    found = _in_background(name)
+    return (str(found[0]["sessionId"]), str(found[0]["id"]), int(found[0]["pid"])) if len(found) == 1 else None
+
+
+def _in_background(name: str) -> list[dict]:
+    return [entry for entry in _named(name) if entry.get("kind") == "background" and entry.get("id")]
+
+
 def _background(name: str) -> dict:
-    found = [entry for entry in _named(name) if entry.get("kind") == "background" and entry.get("id")]
+    found = _in_background(name)
     if len(found) != 1:
         raise SourceError(f"{len(found)} running background sessions have the name {name}. Run: claude agents")
     return found[0]
@@ -169,8 +179,9 @@ def _entries(timeout: float = TIMEOUT_SECONDS, every: bool = False) -> list[dict
         result = subprocess.run(
             [*COMMAND, *(["--all"] if every else [])], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, env=environment()
         )
-    except FileNotFoundError:
-        raise NotInstalled("claude is not on PATH. Install Claude Code or add it to PATH.") from None
+    except OSError as error:
+        kind = NotInstalled if isinstance(error, FileNotFoundError) else SourceError
+        raise kind(not_started("claude", error, "claude is not on PATH. Install Claude Code or add it to PATH.")) from None
     except subprocess.TimeoutExpired:
         raise SourceError(f"claude agents --json gave no answer in {timeout} seconds.") from None
     if result.returncode != 0:
@@ -194,9 +205,9 @@ def _session(entry: dict, questions: dict[str, str], tasks: set[str]) -> Session
         return replace(_build(entry, Group.STOPPED, f"{resume}  or  claude rm {session_id}", _started(entry), {}), resume_with=resume)
     about = saved(entry["pid"], str(entry.get("sessionId")))
     if entry.get("waitingFor") or entry.get("status") == "waiting" or (blocked and entry.get("status") != "idle"):
-        reason = str(entry.get("waitingFor") or "blocked, no reason given")
+        reason = str(entry.get("waitingFor") or UNSAID)
         session = _build(entry, Group.WAITING, reason, _status_since(about), about)
-        return replace(session, asked=questions.get(str(entry.get("sessionId")), ""), open_call=_open_call(entry, reason) if consent.read_answers() else "")
+        return replace(session, asked=questions.get(str(entry.get("sessionId")), ""), open_call=_open_call(entry, reason) if consent.read_answers() else "", question=_question_that_stands(entry) if reason == UNSAID else "")
     if entry.get("status") == "idle":
         return _with_question(entry, _build(entry, Group.IDLE, shown_line(_last_message(entry)), _status_since(about), about))
     if entry.get("status") == "busy":
@@ -208,10 +219,15 @@ def _session(entry: dict, questions: dict[str, str], tasks: set[str]) -> Session
     return None
 
 
+def _question_that_stands(entry: dict) -> str:
+    path = conversation(_config(), str(entry["sessionId"])) if consent.read_answers() and entry.get("sessionId") else None
+    return OPEN.standing(path) if path else ""
+
+
 def _with_question(entry: dict, session: Session) -> Session:
     if not consent.read_answers() or not entry.get("sessionId"):
         return session
-    path = next((_config() / "projects").glob(f"*/{escape(str(entry['sessionId']))}.jsonl"), None)
+    path = conversation(_config(), str(entry["sessionId"]))
     question, at = OPEN.of(path, session.group is Group.IDLE) if path else ("", None)
     return replace(session, question=question, question_at=at, question_read=path is not None)
 
@@ -236,7 +252,7 @@ def _kind(entry: dict, about: dict) -> Kind:
 
 
 def _config() -> Path:
-    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    return claude_folder()
 
 
 def _status_since(about: dict) -> float | None:
@@ -246,12 +262,30 @@ def _status_since(about: dict) -> float | None:
         return None
 
 
+def has_conversation(session_id: str) -> bool:
+    return conversation(_config(), session_id) is not None
+
+
+def opened(entry: dict, session_id: str) -> bool:
+    return bool(session_id and entry.get("sessionId") == session_id and entry.get("pid") and entry.get("status"))
+
+
 def saved(pid: object, session_id: str) -> dict:
+    found = _saved(pid)
+    return found if found.get("sessionId") == session_id else {}
+
+
+def of_process(pid: int, began: int) -> dict:
+    found = _saved(pid)
+    return found if (found.get("pid"), found.get("procStart")) == (pid, str(began)) else {}
+
+
+def _saved(pid: object) -> dict:
     try:
         found = json.loads((_config() / "sessions" / f"{int(str(pid))}.json").read_text())
     except (OSError, ValueError):
         return {}
-    return found if isinstance(found, dict) and found.get("sessionId") == session_id else {}
+    return found if isinstance(found, dict) else {}
 
 
 def running(session_id: str) -> dict | None:

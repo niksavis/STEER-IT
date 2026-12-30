@@ -11,7 +11,7 @@ from steer_it.cells import width_of
 from steer_it.progress import Finished, Progress
 from steer_it.session import Group
 from steer_it.stage import Stage, number
-from tests import test_areas
+from tests import test_areas, test_team
 from tests.test_attention import staged
 from tests.test_lower import used, with_usage
 
@@ -63,7 +63,7 @@ class Board(unittest.TestCase):
         self.assertEqual(board._today(stage).total(), 4)
 
     def test_a_project_without_a_goal_or_a_count_says_so(self):
-        self.assertIn("no goal for today", "\n".join(drawn(staged(3, 0, 170, 56))))
+        self.assertIn("no goal set", "\n".join(drawn(staged(3, 0, 170, 56))))
 
     def test_one_project_has_one_goal_and_no_record_id(self):
         stage = staged(9, 0, 170, 56)
@@ -121,7 +121,7 @@ class Board(unittest.TestCase):
                     first = scene.draw(stage.view, [], stage.now, columns, rows, [cockpit.Line("")], stage.feed).lines[0].text
                     with self.subTest(size=(columns, rows), change=change, board=as_board):
                         self.assertNotIn("nobody", first.lower())
-                        self.assertEqual("waits not known" in first, change == "failed", first)
+                        self.assertEqual("sessions not checked" in first, change == "failed", first)
 
     def test_a_session_that_ended_while_it_waited_was_not_answered(self):
         stage = staged(2, 0, 170, 56)
@@ -136,8 +136,60 @@ class Board(unittest.TestCase):
             with mock.patch.object(stage.feed.lanes, "events", return_value=seen):
                 stage.view.board = as_board
                 text = " ".join("\n".join(line.text for line in scene.draw(stage.view, [], stage.now, 170, 56, [cockpit.Line("")], stage.feed).lines).split())
-            self.assertIn("closed after 5 min", text, as_board)
+            self.assertIn("ast question closed at ", text, as_board)
+            self.assertIn("lime waited 5 min", text, as_board)
             self.assertNotIn("answered", text, as_board)
+
+    def test_a_closed_question_stands_behind_the_word_that_nothing_waits_for_an_answer(self):
+        for (columns, rows), as_board in product(((150, 46), (170, 56), (250, 80)), (False, True)):
+            stage = staged(5, 0, columns, rows)
+            test_team.all_read(stage.view)
+            stage.view.board = as_board
+            seen = [lanes.Event(stage.now - 60, ("claude", "lime", "", 1), "lime", Group.WORKING, "waits", 300.0)]
+            with self.subTest(size=(columns, rows), board=as_board), mock.patch.object(stage.feed.lanes, "events", return_value=seen):
+                lines = scene.draw(stage.view, [], stage.now, columns, rows, [cockpit.Line("")], stage.feed).lines
+                closed = time.strftime("%H:%M", time.localtime(stage.now - 60))
+                first = next(place for place, line in enumerate(lines) if "othing to answer" in line.text)
+                then = next(place for place, line in enumerate(lines) if f"ast question closed at {closed}" in line.text)
+                self.assertLess(first, then)
+                self.assertIn("lime waited 5 min", " ".join(line.text for line in lines[then : then + 2]))
+                self.assertFalse([line.text for line in lines[:first] if re.search("question|lime waited", line.text)])
+                self.assertFalse([line.text for line in lines[1 : first + 1] if "5 sessions" in line.text])
+
+    def test_a_long_name_never_takes_the_place_of_the_time_that_it_waited(self):
+        name = "the-session-that-waters-the-long-old-hedges"
+        for columns, as_board in product((150, 155, 170), (False, True)):
+            stage = staged(5, 0, columns, 46)
+            test_team.all_read(stage.view)
+            stage.view.board = as_board
+            seen = [lanes.Event(stage.now - 60, ("claude", name, "", 1), name, Group.WORKING, "waits", 300.0)]
+            with self.subTest(columns=columns, board=as_board), mock.patch.object(stage.feed.lanes, "events", return_value=seen):
+                text = " ".join(line.text for line in scene.draw(stage.view, [], stage.now, columns, 46, [cockpit.Line("")], stage.feed).lines)
+                self.assertRegex(text, r"the-\S*…\S*es waited 5 min")
+
+    def test_the_last_question_is_the_one_that_closed_last(self):
+        for as_board in (False, True):
+            stage = staged(5, 0, 170, 56)
+            test_team.all_read(stage.view)
+            stage.view.board = as_board
+            seen = [lanes.Event(stage.now - ago, ("claude", name, "", 1), name, Group.WORKING, "waits", lasted) for name, ago, lasted in (("lime", 60, 1800.0), ("fig", 600, 120.0))]
+            with self.subTest(board=as_board), mock.patch.object(stage.feed.lanes, "events", return_value=seen):
+                text = " ".join(line.text for line in scene.draw(stage.view, [], stage.now, 170, 56, [cockpit.Line("")], stage.feed).lines)
+                self.assertIn("lime waited 30 min", text)
+                self.assertNotIn("fig waited", text)
+
+    def test_a_closed_question_does_not_say_that_nothing_waits_when_a_session_asks_or_was_not_read(self):
+        for change, as_board in product(("asks", "not read", "waits"), (False, True)):
+            stage = staged(5, int(change == "waits"), 170, 56)
+            test_team.all_read(stage.view)
+            row = stage.view.rows[-1]
+            if change != "waits":
+                stage.view.rows[-1] = replace(row, session=replace(row.session, group=Group.IDLE, question="", text="Shall I go north?" if change == "asks" else ""))
+            stage.view.board = as_board
+            seen = [lanes.Event(stage.now - 60, ("claude", "lime", "", 1), "lime", Group.WORKING, "waits", 300.0)]
+            with self.subTest(change=change, board=as_board), mock.patch.object(stage.feed.lanes, "events", return_value=seen):
+                text = "\n".join(line.text for line in scene.draw(stage.view, [], stage.now, 170, 56, [cockpit.Line("")], stage.feed).lines)
+                self.assertNotIn("nothing to answer", text.lower())
 
     def test_a_note_stands_once(self):
         for rows in (34, 56):
@@ -154,7 +206,7 @@ class Board(unittest.TestCase):
         stage.view.rows[place] = replace(row, told={**row.told, "question": "north or south?", "asked_at": stage.now - 700, "open": True})
         lines = drawn(stage)
         top = "\n".join(lines[: board.PANEL + 2])
-        self.assertIn("! NEEDS YOU", top)
+        self.assertIn(f"! {row.session.name} asks", top)
         self.assertIn("north or south?", top)
         self.assertRegex(top, rf"{number(row)}  \S+.* for 11 min")
         self.assertIn("● works on", "\n".join(lines))
@@ -177,9 +229,9 @@ class Board(unittest.TestCase):
         row = stage.view.rows[-1]
         stage.view.rows[-1] = replace(row, session=replace(row.session, group=Group.IDLE, text="Shall I go on with the pages?"))
         top = "\n".join(drawn(stage)[: board.PANEL + 2])
-        self.assertIn("? ASKED YOU, THEN STOPPED", top)
+        self.assertIn(f"? {row.session.name} asks", top)
         self.assertIn("Shall I go on with the pages?", top)
-        self.assertNotIn("Nobody needs you", top)
+        self.assertNotIn("NOTHING WAITING", top)
 
     def test_a_question_stays_on_the_screen_while_its_session_works_and_counts_as_working(self):
         for columns, rows, as_board in ((170, 56, True), (170, 56, False), (150, 40, True), (120, 40, False), (80, 24, False)):
@@ -191,11 +243,11 @@ class Board(unittest.TestCase):
             stage.view.rows[place] = replace(row, session=replace(row.session, question="Shall I go on with the pages?", question_at=stage.now - 720))
             text = " ".join("\n".join(line.text for line in scene.draw(stage.view, [], stage.now, columns, rows, [cockpit.Line("")], stage.feed).lines).split())
             with self.subTest(size=(columns, rows), board=as_board):
-                self.assertRegex(text, "(?i)asked you")
+                self.assertRegex(text, rf"{re.escape(row.session.name)} asks|1 waiting")
                 self.assertIn("Shall I go on with the pages?", text)
                 self.assertRegex(text, r"\b12 ?m")
                 self.assertRegex(text, rf"\b{working} work")
-                self.assertNotRegex(text, "(?i)then stopped|nobody needs you")
+                self.assertNotRegex(text, "(?i)then stopped|nothing waiting")
 
     def test_the_bars_of_the_usage_never_touch(self):
         for count in (3, 7, 9):

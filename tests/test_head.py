@@ -1,5 +1,6 @@
 import unittest
 from dataclasses import replace
+from itertools import product
 from unittest import mock
 
 from steer_it import frames, letters, spotlight, team
@@ -7,7 +8,7 @@ from steer_it.cockpit import Row
 from steer_it.needs import Context, about
 from steer_it.session import Group, Session
 from steer_it.stage import Stage
-from tests import test_areas
+from tests import test_areas, test_team
 
 SIZES = ((3, 3), (7, 3), (12, 5))
 
@@ -54,24 +55,29 @@ def head_of(canvas: frames.Canvas) -> int:
 
 
 class Heads(unittest.TestCase):
-    def test_with_no_known_wait_the_number_of_the_sessions_stands_large_and_without_a_signal_colour(self):
-        for count, projects in SIZES:
-            with self.subTest(sessions=count):
-                canvas = picture(test_areas.staged(count, projects, 168, 59))
-                self.assertTrue(words_in(canvas, f"{count} SESSIONS", frames.SOFT))
+    def test_with_no_known_wait_the_words_stand_large_and_without_a_signal_colour(self):
+        for (count, projects), read in product(SIZES, (True, False)):
+            with self.subTest(sessions=count, read=read):
+                stage = test_areas.staged(count, projects, 168, 59)
+                if read:
+                    test_team.all_read(stage.view)
+                canvas = picture(stage)
+                said, colour = ("NOTHING WAITING", frames.SOFT) if read else (f"{len(stage.view.unchecked())} NOT CHECKED", frames.WHITE.removeprefix("1;"))
+                self.assertTrue(words_in(canvas, said, colour, cut_out=read))
                 self.assertFalse({*GREENS, frames.HOT} & set(solid(canvas, head_of(canvas))))
 
-    def test_a_failed_read_never_claims_that_nobody_needs_him(self):
+    def test_a_failed_read_never_claims_that_nothing_waits(self):
         stage = test_areas.staged(7, 3, 168, 59)
         stage.view.failed = True
         canvas = picture(stage)
         self.assertFalse(GREENS & set(solid(canvas, head_of(canvas))))
-        self.assertIn("Nobody is known to need you.", "\n".join(text_of(canvas, line) for line in range(head_of(canvas))))
+        self.assertIn("sessions not checked", "\n".join(text_of(canvas, line) for line in range(head_of(canvas))))
 
     def test_a_waiting_session_takes_the_place_of_the_calm_words_and_moves_nothing(self):
         for count, projects in SIZES:
             with self.subTest(sessions=count):
                 stage = test_areas.staged(count, projects, 168, 59)
+                test_team.all_read(stage.view)
                 calm = picture(stage)
                 row = stage.view.rows[-1]
                 stage.view.rows[-1] = replace(row, session=replace(row.session, group=Group.WAITING, text="permission prompt"), prompts=[{"id": "3", "tool": "Bash", "command": "make the-bill"}])
@@ -80,7 +86,7 @@ class Heads(unittest.TestCase):
                 self.assertFalse(GREENS & set(solid(hot, head_of(hot))))
                 self.assertIn(frames.HOT, solid(hot, head_of(hot)))
                 top = "\n".join(text_of(hot, line) for line in range(head_of(hot)))
-                self.assertTrue(all(words_in(hot, part, frames.WHITE.removeprefix("1;"), cut_out=False) for part in team.called(row).upper().split("-")))
+                self.assertTrue(all(words_in(hot, part, frames.HOT, cut_out=False) for part in team.called(row).upper().split("-")))
                 self.assertIn("make the-bill", top)
 
     def test_a_name_without_room_for_large_letters_stands_whole_in_the_text(self):
@@ -97,7 +103,7 @@ class Heads(unittest.TestCase):
                 rows = letters.SHAPES[one].split()
                 self.assertEqual((len(rows), len({len(row) for row in rows})), (5, 1))
 
-    def test_what_comes_next_uses_the_free_place_beside_the_calm_words(self):
+    def test_what_comes_next_uses_the_free_place_beside_the_words(self):
         stage = test_areas.staged(7, 5, 168, 59)
         titles = {name: f"Write the {name} part of the plan so that each reader finds the date, the owner and the check of it" for name in test_areas.PROJECTS[:5]}
         stage.view.progress = replace(stage.view.progress, following=titles)

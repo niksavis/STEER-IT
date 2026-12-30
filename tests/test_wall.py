@@ -10,8 +10,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, codex, copilot, facts, herdr, home_view, migration, passkeys, resolver, wall
+from steer_it import asked, codex, copilot, engine, facts, herdr, home_view, memory_place, migration, passkeys, resolver, wall
 from steer_it.session import SourceError, state_folder
+from tests.test_engine import stop_and_wait
 
 TRACKER = Path(__file__).resolve().parents[1] / ".basicly" / "core" / "kit" / "tracker"
 HOOK_ENDS_WITHIN = 10
@@ -353,6 +354,23 @@ class OtherData(Workspace):
                 with self.subTest(name):
                     self.assertEqual(self.reads(command, *(place / "asked.json" for place in places)), [])
                     self.assertEqual(subprocess.run([*command, *reach], capture_output=True, text=True).stdout, "")
+
+    @unittest.skipUnless(shutil.which("tmux"), "tmux is not on PATH")
+    def test_a_worker_cannot_list_the_engine_folder_or_ask_the_engine_for_its_windows(self):
+        hosting = engine.TmuxEngine(engine.folder())
+        self.assertTrue(hosting.socket.is_relative_to(self.run))
+        hosting.start(["sleep", "600"])
+        self.addCleanup(stop_and_wait, hosting, self.root)
+        listed = ["ls", "-A", str(hosting.folder)]
+        asked_for = ["tmux", "-S", str(hosting.socket), "-f", os.devnull, "list-windows", "-a"]
+        for question in (listed, asked_for):
+            self.assertIn({"ls": hosting.socket.name, "tmux": "cockpit"}[question[0]], subprocess.run(question, capture_output=True, text=True).stdout)
+        for name, command in self.commands():
+            for question in (listed, asked_for):
+                with self.subTest(name, asks=question[0]):
+                    answer = subprocess.run([*command, *question], capture_output=True, text=True)
+                    self.assertNotEqual(answer.returncode, 0)
+                    self.assertEqual(answer.stdout, "")
 
     def test_the_folder_that_the_verifier_or_the_engine_uses_later_stays_hidden(self):
         own = ("steer-it", "steer-it-verifier")
@@ -719,13 +737,34 @@ class OtherData(Workspace):
 
     def test_the_state_of_steer_it_stays_hidden_below_a_home_that_is_bound_again(self):
         os.environ["XDG_STATE_HOME"] = str(self.home / ".local" / "state")
-        private, shared = (self.home / ".local" / "state" / "steer-it" / name / "facts.jsonl" for name in (facts.PRIVATE, facts.OPEN))
-        for path in (private, shared):
+        state = self.home / ".local" / "state" / "steer-it"
+        private, shared = (state / name / "facts.jsonl" for name in (facts.PRIVATE, facts.OPEN))
+        left = (state / "facts-others" / facts.OPEN / f"{'f' * 16}.jsonl", state / "notes" / "settings.json")
+        for path in (private, shared, *left):
             path.parent.mkdir(parents=True)
             path.write_text("fact")
         for name, command in self.commands():
             with self.subTest(name):
-                self.assertEqual(self.reads(command, private, shared), [str(shared)])
+                self.assertEqual(self.reads(command, private, *left, shared), [str(shared)])
+
+    def test_a_worker_reads_the_memory_of_its_own_project_and_writes_none(self):
+        self.assertIsNone(memory_place.opened())
+        identity = ["-c", "user.name=kiwi", "-c", "user.email=kiwi@orchard.se"]
+        clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+        for words in (["init", "-q"], [*identity, "commit", "-q", "--allow-empty", "-m", "plant"]):
+            subprocess.run(["git", *words], env=clean, check=True, capture_output=True)
+        project = memory_place.of(Path.cwd())
+        own, waiting = (facts.path(store) for store in (project.entries, project.waiting))
+        other = own.parent.with_name("other-0a1b2c3d") / own.name
+        for path in (own, waiting, other):
+            path.parent.mkdir(parents=True)
+            path.write_text("entry")
+        script = 'echo planted >> "$1"; mv "$1" "$1-moved"; echo planted > "$(dirname "$1")/new"; true'
+        for name, command in self.commands():
+            with self.subTest(name):
+                self.assertEqual(self.reads(command, own, waiting, other), [str(own)])
+                subprocess.run([*command, "sh", "-c", script, "sh", str(own)], capture_output=True)
+                self.assertEqual((own.read_text(), [each.name for each in own.parent.iterdir()]), ("entry", [own.name]))
 
     def test_a_second_mount_of_the_same_disk_shows_no_hidden_data(self):
         copy = self.root.with_name(f"{self.root.name}-copy")

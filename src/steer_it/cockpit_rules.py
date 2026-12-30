@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 QUIET_FOR = 10.0
 HOLD_BACK_FOR = 2.0
+STAYS_FOR = 3.0
 START_WITHIN = 1.0
 ANSWER_WITHIN = 4.0
 MOST = 5
@@ -30,7 +31,7 @@ class Shown(NamedTuple):
     who: str
     name: str
     at: str
-    did: str = ""
+    did: str = "chose"
 
 
 class Rules:
@@ -39,20 +40,25 @@ class Rules:
         self.drawn_at = -math.inf
         self.shown: Shown | None = None
         self.held_back = False
+        self.stays_until = -math.inf
 
     def key(self, key: str, now: float) -> bool:
         self.key_at = now
         if now - self.drawn_at < HOLD_BACK_FOR:
             self.held_back = self.held_back or key not in STILL_WORK
             return key in STILL_WORK
-        self.shown, self.held_back = None, False
+        if now >= self.stays_until:
+            self.shown, self.held_back = None, False
         return True
 
     def touched(self, now: float) -> None:
         self.key_at = now
 
     def changed(self, shown: Shown) -> None:
-        self.shown, self.held_back, self.drawn_at = shown, False, math.inf
+        self.shown, self.held_back, self.drawn_at, self.stays_until = shown, False, math.inf, -math.inf
+
+    def told(self, shown: Shown, now: float) -> None:
+        self.shown, self.held_back, self.stays_until = shown, False, now + STAYS_FOR
 
     def drawn(self, now: float) -> None:
         if self.drawn_at == math.inf:

@@ -49,7 +49,7 @@ def plan(action: dict, view: cockpit.View, goals: openings.Goals, columns: int, 
 
 def part(view: cockpit.View, goals: openings.Goals) -> dict | None:
     if goals.open:
-        return {"first": goals.scroll + 1, "last": goals.scroll + goals.page + 1, "of": goals.last + goals.page + 1} if goals.last else None
+        return {"first": goals.scroll + 1, "last": goals.scroll + goals.page + 1, "of": goals.last + goals.page + 1} if goals.scrolls and goals.last else None
     return view.scroll.part()
 
 
@@ -88,6 +88,8 @@ def _set(name: str, on: bool, view: cockpit.View) -> Turn | str | None:
 def _scroll(by: int, view: cockpit.View, goals: openings.Goals, columns: int, rows: int) -> Turn | str | None:
     way = "down" if by > 0 else "up"
     if goals.open:
+        if not goals.scrolls:
+            return words.ROOM
         there = min(max(goals.scroll + by, 0), goals.last)
         return None if there == goals.scroll else Turn(f"goals {way}", "scrolled the goals", lambda: goals.move(by))
     if not scene.fits(columns, rows):

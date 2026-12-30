@@ -10,6 +10,7 @@ from steer_it.session import Session
 
 LEAST_ROOM = 54
 NOTHING, HELD_BACK = ". Your key did nothing", ". Key held back"
+DID = {"open": "opened the tab", "close": "closed the tab", "send": "sent a text to"}
 
 Planned = Callable[[dict], cockpit_turn.Turn | str | None]
 
@@ -34,6 +35,7 @@ class Acting:
         self.turned: bool | None = None
         self.own_goals = False
         self.was_away = False
+        self.stamp, self.newest = cockpit_log.stamp(), _newest()
 
     def key(self, key: str) -> bool:
         self.own_goals = False
@@ -50,11 +52,18 @@ class Acting:
     def text(self, room: int) -> str:
         if (shown := self.rules.shown) is None:
             return ""
-        if shown.did:
+        if not shown.name:
             told, held = f"{shown.who} {shown.did}, {shown.at}", self.rules.held_back
             return told + next((said for said in (NOTHING, HELD_BACK) if held and cockpit.width_of(told + said) <= room), "")
-        before, after = f'{shown.who} chose "', f'", {shown.at}{NOTHING if self.rules.held_back else ""}'
+        before, after = f'{shown.who} {shown.did} "', f'", {shown.at}{NOTHING if self.rules.held_back else ""}'
         return before + cockpit.clip(shown.name, max(room - cockpit.width_of(before + after), 0)) + after
+
+    def look(self) -> None:
+        if (stamp := cockpit_log.stamp()) == self.stamp:
+            return
+        self.stamp, before, self.newest = stamp, self.newest, _newest()
+        if (newest := self.newest) and newest != before:
+            self.rules.told(Shown(newest["who"], newest["name"], time.strftime("%H:%M"), DID[newest["action"]]), self.clock())
 
     def take(self, view: cockpit.View, place: Callable[[], Place], planned: Planned) -> None:
         if (asked := self.actions.take()) is not None and (refusal := self._starts(asked, view, place, planned)) is not None:
@@ -102,7 +111,7 @@ def _choice(asked: Asked, view: cockpit.View) -> Step | str:
         return words.HELD
     told, private = cockpit_state.chosen(row), _private(row.session)
     name = f"{told['tool']} {told['number']}" if private else seen.clean(row.session.name or row.session.id, cockpit_log.LONGEST_NAME)
-    about = {"action": "choose", **({"tool": told["tool"], "number": told["number"]} if private else {"name": name})}
+    about = {"action": "choose", "who": asked.who, **({"tool": told["tool"], "number": told["number"]} if private else {"name": name})}
     return Step(about, Shown(asked.who, name, time.strftime("%H:%M")), lambda: view.choose(row.number), Chosen(row.key, told))
 
 
@@ -110,7 +119,11 @@ def _change(asked: Asked, view: cockpit.View, planned: Planned) -> Step | str | 
     if asked.action["op"] != cockpit_turn.BACK and any(row.waits for row in [*view.rows, *view.hidden]):
         return words.HELD
     turn = planned(asked.action)
-    return Step({"action": asked.action["op"], "value": turn.value}, Shown(asked.who, "", time.strftime("%H:%M"), turn.says), turn.run) if isinstance(turn, cockpit_turn.Turn) else turn
+    return Step({"action": asked.action["op"], "who": asked.who, "value": turn.value}, Shown(asked.who, "", time.strftime("%H:%M"), turn.says), turn.run) if isinstance(turn, cockpit_turn.Turn) else turn
+
+
+def _newest() -> dict | None:
+    return next((each for each in reversed(cockpit_log.last()) if each["action"] in DID and each.get("who") == cockpit_log.LEAD and "name" in each), None)
 
 
 def _found(view: cockpit.View, action: dict) -> cockpit.Row | str:

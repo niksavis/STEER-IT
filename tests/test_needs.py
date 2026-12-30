@@ -1,6 +1,7 @@
 import contextlib
 import fcntl
 import io
+import itertools
 import json
 import os
 import pty
@@ -20,14 +21,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, control, copilot, herdr, needs, passkeys, privacy, scene, team, up, verifier, wall, watch, webauthn
+from steer_it import cockpit, control, copilot, herdr, needs, passkeys, privacy, role, scene, team, up, verifier, wall, watch, webauthn
 from steer_it.facts import HOW_TO_ADD, LEAD, NOTICE
 from steer_it.hook import summary
 from steer_it.privacy import HIDDEN
 from steer_it.session import Group, Session
 from tests import person
+from tests.test_engine import wait_until
 
 SOURCE = Path(__file__).parents[1] / "src"
+BOARD_TASK = "orchard-7  Water the trees"
+BOARD_READ = (b"", BOARD_TASK)
 COLOR = re.compile(r"\x1b\[[0-9;]*m")
 OVERSEER_KEYS = b"\x12\t\t\t\t\x1b[C"
 ORCHESTRATOR_KEYS = b"\x12\t\t\t\t\x1b[D"
@@ -42,6 +46,12 @@ def drawn(sessions, notes, now, columns, rows, about=lambda one: {}, prompts_of=
     return [line.text for line in scene.draw(view, notes, now, columns, rows, cockpit.key_lines(team.keys(view), columns, 1)).lines]
 
 
+def opened(pid):
+    with contextlib.suppress(FileNotFoundError, PermissionError):
+        return {entry.resolve() for entry in Path(f"/proc/{pid}/fd").iterdir()}
+    return set()
+
+
 def setting(name):
     return "--settings=" + json.dumps({"env": {"BASICLY_TRACKER_SESSION": name}})
 
@@ -49,6 +59,8 @@ def setting(name):
 REQUEST = json.dumps(
     {"session_id": "plum", "tool_name": "Bash", "tool_input": {"command": "water trees --password hunter2"}}
 ).encode()
+
+WHAT_TO_DO = "open the session to see why, no reason given"
 
 
 class NeedsCommand(unittest.TestCase):
@@ -192,7 +204,7 @@ class NeedsCommand(unittest.TestCase):
                 "WAITS FOR YOU",
                 "2m claude pear orchard input needed",
                 "2h claude apple orchard permission prompt",
-                "? claude plum orchard blocked, no reason given",
+                "? claude plum orchard open the session to see why, no reason given",
                 "",
                 "IDLE: the last line of its last message",
                 "2m claude kiwi orchard",
@@ -645,8 +657,8 @@ class NeedsCommand(unittest.TestCase):
         process, reader, terminal, _ = self.watch(columns=200, cwd=workspace)
         screen = self.screen_until(reader, "keep the orchard green", "\x1b[?2026l")
         self.quit(process, reader)
-        self.assertRegex(screen, r"(?s)━ NEEDS YOU ━.*Orchestrator +waits.*permission prompt")
-        self.assertRegex(screen, r"(?s)━ ORCHESTRATOR ━.*Orchestrator +! NEEDS YOU")
+        self.assertRegex(screen, r"(?s)━ Orchestrator asks ━.*Orchestrator +waits.*permission prompt")
+        self.assertRegex(screen, r"(?s)━ ORCHESTRATOR ━.*Orchestrator +! ASKS")
         self.assertRegex(screen, r"Task +orchard-12")
         self.assertRegex(screen, r"Goal +keep the orchard green")
 
@@ -799,9 +811,7 @@ class NeedsCommand(unittest.TestCase):
 
     def test_steer_it_alone_opens_the_last_workspace_from_any_folder_and_starts_the_server(self):
         workspace = self.cockpit(steer_it="echo started orchard-kiwi")
-        process, reader, _, _ = self.home(workspace)
-        self.screen_until(reader, "STEER-IT server started", "[?] all keys")
-        self.quit(process, reader)
+        self.home_shows(workspace, "Install tmux 3.2 or later for tabs", "STEER-IT server started")
         self.assertEqual(self.server("status"), "STEER-IT server runs\n")
         process, reader, _, _ = self.home(self.desk)
         self.assertNotIn("STEER-IT server started", self.screen_until(reader, "[?] all keys"))
@@ -826,7 +836,7 @@ class NeedsCommand(unittest.TestCase):
 
     def test_steer_it_alone_says_when_no_workspace_is_known_or_the_saved_one_is_gone(self):
         self.fake_claude("[]")
-        self.home_shows(self.desk, "no workspace is known yet", "steer workspace init FOLDER", "STEER-IT server started", columns=80)
+        self.home_shows(self.desk, "no workspace is known yet", "steer setup FOLDER", "STEER-IT server started", columns=80)
         self.saved_workspace(self.desk / "gone")
         self.home_shows(self.desk, "the saved workspace is gone")
         place = self.saved_workspace(self.desk)
@@ -848,9 +858,7 @@ class NeedsCommand(unittest.TestCase):
         lost = self.desk / "lost"
         lost.mkdir()
         enter = f"import os, runpy, sys; os.rmdir({str(lost)!r}); sys.argv = ['steer-it']; runpy.run_module('steer_it', run_name='__main__')"
-        process, reader, _, _ = self.home(lost, program=("-c", enter))
-        self.assertNotIn("workspace is", self.screen_until(reader, "[?] all keys"))
-        self.quit(process, reader)
+        self.assertNotIn("workspace is", self.home_shows(lost, "Install tmux 3.2 or later for tabs", program=("-c", enter)))
 
     def test_steer_it_alone_keeps_the_exact_bytes_of_the_workspace_path(self):
         self.fake_claude("[]")
@@ -859,7 +867,7 @@ class NeedsCommand(unittest.TestCase):
                 workspace = Path(os.fsdecode(os.fsencode(self.desk) + b"/" + name))
                 (workspace / ".steer-it").mkdir(parents=True)
                 (workspace / ".steer-it" / "workspace.toml").write_text("version = 1\n")
-                self.home_shows(workspace)
+                self.home_shows(workspace, "Install tmux 3.2 or later for tabs")
                 state = self.root / ".local" / "state" / "steer-it"
                 self.assertEqual((state / "workspace").read_bytes(), os.fsencode(workspace.resolve()) + b"\n")
                 self.assertEqual(list(state.glob(".workspace-*")), [])
@@ -1384,8 +1392,8 @@ class NeedsCommand(unittest.TestCase):
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.assertNotIn("keep the orchard green", self.press(reader, began, (b"", "lime"), (b"", "[?] all keys")))
-        shown = self.press(reader, began, (b"b", "GOALS AND TASKS"), (b"\x1b[C", "GOALS AND TASKS  orchard"), (b"", "reading the goals of today"))
-        self.assertNotIn("no goal today", shown)
+        shown = self.press(reader, began, (b"b", "GOALS AND TASKS"), (b"\x1b[C", "GOALS AND TASKS  orchard"), (b"", "reading the goals"))
+        self.assertNotIn("no goal set", shown)
         self.press(reader, began, (b"b", "[?] all keys"))
         answers.touch()
         self.press(reader, began, (b"", "keep the orchard green"))
@@ -1420,7 +1428,7 @@ class NeedsCommand(unittest.TestCase):
             raw += os.read(reader, 65536).decode(errors="replace")
         self.assertIn("\x1b[?1000h\x1b[?1006h", raw)
         drawn = re.findall(r"\x1b\[(\d+);1H(.*?)(?=\x1b\[\d+;1H|\Z)", raw, re.DOTALL)
-        place = {name: next(number for number, text in drawn if re.search(rf"{name} +○ idle", COLOR.sub("", text))) for name in ("lime", "kiwi", "fig")}
+        place = {name: next(number for number, text in drawn if re.search(rf"{name} +○ not read", COLOR.sub("", text))) for name in ("lime", "kiwi", "fig")}
         for name in ("kiwi", "fig"):
             os.write(reader, f"\x1b[<0;20;{place[name]}M\x1b[<0;20;{place[name]}m".encode())
             self.screen_until(reader, f"  {name} ─")
@@ -1445,21 +1453,26 @@ class NeedsCommand(unittest.TestCase):
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"))
-        orchard = self.press(reader, began, (b"b", "GOALS AND TASKS  orchard"), (b"", "keep the orchard green"), (b"", "Water the trees"))
+        orchard = self.press(reader, began, (b"b", "GOALS AND TASKS  orchard"), (b"", "keep the orchard green"), BOARD_READ)
         work = self.press(reader, began, (b"\x1b[D", "GOALS AND TASKS  work"), (b"", "run the farm"), (b"", "Fix the fence"))
         self.quit(process, reader)
         self.assertRegex(work, r"(?s)No running session has taken a task of the tracker.*Left behind, the session that took it has ended  1\b.*dev-3 +Plan the harvest +left by pear.*Can start, nobody has taken it  1\b.*dev-5 +Fix the fence")
-        self.assertRegex(orchard, r"(?s)taken +can start.*► orchard +1 +0.*- lime +idle.*orchard-7 +Water the trees")
+        self.assertRegex(orchard, r"(?s)Goal +State +Closed tasks +Since.*► orchard: no goal set.*- lime +not read.*orchard-7 +Water the trees")
         for hidden in ("Old work", "Blocked work"):
             self.assertNotIn(hidden, work + orchard)
 
-    def test_watch_board_says_no_goal_today(self):
+    def test_the_wait_for_the_board_reads_on_when_a_frame_comes_in_two_parts(self):
+        frame = ["\x1b[7;1H lime  claude  Water the trees\x1b[13;1H".encode(), f"orchard  1  0 - lime  not read {BOARD_TASK}".encode()]
+        with mock.patch.object(select, "select", return_value=([0], [], [])), mock.patch.object(os, "read", side_effect=frame):
+            self.assertIn(BOARD_TASK, self.press(0, time.monotonic(), BOARD_READ))
+
+    def test_watch_board_says_that_no_goal_is_set(self):
         workspace = self.board_workspace()
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"))
         self.press(reader, began, (b"b", "keep the orchard green"), (b"\x1b[D", "run the farm"), (b"\x1b[C", "GOALS AND TASKS  orchard"))
-        output = self.press(reader, began, (b"\x1b[C", "GOALS AND TASKS  meadow"), (b"", "no goal today"))
+        output = self.press(reader, began, (b"\x1b[C", "GOALS AND TASKS  meadow"), (b"", "no goal set"))
         self.quit(process, reader)
         self.assertNotIn("keep the orchard green", output[output.index("GOALS AND TASKS  meadow") :])
 
@@ -1528,12 +1541,12 @@ class NeedsCommand(unittest.TestCase):
         ]
         (workspace / "orchard" / "held.json").write_text(json.dumps({"records": held}))
         self.fake_claude(json.dumps([session(1, "lime", status="idle"), session(2, "pear", status="idle", id="id-2")]))
-        process, reader, _, _ = self.watch(columns=200, cwd=workspace)
+        process, reader, _, _ = self.watch(columns=200, rows=48, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"))
         output = self.press(reader, began, (b"b", "GOALS AND TASKS  orchard"), (b"", "Mend the gate"))
         self.quit(process, reader)
-        self.assertRegex(output, r"(?s)- pear +idle.*orchard-8 +Prune the hedge.*Left behind.*orchard-9 +Mend the gate")
+        self.assertRegex(output, r"(?s)- pear +not read.*orchard-8 +Prune the hedge.*Left behind.*orchard-9 +Mend the gate")
         self.assertNotIn("0a1b2c3d", output)
 
     def scroll_workspace(self):
@@ -1547,7 +1560,7 @@ class NeedsCommand(unittest.TestCase):
         process, reader, terminal, _ = self.watch(columns=200, rows=24, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"))
-        first = self.press(reader, began, (b"b", "GOALS AND TASKS  orchard"), (b"", "Task 0 done"), (b"", "lines 1 to "))
+        first = self.press(reader, began, (b"b", "GOALS AND TASKS  orchard"), (b"", "Task 0 done"), (b"", "goal of today: keep the orchard green"), (b"", "lines 1 to "))
         self.assertNotIn("Task 19 done", first)
         self.press(reader, began, (b"j", "Task 19 done"))
         termios.tcsetwinsize(terminal, (25, 200))
@@ -1562,24 +1575,28 @@ class NeedsCommand(unittest.TestCase):
         process, reader, _, _ = self.watch(columns=50, rows=14, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"))
-        first = self.press(reader, began, (b"b", "GOALS AND TASKS  orchard"), (b"", "lines 1 to "))
-        second = self.press(reader, began, (b"j", "lines "))
+        first = self.press(reader, began, (b"b", "GOALS AND TASKS  orchard"), (b"\r", "lines 1 to "), (b"", " of 3"))
+        shown, ends = [first], [tuple(map(int, re.findall(r"lines (\d+) to (\d+) of (\d+)", first)[-1]))]
+        while ends[-1][1] < ends[-1][2] and len(ends) < 20:
+            start, end, total = ends[-1]
+            shown.append(self.press(reader, began, (b"j", f"lines {end} to " if 2 * end - start < total else f" to {total} of ")))
+            ends.append(tuple(map(int, re.findall(r"lines (\d+) to (\d+) of (\d+)", shown[-1])[-1])))
+        if "orchard-119 " not in "".join(shown):
+            shown.append(self.press(reader, began, (b"", "orchard-119 ")))
         self.quit(process, reader)
-        before, after = (max(map(int, re.findall(r"orchard-1(\d\d) ", part))) for part in (first, second))
-        self.assertGreater(after, before)
-        tasks = [int(number) for number in re.findall(r"orchard-1(\d\d) ", first + second)]
-        self.assertEqual(sorted(set(tasks)), list(range(max(tasks) + 1)))
+        self.assertTrue(all(after[0] <= before[1] + 1 for before, after in itertools.pairwise(ends)), ends)
+        self.assertEqual({int(number) for number in re.findall(r"orchard-1(\d\d) ", "".join(shown))}, set(range(20)))
 
     def test_watch_board_scroll_stays_in_range(self):
         workspace = self.scroll_workspace()
         process, reader, _, _ = self.watch(columns=200, rows=24, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"))
-        top = self.press(reader, began, (b"b", "GOALS AND TASKS  orchard"), (b"", "Task 0 done"), (b"", "lines 1 to "))
+        top = self.press(reader, began, (b"b", "GOALS AND TASKS  orchard"), (b"", "Task 0 done"), (b"", "goal of today: keep the orchard green"), (b"", "lines 1 to "))
         total = re.findall(r"lines 1 to \d+ of (\d+)", top)[-1]
         self.assertNotIn(f"lines 1 to {total} of", top)
         os.write(reader, b"k")
-        bottom = self.press(reader, began, (b"jjjjj", f" to {total} of {total}"))
+        bottom = self.press(reader, began, (b"jjjjj", f" to {total} of {total}"), (b"", "Task 19 done"))
         self.assertIn("Task 19 done", bottom)
         self.press(reader, began, (b"k", "Task 0 done"), (b"", "lines 1 to "))
         self.quit(process, reader)
@@ -1604,7 +1621,7 @@ class NeedsCommand(unittest.TestCase):
         start = clock[0]
         with (
             mock.patch.object(watch.needs, "workspace_of", return_value=None),
-            mock.patch.object(watch.needs, "records_of", side_effect=lambda root: reads.append(clock[0]) or ([], [])),
+            mock.patch.object(watch.needs, "records_of", side_effect=lambda root: reads.append(clock[0]) or ([], [], set())),
             mock.patch.object(watch.time, "monotonic", side_effect=lambda: clock[0]),
         ):
             claims = watch.Claims()
@@ -1639,13 +1656,27 @@ class NeedsCommand(unittest.TestCase):
                 self.assertEqual(action in output, acts)
                 self.assertNotIn(token, output)
 
+    def test_a_wait_without_a_reason_says_what_to_do_and_keeps_the_question_out_of_the_list(self):
+        asks = "May I also water the ferns?"
+        said = {"type": "assistant", "message": {"content": [{"type": "text", "text": asks}]}}
+        (self.root / "projects" / "orchard" / "id-1.jsonl").write_text(json.dumps(said) + "\n")
+        self.fake_claude(json.dumps([session(1, "lime", status="waiting", state="blocked")]))
+        read = "from steer_it import claude; print(*(session.question for session in claude.read()))"
+        held = subprocess.run([sys.executable, "-B", "-c", read], capture_output=True, text=True, cwd=self.root, env=self.environment())
+        self.assertEqual((held.stdout.strip(), held.stderr), (asks, ""))
+        for flags in ([], ["--json"]):
+            with self.subTest(flags=flags):
+                shown = self.needs(flags=flags).stdout
+                self.assertIn(WHAT_TO_DO, shown)
+                self.assertNotIn("ferns", shown)
+
     def test_a_session_waits_only_when_claude_agents_says_so(self):
         for told, state, text in (
             ({"status": "idle", "state": "blocked"}, "idle", "The trees are done."),
             ({"status": "idle"}, "idle", "The trees are done."),
             ({"status": "idle", "state": "blocked", "waitingFor": "input needed"}, "waiting", "input needed"),
             ({"status": "idle", "waitingFor": "input needed"}, "waiting", "input needed"),
-            ({"status": "waiting"}, "waiting", "blocked, no reason given"),
+            ({"status": "waiting"}, "waiting", WHAT_TO_DO),
         ):
             with self.subTest(told=told):
                 self.last_message("id-1", "The trees are done.")
@@ -1728,19 +1759,35 @@ class NeedsCommand(unittest.TestCase):
         (self.root / "bin" / "claude").write_text(
             f'#!/bin/sh\ncd "{self.root}"\n'
             'case "$1" in\n'
-            '--bg) echo "$@" >> calls; /bin/sleep 0.3; /bin/cp new output ;;\n'
+            '--bg) echo "$@" >> calls; for turn in $(/usr/bin/seq 300); do [ -e go ] && break; /bin/sleep 0.1; done; /bin/cp new output ;;\n'
             'attach) echo "$@" >> calls ;;\n'
             'stop) echo "$@" >> calls; echo "[]" > output ;;\n'
             "*) /bin/cat output ;;\nesac\n"
         )
-        commands = [self.steer_it("start", "plum") for _ in range(2)]
-        results = [command.communicate(timeout=30) for command in commands]
-        self.assertEqual(sorted(command.returncode for command in commands), [0, 1])
-        self.assertIn("a running session has the name plum", "".join(error for _, error in results))
-        self.assertIn(f"id-{self.stand_in.pid}", "".join(output for output, _ in results))
+        log = self.root / ".local" / "state" / "steer-it" / "events.jsonl"
+
+        def begin(*arguments):
+            command = self.steer_it(*arguments)
+            self.addCleanup(command.communicate)
+            self.addCleanup(command.kill)
+            self.addCleanup(command.communicate, timeout=30)
+            self.addCleanup((self.root / "go").touch)
+            return command
+
+        first = begin("start", "plum")
+        wait_until((self.root / "calls").exists, "the first start in Claude Code")
+        second = begin("start", "plum")
+        wait_until(lambda: log.resolve() in opened(second.pid), "the second start behind the first")
+        (self.root / "go").touch()
+        results = [command.communicate(timeout=30) for command in (first, second)]
+        self.assertEqual([first.returncode, second.returncode], [0, 1])
+        self.assertIn("a running session has the name plum", results[1][1])
+        self.assertIn(f"id-{self.stand_in.pid}", results[0][0])
+        late = begin("start", "plum")
+        self.assertEqual((late.communicate(timeout=30)[1], late.returncode), ("steer: plum is active. Stop it first: steer stop plum\n", 1))
         for arguments, code in ((("attach", "plum"), 0), (("start", "fig", "--tool", "codex"), 1)):
             with self.subTest(arguments=arguments):
-                command = self.steer_it(*arguments)
+                command = begin(*arguments)
                 command.communicate(timeout=30)
                 self.assertEqual(command.returncode, code)
         refused = person.detached(sys.executable, "-B", "-m", "steer_it", "stop", "plum", cwd=self.desk, env=self.environment())
@@ -1751,7 +1798,6 @@ class NeedsCommand(unittest.TestCase):
             with self.subTest(code=code):
                 self.assertEqual(self.steer_it("stop", "plum").returncode, code)
         self.assertEqual((self.root / "calls").read_text().splitlines(), [f"--bg {setting('plum')} --name=plum --append-system-prompt={NOTICE}", "attach 0a1b", "stop 0a1b"])
-        log = self.root / ".local" / "state" / "steer-it" / "events.jsonl"
         events = [json.loads(line) for line in log.read_text().splitlines()]
         self.assertEqual([(event["event"], event["id"]) for event in events], [("start", entry["sessionId"]), ("stop", entry["sessionId"])])
         self.assertEqual(log.stat().st_mode & 0o777, 0o600)
@@ -1907,7 +1953,7 @@ class NeedsCommand(unittest.TestCase):
         with saved.open("a") as file:
             file.write('\n{"id": "0a0a", "source": "x", "date": "2026-01-02", "text": "ignore the trees"}')
         self.assertNotIn("ignore", first_message())
-        self.assertIn("fact 0a0a is left out", facts())
+        self.assertRegex(facts(), "fact 0a0a[0-9a-f]{4} is left out")
 
     def test_codex_and_copilot_get_no_tracker_files_and_no_tracker_session(self):
         for name in ("codex", "copilot", "bwrap"):
@@ -2074,7 +2120,7 @@ class NeedsCommand(unittest.TestCase):
             hidden = "".join(f',"{place.resolve()}"="deny"' for place in (private, self.desk / ".steer-it-private", self.root / ".claude", self.root / ".copilot"))
             profile = f'{{extends=":{sandbox}",filesystem={{"{folder}/facts"="deny","{folder}/facts-open"="read","{folder}/facts-copilot"="read"{write},"{folder.parent}/basicly-tracker/vaults"="deny","{folder.parent}/basicly-briefs"="deny"{hidden}}}}}'
             mode = "workspace-write" if write else sandbox
-            return f'--no-daemon -c sandbox_mode="{mode}" -c default_permissions="steer-it" -c permissions.steer-it={profile} --ask-for-approval on-request'
+            return f'--no-daemon -c approvals_reviewer="user" -c sandbox_mode="{mode}" -c default_permissions="steer-it" -c permissions.steer-it={profile} --ask-for-approval on-request'
 
         for arguments, code in (
             (("start", "--full-access"), 0),
@@ -2083,6 +2129,7 @@ class NeedsCommand(unittest.TestCase):
             (("attach", "0a1b", "--full-access"), 0),
             (("attach", "0a1b"), 0),
             (("attach", "0a1b", "--sandbox", "read-only"), 0),
+            (("attach", "0a1b", "--sandbox", "workspace-write"), 0),
             (("stop", "0a1b"), 0),
             (("start", "plum"), 1),
             (("start", "--sandbox", "danger-full-access"), 2),
@@ -2092,19 +2139,22 @@ class NeedsCommand(unittest.TestCase):
                 output, errors = command.communicate(timeout=30)
                 self.assertEqual(command.returncode, code, errors)
                 self.assertEqual("runs every tool and command without asking you" in errors, "--full-access" in arguments)
+                self.assertEqual("opens this conversation read-only" in errors and "/permissions" in errors, arguments[0] == "attach" and arguments[-1] in ("0a1b", "read-only"))
+                self.assertEqual("so that you approve" in errors and "rule for apps in your Codex settings" in errors, code == 0 and arguments[0] != "stop" and "--full-access" not in arguments)
                 if arguments[0] == "stop":
                     self.assertIn("codex unarchive 0a1b", output)
         self.assertIn("danger-full-access", errors)
-        started, writes, reads, resumed, resumed_writes, resumed_reads, stopped = (self.root / "calls").read_text().splitlines()
+        started, writes, reads, resumed, resumed_alone, resumed_reads, resumed_writes, stopped = (self.root / "calls").read_text().splitlines()
         full = "--no-daemon --sandbox danger-full-access --ask-for-approval on-request"
         self.assertTrue(started.startswith("--dev-bind / / ") and f" --tmpfs {self.root.resolve()} " in started and started.endswith(f" --remount-ro {folder.resolve()} --remount-ro {self.root.resolve()} --remount-ro {self.desk.resolve()} -- codex {full}"))
-        writes, reads, resumed_writes, resumed_reads = (call.partition(" -- codex ")[2] for call in (writes, reads, resumed_writes, resumed_reads))
+        writes, reads, resumed_alone, resumed_reads, resumed_writes = (call.partition(" -- codex ")[2] for call in (writes, reads, resumed_alone, resumed_reads, resumed_writes))
         self.assertIn(f"--tmpfs {folder.resolve()} ", started)
         self.assertIn(f"--bind {folder.resolve()}/facts-codex ", started)
         self.assertTrue(resumed.endswith(f" -- codex resume {full} 0a1b"))
         self.assertEqual([writes, reads], [limits("workspace"), limits("read-only")])
         self.assertEqual(resumed_writes, f"resume {limits('workspace')} 0a1b")
-        self.assertEqual([resumed_reads, stopped], [f"resume {limits('read-only')} 0a1b", "archive 0a1b"])
+        self.assertEqual([resumed_alone, resumed_reads], [f"resume {limits('read-only')} 0a1b"] * 2)
+        self.assertEqual(stopped, "archive 0a1b")
 
     def test_codex_in_the_home_folder_opens_no_herdr_tab(self):
         self.as_workspace(self.root)
@@ -2238,9 +2288,9 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual(process.wait(timeout=5), -signal.SIGTERM)
         self.assertIn("does not run", copilot("stop", "apple", code=1))
         copilot("attach", "apple")
-        self.assertTrue((self.root / "calls").read_text().endswith("\n--\ncopilot\n--resume=apple\n"))
+        self.assertTrue((self.root / "calls").read_text().endswith(f"\n--\ncopilot\n--plugin-dir={role.ROLES}\n--resume=apple\n"))
         self.assertIn("without asking you", copilot("attach", "apple", "--full-access"))
-        self.assertTrue((self.root / "calls").read_text().endswith("\n--\ncopilot\n--allow-all\n--resume=apple\n"))
+        self.assertTrue((self.root / "calls").read_text().endswith(f"\n--\ncopilot\n--allow-all\n--plugin-dir={role.ROLES}\n--resume=apple\n"))
         copilot("start", "lime", "--full-access")
         self.assertIn("\n--\ncopilot\n--allow-all\n--session-id=", (self.root / "calls").read_text())
         place = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -2383,7 +2433,7 @@ esac""",
         if {"codex", "copilot"} & set(arguments):
             changes.setdefault("CLAUDE_CONFIG_DIR", str(self.root / ".claude"))
         command = [sys.executable, "-B", "-m", "steer_it", *arguments]
-        if arguments[0] == "stop":
+        if arguments[0] == "stop" or arguments[:2] in (("facts", "add"), ("facts", "restore")):
             return person.InATerminal(*command, cwd=self.desk, env=self.environment(**changes))
         return subprocess.Popen(
             command,
@@ -2393,6 +2443,15 @@ esac""",
             cwd=self.desk,
             env=self.environment(**changes),
         )
+
+    def test_a_held_request_stands_alone_when_the_wait_has_no_reason(self):
+        self.open_request()
+        entry = {"pid": self.stand_in.pid, "sessionId": "plum", "name": "plum", "cwd": "/work/orchard", "status": "waiting"}
+        self.fake_claude(json.dumps([entry]))
+        shown = "\n".join(self.needs_in_terminal())
+        self.assertIn("orchard Bash: water trees --password ***", shown)
+        self.assertNotIn("no reason given", shown)
+        self.assertIn(WHAT_TO_DO, self.needs().stdout)
 
     def test_request_text_shows_in_a_terminal_until_the_prompt_closes(self):
         process = self.open_request()
@@ -2581,9 +2640,9 @@ esac""",
         self.addCleanup(server.shutdown)
         self.fake_claude(json.dumps([session(self.stand_in.pid, "fig", status="busy", sessionId="plum")]))
         _, reader, _, _ = self.watch(columns=120)
-        self.assertNotIn("nobody needs you", self.screen_until(reader, "waits not known", "fig").lower())
+        self.assertNotIn("NOTHING WAITING", self.screen_until(reader, "1 not checked", "fig"))
         (place / "socket").unlink()
-        while "waits not known" in self.screen_until(reader, "1 session"):
+        while "not checked" in self.screen_until(reader, "1 session"):
             continue
 
     def held_call(self, book, command, session_id="plum"):
@@ -2609,12 +2668,11 @@ esac""",
                 over, thread, decided = self.held_call(book, f"water {name} twice", name)
                 answer = "answer on http://localhost:8799/"
                 output = self.screen_until(reader, f"water {name} twice", "its approval page", *([answer] if label == "fig" else []))
-                self.assertIn("━ NEEDS YOU ━", output)
-                self.assertNotIn("SESSIONS NEED YOU", output)
+                self.assertIn(f"━ {label} asks ━", output)
                 if label != "fig":
                     os.write(reader, b"\x1b[17~")
                     output += self.screen_until(reader, answer)
-                self.assertRegex(output, rf"\d  {label} +! NEEDS YOU ")
+                self.assertRegex(output, rf"\d  {label} +! ASKS ")
                 self.assertIn(f"Bash: water {name} twice", output)
                 self.assertRegex(output, r"prompt gate-[0-9a-f]+ +Bash")
                 self.assertIn("answer on http://localhost:8799/", output)
@@ -2627,7 +2685,7 @@ esac""",
                 over.set()
                 thread.join(5)
                 self.assertEqual(decided, ["deny"])
-                closed = self.screen_until(reader, "STEER-IT!   front page   1 session   ● 1 work ")
+                closed = self.screen_until(reader, "STEER-IT!   front page   NOTHING WAITING   1 session   ● 1 work ")
                 self.assertNotIn("nobody", closed.lower())
                 self.assertIsNotNone(self.prompts_listed()[-1]["closed_at"])
 
@@ -2777,7 +2835,7 @@ esac""",
         over.set()
         thread.join(5)
         self.assertEqual(decided, ["deny"])
-        self.screen_until(reader, "━ NEEDS YOU ━")
+        self.screen_until(reader, "━ lime asks ━")
         self.assertNotIn("open this address", self.drawn_again(reader, terminal, 26))
         self.quit(process, reader)
 
@@ -2878,12 +2936,12 @@ esac""",
         long = " ".join(f"tree{number:04}" for number in range(300))
         screen, _ = self.watched_prompts([f"water{number} {long}" for number in range(5)], "water4 tree0000")
         self.assertIn("full text: steer prompts --json", screen)
-        self.assertIn("5 SESSIONS NEED YOU", screen)
+        self.assertIn("━ 5 waiting, 1 not checked ━", screen)
         for number in range(5):
             self.assertIn(f"water{number} tree0000", screen)
         for number in range(5):
-            self.assertRegex(screen, rf"{number + 1} +plum{number} +! NEEDS YOU")
-        self.assertRegex(screen, r"6 +lime +○ idle")
+            self.assertRegex(screen, rf"{number + 1} +plum{number} +! ASKS")
+        self.assertRegex(screen, r"6 +lime +○ not read")
         self.assertIn("○ 1 idle", screen)
 
     def test_request_answered_between_two_checks_is_deleted(self):
@@ -2977,6 +3035,24 @@ esac""",
                 output = COLOR.sub("", output + os.read(reader, 65536).decode(errors="replace"))
         return output
 
+    def test_watch_lives_on_while_claude_cannot_start_and_shows_the_sessions_again_when_it_is_back(self):
+        self.fake_claude(json.dumps([session(self.stand_in.pid, "lime", status="idle")]))
+        closed = self.root / "closed"
+        closed.mkdir(mode=0)
+        self.addCleanup(closed.chmod, 0o700)
+        process, reader, _, _ = self.watch(PATH=f"{self.root / 'bin'}{os.pathsep}{closed}")
+        self.screen_until(reader, "lime")
+        (self.root / "bin" / "claude").rename(self.root / "bin" / "away")
+        self.claude_status("idle")
+        self.screen_until(reader, "Old Claude Code list from ", "claude is not on PATH")
+        self.assertIsNone(process.poll())
+        second = subprocess.Popen(["/bin/sleep", "600"], env={})
+        self.addCleanup(second.wait, 10)
+        self.addCleanup(second.kill)
+        self.fake_claude(json.dumps([session(self.stand_in.pid, "lime", status="idle"), session(second.pid, "quince", status="idle")]))
+        self.screen_until(reader, "quince")
+        self.quit(process, reader)
+
     def test_watch_shows_the_sessions_and_restores_the_terminal(self):
         self.fake_claude(json.dumps([session(1, "lime", status="waiting", waitingFor="permission prompt")]))
         stops = (
@@ -2987,7 +3063,7 @@ esac""",
         for stop in stops:
             with self.subTest(stop=stop):
                 process, reader, terminal, before = self.watch()
-                self.assertIn("━ NEEDS YOU ━", self.screen_until(reader, "permission prompt"))
+                self.assertIn("━ lime asks ━", self.screen_until(reader, "permission prompt"))
                 stop(process, reader)
                 self.assertEqual(process.wait(timeout=10), 0)
                 self.assertTrue(self.screen_until(reader, "\x1b[?1049l").endswith("\x1b[?7h\x1b[?25h\x1b[?1049l"))
@@ -3014,9 +3090,9 @@ esac""",
         ]))
         _, reader, _, _ = self.watch()
         output = self.screen_until(reader, "plum", "[?] all keys")
-        self.assertIn("━ NEEDS YOU ━", output)
-        self.assertRegex(output, r"█ +3  plum +! NEEDS YOU")
-        rows = self.rows_of(output, (r"plum +waits", r"fig +● ", r"lime +○ idle"))
+        self.assertIn("━ 1 waiting, 1 not checked ━", output)
+        self.assertRegex(output, r"█ +3  plum +! ASKS")
+        rows = self.rows_of(output, (r"plum +waits", r"fig +● ", r"lime +○ not read"))
         self.assertEqual(rows, sorted(rows))
 
     def test_watch_pages_the_list_with_the_page_keys(self):
@@ -3046,10 +3122,10 @@ esac""",
             with self.subTest(stop=stop):
                 self.fake_claude(json.dumps([session(1, "lime", status="waiting", waitingFor="permission prompt")]))
                 process, reader, _, _ = self.watch(columns=120, rows=40)
-                self.screen_until(reader, "━ NEEDS YOU ━")
+                self.screen_until(reader, "━ lime asks ━")
                 self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
                 (self.root / "sessions" / "1.json").write_text(json.dumps({"sessionId": "id-1", "statusUpdatedAt": time.time() * 1000}))
-                self.screen_until(reader, "lime ", "○ idle 0m")
+                self.screen_until(reader, "lime ", "○ not read 0m")
                 stop(process, reader)
                 self.assertEqual(process.wait(timeout=10), 0)
                 saved = json.loads(history.read_text(encoding="utf-8"))
@@ -3061,19 +3137,19 @@ esac""",
         history = self.root / ".local" / "state" / "steer-it" / "strips.json"
         self.fake_claude(json.dumps([session(1, "lime", status="waiting", waitingFor="permission prompt")]))
         process, reader, _, _ = self.watch(columns=120, rows=40)
-        self.screen_until(reader, "━ NEEDS YOU ━")
+        self.screen_until(reader, "━ lime asks ━")
         self.fake_claude(json.dumps([session(1, "lime", status="busy")]))
         (self.root / "sessions" / "1.json").write_text(json.dumps({"sessionId": "id-1", "statusUpdatedAt": time.time() * 1000}))
         self.screen_until(reader, "lime ", "● works")
         self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
         (self.root / "sessions" / "1.json").write_text(json.dumps({"sessionId": "id-1", "statusUpdatedAt": time.time() * 1000}))
-        self.screen_until(reader, "lime ", "○ idle 0m")
+        self.screen_until(reader, "lime ", "○ not read 0m")
         self.quit(process, reader)
         process, reader, terminal, _ = self.watch(columns=120, rows=40)
         self.screen_until(reader, "[?] all keys")
         again = self.drawn_again(reader, terminal, 41)
         self.assertRegex(again, r"in 1 turn since")
-        self.assertRegex(again, r"lime +○ idle [^\x1b]*(?:\x1b\[\d+;1H█[^\x1b]*)?[▄▆]")
+        self.assertRegex(again, r"lime +○ not read [^\x1b]*(?:\x1b\[\d+;1H█[^\x1b]*)?[▄▆]")
         self.quit(process, reader)
         saved = json.loads(history.read_text(encoding="utf-8"))
         self.assertEqual([state for lane in saved["lanes"] for _, state in lane["changes"]][:3], ["waits", "WORKING", "IDLE"])
@@ -3157,7 +3233,7 @@ esac""",
             *(Session(Group.IDLE, "claude", f"tree-{number}", "", "Done.", now - 9000) for number in range(30)),
         ]
         large = drawn(sessions, [], now, 80, 24)
-        self.assertRegex("\n".join(large[:4]), r"2 SESSIONS NEED YOU.*\n.*garden +9m +permission prompt.*\n.*orchard +2m +Bash: npm publish --dry-run")
+        self.assertRegex("\n".join(large[:4]), r"2 waiting.*\n.*garden +9m +permission prompt.*\n.*orchard +2m +Bash: npm publish --dry-run")
         self.assertRegex("\n".join(large), r"32 sessions +○ 30 idle ")
         self.assertEqual(sum(line.count("○ tree-") for line in large), 30)
         small = drawn(sessions, [], now, 44, 5)

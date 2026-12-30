@@ -11,12 +11,13 @@ import tomllib
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from steer_it import bundle, goal, guard, resolver
-from steer_it.session import SourceError, ledger_write
+from steer_it import bundle, clones, goal, guard, resolver
+from steer_it.session import SourceError, ledger_write, not_started
 
 LEDGER = bundle.LEDGER
 CLAUDE_FILE = Path(".claude") / "CLAUDE.md"
 CLAUDE_TEXT = "# CLAUDE.md\n\n@../AGENTS.md\n"
+AGENTS_FILE = "AGENTS.md"
 PREFIX = "ws"
 PREFIX_SHAPE = re.compile(r"[a-z][a-z0-9]*")
 CONTEXT = (
@@ -30,43 +31,58 @@ type Run = Callable[[list[str], Path], subprocess.CompletedProcess[str]]
 def _run(argv: list[str], folder: Path) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(argv, cwd=folder, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120, check=False)
-    except FileNotFoundError:
-        raise SourceError(f"{argv[0]} is not on PATH. Install it, then run steer workspace init again") from None
+    except OSError as error:
+        raise SourceError(not_started(argv[0], error, f"{argv[0]} is not on PATH. Install it, then run steer workspace init again")) from None
     except subprocess.TimeoutExpired:
         raise SourceError(f"{argv[0]} gave no answer in 120 seconds. Run steer workspace init again") from None
 
 
-def init(folder: Path, prefix: str = PREFIX, run: Run | None = None, ledger: goal.Open | None = None) -> str:
+def init(folder: Path, prefix: str | None = None, run: Run | None = None, ledger: goal.Open | None = None) -> str:
     run = run or _run
     ledger = ledger or goal.Ledger
-    if not PREFIX_SHAPE.fullmatch(prefix):
+    if prefix is not None and not PREFIX_SHAPE.fullmatch(prefix):
         raise SourceError(f"steer workspace init refuses --prefix {prefix!r}: use lowercase letters and digits, starting with a letter, as in --prefix acme")
     root = _folder(folder)
-    held = _held(ledger(root), root.name) if (root / LEDGER).exists() else ""
-    if not held:
+    held = orchestration_record(ledger(root), root.name) if has_ledger(root) else ""
+    if prefix or not held:
         ledger_write(root)
     if not (root / ".git").exists():
         _checked(run(["git", "init", "-q"], root), "git init")
     _listed(root)
     resolver.make_private_folder(root)
     resolver.refuse_two_folders(root)
+    fresh = not has_ledger(root)
+    if prefix and not fresh and clones.ready(root):
+        clones.refuse_guess(root, prefix, lambda: held)
     if held:
         return held
+    prefix = prefix or clones.prefix_here(root) or PREFIX
     title = f"{goal.RECORD_PREFIX} {root.name}"
-    done = _checked(
-        run(bundle.tracker("create", "--prefix", prefix, "--title", title, "--description", CONTEXT.format(name=root.name)), root),
-        "the tracker",
-    )
+    with bundle.writing(root):
+        done = _checked(
+            run(bundle.tracker("create", "--prefix", prefix, "--title", title, "--description", CONTEXT.format(name=root.name)), root),
+            "the tracker",
+        )
     try:
         record = json.loads(done.stdout).get("record")
     except (ValueError, AttributeError):
         record = None
     if not isinstance(record, str) or not record:
         raise SourceError("the tracker printed no record id. Run steer workspace init again")
+    if fresh:
+        clones.prepare(root, lambda: record)
     return record
 
 
-def _held(tracker: goal.Ledger, name: str) -> str:
+def has_ledger(root: Path) -> bool:
+    folder = root / LEDGER
+    if not folder.is_dir():
+        return folder.exists() or (root / bundle.CONFIG).is_file()
+    held = list(folder.iterdir())
+    return not held or bundle.vaulted(folder) or any(entry.name == "redirect" or (entry.name.startswith(("events-", "pending-")) and entry.suffix == ".jsonl" and entry.is_file() and entry.stat().st_size > 0) for entry in held)
+
+
+def orchestration_record(tracker: goal.Ledger, name: str) -> str:
     found = [entry for entry in tracker.unclosed() if goal.title_of(entry).startswith(goal.RECORD_PREFIX)]
     names = ", ".join(f"{entry.get('record')} ({entry.get('status')})" for entry in found)
     if len(found) > 1:
@@ -77,33 +93,33 @@ def _held(tracker: goal.Ledger, name: str) -> str:
     if found and found[0].get("status") not in goal.ACTIVE:
         raise SourceError(
             f"steer workspace init refuses: the orchestration record {names} is not active. "
-            f"Reopen it with: steer ledger update {found[0].get('record')} --status open"
+            f"Reopen it with: steer ledger update {shlex.quote(str(found[0].get('record')))} --status open"
         )
     return str(found[0].get("record")) if found else ""
 
 
-def add(path: Path, start: Path) -> list[str]:
+def add(path: Path, start: Path, instruct: bool = True) -> list[str]:
     root = resolver.workspace(start)
-    project = _project(path, root)
-    name = project.relative_to(root).as_posix()
+    listed = project(path, root)
+    name = listed.relative_to(root).as_posix()
     if not name.isprintable():
         raise SourceError(f"steer workspace add refuses {name!r}: the path holds a character that cannot be printed")
     file = resolver.workspace_file(root).resolve()
     try:
         with _alone(file.parent):
-            if project in [(root / listed).resolve() for listed in resolver.projects(root)]:
-                return [f"{name} is in {resolver.FILE} already", _claude_file(project, name)]
+            if listed in [(root / other).resolve() for other in resolver.projects(root)]:
+                return [f"{name} is in {resolver.FILE} already", *([claude_file(listed, name)] if instruct else [])]
             after = _with_entry(file.read_bytes().decode("utf-8"), name)
             if not (os.access(file, os.W_OK) and os.access(file.parent, os.W_OK)):
                 raise SourceError(f"steer workspace add cannot write {resolver.FILE}: the file or its folder is read-only")
-            said = _claude_file(project, name)
+            said = [claude_file(listed, name)] if instruct else []
             fresh = file.with_name(f"{file.name}.new")
             fresh.write_bytes(after.encode("utf-8"))
             fresh.chmod(stat.S_IMODE(file.stat().st_mode))
             fresh.replace(file)
     except OSError as error:
         raise SourceError(f"steer workspace add cannot write {resolver.FILE}: {error.strerror or type(error).__name__}") from None
-    return [f"{name} added to {resolver.FILE}", said]
+    return [f"{name} added to {resolver.FILE}", *said]
 
 
 @contextlib.contextmanager
@@ -127,20 +143,20 @@ def _with_entry(before: str, name: str) -> str:
     return after
 
 
-def _project(path: Path, root: Path) -> Path:
+def project(path: Path, root: Path) -> Path:
     try:
-        project = path.expanduser().resolve()
+        found = path.expanduser().resolve()
     except (OSError, RuntimeError, ValueError) as error:
         raise SourceError(f"steer workspace add cannot read {str(path)!r} ({type(error).__name__})") from None
-    if root not in project.parents:
-        raise SourceError(f"steer workspace add refuses {project}: it is not a folder below the workspace {root}. Move the project there")
-    if not guard.is_repository(project) or not _target(project / ".git").is_dir():
-        raise SourceError(f"steer workspace add refuses {project}: it is no git repository. Name the top folder of the project")
-    if (main := resolver.checkout(project)) != project:
-        raise SourceError(f"steer workspace add refuses {project}: it is a git worktree. Name its main checkout {main}")
-    if resolver.workspace_file(project).is_file():
-        raise SourceError(f"steer workspace add refuses {project}: it is a workspace of its own. A workspace holds projects, not another workspace")
-    return project
+    if root not in found.parents:
+        raise SourceError(f"steer workspace add refuses {found}: it is not a folder below the workspace {root}. Move the project there")
+    if not guard.is_repository(found) or not _target(found / ".git").is_dir():
+        raise SourceError(f"steer workspace add refuses {found}: it is no git repository. Name the top folder of the project")
+    if (main := resolver.checkout(found)) != found:
+        raise SourceError(f"steer workspace add refuses {found}: it is a git worktree. Name its main checkout {main}")
+    if resolver.workspace_file(found).is_file():
+        raise SourceError(f"steer workspace add refuses {found}: it is a workspace of its own. A workspace holds projects, not another workspace")
+    return found
 
 
 def _target(marker: Path) -> Path:
@@ -152,18 +168,27 @@ def _target(marker: Path) -> Path:
         raise SourceError(f"steer workspace add cannot read the .git file of {marker.parent} ({type(error).__name__})") from None
 
 
-def _claude_file(project: Path, name: str) -> str:
+def wants_claude_file(project: Path) -> bool:
+    held = any(os.path.lexists(project / place) for place in ("CLAUDE.md", CLAUDE_FILE))
+    folder = (project / CLAUDE_FILE).parent
+    return (project / AGENTS_FILE).is_file() and not held and not folder.is_symlink() and (folder.is_dir() or not folder.exists())
+
+
+def claude_file(project: Path, name: str) -> str:
     for found in (project / "CLAUDE.md", project / CLAUDE_FILE):
         if found.exists() or found.is_symlink():
             return f"{name} has a {found.relative_to(project)}; STEER-IT leaves it as it is"
     folder = (project / CLAUDE_FILE).parent
     if not folder.resolve().is_relative_to(project):
         raise SourceError(f"steer workspace add refuses {name}: its {folder.name} folder is a link to a place outside the project")
+    if not (project / AGENTS_FILE).is_file():
+        return f"{name} has no {AGENTS_FILE}, so STEER-IT writes no {CLAUDE_FILE} there"
     try:
         folder.mkdir(exist_ok=True)
-        (project / CLAUDE_FILE).write_text(CLAUDE_TEXT, encoding="utf-8")
+        with open(project / CLAUDE_FILE, "x", encoding="utf-8") as file:
+            file.write(CLAUDE_TEXT)
     except OSError as error:
-        raise SourceError(f"steer workspace add cannot write {CLAUDE_FILE} in {name}: {error.strerror or type(error).__name__}") from None
+        raise SourceError(f"STEER-IT cannot write {CLAUDE_FILE} in {name}: {error.strerror or type(error).__name__}") from None
     return f"{CLAUDE_FILE} written in {name}, so that Claude Code reads its AGENTS.md; commit it there"
 
 
@@ -172,11 +197,11 @@ def _folder(folder: Path) -> Path:
         root = folder.expanduser().resolve()
         outer = next((parent for parent in root.parents if (parent / ".git").exists()), None)
         if outer and not (root / ".git").exists():
-            raise SourceError(f"steer workspace init refuses {root}: it is inside the git repository {outer}. Run steer workspace init {outer}, or name a folder outside it")
+            raise SourceError(f"steer workspace init refuses {root}: it is inside the git repository {outer}. Run steer workspace init {shlex.quote(str(outer))}, or name a folder outside it")
         if root.exists() and not root.is_dir():
             raise SourceError(f"steer workspace init refuses {root}: it is a file. Name a folder, as in steer workspace init acme")
         if (main := resolver.checkout(root)) != root:
-            raise SourceError(f"steer workspace init refuses {root}: it is a git worktree of {main}. Run steer workspace init {main}")
+            raise SourceError(f"steer workspace init refuses {root}: it is a git worktree of {main}. Run steer workspace init {shlex.quote(str(main))}")
         if holder := next((parent for parent in root.parents if any((parent / name).is_file() for name in (resolver.FILE, resolver.LEGACY_FILE, resolver.OLD_FILE))), None):
             raise SourceError(f"steer workspace init refuses {root}: it is inside the workspace {holder}. A workspace holds projects, not another workspace")
         if not (root / LEDGER).exists():
@@ -204,14 +229,23 @@ def _checked(done: subprocess.CompletedProcess[str], what: str) -> subprocess.Co
     return done
 
 
-def run_init(folder: str, prefix: str) -> int:
+def run_init(folder: str, prefix: str | None) -> int:
     try:
-        print(init(Path(folder), prefix), flush=True)
-        print(_next_step(Path(folder).expanduser().resolve()), file=sys.stderr)
+        record = init(Path(folder), prefix)
+        print(record, flush=True)
+        root = Path(folder).expanduser().resolve()
+        print(*_git_rules(root, record, prefix or ""), _next_step(root), sep="\n", file=sys.stderr)
     except SourceError as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
     return 0
+
+
+def _git_rules(root: Path, record: str, prefix: str) -> list[str]:
+    try:
+        return clones.inspect(root, record, prefix)
+    except SourceError as error:
+        return [f"steer: {error}"]
 
 
 def _next_step(root: Path) -> str:

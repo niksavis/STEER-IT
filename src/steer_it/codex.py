@@ -1,22 +1,31 @@
 import json
 import os
+import sys
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
 
-from steer_it import consent, facts, herdr, repository, tracker, wall
-from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder, tokens
+from steer_it import consent, facts, herdr, memory_place, repository, tracker, wall
+from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, not_started, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder, tokens
 from steer_it.transcript import TAIL_BYTES, newest_records, part, shown_line, time_of
 
 LOCKS = Path("/proc/locks")
 SANDBOX = "workspace-write"
+READ = "read-only"
+READS = "steer: Codex opens this conversation read-only and asks before it changes a file. To let it change files, type /permissions in Codex."
+APPROVES = "steer: Codex starts so that you approve what it does outside its sandbox, not its automatic reviewer. A rule for apps in your Codex settings, or a command that you allowed before, stays. To change this for one session, type /permissions in Codex."
+APPROVES_HERE = "Started so that you approve. Change it: /permissions"
 ALONE = "--no-daemon"
 NO_LIMITS = ("--sandbox", "danger-full-access")
 ASKS = ("--ask-for-approval", "on-request")
+ASKS_THE_PERSON = ("-c", 'approvals_reviewer="user"')
 HOME_FOLDER = "Codex cannot start at the top of the home folder. Start it in a project folder."
-PROFILES = {"workspace-write": ":workspace", "read-only": ":read-only"}
+HELPER = "a helper of another conversation"
+BEGUN_BY = {Kind.STARTED: HELPER, Kind.BACKGROUND: "started with codex exec"}
+NOT_KNOWN = "who started it is not known"
+PROFILES = {SANDBOX: ":workspace", READ: ":read-only"}
 
 
 def read() -> list[Session]:
@@ -56,6 +65,11 @@ def _own_tab(process: int) -> str:
 
 def _running() -> dict[Session, int]:
     home = _home()
+    return {session: process for thread, process in writers().items() if (session := _session(home, thread, process))}
+
+
+def writers() -> dict[str, int]:
+    home = _home()
     if not home.is_dir():
         raise SourceError("Codex: not shown, because its folder .codex does not exist.")
     try:
@@ -63,11 +77,14 @@ def _running() -> dict[Session, int]:
     except OSError:
         raise SourceError("Codex: not shown, because only Linux tells which sessions run.") from None
     held = {lock[-3].split(":")[-1]: int(lock[-4]) for lock in locks}
-    sessions = {}
-    for lock in (home / "thread-writer-locks").glob("[!.]*.lock"):
-        if (process := held.get(_inode(lock))) and (session := _session(home, lock.stem, process)):
-            sessions[session] = process
-    return sessions
+    found = {lock.stem: process for lock in (home / "thread-writer-locks").glob("[!.]*.lock") if (process := held.get(_inode(lock)))}
+    return _without_helpers(home, found)
+
+
+def _without_helpers(home: Path, found: dict[str, int]) -> dict[str, int]:
+    many = Counter(found.values())
+    kept = {thread: process for thread, process in found.items() if many[process] > 1 and _rollout(home, thread)}
+    return {thread: process for thread, process in found.items() if thread in kept or process not in kept.values()}
 
 
 def models() -> dict[str, list[str]]:
@@ -191,11 +208,30 @@ def runs_in(folder: Path) -> bool:
 
 
 def attach(name: str, sandbox: str | None, fixed: Iterable[Path] = ()) -> None:
+    sandbox = sandbox or READ
+    if sandbox == READ:
+        print(READS, file=sys.stderr, flush=True)
     _open(sandbox, [name], "resume", fixed=fixed)
 
 
 def saved(thread: str) -> bool:
     return _rollout(_home(), thread) is not None
+
+
+def about(thread: str) -> tuple[float | None, str, str]:
+    home = _home()
+    path = _rollout(home, thread)
+    try:
+        written = path.stat().st_mtime if path else None
+    except OSError:
+        written = None
+    if not path or not written:
+        return None, "", ""
+    if not consent.read_sessions():
+        return written, "", NOT_KNOWN
+    start, name = _start(path), _name(home, thread)
+    known = isinstance(start.get("source"), str) or start.get("thread_source") == "subagent"
+    return written, name if name != thread else "", BEGUN_BY.get(_kind(home, start)[0], "") if known else NOT_KNOWN
 
 
 def stop(name: str) -> str:
@@ -213,6 +249,8 @@ def _limits(sandbox: str, fixed: Iterable[Path] = ()) -> list[str]:
     wall.closed_vaults()
     rules = {str(state_folder() / store): access for store, access in files.items()} | tracker.rules("write" if sandbox == SANDBOX else "read")
     rules[str(wall.closed_briefs())] = "deny"
+    if memory := memory_place.opened():
+        rules[str(memory)] = "read"
     here, private, fixed = Path.cwd(), wall.private_folders(), list(fixed)
     committed = [file.place for file in repository.committed(here, private)]
     closed = [folder for folder in private if not any(place.is_relative_to(folder) for place in committed)]
@@ -222,7 +260,7 @@ def _limits(sandbox: str, fixed: Iterable[Path] = ()) -> list[str]:
         rules |= {str(ledger): "write" for ledger in wall.ledgers(fixed, "codex")}
     rules = ",".join(f"{json.dumps(path)}={json.dumps(access)}" for path, access in rules.items())
     profile = f"permissions.steer-it={{extends={json.dumps(PROFILES[sandbox])},filesystem={{{rules}}}}}"
-    return ["-c", f'sandbox_mode="{sandbox}"', "-c", 'default_permissions="steer-it"', "-c", profile]
+    return [*ASKS_THE_PERSON, "-c", f'sandbox_mode="{sandbox}"', "-c", 'default_permissions="steer-it"', "-c", profile]
 
 
 def _open(sandbox: str | None, last: list[str], *action: str, fixed: Iterable[Path] = ()) -> None:
@@ -233,14 +271,17 @@ def _command(sandbox: str | None, *action: str, fixed: Iterable[Path] = ()) -> l
     _refuse_home()
     fixed = list(fixed)
     limits = [ALONE, *(NO_LIMITS if sandbox == FULL_ACCESS else _limits(sandbox or SANDBOX, fixed)), *ASKS]
-    return [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders()), fixed), *action, *limits]
+    command = [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders()), fixed), *action, *limits]
+    if sandbox != FULL_ACCESS:
+        print(APPROVES, file=sys.stderr, flush=True)
+    return command
 
 
 def _run(command: list[str], last: list[str]) -> None:
     try:
         run_as_itself(*command, *last)
-    except FileNotFoundError:
-        raise SourceError("codex is not on PATH. Install Codex or add it to PATH.") from None
+    except OSError as error:
+        raise SourceError(not_started(command[0], error, "codex is not on PATH. Install Codex or add it to PATH.")) from None
 
 
 def _home() -> Path:

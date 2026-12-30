@@ -688,6 +688,23 @@ class StartBooks(Ledger):
         self.nothing_ended(run)
         self.assertEqual(self.state("claude-plum")["state"], "ended")
 
+    def test_nothing_ends_when_the_start_cannot_tell_whether_it_stands_in_the_worktree(self):
+        live, run = self.restarted()
+        live.kill()
+        live.wait()
+        self.entries.return_value = []
+        os.chdir(self.worktree)
+        programs = self.root / "broken"
+        programs.mkdir()
+        (programs / "git").write_text("\0no program")
+        for mode, said in ((0o755, "git could not start"), (None, "git is not on PATH")):
+            (programs / "git").chmod(mode) if mode else (programs / "git").unlink()
+            with self.subTest(said), mock.patch.dict(os.environ, {"PATH": str(programs)}), mock.patch.object(control.claude, "pid", return_value=None):
+                with self.assertRaisesRegex(SourceError, said):
+                    control._clear("claude", "plum")
+            self.nothing_ended(run)
+            self.assertEqual(self.state("claude-plum")["state"], "active")
+
     def test_a_session_listed_without_a_process_ends_only_when_claude_code_says_it_is_over(self):
         live, run = self.restarted()
         live.kill()

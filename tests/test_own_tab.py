@@ -13,12 +13,14 @@ import termios
 import threading
 import time
 import unittest
+import uuid
 from pathlib import Path
 from unittest import mock
 
 import steer_it
-from steer_it import herdr, move, own_tab, processes, restart
+from steer_it import delivery, herdr, move, own_tab, processes, restart
 from steer_it.session import SourceError, state_folder
+from tests import test_move
 from tests.test_move import IDENTITY
 from tests.test_restart import Restarting
 
@@ -29,6 +31,9 @@ sys.path.insert(0, %r)
 from steer_it import cli
 sys.exit(cli.main())
 """
+
+
+EMPTY_LINE = f"Ready.\n{'─' * 40} plum ─\n❯\xa0\n{'─' * 47}\n  manual mode on"
 
 
 class Terminal:
@@ -83,6 +88,11 @@ class Terminal:
 class OwnTab(Restarting):
     def setUp(self):
         super().setUp()
+        identity = str(uuid.uuid4())
+        for owner in {test_move, *(sys.modules[kind.__module__] for kind in type(self).__mro__)}:
+            if hasattr(owner, "IDENTITY"):
+                self.patched(owner, "IDENTITY", new=identity)
+        self.saves(identity)
         self.touch("in tab")
         steer = self.root / "bin" / "steer-it"
         steer.write_text(STEER % (sys.executable, str(Path(steer_it.__file__).parents[1])))
@@ -263,6 +273,25 @@ class OwnTab(Restarting):
         self.assertIn(f"a restart of plum stopped half way. The conversation is saved. To forget it, delete {self.notes()[0]}. Look at its tab first: Claude Code can wait there with a question. Use the command only when it does not", err)
         self.assertIn(f"claude --resume {IDENTITY}", err)
 
+    def test_a_program_that_does_not_open_the_conversation_did_not_come_back(self):
+        self.window_in_tab("--model", "small")
+        self.touch("no conversation")
+        with mock.patch.object(restart, "SEEN_WITHIN", 1.5):
+            code, out, err = self.run_it("y")
+        self.assertEqual((code, len(self.tab_calls()), self.calls()), (1, 1, []))
+        self.assertIn(f"No conversation found with session ID: {IDENTITY}", self.tab.text)
+        self.assertNotIn("goes on with the same conversation", out)
+        self.assertIn("plum ended and did not come back", err)
+        self.assertIn(f"claude --resume {IDENTITY}", err)
+
+    def test_a_session_without_a_message_stays_in_its_tab(self):
+        pid = self.window_in_tab()
+        self.saves(IDENTITY).unlink()
+        code, out, err = self.run_it("y")
+        self.assertEqual((code, self.asked, self.tab_calls(), self.calls()), (1, [], [], []))
+        self.assertTrue(move._began(pid))
+        self.assertIn("plum did not restart: it has no message yet", err)
+
     def test_a_tab_is_known_only_with_one_pane_a_plain_shell_and_the_session_in_front(self):
         pid = self.window_in_tab()
         self.assertEqual(own_tab.of(IDENTITY, pid, "").shell, self.tab.shell.pid)
@@ -281,12 +310,31 @@ class OwnTab(Restarting):
             with self.subTest(words), mock.patch.object(own_tab.Path, "read_bytes", return_value="\0".join([*words, ""]).encode()):
                 self.assertEqual(own_tab._prompts(1), prompts)
 
+    def test_the_command_waits_until_the_shell_has_taken_the_interrupt(self):
+        self.window_in_tab()
+        shell = self.tab.shell.pid
+
+        def while_it_stands_still(pane):
+            os.kill(shell, signal.SIGSTOP)
+            self.tab.interrupt(pane)
+            threading.Timer(0.5, os.kill, (shell, signal.SIGCONT)).start()
+
+        states = []
+
+        def typed(pane, words):
+            states.append(processes.every()[shell].state)
+            self.tab.run(pane, words)
+
+        with mock.patch.object(herdr, "interrupt", side_effect=while_it_stands_still), mock.patch.object(herdr, "type_command", side_effect=typed):
+            code, _, err = self.run_it("y")
+        self.assertEqual((code, err, states, len(self.tab_calls())), (0, "", ["S"], 1), self.tab.text)
+
     def shown_again(self):
         code, out, err = self.run_it("y")
         self.assertEqual((code, err), (0, ""))
         self.assertIn("in the background, and its tab shows it again", out)
         self.assertNotIn("Open it", out)
-        self.assertEqual(self.tab.typed, ["ctrl+c", ["command", "claude", "attach", "11111111"]])
+        self.assertEqual(self.tab.typed, ["ctrl+c", ["command", "claude", "attach", IDENTITY[:8]]])
 
     def test_a_background_session_shows_again_in_the_tab_that_showed_it(self):
         self.background()
@@ -299,10 +347,32 @@ class OwnTab(Restarting):
 
     def test_a_background_session_names_the_way_when_its_tab_is_not_found_any_more(self):
         self.background()
-        with mock.patch.object(own_tab, "of", side_effect=[own_tab.of(IDENTITY, 0, "11111111"), None]):
+        self.patched(herdr, "screen", return_value=EMPTY_LINE)
+        with mock.patch.object(own_tab, "of", side_effect=[own_tab.of(IDENTITY, 0, IDENTITY[:8]), None]):
             code, out, err = self.run_it("y")
         self.assertEqual((code, err, self.tab.typed), (0, "", []))
         self.assertIn("in the background, but its tab does not show it: STEER-IT does not find its tab any more. Open it: steer attach plum", out)
+
+    def test_a_background_session_ends_nothing_when_no_tab_shows_its_empty_line_any_more(self):
+        self.background()
+        found, screen = own_tab.of(IDENTITY, 0, IDENTITY[:8]), self.patched(herdr, "screen", return_value=EMPTY_LINE)
+        agents = herdr.agents.side_effect
+        for gone in ("the screen gives an error", "the tab closed"):
+            screen.side_effect, herdr.agents.side_effect, self.screen.side_effect = None, agents, None
+
+            def looks(*_, seen=[found]):
+                if seen:
+                    return seen.pop()
+                screen.side_effect = SourceError("no screen")
+                if gone == "the tab closed":
+                    herdr.agents.side_effect, self.screen.side_effect = lambda *_: [], delivery.Refused("0 panes")
+                return None
+
+            with self.subTest(gone), mock.patch.object(own_tab, "of", side_effect=looks), mock.patch.object(restart, "_end") as ends:
+                code, _, err = self.run_it("y")
+                self.assertEqual((code, self.tab.typed), (1, []))
+                self.assertIn("what would get lost changed since you read this", err)
+                ends.assert_not_called()
 
     def test_a_background_session_names_the_way_when_its_tab_is_not_free(self):
         self.background("; sleep 61")
@@ -316,14 +386,14 @@ class OwnTab(Restarting):
         self.shown_again()
 
     def background(self, then="", first=""):
-        self.job("11111111", "--name=plum", "--permission-mode=manual")
-        window = self.session("--name=plum", "--permission-mode=manual", id="11111111", kind="background")
-        self.status(window.pid, move._began(window.pid), jobId="11111111")
+        self.job(IDENTITY[:8], "--name=plum", "--permission-mode=manual")
+        window = self.session("--name=plum", "--permission-mode=manual", id=IDENTITY[:8], kind="background")
+        self.status(window.pid, move._began(window.pid), jobId=IDENTITY[:8])
         self.turn(window)
         threading.Thread(target=window.wait).start()
         tab = self.open()
         self.agent.pop("agent_session")
-        tab.type(f"{first}claude attach 11111111{then}\r")
+        tab.type(f"{first}claude attach {IDENTITY[:8]}{then}\r")
         self.until((self.root / "attached").exists)
 
     def test_the_command_in_the_tab_says_why_claude_code_did_not_start(self):

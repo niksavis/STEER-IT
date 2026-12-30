@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, beside, beside_build, beside_run, claude, cli, control, engine, facts, herdr, home, migration, page, pane, tracker, update, verifier, wake, wall
+from steer_it import asked, beside, beside_build, beside_run, claude, cli, control, engine, facts, herdr, home, kept_tabs, migration, page, pane, resolver, tracker, update, verifier, wake, wall
 from steer_it.session import SourceError, installed_program, run_tool, state_folder
 from tests.test_engine import Folder, Recorded, wait_until
 from tests.test_repository import clean, git
@@ -230,7 +230,7 @@ class Opening(Second):
         return wrong.getvalue()
 
     def test_a_workspace_of_the_first_one_is_refused(self):
-        (self.released / home.FILE).write_text(f"{self.workspace}\n")
+        (self.released / resolver.SAVED).write_text(f"{self.workspace}\n")
         inner = self.workspace / "inner"
         inner.mkdir()
         for place in (self.workspace, inner):
@@ -238,7 +238,7 @@ class Opening(Second):
                 os.chdir(place)
                 self.assertIn("is the workspace that your released STEER-IT uses", self.refused("trial"))
         self.assertFalse((self.released / "beside").exists())
-        own = self.released / "beside" / "trial" / home.FILE
+        own = self.released / "beside" / "trial" / resolver.SAVED
         own.parent.mkdir(parents=True)
         own.write_text(f"{self.workspace}\n")
         os.chdir(self.root / "home")
@@ -286,7 +286,8 @@ class Ending(Second):
             place.write_text(json.dumps(text))
 
     def end(self, code: int = 0, running: bool = False) -> tuple[str, str]:
-        def stop(name: str, tool: str) -> int:
+        def stop(name: str, tool: str, reason: str) -> int:
+            self.assertEqual(reason, "the second STEER-IT trial ends")
             self.stopped.append((name, tool))
             return code
 
@@ -311,8 +312,21 @@ class Ending(Second):
         self.assertIn("conversations in Claude Code, Codex and Copilot stay too", out)
         self.assertTrue((self.released / "beside" / "trial").is_dir())
 
+    def test_its_tabs_do_not_come_back_after_the_end(self):
+        with self.inside():
+            place = kept_tabs.place()
+        for running in (True, False):
+            with self.subTest(running=running):
+                place.write_text("{}")
+                self.end(running=running)
+                self.assertFalse(place.exists())
+
     def test_a_session_that_does_not_end_is_named_and_the_rest_stays_open(self):
+        with self.inside():
+            place = kept_tabs.place()
+        place.write_text("{}")
         out, wrong = self.end(1, running=True)
+        self.assertTrue(place.exists())
         self.assertNotIn("has ended", out)
         self.assertIn("trial still runs, because these sessions did not end: apple", wrong)
 
@@ -363,27 +377,58 @@ class Running(Second):
         self.outer = self.root / "outer"
         with self.inside():
             self.hosting = engine.TmuxEngine(engine.folder())
+        self.addCleanup(self._stop_and_wait)
         self.addCleanup(self.terminal, "kill-server")
-        self.addCleanup(self.hosting.stop)
 
     def terminal(self, *arguments: str) -> str:
         return subprocess.run(["tmux", "-S", str(self.outer), "-f", os.devnull, *arguments], env=engine.bare_environment(), capture_output=True, text=True, timeout=engine.WAIT, check=False).stdout
 
-    def open(self, window: str) -> None:
-        command = f"{shlex.join([sys.executable, '-m', 'steer_it', 'beside', 'trial'])}; echo \"CODE $?\"; exec sleep 600"
+    def open(self, window: str, *given: str) -> None:
+        command = f"{shlex.join([*given, sys.executable, '-m', 'steer_it', 'beside', 'trial'])}; echo \"CODE $?\"; exec sleep 600"
         verb = ("new-session", "-d", "-s", "x", "-x", "110", "-y", "30", "-n", window) if not self.outer.exists() else ("new-window", "-n", window)
         self.terminal(*verb, "-c", str(self.workspace), command)
 
     def screen(self, window: str) -> list[str]:
         return self.terminal("capture-pane", "-p", "-t", f"x:{window}").splitlines() or [""]
 
+    def test_only_a_terminal_outside_every_multiplexer_may_show_the_text_of_codex(self):
+        bare = ("env", "-u", "TMUX", "-u", "TMUX_PANE", "TERM=xterm-256color")
+        seen: set[str] = set()
+        for window, given, outside in (("bare", bare, True), ("tmux", (), False), ("herdr", (*bare, "HERDR_ENV=1"), False)):
+            with self.subTest(window):
+                self.open(window, *given)
+                (client,) = wait_until(lambda: {*self.hosting.tmux("list-clients", "-F", "#{client_pid}").stdout.split()} - seen, "the client")
+                seen.add(client)
+                self.assertIs(engine._started_outside(client), outside)
+
+    def test_its_folder_stays_until_a_slow_cockpit_has_ended(self):
+        slow = "import signal, sys, time\ndef end(*_):\n    signal.signal(signal.SIGHUP, signal.SIG_IGN)\n    time.sleep(1)\n    sys.exit()\nsignal.signal(signal.SIGHUP, end)\nprint('READY', flush=True)\nwhile True: signal.pause()"
+        with self.inside():
+            self.hosting.start([sys.executable, "-c", slow])
+        wait_until(lambda: "READY" in self.hosting.tmux("capture-pane", "-p").stdout, "the cockpit to be ready")
+        cockpit = Path("/proc") / self.hosting.tmux("list-panes", "-a", "-F", "#{pane_pid}").stdout.strip()
+        self.assertTrue(cockpit.is_dir())
+        self.doCleanups()
+        self.assertFalse(cockpit.exists())
+        self.assertFalse(self.root.exists())
+
+    def test_the_crash_of_a_first_start_that_stopped_halfway_is_shown(self):
+        with self.inside(), mock.patch.object(engine.TmuxEngine, "_toggle", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.hosting.start(["sh", "-c", "echo 'ValueError: boom'; exec sleep 600"])
+        wait_until(lambda: "boom" in self.hosting.tmux("capture-pane", "-p").stdout, "the cockpit to write")
+        os.kill(int(self.hosting.tmux("list-panes", "-a", "-F", "#{pane_pid}").stdout), signal.SIGKILL)
+        wait_until(lambda: self.hosting.tmux("list-panes", "-a", "-F", "#{pane_dead}").stdout.strip() == "1", "the cockpit to crash")
+        self.open("one")
+        shown = wait_until(lambda: (rows := " ".join(self.screen("one"))) and ("Press Enter" in rows or "CODE" in rows) and rows, "the crash")
+        self.assertIn("ValueError: boom", shown)
+
     def test_it_opens_shows_its_line_on_each_tab_refuses_another_build_and_ends(self):
         self.open("one")
         line = wait_until(lambda: next((row for row in self.screen("one")[:1] if "TEST  trial" in row), None), "the first line")
         self.assertIn(beside_build.this().shown, line)
         self.assertNotIn(tracker.AGENTS[0], self.hosting.tmux("show-environment", "-g").stdout)
-        wait_until((self.released / "beside" / "trial" / home.FILE).is_file, "its own workspace")
-        self.assertFalse((self.released / home.FILE).exists())
+        wait_until((self.released / "beside" / "trial" / resolver.SAVED).is_file, "its own workspace")
+        self.assertFalse((self.released / resolver.SAVED).exists())
 
         with self.inside(), mock.patch.dict(os.environ, {}):
             os.environ.update(beside_build.given())

@@ -5,7 +5,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from steer_it import bundle
+from steer_it import bundle, reach
 from steer_it.session import SourceError, ledger_write
 
 STATES = ("working", "done", "blocked", "needs-decision")
@@ -54,7 +54,7 @@ def _root() -> Path:
     found = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if found.returncode != 0:
         raise SourceError("steer report runs inside the repository that holds the record. Change to it and run it again")
-    return Path(found.stdout.strip())
+    return reach.tracker(Path(found.stdout.strip()))[0]
 
 
 def _scanner() -> Callable[[str], str | None]:

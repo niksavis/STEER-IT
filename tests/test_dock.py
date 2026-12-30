@@ -415,12 +415,23 @@ class Resting(unittest.TestCase):
         self.assertFalse(rest.moving)
 
 
+class Alive(unittest.TestCase):
+    def test_a_process_that_is_gone_while_its_state_is_read_is_not_alive(self):
+        self.assertTrue(_alive(os.getpid()))
+        for gone in (FileNotFoundError, ProcessLookupError):
+            with self.subTest(gone=gone.__name__), mock.patch.object(Path, "read_text", side_effect=gone):
+                self.assertFalse(_alive(os.getpid()))
+        with mock.patch.object(Path, "read_text", side_effect=PermissionError), self.assertRaises(PermissionError):
+            _alive(os.getpid())
+
+
 def _alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
+        state = Path(f"/proc/{pid}/stat").read_text()
+    except (FileNotFoundError, ProcessLookupError):
         return False
-    return Path(f"/proc/{pid}").exists() and "Z" not in Path(f"/proc/{pid}/stat").read_text().split(")")[-1].split()[0]
+    return "Z" not in state.split(")")[-1].split()[0]
 
 
 if __name__ == "__main__":

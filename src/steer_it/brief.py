@@ -4,7 +4,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steer_it import bundle, facts, seen, start_steps, status
+from steer_it import bundle, facts, reach, seen, start_steps, status
 from steer_it.session import SourceError
 
 LIMIT = 20_000
@@ -12,6 +12,7 @@ NOTE_MAX = 1_500
 HANDOVER_MAX = 8_000
 HANDOVER = "[handover"
 OWNER = "[owner"
+WRITER = "Written by"
 EXEMPT_DAILY = 3
 NO_SESSIONS = "no session has written its state yet"
 GOAL = re.compile(r"\[goal (?P<day>\d{4}-\d{2}-\d{2}) (?P<repo>[A-Za-z0-9][A-Za-z0-9._-]*)(?: replaces (?P<replaces>\S+))?\]")
@@ -30,7 +31,7 @@ def show(record: str, ledger: str | None) -> int:
         if not RECORD.fullmatch(record):
             raise SourceError(f"the record id {record!r} is not PREFIX-ID. Run: steer brief dev-j6oqo --ledger WORKSPACE")
         moment = seen.now()
-        shown = _shown(record, Path(ledger) if ledger else Path.cwd())
+        shown = _shown(record, Path(ledger) if ledger else reach.tracker(Path.cwd())[0])
         notes = _notes(shown)
         sessions, problems = status.lines()
     except (SourceError, OSError) as error:
@@ -72,7 +73,7 @@ def today(notes: list[dict], day: str) -> dict[str, dict[str, str]]:
         for line in lines[1:]:
             key, _, value = line.partition(": ")
             fields.setdefault(key, value)
-        current[head["repo"]] = fields
+        current[head["repo"]] = {**fields, WRITER: str(note.get("writer") or "")}
     return current
 
 

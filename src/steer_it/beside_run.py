@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from steer_it import beside, beside_build, claude, consent, control, engine, home, lifecycle, migration, resolver, start_values, verifier
+from steer_it import beside, beside_build, claude, consent, control, engine, home, kept_tabs, lifecycle, migration, privacy, resolver, start_values, verifier
 from steer_it.session import SourceError, check_state_folder, state_folder
 from steer_it.transcript import newest_records
 
@@ -18,19 +18,20 @@ STAYS = "The project folders with their Git data and tracker, and the conversati
 
 
 def run(name: str, end: bool = False) -> int:
+    outside = not privacy.in_multiplexer()
     for variable in DROPPED:
         os.environ.pop(variable, None)
     try:
         beside.checked(name)
         released = _saved()
         os.environ[beside.VARIABLE] = name
-        return _end(name) if end else _open(name, released)
+        return _end(name) if end else _open(name, released, outside)
     except (SourceError, engine.EngineError, OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
 
 
-def _open(name: str, released: Path | None) -> int:
+def _open(name: str, released: Path | None, outside: bool = False) -> int:
     if not all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout)):
         raise SourceError("steer beside opens a cockpit, which needs a terminal")
     _own_workspace(name, released)
@@ -39,18 +40,18 @@ def _open(name: str, released: Path | None) -> int:
     hosting = engine.TmuxEngine(engine.folder(), line=beside_build.line(here))
     if missing := home.unfit(hosting, "steer beside"):
         raise SourceError(missing)
-    if not (hosting.running() and (hosting.cockpit_alive() or any(not window.ended for window in hosting.windows()))):
+    if not (hosting.running() and (hosting.cockpit() or any(not window.ended for window in hosting.windows()))):
         beside_build.write(here)
     elif held.get("code") != here.code:
         raise SourceError(OTHER_BUILD.format(name=name, held=beside_build.shown(held), here=here.shown))
     os.environ.update(beside_build.given())
-    hosting.start(home.cockpit(hosting, str(beside_build.program())))
-    return home.attach(hosting, f"steer beside {name}")
+    code = home.after_each_crash(hosting, lambda: hosting.start(home.cockpit(hosting, str(beside_build.program()))), outside)
+    return home.attach(hosting, f"steer beside {name}", outside) if code is None else code
 
 
 def _saved() -> Path | None:
     try:
-        return home.saved().resolve()
+        return resolver.saved().resolve()
     except OSError:
         return None
 
@@ -75,24 +76,26 @@ def _end(name: str) -> int:
     others = [window for window in windows if not window.key.startswith(VIEWS)]
     if others and consent.by_an_agent():
         raise SourceError(f"{name} has open tabs of Codex or Copilot, or a start that goes on, and STEER-IT cannot see what they would lose. A person can end them in a terminal: steer beside {name} --end")
-    if left := _end_sessions():
+    if left := _end_sessions(name):
         print(f"steer: {name} still runs, because these sessions did not end: {', '.join(left)}. End them, then run this again", file=sys.stderr)
         return 1
     if verifier._alive():
         verifier.stop()
     if runs:
         hosting.stop()
+    kept_tabs.forget()
+    if runs:
         print(f"Closed the cockpit of {name}" + (f" and its tabs: {', '.join(window.name for window in others)}" if others else ""))
     print("\n".join([f"{name} has ended.", *_stays(name)]))
     return 0
 
 
-def _end_sessions() -> list[str]:
+def _end_sessions(name: str) -> list[str]:
     left = []
     for entry in _sessions():
         session, named = str(entry.get("sessionId")), str(entry.get("name") or entry.get("sessionId"))
         alone = entry.get("kind") == "background" and claude.session_ids(named) == [session]
-        if alone and _is_own(entry) and control.stop(named, "claude") == 0:
+        if alone and _is_own(entry) and control.stop(named, "claude", f"the second STEER-IT {name} ends") == 0:
             print(f"Ended {named}")
         else:
             left.append(named)

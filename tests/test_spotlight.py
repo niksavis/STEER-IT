@@ -13,7 +13,7 @@ from steer_it.cells import width_of
 from steer_it.progress import Finished, Progress
 from steer_it.session import Call, Group, Kind, Latest
 from steer_it.stage import Stage, number
-from tests import test_areas
+from tests import test_areas, test_team
 from tests.test_attention import staged
 
 SIZES = ((150, 46), (168, 59), (170, 56), (250, 80))
@@ -54,7 +54,7 @@ class Spotlight(unittest.TestCase):
                 for last in (False, True):
                     with self.subTest(size=(columns, rows), count=count, waiting=waiting, last=last):
                         stage = staged(count, waiting, columns, rows)
-                        stage.view.rows = [row if row.waits else replace(row, session=replace(row.session, group=Group.IDLE)) for row in stage.view.rows]
+                        stage.view.rows = [row if row.waits else replace(row, session=replace(row.session, group=Group.IDLE, text="The change is made.")) for row in stage.view.rows]
                         chosen = stage.view.rows[-1 if last else 0]
                         stage.view.choose(chosen.number)
                         screen = scene.draw(stage.view, [], stage.now, columns, rows, [], stage.feed)
@@ -65,20 +65,21 @@ class Spotlight(unittest.TestCase):
 
     def test_a_session_of_another_steer_it_is_named_at_each_size(self):
         for (columns, rows), here in product(((150, 46), (150, 34), (120, 40), (80, 24), (60, 16)), ("none", "works", "waits", "helper")):
-            for waits, said in ((0, "1 in another STEER-IT"), (1, "1 waits in another STEER-IT")):
+            for waits, said in ((0, "1 in another STEER-IT"), (1, "1 waiting in another STEER-IT")):
                 with self.subTest(size=(columns, rows), here=here, waits=waits):
                     stage = staged(int(here != "none"), int(here == "waits"), columns, rows)
+                    test_team.all_read(stage.view)
                     if here == "helper":
                         stage.view.hidden, stage.view.rows = stage.view.rows, []
                     stage.view.elsewhere, stage.view.waits_elsewhere = 1, waits
                     screen = scene.draw(stage.view, [], stage.now, columns, rows, [], stage.feed)
-                    self.assertIn(said, " ".join(line.text for line in screen.lines))
+                    self.assertIn("2 waiting" if waits and here == "waits" and columns == 60 else said, " ".join(line.text for line in screen.lines))
 
     def test_sessions_that_could_not_be_read_are_not_said_to_be_absent(self):
         stage = staged(0, 0, 150, 46)
         stage.view.failed = True
         text = "\n".join(painted(stage)[1])
-        self.assertIn("sessions not read", text)
+        self.assertIn("sessions not checked", text)
         self.assertNotIn("no session yet", text)
 
     def test_the_question_of_the_oldest_wait_stands_whole_and_the_others_come_after_it(self):
@@ -86,7 +87,7 @@ class Spotlight(unittest.TestCase):
         _, lines, shown = painted(stage)
         first, *others = stage.waiting
         text = "\n".join(lines)
-        self.assertIn("! 3 sessions need you", text)
+        self.assertIn("3 waiting", text)
         self.assertIn("python3 tools/prices.py --apply", text)
         self.assertIn(f"[{number(first)}] choose", text)
         after = "\n".join(line[126:] for line in lines[: lines.index(next(line for line in lines if "THE LAST" in line))])
@@ -95,10 +96,13 @@ class Spotlight(unittest.TestCase):
         self.assertEqual(shown, ["3"])
 
     def test_a_question_that_has_room_beside_the_name_stands_there_and_a_longer_one_stands_whole_below(self):
-        for columns, rows in ((160, 48), (170, 56)):
-            for command, top in (("ls", 3), ("git push origin main " * 5 + "now", 6)):
-                with self.subTest(size=(columns, rows), command=command[:20]):
-                    _, lines, shown = painted(held(staged(3, 1, columns, rows), command))
+        for (columns, rows), read, tops in (((160, 48), True, (2, 6)), ((170, 56), True, (2, 6)), ((160, 48), False, (7, 7)), ((170, 56), False, (3, 6))):
+            for command, top in zip(("ls", "git push origin main " * 5 + "now"), tops, strict=True):
+                with self.subTest(size=(columns, rows), command=command[:20], read=read):
+                    stage = staged(3, 1, columns, rows)
+                    if read:
+                        test_team.all_read(stage.view)
+                    _, lines, shown = painted(held(stage, command))
                     self.assertEqual(next(place for place, line in enumerate(lines) if command[:20] in line), top)
                     self.assertEqual(shown, ["3"])
                     self.assertEqual(sum(line.count("since") for line in lines[:12]), 1)
@@ -308,7 +312,8 @@ class Truth(unittest.TestCase):
             hidden, states = next((found.groups() for line in lines if (found := re.search(r"(\d+) hidden: ([^━─╸\[]+)", line))), ("0", ""))
             seen = {place for line in screen.lines for _, _, place in line.places}
             with self.subTest(count=count):
-                self.assertIn(f"? {number(row)} {row.session.name} asked you", lines[0])
+                self.assertRegex(lines[0], rf"{re.escape(row.session.name)} asks|1 waiting, \d+ not checked")
+                self.assertIn(f"? {number(row)} {row.session.name} asks", lines[0])
                 self.assertEqual(int(hidden), count - len(seen))
                 self.assertEqual(sum(int(one) for one in re.findall(r"\d+", states)), int(hidden))
 

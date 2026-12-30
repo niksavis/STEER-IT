@@ -5,6 +5,7 @@ import re
 import sys
 import time
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 LEDGER = Path(".basicly") / "ledger"
@@ -12,6 +13,12 @@ ESCAPED = re.compile(r"\\([0-7]{3})")
 CLOSED = "the tracker vault of this repository is closed for this session, so nothing was read or fetched. Its owner opens it with steer tracker allow, in a terminal in that repository"
 HELD = ["list", "--json", "--all-projects"]
 FOLDER = ["describe", "--json", "--vault-folder"]
+EARLIER = ["list", "--json", "--earlier"]
+TEXTS = ["list", "--json", "--texts"]
+EVERY_TEXT = [*TEXTS, "--all-projects"]
+NO_COPY = "this computer has no copy of the shared tracker yet. Get it with: steer ledger list"
+TOLD = ("title", "description", "acceptance_criteria", "requirements", "issue_type", "labels", "close_reason", "close_resolution", "superseded_by")
+TRIES, WAITS = 5, 0.2
 
 
 def mounts() -> list[tuple[str, str]]:
@@ -30,8 +37,8 @@ def hidden(folder: Path) -> bool:
 
 
 def _guarded(kit) -> None:
-    clones = kit("vault_clone")
-    locate = clones.locate
+    clones, share = kit("vault_clone"), kit("vault_share")
+    locate, push = clones.locate, share._push
 
     def checked(state, vault):
         clone = locate(state, vault)
@@ -39,15 +46,28 @@ def _guarded(kit) -> None:
             raise clones.CloneError(CLOSED)
         return clone
 
-    clones.locate = checked
+    def tested(clone, commit, runner, limit, wall):
+        readers, visibility = (_module(f"steer_it_{name}", Path(__file__).with_name(f"{name}.py")) for name in ("readers", "visibility"))
+        ask = partial(readers.public, clone.url, min(visibility.SECONDS, limit[0]))
+        try:
+            visibility.send(clone.folder, clone.url, ask, time.time(), partial(push, clone, commit, runner, limit, wall))
+        except visibility.PublicError as error:
+            raise share.ShareError(str(error)) from None
+
+    clones.locate, share._push = checked, tested
+
+
+def _module(name: str, place: Path):
+    spec = importlib.util.spec_from_file_location(name, place)
+    if spec is None or spec.loader is None:
+        raise ValueError("a part of this STEER-IT package is missing")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _loaded(kit: Path):
-    spec = importlib.util.spec_from_file_location("steer_it_tracker_cli", kit / "cli.py")
-    if spec is None or spec.loader is None:
-        raise ValueError("the tracker of this STEER-IT package is missing")
-    cli = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(cli)
+    cli = _module("steer_it_tracker_cli", kit / "cli.py")
     return cli, lambda name: cli._load(f"{name}.py", f"basicly_tracker_kit_{name}")
 
 
@@ -121,15 +141,100 @@ def _row(name: str, state, holder, ready: bool) -> dict:
     }
 
 
+def earlier(kit) -> dict:
+    events = kit("events")
+    found = events.canonical_order(events.read_events(kit("commands").resolve_ledger(LEDGER, starts=False))[0])
+    states = events.fold(found).records
+    live = [state for state in states.values() if not state.tombstoned]
+    replaced = {}
+    for event in found:
+        state = states[event.record]
+        for name, value, now in _values(events, event, state):
+            if value not in (None, "", [], {}) and value != now:
+                replaced[event.record, name, json.dumps(value, sort_keys=True)] = {**_named(event.record, state), "name": name, "value": value}
+    return {
+        "tasks": len(live),
+        "comments": sum(len(state.comments) for state in live),
+        "replaced": list(replaced.values()),
+        "deleted": [{**_named(name, state), "values": {**state.fields, **state.artifacts}, "comments": state.comments} for name, state in sorted(states.items()) if state.tombstoned],
+    }
+
+
+def texts(kit, every: bool = False) -> dict:
+    config, clone = _clone(kit)
+    if clone is None:
+        events = kit("events")
+        found, damaged = events.read_events(kit("commands").resolve_ledger(LEDGER, starts=False))
+        found = events.canonical_order(found)
+        return {"age": None, "damaged": len(damaged), "records": _texts(events, found, lambda name, state: bool(_assignee(state, events.HOLDER_FIELD)))}
+    view, queue = kit("vault_view"), kit("vault_queue")
+    if not view.settled_head(clone):
+        raise ValueError(NO_COPY)
+    rows = queue.rows(clone.folder / queue.QUEUE_NAME)
+    damaged = sum(event is None and bool(line.strip()) for line, event in rows)
+    lines = [*_published(view, clone), *(event for _, event in rows if event is not None)]
+    owners = view.vault_fold.fold(lines).records
+    found = view.renumbered(view.carried(lines, view.Want(config.prefix, every)), {})
+    return {"age": view.fetched_age(clone, time.time), "damaged": damaged, "records": _texts(view.events, found, lambda name, _: name in owners and owners[name].holder is not None)}
+
+
+def _published(view, clone) -> list[dict]:
+    for _ in range(TRIES):
+        try:
+            return view.vault_clone.valid_events(clone)
+        except json.JSONDecodeError:
+            time.sleep(WAITS)
+    raise ValueError("the copy of the shared tracker on this computer has a damaged line")
+
+
+def _texts(events, found, claimed) -> list[dict]:
+    fold = events.fold(found)
+    withdrawn = {each.target for each in fold.withdrawals}
+    comments, made, closed = {}, {}, {}
+    for event in found:
+        if event.kind in (events.KIND_NOTE, events.KIND_COMMENT) and event.id not in withdrawn:
+            comments.setdefault(event.record, []).append({"seq": event.seq, "at": event.ts, "writer": event.actor, "text": str(event.payload.get("text") or "")})
+        made.setdefault(event.record, event.actor)
+        if event.kind == events.KIND_STATUS:
+            closed[event.record] = event.actor
+    return [
+        {
+            "id": name,
+            "status": state.status,
+            "claimed": claimed(name, state),
+            "dates": state.dates,
+            "writer": made.get(name, ""),
+            "closer": closed.get(name, ""),
+            "fields": {field: state.fields[field] for field in TOLD if state.fields.get(field)},
+            "comments": comments.get(name, []),
+        }
+        for name, state in sorted(fold.records.items())
+        if not state.tombstoned
+    ]
+
+
+def _named(name: str, state) -> dict[str, str]:
+    return {"id": name, "title": str(state.fields.get("title") or "")}
+
+
+def _values(events, event, state) -> list[tuple]:
+    held = event.payload
+    if event.kind == events.KIND_ARTIFACT:
+        return [(str(held.get("artifact")), held.get("body"), state.artifacts.get(held.get("artifact")))]
+    given = held if event.kind == events.KIND_CREATED else {held.get("name"): held.get("value")} if event.kind == events.KIND_FIELD else {}
+    return [(name, events.settled_field(name, value), state.fields.get(name)) for name, value in given.items()]
+
+
 def main(argv: list[str]) -> int:
     cli, kit = _loaded(Path(argv[0]))
     words = argv[1:]
-    if words != FOLDER:
+    own = next((run for named, run in ((HELD, held), (FOLDER, folder), (EARLIER, earlier), (TEXTS, texts), (EVERY_TEXT, partial(texts, every=True))) if words == named), None)
+    if own is not folder:
         _guarded(kit)
-    if words not in (HELD, FOLDER):
+    if own is None:
         return cli.main(words)
     try:
-        print(json.dumps((held if words == HELD else folder)(kit)))
+        print(json.dumps(own(kit)))
     except (ValueError, OSError, RuntimeError) as error:
         print(json.dumps({"refused": str(error)}))
         return 1

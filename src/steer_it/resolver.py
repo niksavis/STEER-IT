@@ -1,15 +1,17 @@
 import contextlib
 import os
+import shlex
 import tomllib
 from collections.abc import Iterable
 from pathlib import Path
 
-from steer_it.session import SourceError
+from steer_it.session import SourceError, state_folder
 
 FILE = Path(".steer-it") / "workspace.toml"
 LEGACY_FILE = Path(".steerly") / "workspace.toml"
 OLD_FILE = Path(".scripts") / "projects.toml"
 EMPTY = "version = 1\n"
+SAVED = "workspace"
 PRIVATE = Path(".steer-it-private")
 LESSONS, OVERSEER = "lessons", "overseer"
 EARLIER = {LESSONS: Path(".orchestrator") / LESSONS, OVERSEER: Path(".basicly-local") / OVERSEER}
@@ -34,20 +36,36 @@ def above(start: Path) -> list[Path]:
     return [here, *here.parents]
 
 
-def checkout(folder: Path) -> Path:
+def _git_folder(folder: Path) -> tuple[Path, bool]:
     marker = folder / ".git"
     if not marker.is_file():
-        return folder
+        return marker.resolve(), False
     try:
         target = (folder / marker.read_text(encoding="utf-8").removeprefix("gitdir:").strip()).resolve()
     except (OSError, ValueError) as error:
         raise SourceError(f"STEER-IT cannot read the .git file of {folder.name} ({type(error).__name__})") from None
-    if target.parent.name != "worktrees" or (target / "objects").is_dir():
+    linked = target.parent.name == "worktrees" and not (target / "objects").is_dir()
+    return (target.parent.parent if linked else target), linked
+
+
+def repository(folder: Path) -> Path:
+    return _git_folder(folder)[0]
+
+
+def checkout(folder: Path) -> Path:
+    common, linked = _git_folder(folder)
+    if not linked:
         return folder
-    common = target.parent.parent
     if common.name != ".git":
         raise NoCheckout(f"{folder} is a git worktree, and STEER-IT finds no main checkout for it. Start in the main checkout of the workspace")
     return common.parent
+
+
+def saved() -> Path:
+    place = state_folder() / SAVED
+    if not place.is_file():
+        raise FileNotFoundError(SAVED)
+    return Path(os.fsdecode(place.read_bytes().removesuffix(b"\n")))
 
 
 def private_places(start: Path) -> list[Path]:
@@ -69,6 +87,22 @@ def _in_use(earlier: Path, name: str) -> bool:
     return (earlier / LESSONS_MARKER).is_file() if name == LESSONS else earlier.is_dir()
 
 
+def has_private_folder(root: Path) -> bool:
+    try:
+        return _ignores_all(root / PRIVATE / ".gitignore") and all(folder.is_dir() for folder in _private_folders(root))
+    except OSError:
+        return False
+
+
+def _ignores_all(ignore: Path) -> bool:
+    return ignore.is_file() and not ignore.is_symlink() and ignore.stat().st_size == len(IGNORE_ALL) and ignore.read_bytes() == IGNORE_ALL
+
+
+def _private_folders(root: Path) -> list[Path]:
+    top = root / PRIVATE
+    return [top, *(top / name for name in EARLIER if not _in_use(root / EARLIER[name], name))]
+
+
 def make_private_folder(root: Path) -> None:
     top = root / PRIVATE
     for place in (top, *(top / name for name in EARLIER)):
@@ -76,12 +110,12 @@ def make_private_folder(root: Path) -> None:
             raise SourceError(f"STEER-IT refuses {place}: it is not a folder of its own. Move it away, then run the command again")
     ignore = top / ".gitignore"
     try:
-        for folder in (top, *(top / name for name in EARLIER if not _in_use(root / EARLIER[name], name))):
+        for folder in _private_folders(root):
             if not folder.is_dir():
                 folder.mkdir(mode=0o700, exist_ok=True)
             if folder.stat().st_mode & 0o777 != 0o700:
                 folder.chmod(0o700)
-        if ignore.is_symlink() or not ignore.is_file() or ignore.read_bytes() != IGNORE_ALL:
+        if not _ignores_all(ignore):
             whole = top / f".gitignore.{os.getpid()}"
             whole.write_bytes(IGNORE_ALL)
             os.replace(whole, ignore)
@@ -96,18 +130,21 @@ def refuse_two_folders(root: Path, names: Iterable[str] = tuple(EARLIER)) -> Non
             raise SourceError(f"{earlier} and {used} both exist, and STEER-IT uses only the second. Read both, keep the files that are yours in the second, move the first away, then run the command again")
 
 
-def workspace(start: Path) -> Path:
+def workspaces(start: Path) -> list[Path]:
     found = _holders(start, FILE)
-    if found:
-        found = list(dict.fromkeys([*found, *(root for main in _mains(start) for root in _holders(main, FILE))]))
+    return list(dict.fromkeys([*found, *(root for main in _mains(start) for root in _holders(main, FILE))])) if found else []
+
+
+def workspace(start: Path) -> Path:
+    found = workspaces(start)
     if not found:
         if old := _holders(start, OLD_FILE):
-            raise OldWorkspace(f"the workspace {old[0]} has no {FILE}. STEER-IT no longer reads {OLD_FILE}. Run steer workspace init {old[0]}, then copy the [[project]] entries into {FILE}")
+            raise OldWorkspace(f"the workspace {old[0]} has no {FILE}. STEER-IT no longer reads {OLD_FILE}. Run steer workspace init {shlex.quote(str(old[0]))}, then copy the [[project]] entries into {FILE}")
         raise NoWorkspace(f"no STEER-IT workspace at or above {start}: no folder holds {FILE}. Make one with: steer workspace init FOLDER")
     if len(found) > 1:
         raise SourceError(f"two STEER-IT workspaces hold {start}: {found[0]} and {found[1]}. Keep one {FILE} and remove the other")
     if not workspace_file(found[0]).is_file():
-        raise NoWorkspace(f"the main checkout {found[0]} has no {FILE}. Make it with: steer workspace init {found[0]}")
+        raise NoWorkspace(f"the main checkout {found[0]} has no {FILE}. Make it with: steer workspace init {shlex.quote(str(found[0]))}")
     projects(found[0])
     return found[0]
 

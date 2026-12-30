@@ -11,7 +11,7 @@ from steer_it import codex, control, copilot, engine
 from steer_it.session import SourceError
 
 MESSAGE = "Fix the login page.\nThen tell me — what changed."
-SAID = {"codex": "", "copilot": f"steer: {copilot.DEFAULT_MODEL}\n"}
+SAID = {"codex": f"{codex.APPROVES}\n", "copilot": f"steer: {copilot.DEFAULT_MODEL}\n"}
 OUTSIDE = ("HERDR_ENV", "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID", engine.FROM_COCKPIT)
 
 
@@ -84,7 +84,7 @@ class FirstMessageInAHerdrTab(unittest.TestCase):
         prompt = self.prompt()
         _, arguments, _ = self.open_tab("codex", prompt)
         self.run_in_the_tab("codex", arguments)
-        self.assertEqual(self.run_in_the_tab("codex", [f"--prompt={prompt}"]), (0, ""))
+        self.assertEqual(self.run_in_the_tab("codex", [f"--prompt={prompt}"]), (0, SAID["codex"]))
         self.assertEqual(prompt.read_text(encoding="utf-8"), MESSAGE)
 
     def test_no_copy_stays_when_the_tab_does_not_open(self):
@@ -110,7 +110,7 @@ class FirstMessageInAHerdrTab(unittest.TestCase):
         os.utime(old, (time.time() - control.FIRST_MESSAGE_KEPT - 1,) * 2)
         _, arguments, _ = self.open_tab("codex", self.prompt())
         self.assertFalse(old.exists())
-        self.assertEqual(self.run_in_the_tab("codex", arguments), (0, ""))
+        self.assertEqual(self.run_in_the_tab("codex", arguments), (0, SAID["codex"]))
 
     def test_a_copy_that_no_tab_read_goes_at_a_later_stop(self):
         self.open_tab("codex", self.prompt())

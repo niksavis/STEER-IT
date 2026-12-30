@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
@@ -8,6 +9,7 @@ from unittest import mock
 from steer_it import claude, cockpit, codex, copilot, keepalive, order, transcript, wake
 from steer_it.open_question import OpenQuestions
 from steer_it.session import Group, Session
+from tests.test_team import drawn, texts, view_of
 
 ASKS = "I pruned the hedge.\n\nShall I also water the ferns?"
 PEER, HUMAN = {"kind": "peer", "name": "orchard"}, {"kind": "human"}
@@ -73,6 +75,13 @@ def claude_text(path: Path) -> tuple[Group, str]:
     return read.group, read.text
 
 
+def waits(path: Path, answers: bool = True, **told: str) -> Session:
+    yes = {"read_answers": mock.Mock(return_value=answers), "read_sessions": mock.Mock(return_value=True)}
+    entry = {"sessionId": "tree", "pid": 1, "status": "waiting", "state": "blocked", "name": "plum", "cwd": "/work/orchard"}
+    with mock.patch.object(claude, "_config", return_value=path.parents[2]), mock.patch.object(claude, "OPEN", OpenQuestions()), mock.patch.multiple(claude.consent, **yes):
+        return replace(claude._session(entry | told, {}, set()), pid=None)
+
+
 class Open(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -102,6 +111,43 @@ class Open(unittest.TestCase):
                 self.add(CALL, RESULT, says("The gate is green."))
                 self.assertEqual(self.asked(), "Shall I also water the ferns?")
                 self.assertEqual(self.asked(idle=True), "Shall I also water the ferns?")
+
+    def test_the_banner_shows_the_question_that_stands_when_a_wait_has_no_reason(self):
+        self.path = Path(self.path.parent) / "projects" / "orchard" / "tree.jsonl"
+        self.path.parent.mkdir(parents=True)
+        ferns, unsaid = "Shall I also water the ferns?", "open the session to see why, no reason given"
+        for case, records, told, wanted in (
+            ("a question", [says(ASKS)], {}, ferns),
+            ("a question while the turn still ends", [says(ASKS)], {"status": "busy"}, ferns),
+            ("a choice below the question", [says(f"{ASKS}\n\n- yes\n- no")], {}, ferns),
+            ("a message of another session after the question", [says(ASKS), NOT_THE_PERSON["another session"]], {}, ferns),
+            ("a command of the person after the question", [says(ASKS), prompt("<command-name>/cost</command-name>")], {}, ferns),
+            ("a secret", [says("Shall I save password=hunter2 there?")], {}, "Shall I save password=*** there?"),
+            ("a reason", [says(ASKS)], {"waitingFor": "permission prompt"}, "permission prompt"),
+            ("no question", [says("I pruned the hedge.")], {}, unsaid),
+            ("no conversation", [], {}, unsaid),
+            ("a call after the question", [says(ASKS), CALL], {}, unsaid),
+            ("a later message without a question", [says(ASKS), NOT_THE_PERSON["another session"], says("The gate is green.")], {}, unsaid),
+            ("an answer after the question", [says(ASKS), prompt(origin=HUMAN)], {}, unsaid),
+            ("only the first level of the activity", [says(ASKS)], {"answers": False}, unsaid),
+        ):
+            with self.subTest(case=case):
+                self.path.write_text("")
+                self.add(*records)
+                session = waits(self.path, **told)
+                view = view_of([(session, {})])
+                self.assertEqual(cockpit.question(view.rows[0]), wanted)
+                self.assertIn(wanted, "\n".join(texts(drawn(view, 160, 30))))
+                self.assertNotIn("ferns", session.text + repr(session))
+
+    def test_a_saved_question_stands_before_a_long_one_of_the_conversation(self):
+        self.path = Path(self.path.parent) / "projects" / "orchard" / "tree.jsonl"
+        self.path.parent.mkdir(parents=True)
+        self.add(says(f"Shall I {'water the ferns and ' * 15}rake the path?"))
+        for columns, rows in ((100, 30), (160, 30), (160, 50)):
+            with self.subTest(columns=columns, rows=rows):
+                view = view_of([(waits(self.path), {"question": "Which colour has the shed?"})])
+                self.assertIn("Which colour has the shed?; Shall I water", " ".join(" ".join(texts(drawn(view, columns, rows))).split()))
 
     def test_the_next_prompt_of_the_person_closes_the_question(self):
         for source, record in THE_PERSON.items():
@@ -138,6 +184,10 @@ class Open(unittest.TestCase):
         self.assertEqual(self.open.of(self.path.with_name("none.jsonl"), True), ("", None))
 
 
+def idle_with(text: str) -> cockpit.Row:
+    return cockpit.Row(("claude", "fig", "", 1), 1, Session(Group.IDLE, "claude", "fig", "/orchard", text, None), "orchard", {}, [])
+
+
 class Closing(unittest.TestCase):
     def test_the_last_words_that_ask_the_person_are_the_question(self):
         for message, question in (
@@ -154,6 +204,56 @@ class Closing(unittest.TestCase):
         ):
             with self.subTest(message=message):
                 self.assertEqual(transcript.shown_question(message), question)
+
+    def test_a_short_choice_behind_the_question_on_its_line_keeps_it_a_question(self):
+        for line in (
+            "Do you want me to have pyright and its Claude Code plugin downloaded for this one test? Yes or no.",
+            "**Shall I water the long hedge behind the old shed first?** Yes or no.",
+            "- Shall I water the long hedge behind the old shed first? Just say yes or no",
+            "Shall I water the long hedge behind the old shed first? yes/no",
+            "Which hedge of the garden behind the old shed is first? A, B or C.",
+            "Shall I water the long hedge behind the old shed first? Yes / no",
+            "Shall I water the long hedge behind the old shed first? (y/n)",
+            "Shall I water the long hedge behind the old shed first? Please answer yes or no!",
+        ):
+            with self.subTest(line=line):
+                said = transcript.last_line(line)
+                self.assertEqual(transcript.shown_question(f"The hedge is dry.\n\n{line}"), said)
+                self.assertEqual(cockpit.asked(idle_with(said)), said)
+                self.assertFalse(cockpit.answer_not_read(idle_with(said)))
+
+    def test_a_line_that_quotes_a_question_and_goes_on_asks_nothing(self):
+        for line in (
+            'I read "Do you want pyright downloaded? Yes or no." in the log of the test.',
+            'The line "Shall I go on? Yes or no." was gone.',
+            'He wrote "ready?" and left the long garden behind the shed.',
+            'The old prompt of the garden was "Shall I go on? Yes or no"',
+            "The old prompt of the garden was “Shall I go on? Yes or no”",
+            "The old prompt of the garden said Shall I go on? It is gone.",
+            "What did the long check of the whole garden find? Nothing.",
+            "What did the long check of the whole garden find? Nothing. One or two weeds.",
+            "Shall I go on with the long hedge? Yes or no was the only text that it showed.",
+            "The page of the garden is at http://localhost:8080/?yes or no.",
+            "The old prompt `Continue? Yes or no` appeared.",
+            "The old prompt 'Shall I go on? Yes or no' appeared.",
+            "The old prompt of the garden was 'Shall I go on? Yes or no'",
+            "The field `email?` of the garden is string or null.",
+            "The method of the garden calls `valid?` once or twice.",
+            "Did all the long tests of the garden pass? 12/12.",
+            "How long does the watering of the garden take? One or two minutes.",
+            "Where does the fault of the garden come from? src/steer_it",
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(transcript.shown_question(f"The hedge is dry.\n\n{line}"), "")
+                self.assertEqual(cockpit.asked(idle_with(transcript.last_line(line))), "")
+
+    def test_a_list_below_the_question_never_takes_its_place(self):
+        for question, last in (
+            ("Which way should I take for the release?", "- Fast? One or two days.\n- Slow? Three or four days."),
+            ("Shall I start the long build of the garden now?", "- Types clean? 2/2\n- Lint clean? 3/3"),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(transcript.shown_question(f"{question}\n\n{last}"), question)
 
     def test_the_question_is_found_in_the_answer_and_shown_with_its_secret_masked(self):
         for message, shown in (

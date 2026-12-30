@@ -339,6 +339,11 @@ class CockpitRead(unittest.TestCase):
         self.copilot_process = subprocess.Popen(["copilot-stub", "60"], executable="/bin/sleep", cwd=self.agents.root)
         self.addCleanup(self.copilot_process.wait)
         self.addCleanup(self.copilot_process.kill)
+        shown = Path(f"/proc/{self.copilot_process.pid}/cmdline")
+        until = time.monotonic() + 10
+        while b"copilot-stub" not in shown.read_bytes():
+            self.assertLess(time.monotonic(), until, "the stand-in for Copilot did not show its command line")
+            time.sleep(0.001)
         self.agents.with_claude(os.getpid())
         self.addCleanup(os.close, self.agents.with_codex())
         self.agents.with_copilot(self.copilot_process.pid)

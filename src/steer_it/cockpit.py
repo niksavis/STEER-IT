@@ -8,14 +8,14 @@ from dataclasses import dataclass, field, replace
 from itertools import product
 
 from steer_it.cells import width_of
-from steer_it.claude import BUSY
+from steer_it.claude import BUSY, UNSAID
 from steer_it.needs import role_of, visible
 from steer_it.opening import Way
 from steer_it.privacy import CODEX_OR_COPILOT_TOOLS
 from steer_it.progress import Progress
 from steer_it.scrolling import Scroll
-from steer_it.session import Group, Kind, Session, lives_elsewhere
-from steer_it.transcript import ends_with_a_question
+from steer_it.session import DID_NOT_START, Group, Kind, Session, in_a_trial, lives_elsewhere
+from steer_it.transcript import ends_with_a_question, is_classed
 
 PROMPT_INDENT = 3
 TEXT_AT_LEAST = 8
@@ -34,8 +34,10 @@ NO_NUMBER, NUMBER_KEPT, PLACE_KEPT = 10**6, 600.0, 7 * 86400.0
 PRESSED = {"Esc": ESCAPE, "Tab": "\t", "F6": NEXT_WAIT, "Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN, "Del": "\x1b[3~"}
 TOKEN = re.compile(r"\x1b[\[O][0-9;?<]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
 BOLD, GREY = "1", "38;5;244"
-NOT_KNOWN = "waits not known"
+NO_REASON = "gives no reason"
+FRONT, NOT_READ = "front page", "not read"
 GOALS, GOALS_SHORT = "goals and tasks", "goals"
+NO_GOAL = "no goal set"
 FIRST_KEYS = ("y", "Esc", "b", "Tab", "w", "F6", "Enter", "l")
 NEEDS_YOU = "1;38;5;209"
 NEEDS_LINE, SELECTED_LINE = "38;5;203", "1;38;5;221"
@@ -47,7 +49,7 @@ LEADS = {"orchestrator": 0, "overseer": 1}
 IDS = re.compile(r"\s*\([a-z][a-z0-9_]*-[a-z0-9]+(?:\.[a-z0-9]+)*(?:[,; ]+[a-z][a-z0-9_]*-[a-z0-9]+(?:\.[a-z0-9]+)*)*\)")
 SHORT_TOOLS = {"claude": "cla", "codex": "cdx", "copilot": "cop"}
 STATES = {
-    Group.WAITING: ("!", "needs you", NEEDS_YOU),
+    Group.WAITING: ("!", "waiting", NEEDS_YOU),
     Group.UNKNOWN: ("·", "no signal", GREY),
     Group.WORKING: ("●", "works", RUNS),
     Group.IDLE: ("-", "idle", GREY),
@@ -76,6 +78,7 @@ class Row:
     project: str
     told: dict
     prompts: list[dict]
+    listed: bool = True
 
     @property
     def name(self) -> str:
@@ -168,6 +171,7 @@ class View:
         self.folded: list[Session] = []
         self.stopped: set[Key] = set()
         self.goals: dict[str, str] = {}
+        self.no_goal = NO_GOAL
         self.chosen: Key | None = None
         self.wanted: Key | None = None
         self.place = 0
@@ -196,6 +200,7 @@ class View:
         self.ended_lanes = 0
         self.hidden: list[Row] = []
         self.beyond: list[Row] = []
+        self.trials: set[Key] = set()
         self.way_of: Callable[[Session], Way | None] = lambda session: None
         self.tabs = False
         self.failed = self.unheard = False
@@ -218,9 +223,11 @@ class View:
         shown = [(key, session) for key, session in zip(keys, sessions, strict=True) if session.kind is not Kind.RUN]
         here = [(key, session) for key, session in shown if session.group is Group.STOPPED or self.tab_of(session) is not None or not lives_elsewhere(session.pid)]
         known = {key for key, _ in here}
-        self.beyond = away = [Row(key, 0, session, "", about(session), prompts_of(session)) for key, session in shown if key not in known]
-        calls, asks = sum(row.waits or bool(row.prompts) for row in away), sum(not row.waits and not row.prompts and not row.idle_helper and bool(asked(row)) for row in away)
-        self.elsewhere, self.waits_elsewhere, self.asked_elsewhere = len(away), calls + asks, asks
+        self.beyond = away = [Row(key, 0, session, "", about(session), prompts_of(session), listed=False) for key, session in shown if key not in known]
+        self.trials = {row.key for row in away if in_a_trial(row.session.pid)}
+        real = self.waiting_away()
+        asks = sum(not row.waits and not row.prompts for row in real)
+        self.elsewhere, self.waits_elsewhere, self.asked_elsewhere = len(away), len(real), asks
         every = [(key, session, project_of(session) or OTHER, _led(session, about(session))) for key, session in here]
 
         self._free({key for key, _, _, _ in every}, time.monotonic())
@@ -246,24 +253,26 @@ class View:
         for key, session, project, told in listed:
             row = Row(key, self.numbers.get(key, 0), session, project, told, prompts_of(session))
             if row.idle_helper and not self.helpers:
-                self.hidden.append(row)
+                self.hidden.append(replace(row, listed=False))
             else:
                 self.rows.append(row if row.number else replace(row, number=self._number(key)))
         self._note({row.key: row.session.name for row in self.rows}, {key for key, _, _, _ in every}, time.time())
         self._colour()
         self._settle()
 
+    def waiting_away(self, trials: bool = False) -> list[Row]:
+        return [row for row in self.beyond if (row.key in self.trials) is trials and (row.waits or row.prompts or not row.idle_helper and asked(row))]
+
     def in_another(self) -> str:
-        calls = self.waits_elsewhere - self.asked_elsewhere
-        found = [f"{calls} wait{'s' if calls == 1 else ''}"] if calls else []
-        found += [f"{self.asked_elsewhere} asked you"] if self.asked_elsewhere else []
-        return f"{', '.join(found) or self.elsewhere} in another STEER-IT" if self.elsewhere else ""
+        waits = f"{self.waits_elsewhere} waiting" if self.waits_elsewhere else str(self.elsewhere)
+        return f"{waits} in another STEER-IT" if self.elsewhere else ""
 
     def unseen(self) -> bool:
-        if self.asks or self.waits_elsewhere or any(row.waits or asked(row) for row in self.rows):
-            return False
-        groups = {row.session.group for row in [*self.rows, *self.hidden, *self.beyond]} - {Group.STOPPED}
-        return self.failed or bool(groups) and (self.unheard or groups == {Group.UNKNOWN})
+        return self.failed or bool(self.unchecked())
+
+    def unchecked(self) -> list[Row]:
+        live = [row for row in [*self.rows, *self.hidden, *(row for row in self.beyond if row.key not in self.trials)] if row.session.group is not Group.STOPPED]
+        return [row for row in live if (self.unheard or row.session.group is Group.UNKNOWN or answer_not_read(row)) and not row.waits and not row.prompts and not asked(row)]
 
     def _colour(self) -> None:
         present = list(dict.fromkeys(visible(row.project) for row in self.rows if row.project != OTHER))
@@ -358,7 +367,7 @@ class View:
         if self.covered:
             return ""
         shown = [name for name, shows in (("details", self.details), ("ended sessions", self.ended), ("changes", self.changes)) if shows]
-        return " and ".join(shown) or ("board" if self.away else "front page")
+        return " and ".join(shown) or ("board" if self.away else FRONT)
 
     def selected(self) -> Row | None:
         return next((row for row in self.rows if row.key == self.chosen), None)
@@ -436,7 +445,7 @@ class View:
         elif key in ("w", NEXT_WAIT) and (waiting := self.next_wait()):
             self.choose(waiting.number)
         elif key in ("w", NEXT_WAIT):
-            self.said = "No session waits for you."
+            self.said = "No other wait is known here."
         elif key == "e":
             if self.foldable():
                 self.ended = not self.ended
@@ -468,14 +477,36 @@ def asked(row: Row) -> str:
     return said if ends_with_a_question(said) else ""
 
 
+def answer_not_read(row: Row) -> bool:
+    return row.session.group is Group.IDLE and (row.listed or not row.idle_helper) and not row.session.fault and not is_classed(visible(row.session.text))
+
+
 def works_on(row: Row) -> bool:
     return row.session.group is Group.WORKING and (row.waits or bool(asked(row)))
 
 
 def state_of(row: Row) -> tuple[str, str, str]:
     if asked(row):
-        return "?", "asked", ASKED
+        return "?", "asks", ASKED
+    if has_question(row):
+        return "!", "asks", NEEDS_YOU
+    if not row.waits and answer_not_read(row):
+        return STATES[Group.IDLE][0], NOT_READ, GREY
     return STATES[Group.WAITING if row.waits else row.session.group]
+
+
+def has_question(row: Row) -> bool:
+    return row.waits and question(row) != NO_REASON and not row.session.text.startswith(DID_NOT_START)
+
+
+def question(row: Row) -> str:
+    saved = row.told.get("question")
+    waiting = row.session.group is Group.WAITING
+    now = waiting and (row.prompts or row.session.open_call or row.session.asked or row.session.text not in ("", "input needed", UNSAID))
+    told = visible(saved) if isinstance(saved, str) and saved and not now else ""
+    stands = visible(row.session.question) if waiting and not now else ""
+    said = "; ".join(dict.fromkeys(part for part in (told, stands) if part)) or _doing(row)
+    return NO_REASON if said in ("", "input needed") else said
 
 
 def _doing(row: Row) -> str:

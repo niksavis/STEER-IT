@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cli, goal, lessons, resolver, workspace
+from steer_it import bundle, cli, goal, lessons, resolver, workspace
 from steer_it.session import SourceError
 
 
@@ -42,6 +42,7 @@ class FakeTools:
             return subprocess.CompletedProcess(argv, 0, "", "")
         if "create" in argv:
             (folder / workspace.LEDGER).mkdir(parents=True, exist_ok=True)
+            (folder / workspace.LEDGER / "events-main.jsonl").write_text("\n")
             record = f"{argv[argv.index('--prefix') + 1]}-r{len(self.records) + 1}"
             self.records.append({"record": record, "status": "open", "fields": {"title": argv[argv.index("--title") + 1]}})
             return subprocess.CompletedProcess(argv, 0, json.dumps({"record": record}), "")
@@ -175,6 +176,19 @@ class WorkspaceInitTest(unittest.TestCase):
         self.assertEqual(goal.find(self.tools.ledger(self.folder)), first)
         self.assertEqual(sum(argv[:2] == ["git", "init"] for argv, _ in self.tools.calls), 1)
 
+    def test_init_finds_the_record_of_a_ledger_that_a_vault_file_sends_elsewhere(self):
+        self.enterContext(mock.patch.dict(os.environ, {"HOME": self.enterContext(tempfile.TemporaryDirectory())}))
+        os.environ.pop("XDG_STATE_HOME", None)
+        for number, place in enumerate((Path(), workspace.LEDGER.parent, workspace.LEDGER)):
+            with self.subTest(place):
+                folder, tools = self.repository(f"vault{number}")
+                (folder / workspace.LEDGER).mkdir(parents=True)
+                (folder / workspace.LEDGER / ".gitkeep").touch()
+                (folder / place / bundle.CONFIG).write_text('vault = "made-up"\nprefix = "ws"\n')
+                first = workspace.init(folder, run=tools.run, ledger=tools.ledger)
+                self.assertEqual(workspace.init(folder, run=tools.run, ledger=tools.ledger), first)
+                self.assertEqual(len(tools.records), 1)
+
     def test_init_takes_the_prefix_and_refuses_a_bad_one(self):
         self.assertEqual(self.init(prefix="acme"), "acme-r1")
         for bad in ("Acme", "a-b", "", "1x"):
@@ -221,6 +235,14 @@ class WorkspaceInitTest(unittest.TestCase):
             self.assertIn(f"{first} ({state}) is not active", str(caught.exception))
             self.assertIn(f"steer ledger update {first} --status open", str(caught.exception))
             self.assertEqual(len(self.tools.records), 1)
+
+    def test_the_command_that_reopens_the_orchestration_record_holds_its_id_as_one_word(self):
+        self.init()
+        name = "ws-1;touch MARK #"
+        self.tools.records[0] |= {"record": name, "status": "blocked"}
+        with self.assertRaises(SourceError) as caught:
+            self.init()
+        self.assertEqual(shlex.split(str(caught.exception).partition("Reopen it with: ")[2]), ["steer", "ledger", "update", name, "--status", "open"])
 
     def test_a_closed_orchestration_record_gets_a_new_one(self):
         first = self.init()
@@ -327,6 +349,7 @@ class Add(unittest.TestCase):
     def repository(self, folder: Path) -> Path:
         (folder / ".git").mkdir(parents=True)
         (folder / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+        (folder / "AGENTS.md").write_text("made-up rules\n")
         return folder
 
     def add(self, path: Path) -> tuple[int, str]:
@@ -376,6 +399,8 @@ class Add(unittest.TestCase):
         lane.mkdir()
         (self.root / "orchard" / ".git" / "worktrees" / "lane").mkdir(parents=True)
         (lane / ".git").write_text(f"gitdir: {self.root}/orchard/.git/worktrees/lane\n")
+        for name in ("pond", "empty", "junk", "copied", "lane"):
+            (self.root / name / "AGENTS.md").write_text("made-up rules\n")
         for path, named in ((outside, outside), (self.root / "link", outside), (self.root, self.root), (self.root / "pond", self.root / "pond"), (self.root / "none", self.root / "none"), (self.root / "empty", self.root / "empty"), (self.root / "junk", self.root / "junk"), (self.root / "copied", self.root / "copied"), (other, other), (lane, self.root / "orchard")):
             with self.subTest(path=path.name):
                 code, said = self.add(path)

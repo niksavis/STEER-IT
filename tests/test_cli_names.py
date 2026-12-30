@@ -90,7 +90,7 @@ class NewUser(unittest.TestCase):
             self.assertEqual(said_by("--version")[0], 0)
 
     def test_without_a_terminal_the_cockpit_says_what_to_run(self):
-        for arguments in ((), ("--host",)):
+        for arguments in ((), ("--host",), ("--plain",)):
             with self.subTest(arguments):
                 code, _, wrong = said_by(*arguments)
                 self.assertEqual(code, 2)

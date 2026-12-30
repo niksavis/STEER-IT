@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from steer_it import asked, claude, consent, free_of_secrets, role, seen, start_values, tracker
+from steer_it import asked, claude, consent, free_of_secrets, host_tab, idle, processes, role, seen, start_values, tracker
 from steer_it.processes import SHELLS
 from steer_it.session import TRACKER_SESSION, SourceError, run_tool, state_folder
 
@@ -33,6 +33,7 @@ REPLACED_ALONE = ("--continue", "-c", "--fork-session")
 SKIPS = ("--dangerously-skip-permissions", "--allow-dangerously-skip-permissions")
 UNSEEN = ("text that you typed and did not send", "background commands, monitors and subagents that STEER-IT cannot see", "a timer, in some cases", "changes of the model or the effort since the session started")
 BY_BACKGROUND = "Type /background in its window: the session goes on with its mode, its model and its background commands, and STEER-IT can open it"
+NO_MESSAGE = "it has no message yet, so Claude Code saved no conversation that could go on"
 WOULD_COPY = "it was in the background before, and Claude Code would open a copy of it under another id"
 ROLE_ENDS = "Do not type /background in its window: this session was started with an agent, and /background goes on without that agent, so the session would lose its role"
 
@@ -79,6 +80,8 @@ def look(session_id: str) -> Offer:
         return _not(offer, _joined("it works or waits for an answer", "Try again when it is idle", offer.advice))
     if not Path(folder).is_dir():
         return _not(offer, "its folder is gone")
+    if not claude.has_conversation(session_id):
+        return _not(offer, f"{NO_MESSAGE}. Send it a message first, or leave it in its window")
     pid = int(entry["pid"])
     if not (began := _proven(pid, session_id)):
         return _not(offer, "STEER-IT cannot prove which process it is. Leave it in its window")
@@ -86,6 +89,11 @@ def look(session_id: str) -> Offer:
         return _not(offer, "it runs in a sandbox, and here it would run without it. Leave it in its window")
     if was_in_background(session_id):
         return _not(offer, f"{WOULD_COPY}. Leave it in its window")
+    try:
+        if typed := host_tab.unsent(session_id, "", name, pid):
+            return _not(offer, typed)
+    except SourceError as error:
+        return _not(offer, str(error))
     try:
         options, mode = _options(_words(pid))
         tracked = start_values.tracker(session_id, options, claude.saved(pid, session_id))
@@ -176,11 +184,13 @@ def here(offer: Offer, mode: str = "") -> Moved:
             if now != offer:
                 raise SourceError(f"{offer.name} did not move: it changed since you read the offer. Open it again to read the new one.")
             others = _others(offer.pid)
-            try:
-                signal.pidfd_send_signal(handle, signal.SIGTERM)
-            except ProcessLookupError:
-                raise SourceError(_ended(chosen)) from None
-            if not select.select([handle], [], [], ENDS_WITHIN)[0]:
+            with _closed(offer):
+                try:
+                    signal.pidfd_send_signal(handle, signal.SIGTERM)
+                except ProcessLookupError:
+                    raise SourceError(_ended(chosen)) from None
+                is_ended = bool(select.select([handle], [], [], ENDS_WITHIN)[0])
+            if not is_ended:
                 raise SourceError(f"{offer.name} did not move: it was told to end and still runs after {ENDS_WITHIN:.0f} seconds. STEER-IT opened nothing. Look at its window. When it has ended there: {_go_on_by_hand(chosen)}")
         finally:
             os.close(handle)
@@ -188,6 +198,23 @@ def here(offer: Offer, mode: str = "") -> Moved:
         with contextlib.suppress(OSError, ValueError, SourceError):
             start_values.moved(offer.id, [offer.pid, offer.began], list(offer.options))
         return Moved(offer.id, offer.name, opened, any(_began(pid) == began for pid, began in others))
+
+
+@contextlib.contextmanager
+def _closed(offer: Offer) -> Iterator[None]:
+    views = []
+    try:
+        try:
+            views = host_tab.every_view(offer.id, "", offer.name, offer.pid)
+            why = views and (host_tab.lock(views) or host_tab.unsent(offer.id, "", offer.name, offer.pid))
+        except SourceError as error:
+            why = str(error)
+        if why:
+            raise SourceError(f"{offer.name} did not move: {why}.")
+        yield
+    finally:
+        for view in views:
+            host_tab.unlock(view.tab)
 
 
 def _ended(offer: Offer) -> str:
@@ -243,13 +270,13 @@ def _go_on(offer: Offer, before: set[str] | None, then: str = "", by_hand: str =
             found = [entry for entry in claude._entries(QUICK_SECONDS) if entry.get("pid") and entry.get("id")]
         except (SourceError, OSError) as error:
             said = said or str(error)
-        if own := next((entry for entry in found if entry.get("sessionId") == offer.id), None):
+        if own := next((entry for entry in found if claude.opened(entry, offer.id)), None):
             return str(own["id"])
         if copy := next((entry for entry in found if _is_copy(entry, offer, before)), None):
             raise SourceError(f"{offer.name} ended, and Claude Code opened a copy of its conversation in place of it. The id of the session is {offer.id}, the id of the copy is {seen.clean(str(copy.get('sessionId')), 64)}. The conversation of the session is saved. Look at the copy: claude attach {shlex.quote(seen.clean(str(copy['id']), 64))}")
         if time.monotonic() > deadline:
             late = "When it shows up later, look at its mode before you go on, because it can be another one than before. " if offer.keeps else ""
-            raise SourceError(f"{offer.name} ended, and STEER-IT does not see it run again{f'. {late}{then}' if then else f': {said or "claude agents does not list it."} {late}{by_hand or _go_on_by_hand(offer)}'}")
+            raise SourceError(f"{offer.name} ended and did not come back: STEER-IT does not see it run again{f'. {late}{then}' if then else f'. {said or "claude agents does not show it as open."} {late}{by_hand or _go_on_by_hand(offer)}'}")
         time.sleep(0.2)
 
 
@@ -261,7 +288,7 @@ def _ids() -> set[str] | None:
 
 
 def _is_copy(entry: dict, offer: Offer, before: set[str] | None) -> bool:
-    if before is not None and str(entry.get("sessionId")) in before:
+    if entry.get("sessionId") == offer.id or (before is not None and str(entry.get("sessionId")) in before):
         return False
     return _job(str(entry["id"])).get("copiedFromSessionId") == offer.id or (before is not None and entry.get("name") == offer.name)
 
@@ -364,10 +391,10 @@ def _processes() -> Iterator[int]:
 
 
 def _shells(pid: int) -> int:
-    count = 0
+    count, ours = 0, idle.own(pid, _began(pid), role.programs(), processes.every())
     for child in _processes():
         with contextlib.suppress(OSError):
-            if _stat(child)[1:2] == [str(pid)] and Path(f"/proc/{child}/comm").read_text(errors="replace").strip() in SHELLS:
+            if child not in ours and _stat(child)[1:2] == [str(pid)] and Path(f"/proc/{child}/comm").read_text(errors="replace").strip() in SHELLS:
                 count += 1
     return count
 

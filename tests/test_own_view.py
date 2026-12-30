@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, codex, control, copilot, facts, repository, resolver, up, wall
+from steer_it import claude, codex, control, copilot, facts, reach, repository, resolver, up, wall
 from steer_it.session import SourceError
 from tests.test_repository import clean, git, put
 from tests.test_wall import Workspace
@@ -69,6 +69,15 @@ class OwnView(Workspace):
                 with self.subTest(tool, start=start.name):
                     self.assertEqual(self.readable(tool, *self.neighbour, *self.above, self.apple / "code", self.lane / "code"), f"{self.apple / 'code'}\n{self.lane / 'code'}\n")
                     self.assertEqual(self.run_in_wall(tool, 'ls -A "$1" | grep -E "apple|pear"; git worktree list | wc -l', self.work).split(), ["apple", "apple.worktrees", "2"])
+
+    def test_a_session_knows_that_the_tasks_of_its_project_are_outside(self):
+        put(self.work / resolver.FILE, '[[project]]\npath = "apple"\n\n[[project]]\npath = "pear"\n')
+        put(self.pear / ".basicly-tracker.toml", "")
+        for start, known in ((self.apple, True), (self.lane, True), (self.pear, False)):
+            os.chdir(start)
+            for tool in TOOLS:
+                with self.subTest(tool, start=start.name), mock.patch.dict(os.environ, {reach.MARK: "old"}):
+                    self.assertEqual(self.run_in_wall(tool, f'echo "${reach.MARK}"'), f"{self.apple / '.git'}\n" if known else "\n")
 
     def test_git_works_in_the_project_and_in_its_worktree(self):
         for start in (self.apple, self.lane):
@@ -790,7 +799,7 @@ git status --short -uno; git log -3 --format="%s %an"
             os.chdir(self.work)
             for shell, given in ((way, "steer-it.toml"), (self.work, way / "steer-it.toml"), (self.work, self.away / "tools" / "steer-it.toml"), (self.work, "steer-it.toml")):
                 through = tool != "claude" and way in (shell, *Path(given).parents) or tool != "claude" and "tools" in Path(given).parts
-                patches = (mock.patch.dict(os.environ, {"PWD": str(shell)}), mock.patch.object(control, "reap"), mock.patch.object(claude, "names", return_value=set()), mock.patch.object(up.herdr, "inside", return_value=True), mock.patch.object(control.DRIVERS.get(tool, claude), "available", create=True), mock.patch.object(control, "start", return_value=0))
+                patches = (mock.patch.dict(os.environ, {"PWD": str(shell)}), mock.patch.object(control, "reap"), mock.patch.object(claude, "names", return_value=set()), mock.patch.object(up.herdr, "inside", return_value=True), mock.patch.object(up.up_tab, "of_steer_it", return_value=(None, "")), mock.patch.object(control.DRIVERS.get(tool, claude), "available", create=True), mock.patch.object(control, "start", return_value=0))
                 with self.subTest(tool, shell=shell.name, given=str(given)), contextlib.ExitStack() as stack, contextlib.redirect_stderr(io.StringIO()) as said:
                     *_, started = [stack.enter_context(patch) for patch in patches]
                     self.assertEqual(up.run(str(given)), int(through), said.getvalue())

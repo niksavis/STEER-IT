@@ -17,25 +17,30 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, cockpit_turn, codex, consent, copilot, engine, held, herdr, kept, lanes, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, spotlight, start_panel, tab_screen, team
+from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, cockpit_turn, codex, consent, copilot, engine, exchange_notice, goal, goal_form, goal_page, goal_propose, goal_yes, goals as goal_records, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
 from steer_it.cockpit_rules import Place
 from steer_it.needs import collect, visible
 from steer_it.question import open_by, stamp
-from steer_it.session import NAME, Group, Session, installed_program
+from steer_it.session import COULD_NOT_START, NAME, NOT_ON_PATH, Group, Session, SourceError, installed_program, not_started
 from steer_it.start_steps import RECORD_PREFIX
-from steer_it.state import reported, stamps
+from steer_it.state import as_saved, folder_stamps, stamps, still_open
 
 CHECK_EVERY = 1
-PREVIEW_EVERY = 0.25
+STATES_EVERY = 0.25
 DOCK_REST = 0.3
 SOON_RELEASED = 0.7
 CLAUDE_AT_LEAST_EVERY = 30
+ENDED_FOR = 5
+OLD_LIST_FOR = 600
+OLD_LIST = "Old Claude Code list from {}. "
 LATEST_EVERY = 5
 CONTEXT_EVERY = 30
 CLAIMS_EVERY = 60
 PROGRESS_EVERY = 120
+NEWS_EVERY = 60
 NOTICE_LINES, QUESTION_LINES = 2, 8
 NOTICE_AT_LEAST = 8
+TAB_ROOM = 32
 START_TIMEOUT = 200
 WORKER_PROMPT = (
     "Your first step: claim tracker record {record} for this session. If the claim succeeds, run: "
@@ -69,7 +74,11 @@ REST_OF_A_PASTE = 0.5
 GOALS_NOT_READ = "reading the goals of today"
 TRACKER_NOT_READ = "The tracker could not be read, so the tasks are not known."
 TOLD_FOR = 8.0
-BOARD_KEYS = [("←→", "another project"), ("↑↓", "one line"), ("PgUp", "page up"), ("PgDn", "page down"), ("s", "new session")]
+BOARD_KEYS = [("↑↓", "goal"), ("Enter", "open")]
+BOARD_KEYS_LAST = [("←→", "project"), ("PgDn", "read on"), ("s", "new session")]
+OPENED_KEYS = [("↑↓", "one line"), ("PgDn", "page down")]
+OPENED_KEYS_LAST = [("PgUp", "page up"), ("←→", "another project"), ("s", "new session")]
+GOAL_BAR_WIDE = 110
 STOP_BAR = [("y", "yes, stop it"), ("n", "no, let it run")]
 TYPING_BAR = [("F12", "back to the lanes"), ("F6", "next waiting")]
 ESCAPE = "\x1b"
@@ -82,7 +91,8 @@ CLOSE_KEYS = (ESCAPE, "\x1b[24~")
 LEAVE = mouse.OFF + PASTE_OFF + "\x1b[?7h\x1b[?25h\x1b[?1049l"
 
 
-def run(told: str = "", hosting: engine.Engine | None = None) -> int:
+def run(told: str = "", hosting: engine.Engine | None = None, seen: tuple[int, ...] | None = None) -> int:
+    seen = last_workspace.mark() if seen is None else seen
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         print("steer: steer watch needs a terminal. Run: steer needs", file=sys.stderr)
         return 2
@@ -96,7 +106,7 @@ def run(told: str = "", hosting: engine.Engine | None = None) -> int:
     try:
         tty.setcbreak(sys.stdin)
         sys.stdout.write(ENTER)
-        _show_until_quit(before, feed, strips, told, hosting)
+        _show_until_quit(before, feed, strips, told, hosting, seen)
     except KeyboardInterrupt:
         pass
     finally:
@@ -104,6 +114,8 @@ def run(told: str = "", hosting: engine.Engine | None = None) -> int:
             sys.stdout.write(LEAVE)
             sys.stdout.flush()
             termios.tcsetattr(sys.stdin, termios.TCSAFLUSH, before)
+        privacy.show_in_own_view(False)
+        opening.Opener(hosting).text_gone()
         feed.lanes.save(strips, time.time())
     return 0
 
@@ -112,22 +124,24 @@ def closes_panel(key: str, docking: bool) -> bool:
     return docking and key in CLOSE_KEYS
 
 
-def _show_until_quit(before: list, feed: live.Feed, strips: Path, told: str = "", hosting: engine.Engine | None = None) -> None:
+def _show_until_quit(before: list, feed: live.Feed, strips: Path, told: str = "", hosting: engine.Engine | None = None, seen: tuple[int, ...] = ()) -> None:
     opener = opening.Opener(hosting)
     starter = Starter(Path.cwd(), opener)
     listener = cockpit_state.Listener()
     try:
-        _watch(before, told, opener, starter, feed, strips, listener)
+        _watch(before, told, opener, starter, feed, strips, listener, partial(last_workspace.follow, seen, None))
     finally:
         listener.close()
+        opener.say("")
         opener.undock()
         starter.forget()
 
 
-def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, feed: live.Feed, strips: Path, listener: cockpit_state.Listener) -> None:
+def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, feed: live.Feed, strips: Path, listener: cockpit_state.Listener, newly_saved: Callable[[], Path | None]) -> None:
     claude_sessions = ClaudeSessions()
     known = Known()
     starter.told = told
+    opener.come_back()
     view = cockpit.View()
     view.known = kept.titles()
     view.remember(kept.numbers(), time.monotonic())
@@ -143,7 +157,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     asking = consent.Asking(sys.stdin.isatty() and sys.stdout.isatty())
     gate = held.Held()
     gate.start()
-    notice = passkey_notice.Notice()
+    notice, exchange, proposals = passkey_notice.Notice(), exchange_notice.Notice(), goal_propose.Notice()
+    news = visibility.News()
     mice = mouse.Mouse()
     pasting = Pasting()
     sys.stdout.write(mice.mode() + PASTE_ON)
@@ -169,14 +184,25 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     rest = Rest()
     bottom: list[cockpit.Line] = []
     while True:
+        saved_at = folder_stamps()
         if collected_at is None or time.monotonic() - collected_at >= CHECK_EVERY:
             sessions, problems = claude_sessions.read()
             others, other_problems = collect((codex, copilot))
             if view.tabs:
+                if starter.workspace is None and (root := newly_saved()):
+                    starter.workspace, starter.told, known = root, last_workspace.told(root), Known()
                 opener.refresh()
+                if back := opener.came_back():
+                    starter.told = "\n".join(line for line in (starter.told, back) if line)
                 others = opener.link_codex(others)
                 failed = opener.failed_starts(sessions + others)
+                others = opener.with_waits(others)
             keys = cockpit.identities(sessions + others)
+            shows = opener.shows_text()
+            if privacy.own_view() and not shows:
+                starter.hide()
+                feed.lanes.hide_names()
+            privacy.show_in_own_view(shows)
             listed, notes = privacy.hide(sessions + others)
             acting.away(docking or not opener.cockpit_shown())
             collected_at = time.monotonic()
@@ -188,10 +214,13 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         columns, rows = size.columns or 80, size.lines or 24
         view.roomy = spotlight.fits(columns, rows)
         notice.refresh(CHECK_EVERY)
-        noticed, confirmable = notice.shown(partial(_fits, columns)) if rows >= NOTICE_AT_LEAST else ("", [])
+        exchange.refresh(CHECK_EVERY)
+        proposals.refresh(CHECK_EVERY, starter.workspace, known.standing.result.history)
+        starter.hear(news)
+        noticed, confirmable, held_back, holding, proposed = _notices(notice, exchange, proposals, columns) if rows >= NOTICE_AT_LEAST else ("", [], "", [], None)
         if noticed and starter.told == passkey_notice.CONFIRMED:
             starter.told = ""
-        confirms = [(passkey_notice.KEY, passkey_notice.LABEL)] if confirmable else []
+        confirms = [(passkey_notice.KEY, passkey_notice.LABEL)] if confirmable else [(exchange_notice.KEY, exchange_notice.LABEL)] if holding else [(goal_propose.KEY, goal_propose.LABEL)] if proposed else []
         calls = gate.calls()
         view.unheard = gate.silent()
         if asked_for and told_then in (starter.told, starter.noted) and not any(call["id"] == asked_for for held_calls in calls.values() for call in held_calls):
@@ -200,8 +229,10 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         shown = held.joined(listed, calls)
         starter.tidy(shown)
         opener.know(shown)
+        opener.at_work(held.joined(sessions + others, calls))
         starter.poll()
         note_room = scene.note_room(view, columns, rows)
+        acting.look()
         if not acting.text(note_room):
             starter.fade(note_room, time.monotonic())
         starter.take_acted()
@@ -209,11 +240,11 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             starter.take(_open(opener, existing, before, mice.mode()))
             size, drawn = None, []
             continue
-        found = known.read(shown, goals.open)
+        found = known.read(shown, goals.asks_again())
         listing = [*shown, *failed]
         if view.tabs:
             opener.mark([one for one in listing if cockpit.waits(one, known.about(one, found))])
-        view.failed = any(not told.endswith("does not exist.") and " is not on PATH" not in told for told in [*problems, *other_problems])
+        view.failed = unchecked([*problems, *other_problems])
         everything = sorted([*problems, *other_problems, *notes, *found.missed], key=lambda told: told.endswith("does not exist."))
         loud = [told for told in everything if told not in notes and not told.endswith("does not exist.")]
         open_prompts = asked.open_ids() if any(one.asked for one in shown) else {}
@@ -226,11 +257,12 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         view.update(
             listing,
             keys + cockpit.identities(listing[len(listed) :]),
-            lambda one: one.tab_name if view.tabs and one.tool == "codex" and engine.WINDOW_ID.fullmatch(one.tab) else needs.project_of(one, found),
+            lambda one: one.tab_name if view.tabs and one.tool == "codex" and not one.folder and engine.WINDOW_ID.fullmatch(one.tab) else needs.project_of(one, found),
             lambda one: known.about(one, found),
             lambda one: calls.get(one.id or "", []) + [history[prompt_id] for prompt_id in open_prompts.get(one.id or "", []) if prompt_id in history],
-            found.aims,
-                )
+            goal_page.aims(found.aims, known.standing.result.history, starter.workspace.name if starter.workspace else ""),
+        )
+        view.no_goal = known.standing.result.words
         view.unread = known.claims.unread() or known.claims.failed()
         view.progress, view.tracked = known.progress.result, known.tracked
         if not view.unread and (titled := {row.key: title for row in view.rows if (title := team.task(view, row)[1]) and not team.MANY.fullmatch(title)}) != view.known:
@@ -265,6 +297,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         asks = "" if docking or starter.popup else question(asking, view.call(), starter)
         waits = any(row.waits for row in view.rows)
         digits.left(time.monotonic())
+        bar = [one for one in bar if one[0] != consent.KEY] if asks and goals.open else bar
         view.typed, view.wrong = digits.typed, "" if acting.text(note_room) else digits.wrong
         hidden = later(asking, docking, view.call())
         if opened is not None and fronted != size:
@@ -272,15 +305,18 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         fronted = size
         for said in (asks, later(asking, docking, view.call(), opened is None)):
             view.asks = "" if waits else said or hidden
-            bottom = [*_bottom([], columns, noticed, said if waits else "")[:-1], *(cockpit.key_lines(confirms, columns, 1) if confirms else []), *_bottom(bar, columns)]
+            bottom = [*_bottom([], columns, noticed)[:-1], *_bottom([], columns, held_back, said if waits else "")[:-1], *(cockpit.key_lines(confirms, columns, 1) if confirms else []), *_bottom(bar, columns)]
             picture = partial(_picture, view, loud, columns, rows, bottom, feed, acting.text(note_room) or visible(starter.told), opened)
             screen = picture()
             if not asks or readable(asks, screen.lines):
                 break
             asks, hidden = "", later(asking, docking, view.call(), opened is None)
+        opener.say(signs.words(view, TAB_ROOM))
         lines, seen, named = screen.lines, screen.shown, view.call()
         drawn = _paint(lines, columns, rows, colour, drawn)
         front = screen.page if opened is None else front
+        if not privacy.own_view():
+            opener.text_gone()
         listener.publish(shows := cockpit_state.picture(view, _page(goals.open, typing, docking, reading, front), _box(starter, asks, digits.typed), mice.on, columns, rows, cockpit_turn.part(view, goals)), sessions)
         acting.drawn(view, shows)
         digits.paint(view.numbers_now(), time.monotonic())
@@ -289,12 +325,15 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             starter.seen()
         prompts.shown_now(seen, marked)
         watching = reading and not (starter.mode or starter.popup or goals.open)
+        wait = min(collected_at + CHECK_EVERY - time.monotonic(), digits.left(time.monotonic()))
+        until = time.monotonic() + (min(wait, DOCK_REST) if docking and rest.moving else wait)
         while True:
-            wait = min(max(collected_at + CHECK_EVERY - time.monotonic(), 0), digits.left(time.monotonic()))
-            ready = select.select([sys.stdin, woken], [], [], min(wait, PREVIEW_EVERY) if watching else min(wait, DOCK_REST) if docking and rest.moving else wait)[0]
-            if ready or not watching or wait <= PREVIEW_EVERY:
+            left = max(until - time.monotonic(), 0)
+            ready = select.select([sys.stdin, woken], [], [], min(left, STATES_EVERY))[0]
+            if ready or left <= STATES_EVERY or folder_stamps() != saved_at:
                 break
-            drawn = _paint(picture().lines, columns, rows, colour, drawn)
+            if watching:
+                drawn = _paint(picture().lines, columns, rows, colour, drawn)
         if woken in ready:
             with contextlib.suppress(BlockingIOError):
                 os.read(woken, 1024)
@@ -386,9 +425,20 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 if key == passkey_notice.KEY and confirmable:
                     starter.told = notice.confirm(confirmable)
                     break
+                if key == exchange_notice.KEY and holding:
+                    starter.told = exchange.confirm(holding)
+                    break
+                if key == goal_propose.KEY and proposed:
+                    starter.answer(proposed, proposals, goals, known.standing.result.history, {one.id: one.name for one in listed if one.id and one.name})
+                    break
+                if key == ESCAPE and level == "goals" and goals.leave():
+                    continue
                 if key == "b" or (key == ESCAPE and level == "goals"):
                     current = view.selected()
                     goals.turn(current.project if current else "")
+                    continue
+                if goals.open and key in goal_form.KEYS:
+                    starter.edit(key, goals)
                     continue
                 if goals.open and goals.press(key):
                     continue
@@ -623,15 +673,32 @@ class Pasting:
             if token == start_panel.PASTED:
                 self.open, text = True, []
             elif self.open and token == start_panel.PASTE_END:
-                keys.append(start_panel.PASTED + start_panel.pasted_text("".join(text)))
+                keys.append(start_panel.PASTED + start_panel.pasted_lines("".join(text)))
                 self.open, ended = False, True
             elif self.open:
                 text.append(token)
             elif token != start_panel.PASTE_END and not ended:
                 keys.append(token)
         if self.open:
-            keys.append(start_panel.PASTED + start_panel.pasted_text("".join(text)))
+            keys.append(start_panel.PASTED + start_panel.pasted_lines("".join(text)))
         return keys
+
+
+def _notices(
+    notice: passkey_notice.Notice, exchange: exchange_notice.Notice, proposals: goal_propose.Notice, columns: int
+) -> tuple[str, list[passkey_notice.Change], str, list[exchange_notice.Held], goal_propose.Proposal | None]:
+    noticed, confirmable = notice.shown(partial(_fits, columns))
+    held_back, holding = ("", []) if confirmable else exchange.shown(partial(_fits, columns))
+    asks, proposed = ("", None) if confirmable or holding else proposals.shown(partial(_fits, columns))
+    return noticed, confirmable, held_back or asks, holding, proposed
+
+
+def _goal_bar(way_out: str, entered: bool, offered: cockpit.Bar, columns: int) -> cockpit.Bar:
+    first, last = (OPENED_KEYS, OPENED_KEYS_LAST) if entered else (BOARD_KEYS, BOARD_KEYS_LAST)
+    if columns >= (80 if len(offered) < 2 else GOAL_BAR_WIDE):
+        return [("Esc", way_out), *first, *offered, *last]
+    short = [("Esc", way_out), *first[entered or columns < 80 :], *offered]
+    return short if sum(len(f" [{key}] {word} ") for key, word in short) <= columns else [("Esc", way_out), *offered]
 
 
 def _fits(columns: int, text: str) -> bool:
@@ -726,6 +793,9 @@ def _opened(
     view.over = _over(starter, goals.open, docking, reading)
     if (panel := starter.panel) is not None:
         return scene.Opened("New session", "", "[Esc] close, nothing starts", starter.fill, panel.wants()), panel.keys(starter.taken())
+    if (form := starter.form) is not None:
+        form.sees(known.standing.result.history)
+        return form.opened(), form.bar()
     if starter.stopping is not None:
         stopping = starter.stopping
         return openings.stop(next((one for one in view.rows if one.session is stopping or (one.session.id and one.session.id == stopping.id)), None), starter.asked(columns - 4)), STOP_BAR
@@ -734,10 +804,14 @@ def _opened(
     if starter.popup:
         return openings.note(starter.popup[0], starter.popup[1:], columns), []
     if goals.open:
-        places = needs.blocks(starter.workspace, found.aims, known.claims.records or []) if starter.workspace else []
-        told = "no goal today" if places and not known.goals_unread else GOALS_NOT_READ if places else f"The goals need a workspace, a folder that holds {resolver.FILE}. Run steer there."
-        unread = TRACKER_NOT_READ if known.claims.failed() else openings.READING if known.claims.records is None else ""
-        return goals.opened(places, view, time.time(), unread, told, columns), [("Esc", team.back(view)), *BOARD_KEYS]
+        if not (root := starter.workspace):
+            return openings.without_goals(f"The goals need a workspace, a folder that holds {resolver.FILE}. Run steer there.", team.back(view)), [("Esc", team.back(view)), ("s", "new session")]
+        places = needs.blocks(root, found.aims, known.claims.records or [], known.claims.silent or ())
+        unread = TRACKER_NOT_READ if known.claims.silent is None else openings.READING if known.claims.records is None else ""
+        standing = known.standing.result
+        page = goal_page.Page(standing, goal_page.rows(standing.history, root.name, [name for name, *_ in places]), known.progress.result, found.aims, known.goals.agreed)
+        entered = goals.entered
+        return goals.opened(page, places, view, time.time(), unread), _goal_bar("list of goals" if entered else team.back(view), bool(entered), goal_form.keys(goals.chosen), columns)
     if docking:
         return openings.docked(row, typing, team.back(view)), TYPING_BAR if typing else team.keys(view, True)
     if reading and row is not None:
@@ -778,24 +852,54 @@ def _draw(lines: list[str], drawn: list[str]) -> None:
     sys.stdout.flush()
 
 
+def unchecked(problems: list[str]) -> bool:
+    return any(not told.endswith("does not exist.") and (NOT_ON_PATH not in told or told.startswith(OLD_LIST.partition("{}")[0])) for told in problems)
+
+
 class ClaudeSessions:
     def __init__(self) -> None:
         self.state = None
+        self.no_start = False
+        self.known_from = ""
+        self.gone_at: float | None = None
         self.read_at = self.latest_at = 0.0
+        self.ended: dict[int, float] = {}
         self.result: tuple[list[Session], list[str]] = ([], [])
 
     def read(self) -> tuple[list[Session], list[str]]:
         state = (claude.state(), consent.read_sessions(), consent.read_answers())
-        if state != self.state or time.monotonic() - self.read_at >= CLAUDE_AT_LEAST_EVERY:
-            self.result = collect((claude,), every=True)
+        if self.state is None or state[1:] != self.state[1:]:
+            self.known_from = ""
+        if self.no_start or state != self.state or self._one_ended() or time.monotonic() - self.read_at >= CLAUDE_AT_LEAST_EVERY:
+            self._collect()
             self.state = state
             self.read_at = time.monotonic()
-            self.latest_at = 0.0
         if time.monotonic() - self.latest_at >= LATEST_EVERY:
             sessions, problems = self.result
             self.result = claude.with_latest(sessions), problems
             self.latest_at = time.monotonic()
         return self.result
+
+    def _one_ended(self) -> bool:
+        now = time.monotonic()
+        self.ended = {one.pid: self.ended.get(one.pid, now) for one in self.result[0] if one.pid and seat.gone(one.pid)}
+        return any(now - at < ENDED_FOR for at in self.ended.values())
+
+    def _collect(self) -> None:
+        sessions, problems = collect((claude,), every=True)
+        gone, now = any(NOT_ON_PATH in told for told in problems), time.monotonic()
+        self.no_start = gone or any(COULD_NOT_START in told for told in problems)
+        self.gone_at = (now if self.gone_at is None else self.gone_at) if gone else None
+        if not problems:
+            self.known_from = time.strftime("%H:%M:%S")
+        elif self.gone_at is not None and now - self.gone_at >= OLD_LIST_FOR:
+            self.known_from = ""
+        if not problems or not self.known_from:
+            self.result, self.latest_at = (sessions, problems), 0.0
+            return
+        fresh = {one.id for one in sessions}
+        kept = [one for one in self.result[0] if one.id not in fresh and not half_way.is_entry(one)]
+        self.result = kept + sessions, [OLD_LIST.format(self.known_from) + told for told in problems]
 
 
 class Starter:
@@ -822,11 +926,15 @@ class Starter:
         self.closed_told = ""
         self.prompts: dict[tuple[str, str], tuple[str, float]] = {}
         self.panel: start_panel.Panel | None = None
+        self.form: goal_form.Form | None = None
+        self.goals: openings.Goals | None = None
+        self.proposals: goal_propose.Notice | None = None
         self.stopping: Session | None = None
         self.stopping_as = ""
         self.stopped: set[str] = set()
         self.sessions: list[Session] = []
         self.told_at: float | None = None
+        self.hidden = 0
         self.told = ""
         self.popup: tuple[str, ...] = ()
         self.noted = ""
@@ -835,6 +943,8 @@ class Starter:
 
     @property
     def mode(self) -> str:
+        if self.form is not None:
+            return "goal-question" if self.form.asks else "goal"
         return "panel" if self.panel is not None else "stop" if self.stopping is not None else ""
 
     def press(self, key: str, sessions: list[Session], near: str = "") -> bool:
@@ -848,6 +958,9 @@ class Starter:
                 self._close("")
             else:
                 self._close("the stop question was cancelled; nothing changed")
+            return True
+        if self.form is not None:
+            self._fill(self.form, key)
             return True
         panel = self.panel
         if key.startswith(start_panel.PASTED):
@@ -872,6 +985,42 @@ class Starter:
                 self._decide(plan)
         return True
 
+    def edit(self, key: str, shown: openings.Goals) -> None:
+        self.told, self.seen_at = "", None
+        try:
+            self.form, self.goals = goal_form.opened(key, shown.found, shown.rows, shown.chosen, self.workspace), shown
+        except (SourceError, OSError) as error:
+            self.told = str(error)
+
+    def answer(self, proposal: goal_propose.Proposal, waiting: goal_propose.Notice, shown: openings.Goals, history: goal_records.History | None, names: dict[str, str]) -> None:
+        self.told, self.seen_at = "", None
+        try:
+            self.form, self.goals, self.proposals = goal_form.proposed(proposal, history, self.workspace, names), shown, waiting
+        except (SourceError, OSError) as error:
+            waiting.put_off(proposal)
+            self.told = str(error)
+
+    def _fill(self, form: goal_form.Form, key: str) -> None:
+        if key.startswith(start_panel.PASTED):
+            form.paste(key.removeprefix(start_panel.PASTED))
+            return
+        asked = form.asks
+        done = form.press(key)
+        self.seen_at = self.seen_at if asked and form.asks else None
+        if done in goal_form.AGAIN and (not form.is_shown or self.seen_at is None or time.monotonic() - self.seen_at < SEEN_FOR):
+            form.said = goal_form.AGAIN[done]
+        elif done == goal_form.CLOSE:
+            if form.proposal and self.proposals is not None:
+                self.proposals.put_off(form.proposal)
+            self.form = None
+        elif (done == goal_form.YES and form.store()) or (done == goal_form.NO and form.refuse()):
+            self.form, self.told = None, goal_form.TOLD[form.kind] if done == goal_form.YES else goal_form.REFUSED
+            self.closed_at, self.closed_told = time.monotonic(), self.told
+            if self.goals is not None:
+                self.goals.again = True
+            if self.proposals is not None:
+                self.proposals.checked_at = None
+
     @property
     def told(self) -> str:
         return self._told
@@ -891,6 +1040,10 @@ class Starter:
         facts = (f"Session  {session.name or session.id or missing}", f"Tool     {session.tool}", f"Folder   {session.place or session.folder or missing}")
         self.told, self.popup = "", ("Cannot go there", *facts, "", result.why, "")
 
+    def hear(self, news: visibility.News) -> None:
+        if not (self.told or self.mode or self.popup or (self.running is not None and self.running.is_alive())) and (text := news.take(tracker.vaults(), NEWS_EVERY)):
+            self.popup = ("Your shared tasks", text, "")
+
     def fade(self, room: int, now: float) -> None:
         since = self.told_at
         if since is None:
@@ -901,6 +1054,17 @@ class Starter:
             self.popup, self.noted, self.told = ("Note", *self.told.splitlines(), ""), self.told, ""
         elif now - since >= TOLD_FOR and self.told_at == since:
             self.told = ""
+
+    def hide(self) -> None:
+        self.hidden += 1
+        self.panel = None
+        if self.form is not None:
+            self.form.back()
+            self.seen_at = None
+        if self.stopping is not None:
+            self._close("the stop question was cancelled; nothing changed")
+        self.told = self.noted = ""
+        self.popup = ()
 
     def poll(self) -> None:
         panel = self.panel
@@ -919,7 +1083,7 @@ class Starter:
         self.closed_told = told
 
     def swallows(self, key: str) -> bool:
-        if self.stopping is not None or self.panel is not None or key not in ANSWERS or time.monotonic() - self.closed_at >= SWALLOW_FOR:
+        if self.mode or key not in ANSWERS or time.monotonic() - self.closed_at >= SWALLOW_FOR:
             return False
         if self.closed_told:
             self.told = self.closed_told
@@ -945,7 +1109,10 @@ class Starter:
         return acted
 
     def seen(self) -> None:
-        if self.stopping is not None and self.seen_at is None:
+        asks = self.stopping is not None or (self.form is not None and self.form.asks and self.form.is_shown)
+        if not asks:
+            self.seen_at = None
+        elif self.seen_at is None:
             self.seen_at = time.monotonic()
 
     def _listed(self, held: Session) -> Session:
@@ -966,7 +1133,7 @@ class Starter:
             self.told = f"{name} has ended already"
         elif session.tool == "codex" and self.opener is not None and self.opener.hosting is not None:
             tab = self.opener.codex_tabs.get(session.tab)
-            if tab is None or session.name != tab.window.name:
+            if tab is None:
                 self.told = "cannot match this Codex session to one hosted tab. Exit Codex in its own window."
                 return
             self.stopping_tab = tab
@@ -1007,7 +1174,7 @@ class Starter:
         session = self.stopping
         if session is None:
             return ""
-        name = visible(session.name or session.id or "this session")
+        name = self._name(session)
         lead = f"{AGAIN} the" if session.name in JOBS and self.again else "stop the" if session.name in JOBS else AGAIN if self.again else "stop"
         job = f", {JOBS[session.name]}" if session.name in JOBS and not self.again else ""
         if self.stopping_tab is not None:
@@ -1018,7 +1185,7 @@ class Starter:
         return next((text for text in texts if not columns or cockpit.one_line(text, columns)), texts[-1])
 
     def _answer(self, session: Session) -> None:
-        name = visible(session.name or session.id or "this session")
+        name = self._name(session)
         now = next((one for one in self.sessions if self._same(session, one)), None)
         if self.seen_at is None or (self.opener is not None and not self.opener.cockpit_shown()):
             self.told = f"the stop question for {name} was not on screen yet; nothing was stopped"
@@ -1026,7 +1193,7 @@ class Starter:
             self.told = "the stop question expired; nothing was stopped"
         elif self.stopping_tab is not None:
             if now and self.opener and self.opener.close_codex(self.stopping_tab):
-                self.stopped.add(session.name)
+                self.stopped.add(session.name or session.id or "")
                 self.told = f"closed Codex tab {name}"
                 self.acted = True
             else:
@@ -1037,11 +1204,14 @@ class Starter:
             self._stop(now)
             self.acted = True
 
+    def _name(self, session: Session) -> str:
+        return visible(self.stopping_tab.window.name if self.stopping_tab is not None else session.name or session.id or "this session")
+
     def _same(self, asked: Session, one: Session) -> bool:
         if one.tool != asked.tool or one.group is Group.STOPPED:
             return False
         if self.stopping_tab is not None:
-            return one.tab == asked.tab and one.name == asked.name
+            return one.tab == asked.tab
         return one.id == self.stopping_id if self.stopping_id else not one.id and one.name == asked.name
 
     def _stop(self, session: Session) -> None:
@@ -1058,20 +1228,20 @@ class Starter:
     def taken(self) -> set[str]:
         live = {session.name for session in self.sessions if session.name and session.group is not Group.STOPPED}
         windows = self.opener.windows.values() if self.opener is not None and self.opener.hosting is not None else []
-        codex_roles = {window.name for window in windows if not window.key and window.name in start_panel.FIXED_NAMES.values() and not window.ended}
+        codex_roles = {window.name for window in windows if opening.names_codex(window) and window.name in start_panel.FIXED_NAMES.values() and not window.ended}
         return live | codex_roles | {window.key.partition(":name:")[2] for window in windows if ":name:" in window.key and not window.ended}
 
     def _open(self, near: str) -> None:
         if self.running is not None and self.running.is_alive():
             self.told = "a start still runs; wait for its result"
         elif self.workspace is None:
-            self.told = "a session starts only in a workspace, and this folder is in none. Make one with: steer workspace init FOLDER"
+            self.told = "a session starts only in a workspace, and this folder is in none. Make one with: steer setup FOLDER"
         elif not (program := installed_program()):
             self.told = "steer is not on PATH, so the cockpit cannot start a session. Install steer-it."
         else:
             self.program = program
             windowed = (self.opener is not None and self.opener.hosting is not None) or herdr.inside()
-            self.panel = start_panel.Panel(self.workspace, needs.projects_of(self.workspace), near, self.which, windowed, self.rule)
+            self.panel = start_panel.Panel(self.workspace, needs.projects_of(self.workspace), near, self.which, windowed, self.rule, self.opener is not None and self.opener.hosting is not None)
             self.panel.checks.done = self.wake
             self.panel.plan(self.taken())
 
@@ -1082,6 +1252,9 @@ class Starter:
             self.panel.plan(self.taken())
 
     def _launch(self, plan: start_panel.Plan) -> None:
+        if plan.tool == terminal.TERMINAL:
+            self._run(plan.tool, plan.name, terminal.shell(), None, plan.folder)
+            return
         prompt = self._prompt_file(plan)
         given = ["--prompt", prompt] if prompt else []
         named = [plan.name] if plan.name else []
@@ -1148,12 +1321,14 @@ class Starter:
         self.told = opener.start(tool, name, argv, folder, keyed)
 
     def _start(self, argv: list[str], prompt: str | None, folder: Path) -> None:
+        hidden = self.hidden
         try:
             code, said = self._call(argv, folder)
         finally:
             if prompt:
                 Path(prompt).unlink(missing_ok=True)
-        self.told = said.strip().splitlines()[-1] if said.strip() else f"{argv[0]} exited {code}"
+        told = said.strip().splitlines()[-1] if said.strip() else f"{argv[0]} exited {code}"
+        self.told = told if hidden == self.hidden else f"the command ended with exit code {code}; its text is hidden now"
 
     def _call(self, argv: list[str], folder: Path) -> tuple[int, str]:
         if not folder.is_dir():
@@ -1161,8 +1336,8 @@ class Starter:
         with tempfile.TemporaryFile("w+") as said:
             try:
                 done = subprocess.run(argv, cwd=folder, stdin=subprocess.DEVNULL, stdout=said, stderr=said, timeout=START_TIMEOUT, start_new_session=True, env=os.environ | {engine.FROM_COCKPIT: "1"})
-            except FileNotFoundError:
-                return 127, f"{argv[0]} is not on PATH"
+            except OSError as error:
+                return 127, not_started(argv[0], error, f"{argv[0]}{NOT_ON_PATH}")
             except subprocess.TimeoutExpired:
                 return 124, f"{argv[0]} gave no result within {START_TIMEOUT} s; check steer needs before you start it again"
             said.seek(0)
@@ -1175,16 +1350,19 @@ class Known:
         self.result: needs.Context | None = None
         self.claims = Claims()
         self.goals = Goals()
+        self.standing = Standing()
         self.progress = Progresses()
         self.goals_unread = False
         self.tracked = True
         self.stamps: tuple[tuple[str, int], ...] | None = None
+        self.saved: dict[tuple[str, str], dict] = {}
         self.told: dict[tuple[str, str], dict] = {}
         self.asked_stamp: int | None = None
         self.asked: dict[str, tuple[str, float | None]] = {}
 
-    def read(self, sessions: list[Session], board: bool = False) -> needs.Context:
+    def read(self, sessions: list[Session], again: bool = False) -> needs.Context:
         self.goals.refresh()
+        self.standing.look(again)
         led = self.goals.result
         record, aims, unled = led or (None, {}, [])
         if self.result is None or time.monotonic() - self.read_at >= CONTEXT_EVERY:
@@ -1192,13 +1370,15 @@ class Known:
             self.tracked = needs.tracked(needs.workspace_of(Path.cwd())) is not None
             self.read_at = time.monotonic()
         if (now := stamps()) != self.stamps:
-            self.stamps, self.told = now, reported()
+            self.stamps, self.saved = now, as_saved()
+        self.told = still_open(self.saved)
         if (changed := stamp()) != self.asked_stamp:
             self.asked_stamp, self.asked = changed, open_by()
         self.claims.live = {name for one in sessions if one.group is not Group.STOPPED for name in (one.name, one.id) if name}
         self.claims.refresh()
         if self.claims.records is not None and led is not None:
             self.progress.records, self.progress.words = self.claims.records, self.goals.words
+            self.progress.goals, self.progress.unread = aims, self.claims.silent
             self.progress.refresh()
         held, missed = self.claims.result
         self.goals_unread = led is None and self.result.projects is not None
@@ -1254,12 +1434,50 @@ class Goals(Beside):
         super().__init__()
         self.result: needs.Led | None = None
         self.words: dict[str, str] = {}
+        self.agreed: dict[str, str] = {}
 
     def _read(self) -> None:
-        self.result, self.words = needs.directed(needs.tracked(needs.workspace_of(Path.cwd()), below=False))
+        self.result, self.words, self.agreed = needs.directed(needs.tracked(needs.workspace_of(Path.cwd()), below=False))
 
     def _failed(self, why: str) -> None:
         self.result = (None, {}, [why])
+
+
+class Standing(Beside):
+    every = CONTEXT_EVERY
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.result = goal_page.Found()
+        self.notes: list[dict] | None = None
+        self.again = False
+
+    def look(self, again: bool) -> None:
+        self.again = self.again or again
+        if self.again and not (self.reading is not None and self.reading.is_alive()):
+            self.again, self.started_at = False, None
+        self.refresh()
+
+    def _read(self) -> None:
+        workspace = needs.workspace_of(Path.cwd())
+        root = needs.tracked(workspace, below=False)
+        kept = goal_yes.finish(root) if root else goal_yes.waiting(workspace) if workspace else []
+        if root is None and not kept and not self.notes:
+            self.result = goal_page.Found(goal_records.History())
+            return
+        events = [event for one in kept for event in one.shown()]
+        waits = tuple(one.why for one in kept if not one.events)
+        try:
+            if root is None:
+                raise SourceError("the task store of the workspace was not found")
+            self.notes = goal_records.notes(goal.Ledger(root))
+            self.result = goal_page.Found(goal_records.joined(self.notes, events), "", waits)
+        except (SourceError, OSError, ValueError) as error:
+            known = goal_records.joined(self.notes or [], events) if self.notes is not None or events else None
+            self.result = goal_page.Found(known, visible(str(error)).rstrip("."), waits)
+
+    def _failed(self, why: str) -> None:
+        self.result = replace(self.result, why=why)
 
 
 class Progresses(Beside):
@@ -1270,10 +1488,12 @@ class Progresses(Beside):
         self.result = progress.Progress()
         self.records: list[dict] = []
         self.words: dict[str, str] = {}
+        self.goals: dict[str, str] = {}
+        self.unread: set[str] | None = set()
 
     def _read(self) -> None:
         root = needs.tracked(needs.workspace_of(Path.cwd()))
-        self.result = progress.read(root, self.records, self.words) if root else progress.Progress(is_read=True)
+        self.result = progress.read(root, self.records, self.words, self.goals, self.unread) if root else progress.Progress(is_read=True)
 
     def _failed(self, why: str) -> None:
         self.result = replace(self.result, is_read=True, failed=("the tracker",))
@@ -1284,6 +1504,7 @@ class Claims(Beside):
         super().__init__()
         self.result: tuple[dict[str, dict[str, str]], list[str]] = ({}, [])
         self.records: list[dict] | None = None
+        self.silent: set[str] | None = set()
         self.live: set[str] = set()
         self.changed: dict[str, str] = {}
         self.worked: dict[str, float] = {}
@@ -1300,7 +1521,7 @@ class Claims(Beside):
 
     def _read(self) -> None:
         root = needs.tracked(needs.workspace_of(Path.cwd()))
-        records, missed = needs.records_of(root)
+        records, missed, self.silent = needs.records_of(root)
         self._take(records, missed)
         if root is not None:
             changed, self.worked, undated = needs.changes_of(root, records, self.live)
@@ -1314,7 +1535,7 @@ class Claims(Beside):
 
     def _failed(self, why: str) -> None:
         self.result = ({}, [why])
-        self.records = []
+        self.records, self.silent = [], None
         self.dated = True
 
 

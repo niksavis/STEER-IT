@@ -8,19 +8,22 @@ from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
 
-from steer_it import consent, facts, herdr, wall
-from steer_it.session import EVENTS, FULL_ACCESS, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, state_folder
+from steer_it import consent, facts, herdr, mail, seen, wall
+from steer_it.session import EVENTS, FULL_ACCESS, ROLES, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, state_folder
 from steer_it.transcript import newest_records, part, shown_line, time_of
 
 NO_AUTOCOMPACT = (
     "Copilot has no such setting as --autocompact. Start Copilot without it. "
     "Copilot shortens a conversation at a share of its size, which the variable COPILOT_BACKGROUND_COMPACTION_THRESHOLD sets"
 )
+LOCK = re.compile(r"inuse\.([0-9]{1,10})\.lock")
 PROCESSES = Path("/proc")
 ALLOW_ALL = "COPILOT_ALLOW_ALL"
 PACKAGE = "GitHub Copilot CLI"
 IDLE_AFTER = ("assistant.turn_end", "abort", "session.start", "session.resume")
+HELPER_ENDED = (*IDLE_AFTER, "subagent.completed", "subagent.failed")
 BUSY_AFTER = ("assistant.turn_start", "user.message", "tool.execution_start", "tool.execution_complete")
+FAR_BYTES = 8 * 1024 * 1024
 EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 STOPS_WITHIN = 10
 NO_MODEL = ("model_not_found", "model_not_available", "model_not_supported")
@@ -36,12 +39,53 @@ def read() -> list[Session]:
         raise SourceError("Copilot: not shown, because its folder .copilot does not exist.")
     if not PROCESSES.is_dir():
         raise SourceError("Copilot: not shown, because only Linux tells which sessions run.")
-    locks = (home / "session-state").glob("*/inuse.*.lock")
-    running = {lock.parent: int(lock.name.split(".")[1]) for lock in locks if _runs(lock)}
+    running = _running(home)
     listed = herdr.with_waiting([_session(folder, process) for folder, process in running.items()], "copilot")
     listed = herdr.with_unlisted(listed, list(running.values()), "copilot", only_blocked=True)
+    return with_tab_names(listed)
+
+
+def with_tab_names(listed: list[Session]) -> list[Session]:
     started = {} if consent.read_sessions() or not any(session.tab_name for session in listed) else _started()
     return [replace(session, name_of_tab_only=session.name_of_tab_only or session.tab_name not in _names(session, started)) if session.tab_name else session for session in listed]
+
+
+def processes() -> dict[str, int]:
+    return dict(held())
+
+
+def held() -> list[tuple[str, int]]:
+    return [(folder.name, process) for folder, process in _locks(_home())]
+
+
+def saved(talk: str) -> bool:
+    return (_home() / "session-state" / talk / "events.jsonl").is_file()
+
+
+def home() -> str:
+    return os.path.realpath(_home())
+
+
+def known(talk: str) -> bool:
+    return os.path.lexists(_home() / "session-state" / talk / "workspace.yaml")
+
+
+def about(talk: str) -> tuple[float | None, str, str]:
+    folder = _home() / "session-state" / talk
+    try:
+        written = (folder / "events.jsonl").stat().st_mtime
+    except OSError:
+        return None, "", ""
+    name = _about(folder / "workspace.yaml").get("name", "") if consent.read_sessions() else ""
+    return written, name, ""
+
+
+def _running(home: Path) -> dict[Path, int]:
+    return dict(_locks(home))
+
+
+def _locks(home: Path) -> list[tuple[Path, int]]:
+    return [(lock.parent, int(lock.name.split(".")[1])) for lock in (home / "session-state").glob("*/inuse.*.lock") if _runs(lock)]
 
 
 def _names(session: Session, started: dict[str, str]) -> tuple[str, ...]:
@@ -80,7 +124,7 @@ def check(
 def start(
     name: str | None,
     sandbox: str | None,
-    started: Callable[[str], None],
+    started: Callable[[str], tuple[str, int] | None],
     prompt: str | None = None,
     agent: str | None = None,
     model: str | None = None,
@@ -99,16 +143,19 @@ def start(
     session = str(uuid.uuid4())
     if not model:
         print(f"steer: {DEFAULT_MODEL}", file=sys.stderr, flush=True)
-    started(session)
+    command = _with_box(command, started(session), is_new=True)
     _open(command, sandbox, f"--session-id={session}", f"--name={name}", *chosen, *told)
 
 
-def attach(name: str, sandbox: str | None, fixed: Iterable[Path] = ()) -> None:
+def attach(name: str, sandbox: str | None, fixed: Iterable[Path] = (), opens: Callable[[str], tuple[str, int] | None] | None = None) -> None:
     _refuse_sandbox(sandbox)
     folder = _one(name)
     if _processes(folder):
         raise SourceError(f"{name} runs in another window. Use that window, or run: steer stop {name} --tool copilot")
-    _open(_hidden_from_copilot(fixed), sandbox, f"--resume={folder.name}")
+    command = _hidden_from_copilot(fixed)
+    if opens:
+        command = _with_box(command, opens(folder.name))
+    _open(command, sandbox, f"--plugin-dir={ROLES}", f"--resume={folder.name}")
 
 
 def state_of(name: str) -> str:
@@ -168,6 +215,10 @@ def _started() -> dict[str, str]:
     return found
 
 
+def first_name(conversation: str) -> str:
+    return _started().get(conversation, "")
+
+
 def _one(name: str) -> Path:
     found = _saved(name)
     if len(found) != 1:
@@ -183,6 +234,17 @@ def _hidden_from_copilot(fixed: Iterable[Path] = ()) -> list[str]:
     return wall.around("copilot", PACKAGE, facts.FROM_COPILOT, (*wall.other_homes("copilot"), *herdr.folders()), fixed)
 
 
+def _with_box(command: list[str], listed: tuple[str, int] | None, is_new: bool = False) -> list[str]:
+    if not listed:
+        return command
+    try:
+        return wall.with_box(command, mail.begins(*listed, is_new))
+    except (SourceError, OSError) as error:
+        why = error if isinstance(error, SourceError) else error.strerror or type(error).__name__
+        print(f"steer: the wall opens no box for {seen.clean(listed[0], 64)}, so steer mail does not work in this session: {why}", file=sys.stderr, flush=True)
+        return command
+
+
 def _open(command: list[str], sandbox: str | None, *arguments: str) -> None:
     if sandbox != FULL_ACCESS and os.environ.pop(ALLOW_ALL, ""):
         print(f"steer: Copilot starts without {ALLOW_ALL}. To give it full access, add --full-access.", file=sys.stderr)
@@ -196,8 +258,11 @@ def _own_starter() -> bool:
 
 
 def _runs(lock: Path) -> bool:
+    named = LOCK.fullmatch(lock.name)
+    if not named:
+        return False
     try:
-        return b"copilot" in (PROCESSES / lock.name.split(".")[1] / "cmdline").read_bytes()
+        return b"copilot" in (PROCESSES / named[1] / "cmdline").read_bytes()
     except OSError:
         return False
 
@@ -215,21 +280,32 @@ def _session(folder: Path, process: int) -> Session:
 
 def _state(events: Path) -> tuple[Group, str, float | None, str]:
     answered = set()
+    ended = {}
     idle_since = None
-    older = changed = False
-    for record in newest_records(events):
+    said = ""
+    older = changed = whole = False
+    for record in newest_records(events, FAR_BYTES):
         kind = record.get("type")
         data = part(record, "data")
+        helper = str(record.get("agentId") or "")
+        if helper and (helper in ended or whole):
+            continue
+        if helper and kind in HELPER_ENDED:
+            ended[helper] = time_of(record)
+            continue
         changed = changed or kind == "session.model_change"
-        if kind == "session.error" and not older and not record.get("agentId") and data.get("errorType") not in NOT_OF_THE_TURN:
+        if kind == "session.error" and not older and not helper and data.get("errorType") not in NOT_OF_THE_TURN:
             fault = "" if changed else _error(data)
             return Group.IDLE, fault, time_of(record), fault
-        if idle_since is not None:
-            older = older or kind == "user.message"
-            if kind == "assistant.message" and (text := shown_line(data.get("content"))):
-                return Group.IDLE, text, idle_since, ""
-        elif kind == "permission.completed":
+        if kind == "permission.completed":
             answered.add(data.get("requestId"))
+        elif idle_since is not None and not helper:
+            whole = whole or kind == "user.message" or kind in IDLE_AFTER[1:]
+            if kind == "assistant.message":
+                said = said or shown_line(data.get("content"))
+            older = older or kind in ("user.message", "assistant.turn_start") or bool(said)
+            if said and whole:
+                break
         elif kind == "permission.requested" and data.get("requestId") not in answered:
             return Group.WAITING, "permission prompt", time_of(record), ""
         elif kind in BUSY_AFTER:
@@ -237,7 +313,10 @@ def _state(events: Path) -> tuple[Group, str, float | None, str]:
         elif kind in IDLE_AFTER:
             idle_since = time_of(record) or 0
             older = kind in ("session.start", "session.resume")
-    return Group.IDLE, "", idle_since, ""
+            whole = kind != "assistant.turn_end" or not ended
+    if ended and idle_since is None:
+        return Group.UNKNOWN, "", next(iter(ended.values())), ""
+    return Group.IDLE, said, idle_since, ""
 
 
 def _error(data: dict) -> str:

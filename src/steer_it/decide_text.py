@@ -4,7 +4,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from steer_it import claude
+from steer_it import caller, claude, role_holder
 from steer_it.session import SourceError
 
 COMMAND = "steer decide"
@@ -56,6 +56,7 @@ EXAMPLE_HEAD = (
 FACTS = "Facts it rests on:"
 ORCHESTRATOR = "Orchestrator"
 HARNESS_ENV = "CLAUDE_CODE_SESSION_ID"
+PROVE = "When this session has to be the Orchestrator, a person gives it the role once, in a terminal, and it goes on: "
 SESSION_LINE = "Session: Orchestrator ({short})"
 PULL_REQUEST = re.compile(r"\b(?:pull request|PR)\s*#?(\d+)", re.IGNORECASE)
 HEADS = "refs/heads/"
@@ -126,12 +127,15 @@ def pr_head(action: str, head: str, base: str = "") -> None:
 
 
 def session_line(environ: dict[str, str] | None = None, entries=None, command: str = COMMAND) -> str:
+    asks = caller.find()
+    if asks.codex_or_copilot:
+        raise SourceError(f"{command} does not run in a Codex or Copilot session")
     session = (environ if environ is not None else os.environ).get(HARNESS_ENV, "")
-    found = [entry for entry in (entries if entries is not None else claude._entries()) if session and entry.get("sessionId") == session]
-    name = found[0].get("name") if found else None
-    if name != ORCHESTRATOR:
+    listed = entries if entries is not None else claude._entries()
+    if not session or asks.process is None or role_holder.lead(asks.process, listed) != session:
+        name = next((entry.get("name") for entry in listed if session and entry.get("sessionId") == session), None)
         who = f"the session named {name!r}" if name else "an unregistered session"
-        raise SourceError(f"{command} runs only in the session named {ORCHESTRATOR}; this is {who}. Send the request to the Orchestrator")
+        raise SourceError(f"{command} runs only in the session that STEER-IT proves as {ORCHESTRATOR}; this is {who}. Send the request to the Orchestrator. {PROVE}{role_holder.step(str(name or ''))}")
     return SESSION_LINE.format(short=session[:8])
 
 

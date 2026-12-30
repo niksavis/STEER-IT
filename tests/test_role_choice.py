@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, cli, codex, control, copilot, role, role_choice, role_holder, seat, up
+from steer_it import claude, cli, codex, control, copilot, entries, role, role_choice, role_holder, seat, up
 from steer_it.session import SourceError, state_folder, tokens
 
 SAVED = {"tool": "codex", "model": "made-up-model", "effort": "high", "message": "water the trees", "autocompact": "200k"}
@@ -102,6 +102,13 @@ class Choices(Workspace):
             mock.patch.object(control.herdr, "open_tab", side_effect=lambda *words: calls.append(words)), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()),
         ):
             yield calls
+        self.end_the_made_up_copilot()
+
+    def end_the_made_up_copilot(self):
+        entry = entries.read("Orchestrator")
+        if entry:
+            self.assertEqual((entry["tool"], entry["process"]["pid"]), ("copilot", os.getpid()))
+            entries.place("Orchestrator").unlink()
 
     def test_a_refused_command_replaces_no_saved_choice(self):
         role_choice.save("orchestrator", SAVED)
@@ -342,7 +349,7 @@ class Up(Workspace):
             started.append((name, tool, task))
             return 0
 
-        with mock.patch.object(control, "reap"), mock.patch.object(claude, "names", return_value=set()), mock.patch.object(control, "start", side_effect=begin), contextlib.redirect_stderr(errors):
+        with mock.patch.object(control, "reap"), mock.patch.object(claude, "names", return_value=set()), mock.patch.object(control, "start", side_effect=begin), mock.patch.object(up.up_tab, "of_steer_it", return_value=(None, "")), contextlib.redirect_stderr(errors):
             self.assertEqual(up.run(str(file)), code, errors.getvalue())
         self.said = errors.getvalue()
         return started
@@ -355,7 +362,7 @@ class Up(Workspace):
         role_choice.save("orchestrator", {"tool": "copilot"})
         with mock.patch.object(up.herdr, "inside", return_value=False):
             self.up('[[session]]\nname = "Orchestrator"\nrole = "orchestrator"\n', code=1)
-        self.assertIn("copilot opens in a window", self.said)
+        self.assertIn("copilot needs a tab. STEER-IT is not open with tabs", self.said)
 
     def test_a_list_that_no_tool_can_follow_is_refused(self):
         for rest, told in (('role = "a"\nagent = "b"\n', "not both"), ('autocompact = "5"\n', "is no size"), ('autocompact = "auto"\n', "is no size"), ('tool = "copilot"\nautocompact = "200k"\n', "Copilot has no such setting")):

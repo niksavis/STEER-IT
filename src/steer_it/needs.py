@@ -3,6 +3,7 @@ import shutil
 import sys
 import time
 import tomllib
+from collections.abc import Collection
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -23,6 +24,7 @@ ORCHESTRATOR = "orchestrator"
 WORKSPACE_WORKER = "dev"
 CODEX = "codex-"
 BEGUN = "in_progress"
+UNPROVEN, NAMED = "says an agent", 40
 VAULT, LEDGER = ".basicly-tracker.toml", Path(".basicly") / "ledger"
 
 
@@ -84,18 +86,21 @@ def claims_here(start: Path) -> tuple[dict[str, dict[str, str]], list[str]]:
 
 
 def claims_of(root: Path | None) -> tuple[dict[str, dict[str, str]], list[str]]:
-    records, notes = records_of(root)
+    records, notes, _ = records_of(root)
     return held_of(records), notes
 
 
-def records_of(root: Path | None) -> tuple[list[dict], list[str]]:
+def records_of(root: Path | None) -> tuple[list[dict], list[str], set[str] | None]:
     if root is None:
-        return [], []
-    folders = list({_vault(folder): folder for folder in reversed([root, *(root / path for path in projects_of(root) if (root / path / VAULT).is_file())])}.values())
+        return [], [], set()
+    folders = list({vault_of(folder): folder for folder in reversed([root, *(root / path for path in projects_of(root) if keeps_its_own(root / path))])}.values())
     with ThreadPoolExecutor(max_workers=len(folders)) as pool:
         reads = list(pool.map(_held_in, folders))
+    apart = [folder != root and not (folder / VAULT).is_file() for folder in folders]
+    reads = [([entry | {"project": folder.name} for entry in records] if is_apart else records, notes) for folder, is_apart, (records, notes) in zip(folders, apart, reads, strict=True)]
     unique = {str(entry["id"]): entry for records, _ in reads for entry in records if isinstance(entry.get("id"), str)}
-    return list(unique.values()), [note for _, notes in reads for note in notes]
+    unread = {vault_of(folder) for folder, (_, notes) in zip(folders, reads, strict=True) if notes and tracked(folder, below=False)}
+    return list(unique.values()), [note for _, notes in reads for note in notes], unread if any(not notes for _, notes in reads) else None
 
 
 def changes_of(root: Path, records: list[dict], live: set[str]) -> tuple[dict[str, str], dict[str, float], list[str]]:
@@ -135,11 +140,28 @@ def _holder(entry: dict) -> str | None:
     return holder["session"] if isinstance(holder, dict) and isinstance(holder.get("session"), str) else None
 
 
-def blocks(root: Path, aims: dict[str, str], records: list[dict]) -> list[tuple[str, str | None, list[dict], list[dict]]]:
+def keeps_its_own(folder: Path) -> bool:
+    if (folder / VAULT).is_file():
+        return True
+    try:
+        return any((folder / LEDGER).iterdir())
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+
+
+def blocks(root: Path, aims: dict[str, str], records: list[dict], unread: Collection[str] = ()) -> list[tuple[str, str | None, list[dict] | None, list[dict]]]:
     found = []
-    for name, folder in [(root.name, root), *((path, root / path) for path in projects_of(root))]:
+    places = [(root.name, root), *((path, root / path) for path in projects_of(root))]
+    listed, is_named = {prefix_of(folder) for _, folder in places}, (root / VAULT).is_file()
+    beyond = [entry for entry in records if entry.get("project") not in listed and (_holder(entry) or not is_named)]
+    for name, folder in places:
+        if vault_of(folder if keeps_its_own(folder) else root) in unread:
+            found.append((name, aims.get(name), None, []))
+            continue
         prefix = prefix_of(folder)
-        mine = [entry for entry in records if entry.get("project") == prefix]
+        mine = [*(entry for entry in records if entry.get("project") == prefix), *(beyond if folder == root else [])]
         held = [entry for entry in mine if _holder(entry) and entry.get("status") in goal.ACTIVE]
         ready = [entry for entry in mine if not _holder(entry) and entry.get("ready") is True and entry.get("status") == "open"]
         found.append((name, aims.get(name), held, ready))
@@ -154,7 +176,7 @@ def prefix_of(folder: Path) -> str:
     return named if isinstance(named, str) and named else folder.name
 
 
-def _vault(folder: Path) -> str:
+def vault_of(folder: Path) -> str:
     try:
         named = tomllib.loads((folder / VAULT).read_text(encoding="utf-8")).get("vault")
     except (OSError, tomllib.TOMLDecodeError):
@@ -232,8 +254,8 @@ def asked_at(session: Session, told: dict[tuple[str, str], dict], now: float) ->
     record = _record(session, told)
     if record.get("state") != "needs-you" or not _text(record.get("waiting")):
         return None
-    moment = record.get("waiting_at", record.get("state_at", record.get("at")))
-    return moment if isinstance(moment, int | float) and not isinstance(moment, bool) and 0 < moment <= now else None
+    moment = state.asked_at(record)
+    return moment if moment is not None and moment <= now else None
 
 
 def _goal_of(session: Session, aims: dict[str, str]) -> str | None:
@@ -334,17 +356,25 @@ def orchestration(root: Path | None) -> Led:
     return directed(root)[0]
 
 
-def directed(root: Path | None) -> tuple[Led, dict[str, str]]:
+def directed(root: Path | None) -> tuple[Led, dict[str, str], dict[str, str]]:
     if root is None:
-        return (None, {}, []), {}
+        return (None, {}, []), {}, {}
     try:
         tracker = goal.Ledger(root)
         record = goal.find(tracker)
         notes = goal.notes_of(tracker.show(record))
     except (SourceError, OSError, ValueError) as error:
-        return (None, {}, [f"STEER-IT could not read the goals of today: {visible(str(error))}"]), {}
+        return (None, {}, [f"STEER-IT could not read the goals of today: {visible(str(error))}"]), {}, {}
     found = brief.today(notes, datetime.now(UTC).date().isoformat())
-    return (record, {repo: text for repo, fields in found.items() if (text := _text(fields.get("Goal")))}, []), {repo: str(fields.get("Words") or "") for repo, fields in found.items()}
+    return (record, {repo: text for repo, fields in found.items() if (text := _text(fields.get("Goal")))}, []), {repo: str(fields.get("Words") or "") for repo, fields in found.items()}, {repo: who for repo, fields in found.items() if (who := _agreed(fields.get("Confirmed"), fields[brief.WRITER]))}
+
+
+def _agreed(value: object, writer: str) -> str | None:
+    who = (_text(value) or "").rpartition(" at ")[0]
+    if who == goal.OWNER:
+        return f"you, {UNPROVEN}" if writer.startswith(goal.AGENT) else "you"
+    named = f"{who[:NAMED]}…" if len(who) > NAMED else who
+    return "the Orchestrator" if who.startswith(goal.BY_ORCHESTRATOR) else f'"{named}"' if who else None
 
 
 def _text(value: object) -> str | None:
@@ -388,6 +418,8 @@ def report(sessions: list[Session], now: float, width: int) -> str:
 
 
 def text_of(session: Session) -> str:
+    if session.asked and session.text == claude.UNSAID:
+        return session.asked
     return f"{session.text}: {session.asked}" if session.asked else session.text
 
 

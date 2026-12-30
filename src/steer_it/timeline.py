@@ -22,7 +22,7 @@ DONE, FRESH = "✓", 1200
 PLAIN_WAIT = "!"
 KINDS = {Group.WORKING: WORK, "waits": WAIT, Group.UNKNOWN: DARK, "away": DARK}
 
-WORDS = {WORK: "worked", WAIT: "waited", NEEDS: "needs you", MARK: "finished", REST: "idle", STILL: "quiet", DARK: "no signal"}
+WORDS = {WORK: "worked", WAIT: "waited", NEEDS: "waiting", MARK: "finished", REST: "idle", STILL: "quiet", DARK: "no signal"}
 SHORT = {WORK: "worked", WAIT: "waited", NEEDS: "needs", MARK: "done", REST: "idle", STILL: "quiet", DARK: "?"}
 
 Part = tuple[str, float, float]

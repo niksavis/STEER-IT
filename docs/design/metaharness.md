@@ -4,6 +4,12 @@ Record: steerly-cfoj4. Status: design, no code. Date: 2026-12-10.
 
 The goal: STEER-IT becomes the orchestrator and overseer that steers many sessions of Claude Code, Codex and Copilot, and it gives them a persistent memory that every agent can share and use. This note says what moves into STEER-IT, how STEER-IT steers each vendor, how the shared memory works, how private content stays away from Codex and Copilot sessions, and how STEER-IT uses the work tracker.
 
+An example of the goal, in development: “Two clicks on Pay must produce one charge.”
+
+1. You pick a tool to act as Orchestrator. It assigns the button fix to one worker and the payment retry to another.
+2. If a worker reaches its limit, a replacement gets the failing test, the changes and the next step from the shared tracker.
+3. An independent Overseer checks both fixes and tries the original double click. You see the evidence and decide whether to ship.
+
 Terms used in this note:
 
 - Private content is the workspace folders `.basicly-local` and `.orchestrator`, the private facts of STEER-IT, and the private memory store of part 3.
@@ -98,16 +104,16 @@ The memory is the shared facts, with the command `steer-it facts`. Kinds, review
 
 | Question | Answer |
 | --- | --- |
-| Format | One JSON Lines file per store. Each line is an event: `add`, `remove`, `restore` or `keep`. An entry has an id, the day, the source (vendor and session name), the kind (`fact`, `lesson`, `decision` or `report`), the text, an optional record id and a review date. |
-| Size | The text of an entry is at most 300 characters. A store holds at most 200 live entries and refuses more. The first message of a session holds at most the newest 20 entries of each store that it may read. |
-| Where | the STEER-IT state folder of the user, one folder per store: private, open, from Codex, from Copilot. Not in a repository and not in the tracker. |
+| Format | One JSON Lines file per store. Each line is an event: `add`, `remove`, `restore` or `keep`. An entry has an id, the day, the source (vendor and session name), the kind (`fact`, `lesson`, `decision` or `report`), the text and, when somebody set one, a review date. |
+| Size | The text of an entry is at most 300 characters. A store holds at most 2000 live entries and refuses more. The first message of a session holds the newest 20 entries of the private store and the newest 10 of each other store that it may read. It counts the older ones and names `steer facts search`. |
+| Where | the STEER-IT state folder of the user, one folder per store: private, open, from Codex, from Copilot. Not in the tracker. They stay on this computer. |
 | Who writes | the person and a Claude session write the private and the open store. Codex writes only its own store, and Copilot only its own. The wall gives each Codex or Copilot session write access to its own folder only. |
-| How an agent reads it | at the start, in the first message, marked as data. At any time with `steer-it facts`, which prints the stores that the caller may read, and `steer-it facts search WORDS`. A Codex or Copilot session sees the open store and the Codex and Copilot stores. The private folder is empty inside its wall. |
-| How a stale entry is retired | every entry gets a review date when it is added, 14 days later by default. After that date it leaves the first message, and `steer-it facts stale` lists it. A person or an agent renews it with `steer-it facts keep ID --until DAY`, or removes it. A removed entry keeps its text, and `restore` brings it back. The overseer runs `steer-it facts stale` at each check and reports the count. |
+| How an agent reads it | at the start, in the first message, marked as data. At any time with `steer-it facts`, which prints the stores that the caller may read, and `steer-it facts search WORDS`. `steer-it memory ask WORDS` searches notes, lessons, goals and records together and prints one JSON document. A Codex or Copilot session sees the open store and the Codex and Copilot stores. The private folder is empty inside its wall. |
+| How a stale entry is retired | an entry does not expire. A person or an agent gives it a review date with `steer-it facts keep ID --until DAY`. After that date `steer-it facts stale` lists it, and sessions still get it until somebody removes it. A removed entry keeps its text, and `restore` brings it back. Only a person can restore what a person removed. The overseer runs `steer-it facts stale` at each check and reports the count. |
 
 The memory is not the tracker. Work items, their state and their history stay in the tracker (part 5). A memory entry can name a record id. Each vendor keeps its own memory too, and STEER-IT copies nothing from it.
 
-How it can fail: an agent writes a wrong entry with confidence. The entry carries its source and day, the first message says that entries can be wrong, and the review date retires it.
+How it can fail: an agent writes a wrong entry with confidence. The entry carries its source, its day and the writer that STEER-IT saw, the first message says that entries can be wrong, and `steer facts remove` takes it out for every session.
 
 Privacy: the class is the folder, so the wall decides what a Codex or Copilot session can read. `facts.before` passes only the stores that are not private to Codex and Copilot (built, `codex.py` and `copilot.py`). A Codex or Copilot session cannot write the open or the private store.
 
@@ -126,7 +132,7 @@ The wall keeps private folders from Codex and Copilot sessions. Each channel has
 | An order sent later | `steer-it send` refuses shared word runs with private content (part 2). | design |
 | A STEER-IT command run by a Codex or Copilot session | the wall, because the command reads the same files. An environment variable is not the control. | built with the wall |
 | The tracker vault | `steer-it tracker allow` opens a vault only when a person runs it in a terminal. An open vault gives every project of that vault to Codex and Copilot. The STEER-IT records carry relayed decisions, so the vault stays closed. | built |
-| What a view shows | `privacy.hide` hides the folder and text of a Codex or Copilot session inside tmux, screen, zellij and Herdr. | built |
+| What a view shows | `privacy.hide` hides the folder and text of a Codex or Copilot session inside tmux, screen, zellij and Herdr. The cockpit in STEER-IT's own tabs shows them when each terminal that shows it is outside those programs. | built |
 | Starts that do not use STEER-IT | `orch delegate` and the session script of the workspace start Codex and Copilot. They get the same folder rule in their own record. They move into STEER-IT later (part 1). | outside STEER-IT |
 
 The acceptance test is the probe: for each private file, `test -r` passes outside the wall and fails inside it. `tests/test_wall.py` runs it on invented folders.
@@ -159,12 +165,12 @@ Privacy: the vault is closed to Codex and Copilot sessions unless a person opens
 | A moved command works for each vendor | a test per command with a fake driver of each vendor. |
 | Memory classes hold | a test that starts the Codex driver and the Copilot driver and checks that the private store is empty inside the wall and that its own store can be written. |
 | `steer-it send` refuses private text | a test with a private entry and an order that quotes 8 of its words. |
-| Retirement | a test that ages an entry past its review date and checks the first message and `steer-it facts stale` (built, `tests/test_facts.py`). |
+| Retirement | a test that ages an entry past its review date and checks that it stays in the first message and that `steer-it facts stale` lists it (built, `tests/test_facts.py`). |
 
 ## How this can fail
 
 - Two orchestrators run, orch and STEER-IT, and write different state. The move goes one group at a time, with a refusal in orch after each move.
-- The memory grows into a second tracker. The size limits and the review date keep it small.
+- The memory grows into a second tracker. The size limits and the short first message keep it small.
 - A Codex or Copilot session needs an order while its window is open, and no channel exists. The person types it, or the session is closed and resumed.
 
 ## Open decisions

@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import os
 import re
 import shutil
@@ -11,8 +12,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import cells, codex, consent, engine, herdr, privacy, tab_screen
-from steer_it.session import NAME, Group, Kind, Session, SourceError, visible
+from steer_it import cells, codex, consent, copilot, dialog, engine, herdr, kept_tabs, privacy, seat, tab_screen, terminal, tracker
+from steer_it.session import DID_NOT_START, NAME, Group, Kind, Session, SourceError, visible
 
 READ_EVERY = 5.0
 HOSTED_READ_EVERY = 1.0
@@ -26,13 +27,18 @@ WHY_NOT = {
     Kind.STARTED: "Another session started it, and it has no window of its own.",
     Kind.UNKNOWN: "STEER-IT cannot tell in which terminal it runs.",
 }
-DID_NOT_START = "did not start"
 START_WITHIN = 30.0
 ENDED_NOW = "It has ended, so there is no window to go to."
 HOSTED_WHERE = "a window of STEER-IT"
 HOSTED_BACK = "press F12"
 GONE_FOR = 60.0
 WIDE, HIGH = 200, 200
+ASKS = "a question or a permission prompt, in its tab"
+CODEX_ENTRY = "codex:entry:"
+
+
+def of_an_agent(hosting: engine.Engine) -> bool:
+    return any(map(hosting.given, tracker.AGENTS))
 
 
 @dataclass(frozen=True, repr=False)
@@ -87,12 +93,40 @@ class Opener:
         self.live_names: Counter[tuple[str, str]] = Counter()
         self.waiting: set[engine.Handle] | None = None
         self.counted: int | None = None
+        self.said: str | None = None
         self.order: list[engine.Handle] = []
         self.gone: dict[str, float] = {}
         self.begun: dict[engine.Handle, Begun] = {}
         self.started: Counter[str] = Counter()
         self.failures: list[Session] = []
         self.unread = False
+        self.kept: kept_tabs.Tabs | None = None
+        self.keeps = False
+
+    def come_back(self) -> None:
+        if self.hosting is not None:
+            self.keeps = True
+            with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
+                self.kept = kept_tabs.Tabs(self.hosting, of_an_agent(self.hosting))
+
+    def came_back(self) -> str:
+        return self.kept.news() if self.kept else ""
+
+    def _keep(self) -> None:
+        if self.kept is None and self.keeps:
+            self.come_back()
+        if self.kept is None:
+            return
+        opened = self.kept.open_due(list(self.windows.values()))
+        self.begun |= {engine.Handle(handle): self._began(tab) for handle, tab in opened.items() if tab.tool != terminal.TERMINAL}
+        if opened:
+            self._read_windows()
+        there = {window.handle for window in self.windows.values()}
+        self.begun |= {engine.Handle(tab.handle): self._began(tab) for tab in self.kept.tabs if tab.stuck and tab.handle in there and tab.handle not in self.begun}
+        self.kept.look([window for handle in self.order for window in self.windows.values() if window.handle == handle])
+
+    def _began(self, tab: kept_tabs.Tab) -> Begun:
+        return Begun(tab.tool or "session", tab.name, tab.key, time.time(), self.started[tab.key])
 
     def refresh(self) -> None:
         if self.hosting is not None:
@@ -100,6 +134,7 @@ class Opener:
                 self.read_at = time.monotonic()
                 try:
                     self._read_windows()
+                    self._keep()
                     self.unread = False
                 except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
                     self.windows, self.order, self.unread = {}, [], True
@@ -123,9 +158,14 @@ class Opener:
     def know(self, sessions: list[Session]) -> None:
         self.live_names = Counter((session.tool, session.name) for session in sessions if session.group is not Group.STOPPED)
 
+    def at_work(self, sessions: list[Session]) -> None:
+        if self.kept:
+            with contextlib.suppress(OSError):
+                self.kept.at_work([replace(session, pid=_process(session)) for session in sessions], consent.read_sessions())
+
     def link_codex(self, sessions: list[Session]) -> list[Session]:
         self.codex_tabs.clear()
-        panes = {window.pane_pid: window for window in self.windows.values() if not window.key and window.pane_pid and not window.ended}
+        panes = {window.pane_pid: window for window in self.windows.values() if names_codex(window) and window.pane_pid and not window.ended}
         if not panes:
             return sessions
         matches = {}
@@ -167,6 +207,41 @@ class Opener:
         self.failures = found
         return found
 
+    def with_waits(self, sessions: list[Session]) -> list[Session]:
+        if self.hosting is None or self.unread:
+            return sessions
+        names = Counter((session.tool, session.name) for session in sessions if session.group is not Group.STOPPED)
+        found, unlinked = {}, []
+        for window in self.windows.values():
+            tool = _tool_in(window)
+            if window.ended or tool not in privacy.CODEX_OR_COPILOT_TOOLS or not self._asks(window):
+                continue
+            live = [session for session in sessions if session.tool == tool and session.group is not Group.STOPPED]
+            here = [session for session in live if window.handle == session.tab or _runs_in(session, window)]
+            here = here or [session for session in live if window.key and window.key == started_key(tool, session.name) and names[(tool, session.name)] == 1 and _process(session) is None]
+            if len(here) == 1:
+                found[here[0]] = window
+            else:
+                unlinked.append(Session(Group.WAITING, tool, window.name, "", ASKS, None, tab=window.handle, tab_name=window.name, wait_began_unseen=True, name_of_tab_only=True))
+        return [_waiting(session, found[session]) if session in found else session for session in sessions] + unlinked
+
+    def _asks(self, window: engine.Window) -> bool:
+        try:
+            return self.hosting is not None and dialog.waits(*self.hosting.look(window.handle))
+        except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
+            return False
+
+    def shows_text(self) -> bool:
+        try:
+            return self.hosting is not None and self.hosting.shows_text() is True
+        except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
+            return False
+
+    def text_gone(self) -> None:
+        if self.hosting is not None:
+            with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError):
+                self.hosting.text_gone()
+
     def _why(self, window: engine.Window) -> str:
         try:
             shown = self.hosting.capture(window.handle, WIDE, HIGH) if self.hosting else []
@@ -178,7 +253,8 @@ class Opener:
         return f"it ended with {end} and wrote nothing"
 
     def failed(self, session: Session) -> bool:
-        return session.tab in self.begun and session.group is Group.WAITING
+        begun = self.begun.get(session.tab)
+        return begun is not None and begun.failed_at is not None and session.group is Group.WAITING
 
     def forget(self, session: Session) -> str:
         name = session.name or "the session"
@@ -229,6 +305,13 @@ class Opener:
             except (engine.EngineError, OSError, subprocess.SubprocessError):
                 waiting.discard(handle)
         self.waiting = waiting
+
+    def say(self, words: str) -> None:
+        if self.hosting is None or words == self.said:
+            return
+        with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError):
+            self.hosting.say(words)
+            self.said = words
 
     def tab_of(self, session: Session) -> int | None:
         window = self._window(session)
@@ -444,20 +527,35 @@ class Opener:
     def start(self, tool: str, name: str, argv: list[str], place: Path, keyed: bool = True) -> str:
         hosting = self.hosting
         if hosting is None:
-            return f"{name} did not start: the cockpit runs outside steer --host"
-        key = started_key(tool, name) if keyed else ""
+            return f"{name} did not start: this cockpit has no tabs. Run steer without --plain, with tmux 3.2 or later"
+        key = started_key(tool, name) if keyed else codex_key(place) if tool == "codex" else ""
         try:
             self._read_windows()
-            for handle in [handle for handle, begun in self.begun.items() if (begun.tool, begun.name) == (tool, name) and begun.failed_at]:
+            for handle in [handle for handle, begun in self.begun.items() if (begun.tool, begun.name) == (tool, name) and begun.failed_at and not self._holds(handle)]:
                 hosting.close(handle)
                 del self.begun[handle]
                 self._read_windows()
             before = set(self.order)
-            self._bring(hosting, self.windows.get(key) if key else None, lambda: hosting.open(name, argv, {engine.HOSTED: "1", engine.FROM_COCKPIT: "1"}, key, place))
-            self.begun |= {handle: Begun(tool, name, key, time.time(), self.started[key]) for handle in self.order if handle not in before}
+            there = self.windows.get(key) if key else None
+            if there is not None and there.ended and self._holds(there.handle):
+                there = None
+            self._bring(hosting, there, lambda: hosting.open(name, argv, {} if tool == terminal.TERMINAL else {engine.HOSTED: "1", engine.FROM_COCKPIT: "1"}, key, place))
+            opened = [handle for handle in self.order if handle not in before]
+            if tool != terminal.TERMINAL:
+                self.begun |= {handle: Begun(tool, name, key, time.time(), self.started[key]) for handle in opened}
+            if self.kept:
+                for handle in opened:
+                    self.kept.began(handle, tool, name, key, place, argv)
+            if tool == "codex" and kept_tabs.FULL not in argv:
+                with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError):
+                    for handle in opened:
+                        hosting.note(handle, codex.APPROVES_HERE)
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
             return f"{name} did not start: {error}"
         return f"starting {name} in {HOSTED_WHERE}; to come back here, {HOSTED_BACK}"
+
+    def _holds(self, handle: engine.Handle) -> bool:
+        return self.kept is not None and self.kept.holds(handle)
 
     def _host(self, hosting: engine.Engine, session: Session) -> str | NoWay:
         name = _hidden(session).name or "this session"
@@ -492,6 +590,10 @@ class Opener:
         for session in sessions:
             if session.group is Group.STOPPED:
                 continue
+            if session.pid and seat.gone(session.pid):
+                for key in (_key(session), started_key(session.tool, session.name)):
+                    self.gone.pop(key, None)
+                continue
             keys = [_key(session), *([key] if self.live_names[(session.tool, session.name)] == 1 and (key := started_key(session.tool, session.name)) else [])]
             gone = [key for key in keys if self.gone.get(key, read_at) < read_at]
             for key in gone:
@@ -502,22 +604,26 @@ class Opener:
         return found
 
     def _window(self, session: Session) -> engine.Window | None:
-        if session.tab in self.begun:
-            return next((window for window in self.windows.values() if window.handle == session.tab), None)
+        if engine.WINDOW_ID.fullmatch(session.tab) and (there := next((window for window in self.windows.values() if window.handle == session.tab), None)):
+            return there
         found = self.windows.get(_key(session))
         alone = session.group is not Group.STOPPED and self.live_names[(session.tool, session.name)] == 1
         if found is None and alone and (key := started_key(session.tool, session.name)):
             found = self.windows.get(key)
+            if found is not None and found.ended and self._holds(found.handle):
+                return None
         return found
 
     def _read_windows(self) -> list[engine.Handle]:
         if self.hosting is None:
             return []
         hosted = self.hosting.windows()
-        now = {window.key or window.handle: window for window in hosted}
+        owners = {window.key: window.handle for window in sorted(hosted, key=lambda window: not window.ended)}
+        now = {window.key if not names_codex(window) and owners[window.key] == window.handle else window.handle: window for window in hosted}
         for key, window in self.windows.items():
             if not window.ended and (key not in now or now[key].ended):
                 self.gone[key] = time.monotonic()
+        self.gone = {key: at for key, at in self.gone.items() if key not in now or now[key].ended}
         self.order = [window.handle for window in hosted]
         self.windows = now
         return self.order
@@ -535,10 +641,40 @@ def started_key(tool: str, name: str) -> str:
     return f"{tool}:name:{name}" if NAME.fullmatch(name) else ""
 
 
+def codex_key(folder: Path, name: str = "") -> str:
+    return f"{CODEX_ENTRY}{hashlib.sha256(os.fsencode(folder.resolve())).hexdigest()[:12]}:{name}"
+
+
 def _key(session: Session) -> str:
     if session.tool == "codex" and engine.WINDOW_ID.fullmatch(session.tab):
         return session.tab
     return f"{session.tool}:{session.attach_id or session.id}"
+
+
+def names_codex(window: engine.Window) -> bool:
+    return not window.key or window.key.startswith(CODEX_ENTRY)
+
+
+def _tool_in(window: engine.Window) -> str:
+    return window.key.partition(":")[0] if window.key else "codex"
+
+
+def _process(session: Session) -> int | None:
+    return session.pid or (copilot.processes().get(session.id) if session.tool == "copilot" else None)
+
+
+def _runs_in(session: Session, window: engine.Window) -> bool:
+    process = _process(session)
+    try:
+        return process is not None and os.getsid(process) == window.pane_pid
+    except OSError:
+        return False
+
+
+def _waiting(session: Session, window: engine.Window) -> Session:
+    session = replace(session, tab=window.handle, tab_name=window.name)
+    session = copilot.with_tab_names([session])[0] if session.tool == "copilot" else session
+    return session if session.group is Group.WAITING else replace(session, group=Group.WAITING, text=ASKS, wait_began_unseen=True)
 
 
 def _keyboard_at(pid: int) -> bool | None:
