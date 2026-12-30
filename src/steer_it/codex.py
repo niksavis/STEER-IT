@@ -27,6 +27,7 @@ HOME_FOLDER = "Codex cannot start at the top of the home folder. Start it in a p
 HELPER = "a helper of another conversation"
 BEGUN_BY = {Kind.STARTED: HELPER, Kind.BACKGROUND: "started with codex exec"}
 NOT_KNOWN = "who started it is not known"
+NO_THREAD = "steer: this name does not tell which conversation it is, so steer ask --list does not show its earlier tasks. Open it with its id to see them."
 THREAD = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 PROFILES = {SANDBOX: ":workspace", READ: ":read-only"}
 
@@ -47,10 +48,13 @@ def read() -> list[Session]:
 def _note_boxes(running: dict[Session, int]) -> None:
     with contextlib.suppress(OSError):
         boxes = person_box.running()
+        threads: dict[str, list[str]] = {}
         for session, process in running.items() if boxes else ():
             name = next((boxes[pid] for pid in (process, *lifecycle.ancestors(process)) if pid in boxes), "")
             if name and session.kind is not Kind.STARTED:
-                person_box.holds(name, session.id)
+                threads.setdefault(name, []).append(session.id)
+        for name, held in threads.items():
+            person_box.holds(name, held)
 
 
 def tabs() -> dict[str, str]:
@@ -224,7 +228,9 @@ def attach(name: str, sandbox: str | None, fixed: Iterable[Path] = ()) -> None:
     sandbox = sandbox or READ
     if sandbox == READ:
         print(READS, file=sys.stderr, flush=True)
-    _open(sandbox, [name], "resume", fixed=fixed, thread=_thread(name))
+    if not (known := _thread(name)):
+        print(NO_THREAD, file=sys.stderr, flush=True)
+    _open(sandbox, [known or name], "resume", fixed=fixed, thread=known)
 
 
 def saved(thread: str) -> bool:
@@ -366,6 +372,8 @@ def _state(path: Path) -> tuple[Group, str, float | None, float | None]:
 def _thread(name: str) -> str:
     if THREAD.fullmatch(name):
         return name
+    if not consent.read_sessions():
+        return ""
     names: dict[object, object] = {}
     for record in newest_records(_home() / "session_index.jsonl"):
         names.setdefault(record.get("id"), record.get("thread_name"))

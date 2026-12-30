@@ -1,6 +1,5 @@
 import json
 import os
-import shutil
 import tempfile
 import time
 import unittest
@@ -86,10 +85,18 @@ class Files(Store):
         self.assertEqual(person_box.keys(), [FIG])
 
     def test_a_session_that_writes_too_much_shows_fifty_tasks(self):
-        folder = person_box.make(FIG) / person_box.TASKS
+        name = person_box.begin("codex").name
+        folder = self.root / name / person_box.TASKS
         for number in range(1, 71):
             (folder / f"{number}.json").write_text(json.dumps(person_box._raw(Task(DO, "x"))))
-        self.assertEqual([task.number for task in person_box.tasks(FIG)], list(range(1, 51)))
+        self.assertEqual([task.number for task in person_box.tasks(name)], list(range(1, 51)))
+
+    def test_no_old_question_is_lost_or_stops_the_others_when_there_are_many(self):
+        for number in range(1, 53):
+            self.old(f"ws-{number}")
+        self.assertEqual({task.record for task in person_box.tasks(FIG)}, {f"ws-{number}" for number in range(1, 53)})
+        with self.assertRaisesRegex(session.SourceError, "50 tasks"):
+            person_box.add(FIG, Task(DO, "one more"))
 
     def test_a_number_is_used_once_also_after_the_task_is_gone(self):
         with mock.patch.object(seen, "now", return_value=seen.now() - person_box.KEPT_FOR - timedelta(hours=1)):
@@ -98,6 +105,12 @@ class Files(Store):
         self.assertEqual(person_box.add(FIG, Task(DO, "new")).number, 2)
         self.assertEqual(person_box.add(FIG, Task(DO, "newer")).number, 3)
         self.assertEqual([task.number for task in person_box.tasks(FIG)], [2, 3])
+
+    def test_the_last_number_is_not_used_again_when_all_tasks_are_old(self):
+        with mock.patch.object(seen, "now", return_value=seen.now() - person_box.KEPT_FOR - timedelta(hours=1)):
+            person_box.close(person_box.add(FIG, Task(DO, "old")), person_box.CLOSED)
+        self.assertEqual(person_box.add(FIG, Task(DO, "new")).number, 2)
+        self.assertEqual([task.number for task in person_box.tasks(FIG)], [2])
 
     def test_the_digest_changes_with_each_text_that_the_person_reads(self):
         task = person_box.add(FIG, Task(DO, "Restart it", commands=("steer",)))
@@ -126,27 +139,48 @@ class CodexBox(Store):
     def test_a_codex_session_finds_its_box_again_by_the_thread_that_was_seen(self):
         place = self.begin()
         person_box.add(place.name, Task(DO, "Restart it"))
-        person_box.holds(place.name, THREAD)
+        person_box.holds(place.name, [THREAD])
         self.ended(place)
         self.assertEqual(person_box.conversations(place.name), [THREAD])
         self.assertEqual(self.begin(THREAD), place)
         self.assertNotEqual(self.begin(OTHER), place)
 
-    def test_a_claimed_thread_counts_only_where_no_thread_was_seen_and_no_session_runs(self):
-        place = self.begin()
-        person_box.add(place.name, Task(DO, "Restart it"), thread=THREAD)
-        self.assertNotEqual(self.begin(THREAD), place)
-        shutil.rmtree(self.root)
-        place = self.begin()
-        person_box.add(place.name, Task(DO, "Restart it"), thread=THREAD)
-        self.ended(place)
+    def test_a_box_that_a_running_session_has_is_given_to_no_second_one(self):
+        place = self.begin(THREAD)
+        person_box.add(place.name, Task(DO, "Restart it"))
+        second = self.begin(THREAD)
+        self.assertNotEqual(second, place)
+        person_box.add(second.name, Task(DO, "Read it"))
+        for each in (place, second):
+            self.ended(each)
         self.assertEqual(self.begin(THREAD), place)
-        shutil.rmtree(self.root)
+
+    def test_a_box_belongs_to_the_first_conversation_of_its_window(self):
+        window = self.begin()
+        person_box.add(window.name, Task(DO, "private of one"))
+        person_box.holds(window.name, [THREAD])
+        person_box.holds(window.name, [THREAD, OTHER])
+        self.assertEqual(person_box.conversations(window.name), [THREAD, OTHER])
+        self.ended(window)
+        self.assertNotEqual(self.begin(OTHER), window)
+        self.assertEqual(self.begin(THREAD), window)
+
+    def test_a_session_that_holds_the_thread_of_another_one_does_not_get_its_place(self):
+        victim, other = self.begin(), self.begin()
+        person_box.add(victim.name, Task(DO, "victim private words"))
+        person_box.holds(victim.name, [THREAD])
+        person_box.add(other.name, Task(DO, "later"))
+        person_box.holds(other.name, [THREAD])
+        self.ended(victim)
+        self.ended(other)
+        self.assertEqual(self.begin(THREAD), victim)
+
+    def test_a_box_whose_first_sight_shows_two_threads_belongs_to_none(self):
         place = self.begin()
-        person_box.add(place.name, Task(DO, "Restart it"), thread=THREAD)
-        person_box.holds(place.name, OTHER)
+        person_box.add(place.name, Task(DO, "Restart it"))
+        person_box.holds(place.name, [THREAD, OTHER])
         self.ended(place)
-        self.assertNotEqual(self.begin(THREAD), place)
+        self.assertNotIn(place, (self.begin(THREAD), self.begin(OTHER)))
 
     def test_an_empty_box_of_an_ended_session_goes_and_one_with_a_task_stays(self):
         empty, full = self.begin(), self.begin()
@@ -168,13 +202,15 @@ class CodexBox(Store):
         self.assertEqual(person_box.conversations(place.name), [THREAD])
 
     def test_a_name_gives_the_thread_only_when_it_is_the_newest_name_of_one_thread(self):
-        with tempfile.TemporaryDirectory() as home, mock.patch.object(codex, "_home", return_value=Path(home)):
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(codex, "_home", return_value=Path(home)), mock.patch.object(codex.consent, "read_sessions", return_value=True) as reads:
             rows = [(THREAD, "fig"), (OTHER, "fig"), (OTHER, "plum")]
             (Path(home) / "session_index.jsonl").write_text("".join(json.dumps({"id": thread, "thread_name": name}) + "\n" for thread, name in rows))
             self.assertEqual([codex._thread(name) for name in ("fig", "plum", "pear", OTHER)], [THREAD, OTHER, "", OTHER])
             with (Path(home) / "session_index.jsonl").open("a") as index:
                 index.write(json.dumps({"id": OTHER, "thread_name": "fig"}) + "\n")
             self.assertEqual(codex._thread("fig"), "")
+            reads.return_value = False
+            self.assertEqual([codex._thread(name) for name in ("plum", OTHER)], ["", OTHER])
 
 
 if __name__ == "__main__":

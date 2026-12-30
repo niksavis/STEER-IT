@@ -134,7 +134,7 @@ class Open(Ask):
             (("--withdraw", "ws-1", "--words", "2"), "--withdraw does not take --words"),
             (("--resolve", "ws-1", "--words", "2", "--options", "x|y", "--why", "so"), "--resolve does not take --options, --why"),
             (("--record", "ws-1", "--question", "x" * 201), "200 characters"),
-            (("--record", "ws-1", "--question", "Ship it?", "--options", "a|" + "x" * 121), "120 characters"),
+            (("--record", "ws-1", "--question", "Ship it?", "--options", "a|" + "x" * 201), "200 characters"),
             (("--record", "ws-1", "--question", "Ship it?", "--options", " | "), "2 to 4 options"),
             (("--question", "Ship it?", "--options", "a"), "2 to 4 options"),
             (("--question", "Ship it?", "--options", "a|b|c|d|e"), "2 to 4 options"),
@@ -161,6 +161,25 @@ class Open(Ask):
                 self.run_ask(*flags)
             self.assertEqual(ended.exception.code, 2)
         self.assertEqual(self.files(), [])
+
+    def test_a_person_closes_the_question_of_a_session_and_is_told_when_two_ask(self):
+        find, one = self.agent("fig-1")
+        with find, one:
+            self.open("--recommend", "1")
+        self.run_ask("--resolve", "ws-1", "--words", "go")
+        for name in ("fig-1", "plum-1"):
+            find, one = self.agent(name)
+            with find, one:
+                self.open("--recommend", "1", record="ws-2")
+        self.assertIn("2 sessions have an open question for ws-2", self.run_ask("--resolve", "ws-2", "--words", "go", code=1))
+        self.run_ask("--withdraw", "ws-2")
+        self.assertEqual(question.open_by(), {})
+
+    def test_a_store_that_cannot_be_written_stops_no_status(self):
+        self.open()
+        with mock.patch.object(person_box, "move_old", side_effect=OSError("read-only")):
+            self.assertIn("ws-1", self.status())
+            self.assertEqual(question.open_by(), {})
 
     def test_a_codex_or_copilot_session_that_steer_did_not_start_is_told_how_to_start(self):
         self.open()
@@ -243,9 +262,36 @@ class Tasks(Ask):
     def test_a_secret_is_masked_in_each_text(self):
         token = "ghp_" + "a1B2" * 9
         self.run_ask("--do", f"Use {token}", "--why", f"because {token}")
-        self.run_ask("--question", f"Is {token} right?", "--options", f"{token}|no")
+        self.run_ask("--question", f"Is {token} right?", "--options", "yes|no")
         self.run_ask("--keep", "1", "--note", token)
         self.assertNotIn(token, "".join(place.read_text() for place in self.files()))
+
+    def test_an_option_of_plain_words_keeps_each_word(self):
+        for options, reply in (("Keep the token file|Delete the token file", "Keep the token file"), ("Use password login|Use password prompt 2", "use password prompt 2")):
+            with self.subTest(options=options):
+                self.open(options=options)
+                self.assertIn(f"({next(one for one in options.split('|') if one.lower() == reply.lower())})", self.run_ask("--resolve", "ws-1", "--words", reply))
+        long = "x " * 99 + "x"
+        self.open(options=f"{long}|b", record="ws-2")
+        self.assertEqual(self.saved()["options"], [long, "b"])
+
+    def test_an_option_or_a_command_that_holds_a_secret_is_refused(self):
+        token = "ghp_" + "a1B2" * 9
+        for secret in (token, "token=plum", f"https://fig:{'plum'}@host", "password: plum"):
+            with self.subTest(secret=secret):
+                self.assertIn("looks like a secret", self.run_ask("--question", "Which?", "--options", f"Use {secret}|b", code=1))
+        for secret in ("sk-or-v1-" + "0a" * 32, "sk-" + "0a" * 20):
+            with self.subTest(secret=secret):
+                self.assertIn("looks like a secret", self.run_ask("--do", "Log in", "--command", f"tool login {secret}", code=1))
+        self.assertEqual(self.files(), [])
+        self.run_ask("--do", "Tag it", "--command", f"git tag v1 {'0a' * 20}")
+
+    def test_a_question_opened_beside_another_one_leaves_the_newer_one_open(self):
+        first, second = (person_box.add("claude-fig-1", person_box.Task(person_box.ANSWER, text, record="ws-1")) for text in ("one", "two"))
+        asks = question.Asker("claude-fig-1")
+        for made in (second, first):
+            question._replace(asks, made, lambda task, made=made: task.key != made.key or task.number < made.number)
+        self.assertEqual([task.text for task in person_box.tasks("claude-fig-1") if not task.closed], ["two"])
 
     def test_a_session_has_at_most_fifty_open_tasks(self):
         for number in range(person_box.MOST_OPEN):

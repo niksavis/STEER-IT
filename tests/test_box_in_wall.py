@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -12,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import boxes, entries, facts, mail, mail_inside, person_box, wall
+from steer_it import boxes, entries, facts, mail, mail_inside, person_box, seen, wall
 from tests.test_wall import Workspace
 
 SOURCE = Path(__file__).resolve().parents[1] / "src"
@@ -170,9 +171,26 @@ class InTheWall(Workspace):
         made = self.ask(two, "--do 'Read it'")
         self.assertEqual(self.ask(self.begin("", tool="codex"), "--list"), [])
         name = next(task.key for task in person_box.every() if task.text == "Read it")
-        person_box.holds(name, THREAD)
+        person_box.holds(name, [THREAD])
         self.end(two)
         self.assertEqual(self.ask(self.begin(THREAD, "attach", "codex"), "--list"), made)
+
+    def test_a_box_that_a_process_left_behind_still_sees_is_given_to_no_session(self) -> None:
+        one = self.begin("", tool="codex")
+        self.ask(one, "--do 'Read it'")
+        name = next(task.key for task in person_box.every())
+        person_box.holds(name, [THREAD])
+        left = int(self.inside(one, "setsid sleep 60 >/dev/null 2>&1 </dev/null & echo $!")[1])
+        self.end(one)
+        self.assertFalse(seen.live(person_box.about(name)))
+        two = self.begin(THREAD, "attach", "codex")
+        self.assertEqual(self.ask(two, "--list"), [])
+        self.end(two)
+        os.kill(left, signal.SIGKILL)
+        until = time.monotonic() + 10
+        while person_box._used(name) and time.monotonic() < until:
+            time.sleep(0.05)
+        self.assertEqual([task["text"] for task in self.ask(self.begin(THREAD, "attach", "codex"), "--list")], ["Read it"])
 
     def test_no_variable_and_no_other_tool_gives_a_task_box(self) -> None:
         other = self.root / "other"

@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from steer_it import seen
-from steer_it.masking import masked, masked_lines
+from steer_it.masking import NAMES, masked, masked_lines
 from steer_it.report import RECORD
 from steer_it.session import SourceError, state_folder
 
@@ -24,10 +24,13 @@ DO, ANSWER, DECIDE = "do", "answer", "decide"
 NO_SESSION = "none"
 KEY = re.compile(r"(?:claude|codex|copilot)-[A-Za-z0-9_-]{1,64}")
 FILE = re.compile(r"([1-9][0-9]{0,5})\.json")
-HASH = re.compile(r"\b(?:[0-9a-f]{40}|[0-9a-f]{64})\b")
+HASH = re.compile(r"(?<![\w-])(?:[0-9a-f]{40}|[0-9a-f]{64})(?![\w-])")
+SPOKEN = re.compile(rf"(?i)(?:{NAMES})(?=[\w-]*\s+[^\s:=])")
+WALLED = ("codex-", "copilot-")
+PROCESSES = Path("/proc")
 LARGEST = 32_768
 MOST_OPEN, MOST_FILES, MOST_COMMANDS = 50, 500, 8
-LONGEST, LONGEST_OPTION, LONGEST_COMMAND = 200, 120, 400
+LONGEST, LONGEST_COMMAND = 200, 400
 OPTIONS = range(2, 5)
 KEPT_FOR = timedelta(days=30)
 SAID, WITHDRAWN, REPLACED, CLOSED = "said", "withdrawn", "replaced", "closed"
@@ -100,11 +103,13 @@ def make(name: str) -> Path:
 def begin(tool: str, conversation: str = "") -> Path:
     with _locked():
         _remove_empty()
-        name = (conversation and (key(tool, conversation) if tool != "codex" else _known(conversation))) or key(tool, conversation if tool != "codex" else secrets.token_hex(16))
-        before = about(name).get("conversations")
+        name = key(tool, conversation) if tool != "codex" else _owned(conversation)
+        taken = tool == "codex" and bool(name) and _used(name)
+        if not name or taken:
+            name = key(tool, secrets.token_hex(16))
+        held = dict.fromkeys([*(conversations(name) if tool == "codex" else []), *([conversation] if conversation else [])])
         place = make(name)
-        held = [conversation] if conversation else []
-        write(place / ABOUT, {"pid": os.getpid(), "pid_start": seen.started(os.getpid()), "conversations": list(dict.fromkeys([*(before if isinstance(before, list) else []), *held]))})
+        write(place / ABOUT, {"pid": os.getpid(), "pid_start": seen.started(os.getpid()), "owner": "" if taken else conversation, "conversations": list(held)})
     return place
 
 
@@ -120,12 +125,14 @@ def conversations(name: str) -> list[str]:
     return [each for each in held if isinstance(each, str)] if isinstance(held, list) else []
 
 
-def holds(name: str, thread: str) -> None:
-    if thread in conversations(name):
+def holds(name: str, threads: list[str]) -> None:
+    if set(threads) <= set(conversations(name)):
         return
     with _locked():
         if saved := about(name):
-            write(root() / name / ABOUT, {**saved, "conversations": [*conversations(name), thread]})
+            before = conversations(name)
+            first = not before and len(threads) == 1 and not _owned(threads[0])
+            write(root() / name / ABOUT, {**saved, "owner": threads[0] if first else saved.get("owner", ""), "conversations": list(dict.fromkeys([*before, *threads]))})
 
 
 def running() -> dict[int, str]:
@@ -136,13 +143,19 @@ def running() -> dict[int, str]:
     return found
 
 
-def _known(thread: str) -> str:
-    boxes = [name for name in keys() if name.startswith("codex-")]
-    proven = [name for name in boxes if thread in conversations(name)]
-    if proven:
-        return max(proven, key=lambda name: _changed(root() / name / TASKS))
-    named = [name for name in boxes if not conversations(name) and not seen.live(about(name)) and any(_json(place).get("thread") == thread for place in _files(name))]
-    return named[0] if len(named) == 1 else ""
+def _owned(thread: str) -> str:
+    return next((name for name in keys() if thread and name.startswith("codex-") and about(name).get("owner") == thread), "")
+
+
+def _used(name: str) -> bool:
+    return seen.live(about(name)) or any(_mounts(place, name) for place in PROCESSES.glob("[1-9]*/mountinfo"))
+
+
+def _mounts(place: Path, name: str) -> bool:
+    try:
+        return f"/{name}/{TASKS}".encode() in place.read_bytes()
+    except OSError:
+        return False
 
 
 def _remove_empty() -> None:
@@ -163,7 +176,7 @@ def _remove_empty() -> None:
 def tasks(name: str) -> list[Task]:
     found = (_task(name, place) for place in _files(name))
     kept = [task for task in found if task]
-    waiting = [task for task in kept if not task.closed]
+    waiting = [task for task in kept if not task.closed] if name.startswith(WALLED) else []
     beyond = {task.number for task in waiting[MOST_OPEN:]}
     return [task for task in kept if task.number not in beyond]
 
@@ -172,17 +185,22 @@ def every() -> list[Task]:
     return [task for name in keys() for task in tasks(name)]
 
 
-def add(name: str, task: Task, **claim: str) -> Task:
-    if not (root() / name / TASKS).is_dir():
-        make(name)
+def add(name: str, task: Task) -> Task:
     before = tasks(name)
     _has_room(before)
+    made = _put(name, task)
     _forget(name, before)
+    return made
+
+
+def _put(name: str, task: Task) -> Task:
+    if not (root() / name / TASKS).is_dir():
+        make(name)
     folder = root() / name / TASKS
     number = 1 + max((int(found[0]) for part in PARTS for each in _names(root() / name / part) if (found := re.match(r"[1-9][0-9]{0,5}(?=[.-])", each))), default=0)
     while True:
         made = replace(task, key=name, number=number)
-        if write(folder / f"{number}.json", {**_raw(made), **claim}, once=True):
+        if write(folder / f"{number}.json", _raw(made), once=True):
             return made
         number += 1
 
@@ -200,8 +218,7 @@ def _has_room(before: list[Task]) -> None:
 
 def change(task: Task, **values: object) -> Task:
     changed = replace(task, **values)
-    place = root() / task.key / TASKS / f"{task.number}.json"
-    write(place, {**{name: value for name, value in _json(place).items() if name == "thread"}, **_raw(changed)})
+    write(root() / task.key / TASKS / f"{task.number}.json", _raw(changed))
     return changed
 
 
@@ -218,15 +235,31 @@ def stamp_now() -> str:
     return seen.now().isoformat(timespec="seconds")
 
 
-def line(name: str, text: str, longest: int = LONGEST) -> str:
-    flat = seen.clean(text, longest + 1)
-    if len(flat) > longest:
-        raise SourceError(f"{name} needs at most {longest} characters")
-    return safe(flat, longest)
+def line(name: str, text: str) -> str:
+    return safe(_flat(name, text))
 
 
-def safe(text: str, longest: int = LONGEST) -> str:
-    return masked_lines(seen.clean(text, len(text)))[:longest]
+def option(text: str) -> str:
+    flat = _flat("--options: each option", text)
+    if not _is_plain(flat):
+        raise SourceError("--options holds a text that looks like a secret. Write the option in other words")
+    return flat
+
+
+def _flat(name: str, text: str) -> str:
+    flat = seen.clean(text, LONGEST + 1)
+    if len(flat) > LONGEST:
+        raise SourceError(f"{name} needs at most {LONGEST} characters")
+    return flat
+
+
+def _is_plain(text: str) -> bool:
+    spoken = SPOKEN.sub("x", text)
+    return masked(spoken) == spoken
+
+
+def safe(text: str) -> str:
+    return masked_lines(seen.clean(text, len(text)))[:LONGEST]
 
 
 def command(text: str) -> str:
@@ -254,7 +287,7 @@ def move_old() -> None:
 def _move(place: Path) -> None:
     found = _json(place)
     session, options = found.get("session"), found.get("choices")
-    texts = tuple(safe(one["text"], LONGEST_OPTION) for one in options if isinstance(one, dict) and isinstance(one.get("text"), str)) if isinstance(options, list) else ()
+    texts = tuple(text if _is_plain(text := seen.clean(one["text"], LONGEST)) else safe(text) for one in options if isinstance(one, dict) and isinstance(one.get("text"), str)) if isinstance(options, list) else ()
     good = found.get("recommended")
     name = f"claude-{session}" if session else NO_SESSION
     if "closed_at" not in found and "resolved" not in found and isinstance(text := found.get("question"), str) and (name == NO_SESSION or KEY.fullmatch(name)):
@@ -269,7 +302,7 @@ def _move(place: Path) -> None:
             opened_at=str(found.get("opened_at")),
         )
         if task.text and RECORD.fullmatch(task.record) and not any((one.record, one.opened_at, one.text) == (task.record, task.opened_at, task.text) for one in tasks(name)):
-            add(name, task)
+            _put(name, task)
     seen._private(root() / OLD)
     os.replace(place, root() / OLD / place.name)
 
@@ -297,12 +330,12 @@ def _task(name: str, place: Path) -> Task | None:
         return None
     if not isinstance(commands, list) or len(commands) > MOST_COMMANDS or not all(map(is_command, commands)) or commands and kind != DO:
         return None
-    if not isinstance(options, list) or not all(isinstance(one, str) and seen.clean(one, LONGEST_OPTION) for one in options) or (len(options) in OPTIONS) != (kind == DECIDE) or options and kind != DECIDE:
+    if not isinstance(options, list) or not all(isinstance(one, str) and seen.clean(one, LONGEST) for one in options) or (len(options) in OPTIONS) != (kind == DECIDE) or options and kind != DECIDE:
         return None
     if good is not None and (type(good) is not int or not 1 <= good <= len(options)):
         return None
     ended = tuple((str(field), seen.clean(value, LONGEST)) for field, value in closed.items() if isinstance(value, str)) if isinstance(closed, dict) else ()
-    return Task(kind, commands=tuple(commands), options=tuple(seen.clean(one, LONGEST_OPTION) for one in options), recommended=good, closed=ended, key=name, number=int(place.stem), **texts)
+    return Task(kind, commands=tuple(commands), options=tuple(seen.clean(one, LONGEST) for one in options), recommended=good, closed=ended, key=name, number=int(place.stem), **texts)
 
 
 def _files(name: str) -> list[Path]:
