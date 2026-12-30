@@ -213,6 +213,10 @@ class Fields(Workspace):
         self.assertEqual(name, "plum")
         self.assertEqual(argv[-4:], ["--model", "second", "--effort", "low"])
 
+    def test_a_deeply_nested_catalog_allows_typing_as_a_missing_one_does(self):
+        (self.root / "models_cache.json").write_text('{"models": ' + "[" * 200_000)
+        self.test_a_missing_catalog_allows_typing_and_switching_tools_drops_codex_options()
+
     def test_a_missing_catalog_allows_typing_and_switching_tools_drops_codex_options(self):
         with mock.patch.dict(os.environ, {"CODEX_HOME": str(self.root)}):
             panel = start_panel.Panel(self.workspace, ["orchard"], which=installed("claude", "codex"), rule=allowed)

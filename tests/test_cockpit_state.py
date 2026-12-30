@@ -325,6 +325,30 @@ class StateOfTheCockpit(InAWorkspace):
         self.assertFalse((self.folder / "socket").exists())
         self.assertEqual(json.loads(self.by_a_person(*STATE).stdout)["screen_missing"], WORDS[cockpit_words.NO_COCKPIT])
 
+    def test_a_cockpit_goes_on_beside_a_conversation_with_deeply_nested_lines(self):
+        (self.root / "config/steer-it").mkdir(parents=True)
+        (self.root / "config/steer-it/config.toml").write_text("read_sessions = true\nread_answers = true\n")
+        saved = self.root / "home/projects/orchard/id-pear.jsonl"
+        saved.parent.mkdir(parents=True)
+        (self.root / "home/sessions").mkdir()
+        nested = '{"message": ' + "[" * 200_000 + "\n"
+
+        def says(question):
+            record = {"type": "assistant", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "message": {"content": [{"type": "text", "text": question}]}}
+            with saved.open("a") as conversation:
+                conversation.write(nested + json.dumps(record) + "\n" + nested)
+            (self.root / "home/sessions/0.json").write_text("{}")
+
+        says("Shall I water the ferns?")
+        Agent(self, "pear")
+        cockpit = Cockpit(self)
+        for question in ("Shall I water the ferns?", "Shall I prune the hedge?"):
+            with self.subTest(question):
+                says(question)
+                self.until(lambda question=question: question.encode() in cockpit.shown or cockpit.process.poll() is not None, "the cockpit does not show the question")
+                self.assertIsNone(cockpit.process.poll())
+        self.assertEqual(cockpit.quit(), 0)
+
     def test_a_killed_cockpit_leaves_a_socket_that_the_next_one_replaces(self):
         cockpit = Cockpit(self)
         cockpit.process.kill()

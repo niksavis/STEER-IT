@@ -100,11 +100,11 @@ def open_here(name: str, prompt: str | None = None, hooks: str | None = None, **
 
 
 def added_text(given: str) -> str:
-    return given.replace(facts.NOTICE, "").replace(TRUN, "").replace(bring.TOLD, "").strip()
+    return given.replace(facts.NOTICE, "").replace(facts.TO_THE_PERSON, "").replace(TRUN, "").replace(bring.TOLD, "").strip()
 
 
 def _options(name: str, prompt: str | None, system: str | None = None, **chosen: str | None) -> list[str]:
-    added = ([system] if system else []) + ([] if prompt else [facts.NOTICE]) + ([TRUN] if shutil.which("trun") else [])
+    added = ([system] if system else []) + ([] if prompt else [facts.NOTICE, facts.TO_THE_PERSON]) + ([TRUN] if shutil.which("trun") else [])
     told = [f"--append-system-prompt={chr(10).join(added)}"] if added else []
     if prompt:
         told += ["--", facts.before(prompt_text(prompt))]

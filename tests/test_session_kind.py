@@ -225,6 +225,17 @@ class CodexKinds(Folder):
         )
 
 
+    def test_a_thread_with_a_deeply_nested_first_line_stays_in_the_list_with_its_state(self):
+        self.reads_sessions(True)
+        self.process(self.thread("lead", source="cli"), terminal=True)
+        self.process(self.thread("quiet", source="cli"), terminal=False)
+        path = self.root / "codex" / "sessions" / "rollout-2030-lead.jsonl"
+        ends = {"type": "event_msg", "timestamp": "2030-01-01T00:00:00Z", "payload": {"type": "task_complete", "last_agent_message": "Pruned."}}
+        path.write_text('{"payload": ' + "[" * 200_000 + "\n" + json.dumps(ends))
+        found = {session.name: (session.group, session.text, session.place) for session in codex.read()}
+        self.assertEqual(found, {"lead": (Group.IDLE, "Pruned.", "?"), "quiet": (Group.IDLE, "", "/work/orchard")})
+        self.assertEqual((codex.about("lead")[1:], codex.about("quiet")[1:]), (("", codex.NOT_KNOWN), ("", codex.BEGUN_BY.get(Kind.UNKNOWN, ""))))
+
     def test_without_reading_session_files_only_a_lone_thread_on_a_terminal_is_a_window(self):
         self.reads_sessions(False)
         self.process(self.thread("lead", source="cli"), self.thread("helper", thread_source="subagent", parent_thread_id="lead"), self.thread("batch", source="exec"), terminal=True)

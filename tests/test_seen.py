@@ -138,6 +138,12 @@ class Record(Case):
             self.transcript.write_text(title + "z" * filler + "\n")
             self.assertEqual(self.send("Stop", f"f{filler}").get("name"), expected)
 
+    def test_a_deeply_nested_title_hides_no_title_before_it_and_the_state_is_saved(self):
+        title = '{"type": "custom-title", "customTitle": "plum"}\n'
+        self.transcript.write_text(title + '{"type": "custom-title", "x": ' + "[" * 200_000 + "\n")
+        found = self.send("Stop")
+        self.assertEqual((found["name"], found["state"]), ("plum", "idle"))
+
     def test_without_a_vendor_process_the_session_variable_names_the_store(self):
         self.process = None
         with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "t1", "CLAUDE_CODE_SESSION_ID": "outer"}):

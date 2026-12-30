@@ -66,7 +66,7 @@ class Kind(Enum):
 
 
 class Group(Enum):
-    WAITING = "WAITS FOR YOU"
+    WAITING = "ASKS YOU"
     UNKNOWN = "WORKS, OR WAITS FOR YOU: the tool does not say which"
     WORKING = "WORKS"
     IDLE = "IDLE: the last line of its last message"

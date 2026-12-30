@@ -302,19 +302,20 @@ Keep the released STEER-IT for your work, and open the build that you change as 
 
 Both still share the computer, your usage limits and your settings of the coding tools. See [a second STEER-IT](usage.md#open-a-second-steer-it).
 
-## The five groups of `steer needs`
+## The six groups of `steer needs`
 
-`steer needs` shows five groups. Each group shows the newest session first.
+`steer needs` shows six groups. Each group shows the newest session first.
 
 | Group | Sessions in it |
 | --- | --- |
-| WAITS FOR YOU | Running sessions with an open prompt, and the kind of prompt |
+| ASKS YOU | Running sessions with an open prompt, and the kind of prompt, or with an open question of `steer ask` |
+| MAY ASK | Idle sessions whose last answer ends with a question. This is a guess: see [Asks you and may ask](usage.md#asks-you-and-may-ask) |
 | WORKS, OR WAITS FOR YOU | Running Codex and Copilot sessions in the middle of a turn. Their files do not always show that they wait |
 | WORKS | Running Codex and Copilot sessions that work, when the Herdr terminal reports it |
-| IDLE | Running sessions that ended their turn. After your yes (see [Privacy](#privacy)), with the last line of their last message |
+| IDLE | The other running sessions that ended their turn. After your yes (see [Privacy](#privacy)), with the last line of their last message |
 | NO LONGER RUNS | Claude Code background sessions whose process ended while they waited for you, or while they held a task that they saved with `steer state set` |
 
-`steer needs --json` prints the same list as one JSON object for another program.
+`steer needs --json` prints the same list as one JSON object for another program. The field `asks` of each session is `asks you`, `may ask` or `null`.
 
 ## `steer`
 

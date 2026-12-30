@@ -130,7 +130,7 @@ class OtherSteerIt(unittest.TestCase):
         for case, told, changes, said in (
             ("saved", saved, {"group": Group.IDLE}, "1 waiting in another STEER-IT"),
             ("saved, works on", saved, {"group": Group.WORKING}, "1 waiting in another STEER-IT"),
-            ("asked", {}, {"group": Group.IDLE, "text": "Shall I go north?"}, "1 waiting in another STEER-IT"),
+            ("asked", {}, {"group": Group.IDLE, "text": "Shall I go north?"}, "1 in another STEER-IT"),
             ("held", {}, {"group": Group.WORKING, "prompted": True}, "1 waiting in another STEER-IT"),
             ("idle", {}, {"group": Group.IDLE, "text": "All is done."}, "1 in another STEER-IT"),
             ("idle helper", {}, helper, "1 in another STEER-IT"),
@@ -167,14 +167,14 @@ class OtherSteerIt(unittest.TestCase):
         saved = {"question": "north or south?", "asked_at": crowds.NOW - 60, "open": True}
         for folder, (told, changes), (columns, rows), as_board in product(
             (f"{tempfile.gettempdir()}/scratch/run", "/tmp/scratch", "/var/tmp/scratch"),
-            ((saved, {"group": Group.WORKING}), ({}, {"group": Group.IDLE, "text": "Shall I go north?"}), ({}, {"group": Group.WAITING}), ({}, {"group": Group.WORKING, "prompted": True})),
+            ((saved, {"group": Group.WORKING}), ({}, {"group": Group.WAITING}), ({}, {"group": Group.WORKING, "prompted": True})),
             ((170, 55), (120, 40), (80, 24)),
             (False, True),
         ):
             view = self.view({11: "/run/ours", 12: folder}, told=told, only=12, **changes)
             view.board = as_board
             with self.subTest(folder=folder, changes=changes, size=(columns, rows), board=as_board):
-                self.assertEqual((view.elsewhere, view.waits_elsewhere, view.asked_elsewhere), (1, 0, 0))
+                self.assertEqual((view.elsewhere, view.waits_elsewhere), (1, 0))
                 self.assertEqual((signs.words(view), signs.tone(view), signs.known(view)), (signs.NOTHING, frames.SOFT, 0))
                 said = self.page(view, columns, rows)
                 self.assertIn("1 trial session waits: worker-12.", said)
