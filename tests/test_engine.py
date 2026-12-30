@@ -526,6 +526,19 @@ class Live(Hosting):
         wait_until(lambda: self.hosting.shown() is None, "F12 to show the started cockpit")
         wait_until(lambda: COCKPIT_LINE in self._engine("capture-pane", "-p", "-t", revived), "the cockpit line")
 
+    def test_a_key_moves_the_time_of_the_last_key_and_the_output_of_a_session_does_not(self):
+        self.hosting.start(["sleep", "600"], "0")
+        tab = self._hosted("fig", 'while sleep 0.2; do printf "pear "; done')
+        self._attach_client()
+        self.hosting.show(tab)
+        time.sleep(1.2)
+        before = self.hosting.last_key()
+        time.sleep(2.2)
+        self.assertEqual((self.hosting.last_key(), "pear" in self._engine("capture-pane", "-p", "-t", tab)), (before, True))
+        self._press("x")
+        wait_until(lambda: self.hosting.last_key() > before, "the key to count")
+        self.assertAlmostEqual(self.hosting.last_key(), time.time(), delta=3)
+
     def test_a_cockpit_that_dies_with_a_client_attached_lets_the_client_go(self):
         stop = self.root / "stop"
         cockpit = self._cockpit(f'while [ ! -e "{stop}" ]; do sleep 0.05; done; exit 1')

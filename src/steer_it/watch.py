@@ -608,7 +608,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         starter.told = view.said
                     _keep(key, view, was_away)
         in_a_box = tasks.open or goals.open and not acting.own_goals or reading or _box(starter, asks, digits.typed) is not None
-        acting.take(view, lambda: Place(in_a_box, docking, note_room < cockpit_act.LEAST_ROOM, opener.keyboard_here()), partial(cockpit_turn.plan, view=view, goals=goals, columns=columns, rows=rows, newer=cockpit_turn.Newer(loads, bool(starter.starts), newer.sure, newer.new, ordered.set)))
+        acting.take(view, lambda: Place(in_a_box, docking, note_room < cockpit_act.LEAST_ROOM, opener.keyboard_here(), opener.tab_rests()), partial(cockpit_turn.plan, view=view, goals=goals, columns=columns, rows=rows, newer=cockpit_turn.Newer(loads, bool(starter.starts), newer.sure, newer.new, ordered.set)))
         if ordered.is_set():
             return cockpit_load.carry(view, tasks, reading, mice, acting.leaves())
 

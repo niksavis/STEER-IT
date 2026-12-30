@@ -51,6 +51,8 @@ def ends(*given):
     shows(*given)
     threading.Thread(target=lambda: (time.sleep(1.5), print("RuntimeError: pear", flush=True), os._exit(1)), daemon=True).start()
 cockpit_load.shows = ends"""
+RESTS = """from steer_it import cockpit_rules
+cockpit_rules.TAB_RESTS_FOR = 8.0"""
 SIGNS = 'rm -f "$STEER_IT_LOADS"; '
 KEY = ("lime", "orchard", "claude", 0)
 
@@ -274,7 +276,7 @@ class InTheCockpit(Started):
             error.add_note(self.screen())
             raise
 
-    def begins(self) -> engine.Cockpit:
+    def begins(self, breaks: str = "") -> engine.Cockpit:
         settings = self.root / "config" / "steer-it" / "config.toml"
         settings.parent.mkdir(parents=True)
         settings.write_text("read_sessions = false\n")
@@ -285,7 +287,7 @@ class InTheCockpit(Started):
         person_box.add("claude-id-plum", Task(ANSWER, "Which tree gets water?", opened_at=person_box.stamp_now()))
         person_box.write(person_box.root() / "claude-id-plum" / person_box.ABOUT, {"conversations": ["id-plum"]})
         self.enterContext(contextlib.chdir(self.workspace))
-        self.hosting.start(home.cockpit(self.hosting, self.build("0.0.24"), *home.PROGRAM), "0.0.24")
+        self.hosting.start(home.cockpit(self.hosting, self.build("0.0.24", breaks=breaks), *home.PROGRAM), "0.0.24")
         self.tabs = [self.hosting.open(name, ["sleep", "600"], {}, key=f"claude:{name}") for name in names[:2]]
         self._attach_client()
         self.sees("lime", "plum", "[?] all keys")
@@ -404,6 +406,34 @@ class InTheCockpit(Started):
         found = self.loads()
         self.assertEqual((found["code"], found["changed"], found["runs"], self.hosting.cockpit()), (words.OLD_AGAIN, False, "0.0.24", old))
         self.sees("still runs 0.0.24", "it ended right after", "lime")
+
+    def test_the_command_loads_behind_a_tab_that_rests_and_the_tab_keeps_the_keyboard_and_its_text(self):
+        old = self.begins(RESTS)
+        self.leads()
+        (question,) = person_box.every()
+        person_box.close(question, person_box.CLOSED)
+        self.install("0.0.25")
+        self.sees("STEER-IT 0.0.25 is installed")
+        tab = self.tabs[1]
+        self.hosting.show(tab)
+        self._released()
+        typed = lambda: self._engine("capture-pane", "-p", "-t", tab)
+        self._press("grape")
+        wait_until(lambda: "grape" in typed(), "the typed text")
+        found = self.told()
+        while found["code"] in (words.LOOKS, words.NOT_LISTED, "limit"):
+            time.sleep(1)
+            self._press("s")
+            found = self.told()
+        self.assertEqual((found["code"], found["changed"], self.hosting.cockpit()), ("tab", False, old))
+        self.assertIn(found["wait"], range(1, 9))
+        time.sleep(found["wait"])
+        found = self.loads()
+        self.assertEqual((found["code"], found["changed"], found["runs"], self.hosting.shown()), (None, True, "0.0.25", tab))
+        self.assertIn("grape", typed())
+        self._press("fig")
+        wait_until(lambda: re.search(r"grapes*fig", typed()), "the keyboard in the same tab")
+        self.stays("lime")
 
     def test_the_command_does_what_the_key_does_and_a_question_or_a_box_stops_it(self):
         old = self.begins()

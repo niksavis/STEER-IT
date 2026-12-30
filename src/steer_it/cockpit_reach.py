@@ -77,7 +77,7 @@ def code(reply: dict, lost: str = cockpit_words.NO_ANSWER) -> str:
 
 def wait(reply: dict) -> int | None:
     found = reply.get("wait")
-    return found if _number(found) and found <= cockpit_rules.QUIET_FOR else None
+    return found if _number(found) and found <= cockpit_rules.TAB_RESTS_FOR else None
 
 
 def screen(found: object) -> dict | None:

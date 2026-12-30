@@ -70,7 +70,7 @@ class Acting:
             self.actions.done({"code": refusal.code, "wait": refusal.wait})
 
     def _starts(self, asked: Asked, view: cockpit.View, place: Callable[[], Place], planned: Planned) -> Refusal | None:
-        if refusal := self.rules.busy(place(), self.clock()):
+        if refusal := self.rules.busy(place(), self.clock(), asked.action["op"] == cockpit_turn.LOAD):
             return refusal
         step = _choice(asked, view) if asked.action["op"] == cockpit_state.CHOOSE else _change(asked, view, planned)
         if isinstance(step, str):

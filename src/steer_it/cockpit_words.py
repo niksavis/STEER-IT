@@ -28,6 +28,7 @@ WORDS = {
     rules.KEY: "busy: the person pressed a key or clicked in the last 10 seconds",
     rules.BOX: "busy: a panel, a question, a note or a session is open in the cockpit",
     rules.DOCKED: "busy: the keyboard is not in the cockpit. A session is open beside it or in front of it, or another pane of Herdr has the keyboard",
+    rules.TAB: "busy: the person used the open session a short time ago. The command works after 5 minutes without a key",
     rules.SMALL: "busy: the window is too small to show the person what an action did",
     rules.KEYBOARD: "busy: STEER-IT cannot tell where the keyboard is",
     rules.ANOTHER: "busy: another action still runs",

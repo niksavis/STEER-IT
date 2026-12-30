@@ -24,6 +24,17 @@ class Quiet(unittest.TestCase):
             with self.subTest(code=code):
                 self.assertEqual(Rules(0.0).busy(place, 100.0), Refusal(code))
 
+    def test_a_load_behind_a_tab_waits_until_the_person_pressed_no_key_for_five_minutes(self):
+        rules = Rules(0.0)
+        rules.touched(1000.0)
+        rests = lambda seconds, **more: rules.busy(Place(**({"keyboard_here": False, "tab_rests": seconds} | more)), 1000.0, True)
+        self.assertEqual((rests(0.4), rests(-50.0), rests(299.5)), (Refusal("tab", 300), Refusal("tab", 300), Refusal("tab", 1)))
+        self.assertIsNone(rests(300.0))
+        for more, code in (({"box": True}, "box"), ({"small": True}, "small"), ({"docked": True}, "docked"), ({"keyboard_here": None}, "keyboard"), ({"tab_rests": None}, "docked")):
+            with self.subTest(code=code, more=more):
+                self.assertEqual(rests(900.0, **more), Refusal(code))
+        self.assertEqual(rules.busy(Place(keyboard_here=False, tab_rests=900.0), 1000.0), Refusal("docked"))
+
 
 class HeldBack(unittest.TestCase):
     def changed(self):

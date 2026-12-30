@@ -247,6 +247,13 @@ class Choosing(unittest.TestCase):
         self.refused(words.HELD, {"op": "load"})
         self.assertEqual(self.loads, [])
 
+    def test_only_the_load_runs_behind_a_tab_that_rests(self):
+        behind = Place(keyboard_here=False, tab_rests=301.0)
+        for action in ({"name": "plum"}, {"op": "set", "name": "details", "on": True}):
+            self.refused("docked", action, place=behind)
+        self.assertEqual(self.refused("tab", {"op": "load"}, place=behind._replace(tab_rests=100.0))["wait"], 200)
+        self.assertEqual(self.ask({"op": "load"}, place=behind, redraw=self.acting.leaves), {"loads": True})
+
     def test_an_action_that_changes_nothing_says_so_and_holds_no_key_back(self):
         self.assertEqual(self.ask({"op": "set", "name": "usage", "on": True}), {"changed": False, "screen": {"page": "cards"}})
         self.assertEqual((self.acting.text(100), cockpit_log.last()), ("", []))
