@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cli, question, status
+from steer_it import caller, cli, person_box, question, status
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 OPTIONS = "keep the lane|remove the lane|ship 0.70.1"
@@ -23,6 +23,7 @@ class Ask(unittest.TestCase):
         kept = {name: value for name, value in os.environ.items() if name not in ("CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID", "CLAUDE_CODE_SESSION_ID")}
         for patch in (
             mock.patch.dict(os.environ, {**kept, "XDG_STATE_HOME": folder.name}, clear=True),
+            mock.patch.object(caller, "find", return_value=caller.Caller(person=True)),
             mock.patch.object(status.needs, "collect", return_value=([], [])),
             mock.patch.object(status.deferred, "lines", return_value=[]),
         ):
@@ -39,10 +40,22 @@ class Ask(unittest.TestCase):
         return self.run_ask("--record", record, "--question", "Which lane?", "--options", options, *extra)
 
     def files(self):
-        return sorted(self.root.rglob("asks/*.json"))
+        return sorted(self.root.rglob("asks/*/tasks/*.json"), key=lambda place: int(place.stem))
 
     def saved(self):
-        return json.loads(self.files()[0].read_text())
+        return json.loads(self.files()[-1].read_text())
+
+    def session(self, name="fig-1"):
+        return mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": name})
+
+    def agent(self, name="fig-1"):
+        return mock.patch.multiple(caller, find=mock.Mock(return_value=caller.Caller())), self.session(name)
+
+    def json(self, *flags):
+        found = json.loads(self.run_ask(*flags, "--json"))
+        self.assertEqual(list(found), ["version", "tasks"])
+        self.assertEqual(found["version"], 1)
+        return found["tasks"]
 
     def status(self):
         return status.lines()[0]
@@ -60,11 +73,11 @@ class Open(Ask):
         self.open()
         self.run_ask("--resolve", "ws-1", "--words", "2")
         self.open(options="a|b")
-        self.assertEqual([choice["text"] for choice in self.saved()["choices"]], ["a", "b"])
+        self.assertEqual(self.saved()["options"], ["a", "b"])
         self.assertIn("1 decision waits for you: ws-1", self.status())
 
     def test_an_open_question_belongs_to_the_session_that_asked_until_it_is_closed(self):
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "fig-1"}):
+        with self.session():
             for record, hour in (("ws-1", 2), ("ws-2", 1)):
                 with mock.patch.object(question.seen, "now", return_value=NOW - timedelta(hours=hour)):
                     self.open(record=record)
@@ -72,14 +85,18 @@ class Open(Ask):
         self.assertEqual(question.open_by(), {"fig-1": ("Which lane? (+1 more)", asked)})
         self.run_ask("--withdraw", "ws-2")
         self.assertEqual(question.open_by(), {"fig-1": ("Which lane?", asked)})
-        self.run_ask("--resolve", "ws-1", "--words", "2")
+        with self.session():
+            self.run_ask("--resolve", "ws-1", "--words", "2")
         self.assertEqual(question.open_by(), {})
 
     def test_a_question_without_a_session_or_with_damaged_parts_marks_no_row(self):
         self.open()
         self.assertEqual(question.open_by(), {})
-        place, saved = self.files()[0], self.saved()
-        for damaged, marked in (({"session": 7}, {}), ({"session": "fig-1", "question": 7}, {}), ({"session": "fig-1", "opened_at": "noon"}, {"fig-1": ("Which lane?", None)})):
+        with self.session():
+            self.open()
+        place = next(place for place in self.files() if place.parts[-3] == "claude-fig-1")
+        saved = json.loads(place.read_text())
+        for damaged, marked in (({"text": 7}, {}), ({"kind": "go"}, {}), ({"options": ["a"]}, {}), ({"opened_at": "noon"}, {"fig-1": ("Which lane?", None)})):
             place.write_text(json.dumps({**saved, **damaged}))
             self.assertEqual(question.open_by(), marked)
 
@@ -95,11 +112,11 @@ class Open(Ask):
 
     def test_a_damaged_file_does_not_stop_the_status_and_a_damaged_time_still_counts(self):
         self.open()
-        place = self.files()[0]
+        place, saved = self.files()[0], self.saved()
         for value in ("soon", 5, None, "2026-12-16T09:00:00"):
-            place.write_text(json.dumps({"record": "ws-1", "question": "x", "opened_at": value}))
+            place.write_text(json.dumps({**saved, "opened_at": value}))
             self.assertEqual(question.lines(NOW), ["1 decision waits for you: ws-1"])
-        for text in ("{", "[]", "{}", '{"record": 5}', json.dumps({"record": chr(27) + "[2J"})):
+        for text in ("{", "[]", "{}", '{"record": 5}', json.dumps({**saved, "record": chr(27) + "[2J"})):
             place.write_text(text)
             self.assertEqual(question.lines(NOW), [])
 
@@ -110,16 +127,27 @@ class Open(Ask):
 
     def test_wrong_input_is_refused_and_stores_nothing(self):
         for flags, said in (
-            (("--record", "ws-1"), "--question"),
             (("--record", "ws-1", "--question", "  "), "--question"),
             (("--record", "../x", "--question", "Ship it?"), "PREFIX-ID"),
             (("--record", "ws-" + "1" * 198, "--question", "Ship it?"), "PREFIX-ID"),
-            (("--record", "ws-1", "--question", "Ship it?", "--words", "2"), "--record does not take --words"),
+            (("--record", "ws-1", "--question", "Ship it?", "--words", "2"), "--question does not take --words"),
             (("--withdraw", "ws-1", "--words", "2"), "--withdraw does not take --words"),
-            (("--resolve", "ws-1", "--words", "2", "--question", "New?", "--options", "x|y"), "--resolve does not take --question, --options"),
+            (("--resolve", "ws-1", "--words", "2", "--options", "x|y", "--why", "so"), "--resolve does not take --options, --why"),
             (("--record", "ws-1", "--question", "x" * 201), "200 characters"),
-            (("--record", "ws-1", "--question", "Ship it?", "--options", "a|" + "x" * 201), "200 characters"),
-            (("--record", "ws-1", "--question", "Ship it?", "--options", " | "), "--options"),
+            (("--record", "ws-1", "--question", "Ship it?", "--options", "a|" + "x" * 121), "120 characters"),
+            (("--record", "ws-1", "--question", "Ship it?", "--options", " | "), "2 to 4 options"),
+            (("--question", "Ship it?", "--options", "a"), "2 to 4 options"),
+            (("--question", "Ship it?", "--options", "a|b|c|d|e"), "2 to 4 options"),
+            (("--do", "Restart it", "--record", "ws-1"), "--do does not take --record"),
+            (("--do", "Restart it", "--options", "a|b"), "--do does not take --options"),
+            (("--do", " "), "--do needs the text"),
+            (("--do", "Restart it", *("--command", "ls") * 9), "at most 8 times"),
+            (("--do", "Restart it", "--command", "ls\nrm x"), "one line"),
+            (("--do", "Restart it", "--command", "x" * 401), "400 characters"),
+            (("--do", "Restart it", "--command", "export TOKEN=abcd1234efgh"), "looks like a secret"),
+            (("--list", "--why", "so"), "--list does not take --why"),
+            (("--close", "1"), "--close needs --note"),
+            (("--close", "1", "--note", "so"), "no task 1"),
             (("--record", "ws-1", "--question", "Ship it?", "--recommend", "1"), "--recommend needs --options"),
             (("--record", "ws-1", "--question", "Ship it?", "--options", "a|b", "--recommend", "3"), "the ids are 1, 2"),
         ):
@@ -127,12 +155,104 @@ class Open(Ask):
                 self.assertIn(said, self.run_ask(*flags, code=1))
         self.assertEqual(self.files(), [])
 
-    def test_a_codex_or_copilot_session_gets_no_question(self):
+    def test_a_command_line_names_one_action(self):
+        for flags in ((), ("--record", "ws-1"), ("--question", "Ship it?", "--do", "Restart it"), ("--close", "one", "--note", "so")):
+            with self.subTest(flags=flags), self.assertRaises(SystemExit) as ended:
+                self.run_ask(*flags)
+            self.assertEqual(ended.exception.code, 2)
+        self.assertEqual(self.files(), [])
+
+    def test_a_codex_or_copilot_session_that_steer_did_not_start_is_told_how_to_start(self):
         self.open()
-        for variable in ("CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID"):
-            with mock.patch.dict(os.environ, {variable: "t1"}):
-                self.assertIn("private", self.run_ask("--resolve", "ws-1", "--words", "x", code=1))
-                self.assertNotIn("ws-1", self.status())
+        with mock.patch.object(caller, "find", return_value=caller.Caller(codex_or_copilot=True)):
+            for flags in (("--resolve", "ws-1", "--words", "1"), ("--question", "Ship it?"), ("--list",)):
+                self.assertIn("steer start", self.run_ask(*flags, code=1))
+            self.assertNotIn("for you", self.status())
+        self.assertEqual(len(self.files()), 1)
+
+
+class Tasks(Ask):
+    def setUp(self):
+        super().setUp()
+        for patch in self.agent():
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_the_three_kinds_come_back_in_one_form(self):
+        commit = "gh pr merge 12 --match-head-commit " + "7bd7828e" * 5
+        made = [
+            *self.json("--do", "Restart it", "--command", commit, "--command", "steer", "--why", "the new version waits"),
+            *self.json("--question", "Which name?"),
+            *self.json("--question", "Which lane?", "--options", "a|b", "--recommend", "2", "--record", "ws-1"),
+        ]
+        self.assertEqual(self.json("--list"), made)
+        self.assertEqual([(task["number"], task["kind"], task["record"], task["closed"]) for task in made], [(1, "do", "", {}), (2, "answer", "", {}), (3, "decide", "ws-1", {})])
+        self.assertEqual((made[0]["commands"], made[0]["why"]), ([commit, "steer"], "the new version waits"))
+        self.assertEqual((made[2]["options"], made[2]["recommended"]), (["a", "b"], 2))
+        self.assertEqual(len({frozenset(task) for task in made}), 1)
+        for text in ("1  do: Restart it", f"$ {commit}", "2  answer: Which name?", "3  decide: Which lane? (ws-1)", "2. b (recommended)"):
+            self.assertIn(text, self.run_ask("--list"))
+
+    def test_a_task_is_kept_open_opened_again_and_closed_with_a_reason(self):
+        self.run_ask("--do", "Restart it")
+        self.assertEqual(self.run_ask("--keep", "1", "--note", "it failed"), "task 1 stays open\n")
+        self.assertEqual(self.json("--list")[0]["kept"], "it failed")
+        self.assertEqual(self.json("--close", "1", "--note", "I did it")[0]["closed"].items() & {"how": "closed", "note": "I did it"}.items(), {("how", "closed"), ("note", "I did it")})
+        self.assertEqual(self.run_ask("--list"), "No open task for the person.\n")
+        self.assertIn("closed already", self.run_ask("--close", "1", "--note", "again", code=1))
+        self.run_ask("--keep", "1", "--note", "not yet")
+        self.assertEqual([(task["kept"], task["closed"]) for task in self.json("--list")], [("not yet", {})])
+
+    def test_a_record_that_is_opened_again_closes_the_newer_question_of_it(self):
+        self.open()
+        self.open(options="a|b")
+        self.run_ask("--keep", "1", "--note", "the first one after all")
+        self.assertEqual([task["number"] for task in self.json("--list")], [1])
+
+    def test_a_session_sees_and_changes_only_its_own_tasks(self):
+        self.run_ask("--do", "Restart it")
+        self.open()
+        with self.session("plum-2"):
+            self.assertEqual(self.json("--list"), [])
+            for flags in (("--close", "1", "--note", "x"), ("--keep", "1", "--note", "x"), ("--withdraw", "ws-1"), ("--resolve", "ws-1", "--words", "1")):
+                self.run_ask(*flags, code=1)
+            self.assertEqual(self.status().splitlines()[0], "2 tasks of other sessions wait for the person")
+            self.open(options="c|d")
+        self.assertEqual([task["options"] for task in self.json("--list")], [[], OPTIONS.split("|")])
+
+    def test_a_person_sees_all_and_withdraws_in_each_session(self):
+        self.run_ask("--do", "Restart it")
+        self.open()
+        with mock.patch.object(caller, "find", return_value=caller.Caller(person=True)), mock.patch.dict(os.environ):
+            del os.environ["CLAUDE_CODE_SESSION_ID"]
+            self.assertEqual(question.lines(), ["1 decision waits for you: ws-1", "1 thing waits for you to do: task 1"])
+            self.run_ask("--withdraw", "ws-1")
+        self.assertEqual([task["number"] for task in self.json("--list")], [1])
+
+    def test_a_task_to_do_does_not_mark_the_session_as_one_that_asks(self):
+        self.run_ask("--do", "Restart it")
+        self.assertEqual(question.open_by(), {})
+        self.run_ask("--question", "Which name?")
+        self.assertEqual(question.open_by()["fig-1"][0], "Which name?")
+
+    def test_a_resolved_question_is_closed_as_a_word_of_the_session(self):
+        self.open()
+        self.assertEqual(self.json("--resolve", "ws-1", "--words", "2")[0]["closed"]["how"], person_box.SAID)
+        self.assertEqual([each.name for each in self.root.rglob("given/*")], [])
+
+    def test_a_secret_is_masked_in_each_text(self):
+        token = "ghp_" + "a1B2" * 9
+        self.run_ask("--do", f"Use {token}", "--why", f"because {token}")
+        self.run_ask("--question", f"Is {token} right?", "--options", f"{token}|no")
+        self.run_ask("--keep", "1", "--note", token)
+        self.assertNotIn(token, "".join(place.read_text() for place in self.files()))
+
+    def test_a_session_has_at_most_fifty_open_tasks(self):
+        for number in range(person_box.MOST_OPEN):
+            person_box.add("claude-fig-1", person_box.Task("do", f"step {number}"))
+        self.assertIn("steer ask --close NUMBER", self.run_ask("--do", "one more", code=1))
+        self.run_ask("--close", "7", "--note", "done")
+        self.run_ask("--do", "one more")
 
 
 class Resolve(Ask):
@@ -150,7 +270,7 @@ class Resolve(Ask):
             with self.subTest(words=words):
                 self.open(*extra)
                 self.assertEqual(self.run_ask("--resolve", "ws-1", "--words", words), f"ws-1: option {chosen} ({text})\n")
-                self.assertEqual((self.saved()["resolved"]["id"], self.saved()["resolved"]["words"]), (chosen, words))
+                self.assertEqual((self.saved()["closed"]["option"], self.saved()["closed"]["words"]), (chosen, words))
                 self.assertNotIn("for you", self.status())
 
     def test_a_reply_that_names_no_option_or_more_than_one_is_refused_and_still_waits(self):
@@ -160,7 +280,7 @@ class Resolve(Ask):
                 refused = self.run_ask("--resolve", "ws-1", "--words", words, code=1)
                 self.assertIn(said, refused)
                 self.assertIn("1: keep the lane; 2: remove the lane; 3: ship 0.70.1", refused)
-                self.assertNotIn("resolved", self.saved())
+                self.assertEqual(self.saved()["closed"], {})
                 self.assertIn("1 decision waits", self.status())
 
     def test_the_refusal_marks_the_recommended_option(self):
@@ -193,30 +313,27 @@ class Resolve(Ask):
         self.open()
         self.run_ask("--resolve", "ws-1", "--words", "1")
         self.assertIn("option 2", self.run_ask("--resolve", "ws-1", "--words", "2"))
-        self.assertEqual(self.saved()["resolved"]["id"], "2")
+        self.assertEqual(self.saved()["closed"]["option"], "2")
         self.run_ask("--withdraw", "ws-1")
 
     def test_control_characters_are_not_stored_or_printed(self):
         self.run_ask("--record", "ws-1", "--question", chr(27) + "[31mWhich?", "--options", "a" + chr(7) + " b|c")
         self.assertIn("option 1 (a b)", self.run_ask("--resolve", "ws-1", "--words", "1" + chr(7) + " a b"))
         saved = self.saved()
-        for text in (saved["question"], saved["choices"][0]["text"], saved["resolved"]["words"]):
+        for text in (saved["text"], saved["options"][0], saved["closed"]["words"]):
             self.assertTrue(text.isprintable(), repr(text))
 
     def test_a_damaged_question_gives_no_traceback_and_no_escape_code(self):
         self.open()
-        damaged = {"record": "ws-1", "opened_at": "x", "choices": [{"id": "1", "text": chr(27) + "[2Ja" + chr(0xD800)}, {"id": "2", "text": "b"}]}
-        for good in ([], {}, 5, "9"):
-            self.files()[0].write_text(json.dumps({**damaged, "recommended": good}))
-            refused = self.run_ask("--resolve", "ws-1", "--words", "yes", code=1)
-            self.assertIn("it names no option", refused)
-            self.assertTrue(refused.strip().isprintable(), repr(refused))
-
-    def test_a_damaged_question_that_cannot_be_saved_again_gives_one_line(self):
-        self.open()
-        self.files()[0].write_text(json.dumps({"record": "ws-1", "question": chr(0xD800), "choices": [{"id": "1", "text": "a"}]}))
-        for flags in (("--resolve", "ws-1", "--words", "1"), ("--withdraw", "ws-1")):
-            self.assertIn("the saved question is damaged", self.run_ask(*flags, code=1))
+        saved = self.saved()
+        for damaged in ({"recommended": []}, {"recommended": "2"}, {"recommended": 9}, {"options": 5}, {"options": [chr(0xD800), "b"]}, {"text": chr(0xD800)}, {"closed": 5, "kind": []}):
+            self.files()[0].write_text(json.dumps({**saved, **damaged}))
+            for flags in (("--resolve", "ws-1", "--words", "yes"), ("--withdraw", "ws-1")):
+                self.assertIn("there is no open question for ws-1", self.run_ask(*flags, code=1))
+        self.files()[0].write_text(json.dumps({**saved, "options": [chr(27) + "[2Ja" + chr(0xD800), "b"]}))
+        refused = self.run_ask("--resolve", "ws-1", "--words", "yes", code=1)
+        self.assertTrue(refused.strip().isprintable(), repr(refused))
+        self.assertIn("option 2 (b)", self.run_ask("--resolve", "ws-1", "--words", "b"))
 
     def test_a_question_without_options_cannot_be_resolved(self):
         self.run_ask("--record", "ws-1", "--question", "Ship it?")
@@ -251,7 +368,7 @@ class Beyond(Ask):
                 refused = self.run_ask("--resolve", "ws-1", "--words", words, code=1)
                 self.assertIn("words beyond a plain choice", refused)
                 self.assertIn(named, refused.split("plain choice (")[1].split("). Ask again")[0])
-                self.assertNotIn("resolved", self.saved())
+                self.assertEqual(self.saved()["closed"], {})
                 self.assertIn("1 decision waits", self.status())
 
     def test_a_longer_word_does_not_name_a_shorter_option(self):

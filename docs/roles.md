@@ -29,7 +29,7 @@ To make a session that runs already the Orchestrator, run `steer move NAME --rol
 
 `--tool` chooses `claude`, `codex` or `copilot`, `--model` the model, and `--prompt FILE` the first message. Then talk to the Orchestrator. Tell it what you want in your own words.
 
-One Orchestrator runs at a time, for all workspaces of your user. Use Claude Code for the Orchestrator and the Overseer today. In Codex and Copilot, `steer brief`, `steer ask` and the commands of the Overseer refuse, because they show private notes. Start the Orchestrator before the Overseer: without a running Orchestrator in Claude Code, STEER-IT refuses each tool call of the Overseer.
+One Orchestrator runs at a time, for all workspaces of your user. Use Claude Code for the Orchestrator and the Overseer today. In Codex and Copilot, `steer brief` and the commands of the Overseer refuse, because they show private notes. Start the Orchestrator before the Overseer: without a running Orchestrator in Claude Code, STEER-IT refuses each tool call of the Overseer.
 
 ## Save your choices
 

@@ -1,16 +1,16 @@
+import json
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
-from pathlib import Path
 
-from steer_it import facts, seen
-from steer_it.masking import masked_lines
+from steer_it import ask_box, caller, person_box, role_holder, seen
+from steer_it.person_box import ANSWER, CLOSED, DECIDE, DO, LONGEST, NO_SESSION, REPLACED, SAID, WITHDRAWN, Task
 from steer_it.report import RECORD
-from steer_it.session import SourceError, state_folder
+from steer_it.session import SourceError
 
-FOLDER = "asks"
-LONGEST = 200
+FORMAT = 1
 OLD = timedelta(hours=24)
 AGREE = frozenset({"go", "yes"})
 RECOMMENDED = frozenset({"recommended", "recommendation"})
@@ -20,60 +20,99 @@ TAKEN = ""
 CURLY = chr(0x2019)
 START = ",;:()[]{}\"'`*"
 END = START + "!." + chr(0x2026)
-NOT_IN_CODEX_OR_COPILOT = "A question is private: steer ask does not run in a Codex or Copilot session."
+NO_BOX = "this session has no task box. STEER-IT opens one when it starts a session: steer start --tool codex, or steer start NAME --tool copilot"
+FLAGS = {
+    "--question": ("--record", "--options", "--recommend", "--why"),
+    "--do": ("--command", "--why"),
+    "--list": (),
+    "--keep": ("--note",),
+    "--close": ("--note",),
+    "--resolve": ("--words",),
+    "--withdraw": (),
+}
 
 
-def run(record: str | None, question: str | None, options: str | None, recommend: str | None, resolve: str | None, words: str | None, withdraw: str | None) -> int:
+@dataclass(frozen=True)
+class Asker:
+    box: str
+    person: bool = False
+
+    def boxes(self) -> list[str]:
+        return list(dict.fromkeys((self.box, NO_SESSION)))
+
+
+def run(
+    record: str | None, question: str | None, options: str | None, recommend: str | None, resolve: str | None, words: str | None, withdraw: str | None,
+    do: str | None, shell: list[str] | None, why: str | None, listed: bool, keep: int | None, close: int | None, note: str | None, as_json: bool,
+) -> int:
+    given = {"--record": record, "--options": options, "--recommend": recommend, "--why": why, "--command": shell, "--note": note, "--words": words}
+    actions: dict[str, tuple[object, Callable[[Asker], tuple[str, list[Task]]]]] = {
+        "--resolve": (resolve, lambda asks: _resolve(asks, resolve or "", words or "")),
+        "--withdraw": (withdraw, lambda asks: _withdraw(asks, withdraw or "")),
+        "--question": (question, lambda asks: _open(asks, question or "", options, recommend, why, record)),
+        "--do": (do, lambda asks: _do(asks, do or "", shell or [], why)),
+        "--list": (listed or None, _list),
+        "--keep": (keep, lambda asks: _keep(asks, keep or 0, note or "")),
+        "--close": (close, lambda asks: _close(asks, close or 0, note or "")),
+    }
     try:
-        if facts._codex_or_copilot():
-            raise SourceError(NOT_IN_CODEX_OR_COPILOT)
-        _only(record, resolve, {"--question": question, "--options": options, "--recommend": recommend, "--words": words})
-        if resolve is not None:
-            print(_resolve(resolve, words or ""))
-        elif withdraw is not None:
-            print(_withdraw(withdraw))
-        else:
-            print(_open(record or "", question or "", options, recommend))
-    except UnicodeError:
-        print("steer: the saved question is damaged. Ask again with: steer ask --record RECORD --question TEXT --options 'A|B'", file=sys.stderr)
-        return 1
+        action = next(name for name, (value, _) in actions.items() if value is not None)
+        if extra := [flag for flag, value in given.items() if value is not None and flag not in FLAGS[action]]:
+            raise SourceError(f"{action} does not take {', '.join(extra)}. See steer ask --help")
+        asks = find()
+        person_box.move_old()
+        said, tasks = actions[action][1](asks)
+        print(json.dumps({"version": FORMAT, "tasks": [_as_json(task) for task in tasks]}) if as_json else said)
     except (SourceError, OSError) as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
     return 0
 
 
-def _only(record: str | None, resolve: str | None, given: dict[str, str | None]) -> None:
-    action, takes = ("--record", ("--question", "--options", "--recommend")) if record is not None else ("--resolve", ("--words",)) if resolve is not None else ("--withdraw", ())
-    extra = [flag for flag, value in given.items() if value is not None and flag not in takes]
-    if extra:
-        raise SourceError(f"{action} does not take {', '.join(extra)}. See steer ask --help")
+def find() -> Asker:
+    if name := ask_box.inside():
+        return Asker(name)
+    asks = caller.find()
+    if asks.codex_or_copilot:
+        raise SourceError(NO_BOX)
+    if asks.process and (entry := role_holder.who(asks.process)):
+        return Asker(person_box.key("claude", entry["conversation"]))
+    if session := os.environ.get("CLAUDE_CODE_SESSION_ID"):
+        return Asker(person_box.key("claude", session))
+    return Asker(NO_SESSION, asks.person)
 
 
 def lines(now: datetime | None = None) -> list[str]:
-    if facts._codex_or_copilot():
+    try:
+        asks = find()
+    except SourceError:
         return []
+    person_box.move_old()
     moment = now or seen.now()
-    fresh, old = [], []
-    for found in _unanswered():
-        (old if _age(found, moment) >= OLD else fresh).append(found["record"])
-    return [f"{_count(names)} for you{since}: {', '.join(names)}" for names, since in ((fresh, ""), (old, " for 24 hours or more")) if names]
+    every = [task for task in person_box.every() if not task.closed]
+    own = [task for task in every if asks.person or task.key in asks.boxes()]
+    asked, others = [task for task in own if task.asks], len(every) - len(own)
+    fresh, old = [_label(task) for task in asked if task.age(moment) < OLD], [_label(task) for task in asked if task.age(moment) >= OLD]
+    to_do = [_label(task) for task in own if not task.asks]
+    return [
+        *(f"{_count(len(names), 'decision')} for you{since}: {', '.join(names)}" for names, since in ((fresh, ""), (old, " for 24 hours or more")) if names),
+        *([f"{_count(len(to_do), 'thing')} for you to do: {', '.join(to_do)}"] if to_do else []),
+        *([f"{_count(others, 'task', ' of other sessions')} for the person"] if others else []),
+    ]
 
 
 def open_by() -> dict[str, tuple[str, float | None]]:
+    person_box.move_old()
     asked: dict[str, list[tuple[float | None, str]]] = {}
-    for found in _unanswered():
-        session, text = found.get("session"), found.get("question")
-        if isinstance(session, str) and session and isinstance(text, str) and text:
-            asked.setdefault(session, []).append((_opened(found), masked_lines(text)))
+    for task in person_box.every():
+        if task.asks and not task.closed:
+            for conversation in person_box.conversations(task.key):
+                asked.setdefault(conversation, []).append((task.at(), person_box.safe(task.text)))
     return {session: _oldest(each) for session, each in asked.items()}
 
 
-def stamp() -> int:
-    try:
-        return (state_folder() / FOLDER).stat().st_mtime_ns
-    except OSError:
-        return 0
+def stamp() -> tuple[tuple[str, int], ...]:
+    return person_box.stamp()
 
 
 def _oldest(each: list[tuple[float | None, str]]) -> tuple[str, float | None]:
@@ -81,71 +120,102 @@ def _oldest(each: list[tuple[float | None, str]]) -> tuple[str, float | None]:
     return text + (f" (+{len(each) - 1} more)" if len(each) > 1 else ""), at
 
 
-def _opened(found: dict) -> float | None:
-    try:
-        return datetime.fromisoformat(found["opened_at"]).timestamp()
-    except (KeyError, TypeError, ValueError, OverflowError):
-        return None
+def _count(many: int, what: str, whose: str = "") -> str:
+    return f"1 {what}{whose} waits" if many == 1 else f"{many} {what}s{whose} wait"
 
 
-def _unanswered() -> Iterator[dict]:
-    for place in sorted((state_folder() / FOLDER).glob("*.json")):
-        found = seen.read(place)
-        if _waits(found) and "resolved" not in found:
-            yield found
+def _label(task: Task) -> str:
+    return task.record or f"task {task.number}"
 
 
-def _count(names: list[str]) -> str:
-    return "1 decision waits" if len(names) == 1 else f"{len(names)} decisions wait"
-
-
-def _waits(found: dict) -> bool:
-    record = found.get("record")
-    return isinstance(record, str) and RECORD.fullmatch(record) is not None and "closed_at" not in found
-
-
-def _age(found: dict, now: datetime) -> timedelta:
-    try:
-        return now - datetime.fromisoformat(found["opened_at"])
-    except (KeyError, TypeError, ValueError):
-        return timedelta()
-
-
-def _open(record: str, question: str, options: str | None, recommend: str | None) -> str:
-    target, asked = _path(record), _line("--question", question)
+def _open(asks: Asker, question: str, options: str | None, recommend: str | None, why: str | None, record: str | None) -> tuple[str, list[Task]]:
+    if record is not None:
+        _checked(record)
+    asked = person_box.line("--question", question)
     if not asked:
         raise SourceError("--question needs the text of the question")
-    found = {"v": seen.FORMAT, "record": record, "question": asked, "opened_at": _stamp()}
-    if session := os.environ.get("CLAUDE_CODE_SESSION_ID"):
-        found["session"] = session
-    if options is not None:
-        texts = [text for part in options.split("|") if (text := _line("--options: each option", part))]
-        if not texts:
-            raise SourceError("--options needs at least one option, such as --options 'A|B'")
-        found["choices"] = [{"id": str(number), "text": text} for number, text in enumerate(texts, start=1)]
+    texts = [text for part in (options or "").split("|") if (text := person_box.line("--options: each option", part, person_box.LONGEST_OPTION))]
+    if options is not None and len(texts) not in person_box.OPTIONS:
+        raise SourceError("--options needs 2 to 4 options, such as --options 'A|B'")
     if recommend is not None:
         if options is None:
             raise SourceError("--recommend needs --options 'A|B'")
-        listed = [choice["id"] for choice in found["choices"]]
+        listed = [str(number) for number in range(1, len(texts) + 1)]
         if recommend.strip() not in listed:
             raise SourceError(f"--recommend {recommend!r} is no option id; the ids are {', '.join(listed)}")
-        found["recommended"] = recommend.strip()
-    seen._replace(target, found)
-    return f"question for {record} opened"
+    task = Task(DECIDE if texts else ANSWER, asked, why=person_box.line("--why", why or ""), options=tuple(texts), recommended=int(recommend) if recommend is not None else None, record=record or "", opened_at=person_box.stamp_now())
+    made = _add(asks, task)
+    _replace(asks, made)
+    return f"question for {record} opened" if record else f"task {made.number} for the person opened", [made]
 
 
-def _resolve(record: str, words: str) -> str:
+def _do(asks: Asker, text: str, commands: list[str], why: str | None) -> tuple[str, list[Task]]:
+    asked = person_box.line("--do", text)
+    if not asked:
+        raise SourceError("--do needs the text of what the person does")
+    if len(commands) > person_box.MOST_COMMANDS:
+        raise SourceError(f"--command can be given at most {person_box.MOST_COMMANDS} times")
+    made = _add(asks, Task(DO, asked, why=person_box.line("--why", why or ""), commands=tuple(map(person_box.command, commands)), opened_at=person_box.stamp_now()))
+    return f"task {made.number} for the person opened", [made]
+
+
+def _add(asks: Asker, task: Task) -> Task:
+    thread = os.environ.get("CODEX_THREAD_ID", "") if asks.box.startswith("codex-") else ""
+    return person_box.add(asks.box, task, **({"thread": thread} if thread else {}))
+
+
+def _replace(asks: Asker, made: Task) -> None:
+    for name in asks.boxes() if made.record else ():
+        for task in person_box.tasks(name):
+            if task.record == made.record and not task.closed and (task.key, task.number) != (made.key, made.number):
+                person_box.close(task, REPLACED)
+
+
+def _list(asks: Asker) -> tuple[str, list[Task]]:
+    found = [task for task in person_box.tasks(asks.box) if not task.closed]
+    return "\n".join(map(_told, found)) or "No open task for the person.", found
+
+
+def _keep(asks: Asker, number: int, note: str) -> tuple[str, list[Task]]:
+    why = _note("--keep", note)
+    task = person_box.keep(_own(asks, number), why)
+    _replace(asks, task)
+    return f"task {number} stays open", [task]
+
+
+def _close(asks: Asker, number: int, note: str) -> tuple[str, list[Task]]:
+    why = _note("--close", note)
+    task = _own(asks, number)
+    if task.closed:
+        raise SourceError(f"task {number} is closed already")
+    return f"task {number} closed", [person_box.close(task, CLOSED, note=why)]
+
+
+def _own(asks: Asker, number: int) -> Task:
+    found = next((task for task in person_box.tasks(asks.box) if task.number == number), None)
+    if found is None:
+        raise SourceError(f"this session has no task {number}. Its open tasks: steer ask --list")
+    return found
+
+
+def _note(action: str, note: str) -> str:
+    if not (text := person_box.line("--note", note)):
+        raise SourceError(f"{action} needs --note TEXT, the reason in one line")
+    return text
+
+
+def _resolve(asks: Asker, record: str, words: str) -> tuple[str, list[Task]]:
     if not words.strip():
         raise SourceError("--resolve needs --words TEXT, the reply word for word")
-    target, found = _found(record)
-    choices = _choices(found)
+    task = _found(asks.boxes(), record)
+    choices = {str(number): text for number, text in enumerate(task.options, start=1)}
     if not choices:
         raise SourceError(f"the question for {record} has no options, so no reply can name one. Ask again with: steer ask --record {record} --question TEXT --options 'A|B'")
     tokens = _tokens(words)
     named, left = _named(choices, tokens), _left(choices, tokens)
     beyond = [token for token in left if token not in PLAIN]
-    good = found.get("recommended")
-    if not beyond and isinstance(good, str) and good in choices and good not in named and ((not named and AGREE & set(left)) or (named and RECOMMENDED & set(left))):
+    good = str(task.recommended or "")
+    if not beyond and good in choices and good not in named and ((not named and AGREE & set(left)) or (named and RECOMMENDED & set(left))):
         named = [key for key in choices if key in named or key == good]
     if beyond or len(named) != 1:
         said = f"it names option{'s' if len(named) > 1 else ''} {', '.join(named)}" if named else "it names no option"
@@ -153,47 +223,46 @@ def _resolve(record: str, words: str) -> str:
             said += f" and holds words beyond a plain choice ({seen.clean(' '.join(beyond), LONGEST)})"
         raise SourceError(f"the reply for {record} is ambiguous: {said}. Ask again with the options: {_shown(choices, good)}")
     text = choices[named[0]]
-    seen._replace(target, {**found, "resolved": {"id": named[0], "text": text, "words": seen.clean(words, LONGEST), "at": _stamp()}})
-    return f"{record}: option {named[0]} ({text})"
+    return f"{record}: option {named[0]} ({text})", [person_box.close(task, SAID, option=named[0], text=text, words=person_box.safe(words))]
 
 
-def _withdraw(record: str) -> str:
-    target, found = _found(record)
-    seen._replace(target, {**found, "closed_at": _stamp(), "closed_by": "withdrawn"})
-    return f"question for {record} withdrawn"
+def _withdraw(asks: Asker, record: str) -> tuple[str, list[Task]]:
+    task = _found(person_box.keys() if asks.person else asks.boxes(), record)
+    return f"question for {record} withdrawn", [person_box.close(task, WITHDRAWN)]
 
 
-def _found(record: str) -> tuple[Path, dict]:
-    target = _path(record)
-    found = seen.read(target)
-    if not _waits(found):
+def _found(boxes: list[str], record: str) -> Task:
+    _checked(record)
+    newest = [max(asked, key=lambda task: (task.at() or 0.0, task.number)) for name in boxes if (asked := [task for task in person_box.tasks(name) if task.asks and task.record == record])]
+    waits = [task for task in newest if task.how in ("", SAID)]
+    if not waits:
         raise SourceError(f"there is no open question for {record}. steer status names the open ones")
-    return target, found
+    return max(waits, key=lambda task: (not task.closed, task.at() or 0.0, task.number))
 
 
-def _path(record: str) -> Path:
+def _checked(record: str) -> None:
     if len(record) > LONGEST or not RECORD.fullmatch(record):
         raise SourceError(f"the record id {record[:LONGEST]!r} is not PREFIX-ID, such as ws-1")
-    return state_folder() / FOLDER / f"{record}.json"
 
 
-def _line(name: str, text: str) -> str:
-    flat = seen.clean(text, LONGEST + 1)
-    if len(flat) > LONGEST:
-        raise SourceError(f"{name} needs at most {LONGEST} characters")
-    return flat
+def _as_json(task: Task) -> dict:
+    return {
+        "number": task.number, "kind": task.kind, "text": task.text, "why": task.why, "commands": list(task.commands), "options": list(task.options),
+        "recommended": task.recommended, "record": task.record, "opened_at": task.opened_at, "kept": task.kept, "closed": dict(task.closed),
+    }
 
 
-def _stamp() -> str:
-    return seen.now().isoformat(timespec="seconds")
+def _told(task: Task) -> str:
+    rows = [
+        f"Why: {task.why}" if task.why else "",
+        *(f"{number}. {text}{' (recommended)' if number == task.recommended else ''}" for number, text in enumerate(task.options, start=1)),
+        *(f"$ {each}" for each in task.commands),
+        f"Kept open: {task.kept}" if task.kept else "",
+    ]
+    return "\n   ".join([f"{task.number}  {task.kind}: {task.text}{f' ({task.record})' if task.record else ''}", *(row for row in rows if row)])
 
 
-def _choices(found: dict) -> dict[str, str]:
-    listed = found.get("choices")
-    return {seen.clean(c["id"], LONGEST): seen.clean(c["text"], LONGEST) for c in listed if isinstance(c, dict) and isinstance(c.get("id"), str) and isinstance(c.get("text"), str)} if isinstance(listed, list) else {}
-
-
-def _shown(choices: dict[str, str], good: object) -> str:
+def _shown(choices: dict[str, str], good: str) -> str:
     return "; ".join(f"{key}: {text}" + (" (recommended)" if key == good else "") for key, text in choices.items())
 
 
