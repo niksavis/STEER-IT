@@ -223,11 +223,11 @@ class Stands(Hosting):
             for _ in range(3):
                 self.look()
                 self.assertIn("Delete the old backups?", self.drawn())
-                time.sleep(person_page.HELD_FOR * 0.6)
+                time.sleep(above.LET_GO_FOR * 0.6)
                 self.above.press(engine.alt(1), self.view)
-            self.assertIn(person_page.AGAIN, self.drawn())
+            self.assertIn(above.LET_GO, self.drawn())
             self.assertEqual([person_answer.of(task) is None for task in tasks], [False, True])
-            time.sleep(person_page.HELD_FOR)
+            time.sleep(above.LET_GO_FOR)
             self.above.press(engine.alt(1), self.view)
         self.assertEqual(person_answer.of(tasks[1]).option, 1)
 
@@ -246,13 +246,34 @@ class Stands(Hosting):
                 for _ in range(8):
                     self._press("M-1")
                     time.sleep(0.1)
-                self._released()
                 self._press("o", "k", "Enter")
                 typed = self.root / "atlas"
                 wait_until(lambda: typed.exists() and typed.read_text().endswith("\n"), "the session to read a line")
                 self.assertEqual(typed.read_text().lstrip("\0"), "ok\n")
                 typed.write_text("")
                 self.hosting.undock()
+
+    def test_the_second_click_of_a_double_click_reaches_no_program_and_a_later_click_does(self):
+        clicks = self.root / "clicks"
+        program = 'stty raw -echo; printf "\\033[?1000h\\033[?1006hready"; exec cat -v > "$0"'
+        self._engine("respawn-pane", "-k", "-t", self.tabs["atlas"], "--", "sh", "-c", program, str(clicks))
+        self.asks()
+        self.hosting.show(self.tabs["atlas"])
+        self._released()
+        self.look()
+        self.drawn()
+        time.sleep(person_page.SEEN_FOR)
+        self.above.answer(1, self.view)
+        self.look()
+        self.assertFalse(self.above.on)
+        click = ("-l", "\x1b[<0;5;5M\x1b[<0;5;5m")
+        self._press(*click)
+        self._press("a")
+        wait_until(lambda: clicks.exists() and clicks.read_text(), "the session to read")
+        self.assertEqual(clicks.read_text(), "a")
+        time.sleep(engine.LET_GO_FOR)
+        self._press(*click)
+        wait_until(lambda: "<0;5;5m" in clicks.read_text(), "the click")
 
     def test_no_key_of_a_tab_shows_a_message_that_stops_the_drawing(self):
         self.assertNotIn("display-message", (self.hosting.folder / "tabs.conf").read_text() + (self.hosting.folder / "toggle.conf").read_text())

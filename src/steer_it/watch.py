@@ -28,6 +28,7 @@ from steer_it.state import as_saved, folder_stamps, stamps, still_open
 
 CHECK_EVERY = 1
 STATES_EVERY = 0.25
+CLOSE_LOOK = 0.05
 DOCK_REST = 0.3
 SOON_RELEASED = 0.7
 CLAUDE_AT_LEAST_EVERY = 30
@@ -188,6 +189,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     goals = openings.Goals()
     tasks = person_page.Tasks(lambda: opener.hosting is not None and opening.of_an_agent(opener.hosting), opener.on_screen, opener.has_tab)
     above = above_page.Above(opener, tasks, _key_waits)
+    presses = Presses()
+    tasks.pressed_at = presses.at
     reading = cockpit_load.restore(carried, view, tasks, mice) if carried else False
     sought = str(carried["chosen"]) if carried else ""
     seen_before = dict(carried["looked"]) if carried else {}
@@ -320,7 +323,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         _first_look(starter, opener, view.selected() if reading else None)
         tasks.refresh()
         view.for_you = len(tasks.asked)
-        if above.look(view, columns):
+        if not carried and above.look(view, columns):
             docking, fitted, drawn = opener.docked(), None, []
         if docking and not above.on:
             chosen_row = view.selected()
@@ -397,7 +400,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         until = time.monotonic() + (min(wait, DOCK_REST) if docking and rest.moving else wait)
         while True:
             left = max(until - time.monotonic(), 0)
-            ready = select.select([sys.stdin, woken], [], [], min(left, STATES_EVERY))[0]
+            ready = presses.wait(woken, min(left, STATES_EVERY), above.on or tasks.open)
             if ready or left <= STATES_EVERY or (folder_stamps(), person_box.stamp()) != saved_at or above.moved():
                 break
             if watching:
@@ -775,6 +778,25 @@ def _wake(waker: int) -> None:
 
 def _key_waits() -> bool:
     return bool(select.select([sys.stdin], [], [], 0)[0])
+
+
+class Presses:
+    def __init__(self) -> None:
+        self.nothing_at = time.monotonic()
+
+    def at(self) -> float:
+        return self.nothing_at
+
+    def wait(self, woken: int, most: float, close: bool) -> list[object]:
+        until = time.monotonic() + most
+        while True:
+            now = time.monotonic()
+            if not _key_waits():
+                self.nothing_at = now
+            left = max(until - now, 0)
+            ready = select.select([sys.stdin, woken], [], [], min(left, CLOSE_LOOK) if close else left)[0]
+            if ready or left <= CLOSE_LOOK or not close:
+                return ready
 
 
 def _pressed(mice: mouse.Mouse, pasting: Pasting) -> list[str] | None:

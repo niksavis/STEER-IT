@@ -1,13 +1,15 @@
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from unittest import mock
 
-from steer_it import above, consent, engine, entries, home, person_page
+from steer_it import above, consent, engine, entries, home, kept_tabs, person_page
 from tests import test_cockpit_state
 from tests.test_above import OPTIONS, WHY
 from tests.test_caller import STEER
@@ -85,6 +87,10 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         ran = self.hosting.tmux("list-panes", "-a", "-F", "#{pane_pid}").stdout.split() if self.hosting.running() else []
         self.hosting.stop()
         self.until(lambda: not any(Path("/proc", each).exists() for each in ran), "a program of the cockpit still runs")
+
+    def kept_conversations(self):
+        kept = [json.loads(place.read_text(encoding="utf-8")) for place in self.root.rglob(kept_tabs.FILE)]
+        return [tab["id"] for each in kept for tab in each["tabs"] if tab["id"]]
 
     def on_the_outer(self, *words):
         return subprocess.run(["tmux", "-S", str(self.outer), "-f", os.devnull, *words], env=engine.bare_environment(), capture_output=True, text=True, timeout=engine.WAIT, check=False)
@@ -181,8 +187,8 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         for _ in range(12):
             self.press("M-1")
             time.sleep(0.1)
-        self.shows(self.sees("Delete the old backups?", person_page.AGAIN))
-        time.sleep(person_page.HELD_FOR + 0.2)
+        self.shows(self.sees("Delete the old backups?", above.LET_GO))
+        time.sleep(above.LET_GO_FOR + 0.2)
         self.press("M-3")
         self.sees("atlas is at work", without=("Delete the old backups?",))
         self.answered(f"Answer: option 1, {OPTIONS[0]}")
@@ -215,6 +221,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.in_the_tab()
         self.press("F12")
         self.sees("atlas asks you, 1 task for you", without=("atlas is at work",))
+        self.until(self.kept_conversations, "the conversation of the tab to be saved")
         self.ends()
         self.on_the_outer("kill-server")
         self.begins(100, 30, told="1 tab of the last time is open again")
@@ -236,7 +243,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.press("F12")
         self.sees("Start the export again")
         self.press("f")
-        self.shows(self.sees("Start the export again"))
+        self.shows(self.sees("Start the export again", "FOR YOU: 1"))
         self.press("Enter")
         self.shows(self.sees("make export", WHY))
         time.sleep(person_page.HELD_FOR + 0.2)
@@ -291,11 +298,11 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.press("F12")
         self.sees(LIST, without=("atlas is at work",))
 
-    def asks(self):
+    def asks(self, seen=""):
         self.asked += 1
         question = f"Question {self.asked} for you?"
         self.ask(*ASK[:-7], question, *ASK[-6:])
-        self.sees(question)
+        self.sees(seen or question)
         return question
 
     def test_whatever_is_open_in_the_cockpit_each_key_goes_where_the_person_looks(self):
@@ -362,6 +369,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
                 small = name == "a small screen"
                 self.on_the_outer("resize-window", "-t", "outer", "-x", "120", "-y", "9") if small else self.press("M-0")
                 self.sees("atlas is at work", without=(question,))
+                time.sleep(engine.LET_GO_FOR)
                 self.reads("\\x1b1ok", "M-1", "o", "k")
                 self.assertEqual(self.given(), [])
                 self.on_the_outer("resize-window", "-t", "outer", "-x", "120", "-y", "40")
@@ -395,6 +403,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
             self.until(lambda: "1" in self.hosting.tmux("list-panes", "-a", "-F", "#{pane_in_mode}").stdout, "the earlier output")
             self.sees(question, *OPTIONS)
             self.assertEqual(len(self.given()), 1)
+            time.sleep(above.LET_GO_FOR)
             self.press("M-1")
             self.until(lambda: len(self.given()) == 2, "the answer")
             self.sees("You answered atlas", without=(question,))
@@ -420,3 +429,69 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.takes_keys()
         time.sleep(person_page.SEEN_FOR + 0.2)
         return question
+
+    def cockpit_process(self):
+        return int(self.hosting.tmux("display-message", "-p", "-t", f"{self.hosting.tmux('show-options', '-gqv', '@cockpit').stdout.strip()}.0", "#{pane_pid}").stdout)
+
+    def held_down(self, repeats):
+        self.questions()
+        first, second = self.asks(), self.asks(seen="(+1 more)")
+        self.press("Enter")
+        self.sees(first, "atlas is at work")
+        self.takes_keys()
+        time.sleep(person_page.SEEN_FOR + 0.2)
+        self.press("M-1")
+        self.sees(second, "atlas is at work", without=(first,))
+        repeats()
+        self.sees(second, above.LET_GO)
+        self.assertEqual(len(self.given()), 1)
+        time.sleep(above.LET_GO_FOR + 0.2)
+        self.press("M-1")
+        self.sees("atlas is at work", without=(second,))
+        self.assertEqual(len(self.given()), 2)
+
+    def test_a_held_key_whose_first_repeat_comes_late_answers_one_question(self):
+        self.held_down(lambda: (time.sleep(person_page.HELD_FOR + 0.1), self.press("M-1")))
+
+    def test_a_held_key_answers_one_question_while_the_cockpit_stalls(self):
+        def stalls():
+            process = self.cockpit_process()
+            time.sleep(person_page.SEEN_FOR)
+            os.kill(process, signal.SIGSTOP)
+            try:
+                for _ in range(4):
+                    self.press("M-1")
+                    time.sleep(0.1)
+                time.sleep(above.LET_GO_FOR)
+            finally:
+                os.kill(process, signal.SIGCONT)
+
+        self.held_down(stalls)
+
+    def types(self, words, goes):
+        begun = threading.Thread(target=goes)
+        begun.start()
+        for letter in words:
+            self.press(letter)
+            time.sleep(0.02)
+        begun.join()
+        self.press("Enter")
+        self.until(lambda: len(self.lines()) > self.read, "the session read no line")
+        before, self.read = self.read, self.read + 1
+        self.assertEqual(self.lines()[before:], [words])
+
+    def test_no_typed_letter_is_lost_when_the_question_goes_away(self):
+        self.questions()
+        self.press("F12")
+        self.sees("atlas is at work")
+        words = "do-not-delete-the-old-backups-0123456789-and-keep-1-of-2-names-for-me"
+        ways = {
+            "the session closes it": lambda: self.ask(*STEER, "ask", "--close", str(self.asked), "--note", "done"),
+            "the person answers it": lambda: self.press("M-1"),
+            "the window gets low": lambda: self.on_the_outer("resize-window", "-t", "outer", "-x", "120", "-y", "9"),
+        }
+        for name, goes in ways.items():
+            with self.subTest(way=name):
+                question = self.returns_to_a_new_question()
+                self.types(words, goes)
+                self.sees("atlas is at work", without=(question,))

@@ -91,6 +91,7 @@ class Tasks:
         self.drafts: dict[Id, Field] = {}
         self._meant: dict[Id, str] = {}
         self._over: Id | None = None
+        self.pressed_at: Callable[[], float] = time.monotonic
         self._refused, self._on_screen, self._has_tab = refused, on_screen, has_tab
         self._stamp: object = None
         self._shows = ""
@@ -303,7 +304,7 @@ class Tasks:
         task, before, self._enter_at = self.task, self._enter_at, time.monotonic()
         if task is None:
             self._step(1)
-        elif self.entered and self._enter_at - before < HELD_FOR:
+        elif self.entered and self.pressed_at() - before < HELD_FOR:
             self.told = AGAIN
         elif not self.entered:
             self._show(PAGE, self.chosen)
@@ -390,7 +391,7 @@ class Tasks:
             self.told, self.changed, self._read_at = CHANGED, False, (seen, time.monotonic())
             if _id(task) in self._meant:
                 self._meant[_id(task)] = seen
-        elif time.monotonic() - at < SEEN_FOR:
+        elif self.pressed_at() - at < SEEN_FOR:
             self.told, self._read_at = AGAIN, (seen, time.monotonic())
         else:
             return True

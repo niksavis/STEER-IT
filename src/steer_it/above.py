@@ -13,6 +13,8 @@ NUMBERS = tuple(engine.alt(number) for number in range(1, 5))
 SENT = "You answered {name}. Under F8 you can take it back until it is read"
 CLOSE_FIRST = "Close the open form in the cockpit first"
 SHOWS_FOR = 60
+LET_GO_FOR = 2.2
+LET_GO = "Read this question, then press again after 2 seconds"
 FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
 
 
@@ -130,14 +132,15 @@ class Above:
             self.answer(NUMBERS.index(key) + 1, view)
 
     def answer(self, number: int, view: cockpit.View) -> None:
-        task, now = self.task, time.monotonic()
-        if self.held_at is not None and now - self.held_at < person_page.HELD_FOR:
-            self.held_at, self.tasks.told = now, person_page.AGAIN
+        task = self.task
+        if self.held_at is not None and self.tasks.pressed_at() - self.held_at < LET_GO_FOR:
+            self.held_at, self.tasks.told = time.monotonic(), LET_GO
             return
         asker = self.tasks.answer(number, view) if task else None
         if task is None or asker is None or self.opener.hosting is None:
             return
-        self.answered, self.held_at = (task, now), time.monotonic()
+        self.held_at = time.monotonic()
+        self.answered = task, self.held_at
         self.say(SENT.format(name=asker.name))
 
     def say(self, words: str) -> None:

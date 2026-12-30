@@ -44,6 +44,7 @@ LOCKS = "@steer_locks"
 DOCKED = "@docked"
 ABOVE = "@above"
 ANSWERED = "@answered"
+LET_GO = "@let_go"
 RUNS = "@steer_runs"
 LOADS = "@steer_loads"
 PROVES = "@steer_proves"
@@ -111,6 +112,7 @@ set -g window-status-bell-style underscore
 set -g message-style fg=colour221,bold
 set -g assume-paste-time 0
 set -g @again 0
+set -g @now "%s"
 set -g mode-keys vi
 set -g mode-style fg=colour221,bold,underscore
 set -g history-limit 10000
@@ -186,9 +188,15 @@ bind {table} F6 {{ send-keys -t {cockpit}.0 F6 {stay} }}
 bind {table} F8 {{ select-window -t {cockpit} ; select-pane -t {cockpit}.0 ; send-keys -t {cockpit}.0 F8 }}
 bind {table} F12 {{ set -g {left} 1 ; if -F '#{{==:#{{window_id}},{cockpit}}}' {{ if -F '#{{!=:#{{@docked}},}}' {{ select-pane -t {cockpit}.0 ; send-keys -t {cockpit}.0 F12 }} {{ if -F '#{{W:#{{?window_last_flag,1,}}}}' {{ last-window }} }} }} {{ select-window -t {cockpit} }} }}
 """
+LET_GO_FOR = 3
+RELEASED_AT = f"#{{e|+:#{{T:@now}},{LET_GO_FOR}}}"
+WAITS_FOR_THE_RELEASE = f"set -gF {LET_GO} '{RELEASED_AT}'"
+IS_HELD = f"#{{e|<:#{{T:@now}},#{{{LET_GO}}}}}"
 ALT_NUMBER = """\
-bind {table} M-{number} {{ if -F '#{{@above}}' {{ send-keys -t {cockpit}.0 -H {sent} {stay} }} {{ {other} }} }}
+bind {table} M-{number} {{ if -F '#{{@above}}' {{ send-keys -t {cockpit}.0 -H {sent} {stay} }} {{ if -F '{is_held}' {{ {waits} {stay} }} {{ {other} }} }} }}
 """
+JUST_WENT = f"#{{&&:#{{e|<:#{{e|+:#{{T:@now}},1}},#{{{LET_GO}}}}},#{{!=:{OWN},1}}}}"
+CLICKS = "".join(f"bind -n {click}Pane {{ if -F '{JUST_WENT}' {{ }} {{ send-keys -M }} }}\n" for click in ("MouseDown1", "MouseUp1", "SecondClick1", "DoubleClick1", "TripleClick1"))
 OPENED, SAME, ROOT = "opened", "same", "root"
 PASSED = {"-n": "send-keys", "-T opened": "switch-client -T opened", "-T same": f"if -F '#{{{LEFT}}}' {{ switch-client -T root ; send-keys }} {{ set -gF @again '#{{e|+:#{{@again}},1}}' ; switch-client -T same }}"}
 ALL_KEYS_FOR = 0.3
@@ -819,19 +827,22 @@ class TmuxEngine:
         return False
 
     def not_above(self) -> None:
-        self._hold_keys()
-        self._must("set", "-gu", ABOVE)
+        self._must(*self._no_question())
 
     def lower(self) -> None:
-        self._hold_keys()
         parts = self._option(DOCKED).split()
         if len(parts) == 4:
             handle, pane, holder, _ = parts
+            if self.tmux("display-message", "-p", "-t", pane, "#{pane_dead}").stdout.strip() != "0":
+                self._hold_keys()
             here = f"#{{&&:#{{==:#{{window_id}},{self._cockpit()}}},#{{==:#{{pane_id}},{holder}}}}}"
-            self.tmux("swap-pane", "-d", "-s", holder, "-t", pane, ";", "set", "-gu", DOCKED, ";", "set", "-gu", ABOVE, ";", "if-shell", "-F", "-t", f"={SESSION}:", here, f"select-window -t {handle}", ";", "kill-pane", "-t", holder)
+            self.tmux("swap-pane", "-d", "-s", holder, "-t", pane, ";", "set", "-gu", DOCKED, ";", *self._no_question(), ";", "if-shell", "-F", "-t", f"={SESSION}:", here, f"select-window -t {handle}", ";", "kill-pane", "-t", holder)
             if self.docked() is None:
                 self._bury(pane)
         self.undock()
+
+    def _no_question(self) -> tuple[str, ...]:
+        return ("set", "-gu", ABOVE, ";", "set", "-gF", LET_GO, RELEASED_AT)
 
     def tell(self, words: str) -> None:
         self._must("set", "-g", ANSWERED, "".join(letter for letter in words if letter.isprintable() and letter != "#"))
@@ -1051,7 +1062,7 @@ class TmuxEngine:
         self._write(tabs, TABS + (LINE.format(line=self.line) if self.line else "") + HELD_KEYS + "".join(KEY_TABLES.format(table=table, stay=stay, own=OWN, fills=FILLS, nothing=NOTHING_EARLIER) for table, stay in TABLES.items()) + "".join(SCROLL_KEYS.format(table=table, stay=stay, passes=PASSES, wheel=WHEEL) for table, stay in TABLES.items() if table != "-T opened") + COPY_KEYS.replace("COPIED", COPIED))
         self._must("source-file", str(tabs))
         place = self.folder / "toggle.conf"
-        self._write(place, MARKED.format(cockpit=cockpit, session=SESSION) + "".join(TOGGLE.format(cockpit=cockpit, left=LEFT, table=table, stay=stay) for table, stay in TABLES.items()) + "".join(ALT_NUMBER.format(table=table, number=number, cockpit=cockpit, sent=alt(number).encode().hex(" "), stay=stay, other=PASSED[table]) for table, stay in TABLES.items() for number in range(5)))
+        self._write(place, MARKED.format(cockpit=cockpit, session=SESSION) + "".join(TOGGLE.format(cockpit=cockpit, left=LEFT, table=table, stay=stay) for table, stay in TABLES.items()) + "".join(ALT_NUMBER.format(table=table, number=number, cockpit=cockpit, sent=alt(number).encode().hex(" "), stay=stay, other=PASSED[table], is_held=IS_HELD, waits=WAITS_FOR_THE_RELEASE) for table, stay in TABLES.items() for number in range(5)) + CLICKS)
         self._must("source-file", str(place))
 
     def _cockpit(self) -> Handle:

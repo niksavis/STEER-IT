@@ -462,10 +462,10 @@ class Live(Hosting):
         self.assertNotEqual(self.hosting.shown(), handle)
         self.assertIn("F12", said.getvalue())
 
-    def test_the_engine_owns_no_key_but_f6_f7_f8_f12_alt_and_a_number_the_tab_keys_and_the_wheel(self):
+    def test_the_engine_owns_no_key_but_f6_f7_f8_f12_alt_and_a_number_the_tab_keys_the_click_and_the_wheel(self):
         self._cockpit()
         root = sorted(line.split()[3] for line in self._engine("list-keys", "-T", "root").splitlines())
-        self.assertEqual(root, ["DoubleClick1Status", "F10", "F12", "F6", "F7", "F8", "F9", "M-0", "M-1", "M-2", "M-3", "M-4", "MouseDown1Status", "TripleClick1Status", "WheelDownPane", "WheelUpPane"])
+        self.assertEqual(root, ["DoubleClick1Pane", "DoubleClick1Status", "F10", "F12", "F6", "F7", "F8", "F9", "M-0", "M-1", "M-2", "M-3", "M-4", "MouseDown1Pane", "MouseDown1Status", "MouseUp1Pane", "SecondClick1Pane", "TripleClick1Pane", "TripleClick1Status", "WheelDownPane", "WheelUpPane"])
         self.assertEqual(self._engine("show-options", "-gv", "prefix"), "None")
         self.assertEqual(self._engine("show-options", "-gv", "prefix2"), "None")
         for table in ("prefix", "copy-mode"):
