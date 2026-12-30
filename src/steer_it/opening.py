@@ -619,7 +619,7 @@ class Opener:
             return None
         with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError):
             self._read_windows()
-        window = self._window(session)
+        window = self._window(session) if session.tool == "claude" else next((one for one in self.windows.values() if _runs_in(session, one)), None)
         return fill_in.NO_ANSWER if window is None or window.ended else fill_in.put(session, window.handle, line)
 
     def _window(self, session: Session) -> engine.Window | None:

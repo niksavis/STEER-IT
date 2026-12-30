@@ -87,6 +87,12 @@ class Types(Stubbed):
                 self.assertEqual(fill_in.put(replace(FERN, tool="claude", pid=pid), handle, LINE), why)
                 self.assertEqual("Answer to task 3" in self.screen(handle), not why)
 
+    def test_a_tab_that_is_scrolled_back_goes_to_its_end_and_takes_the_text(self):
+        handle = self.tab(codex("the last answer"))
+        self._engine("copy-mode", "-t", handle)
+        self.assertEqual(fill_in.put(FERN, handle, LINE), "")
+        self.assertEqual(self.screen(handle).count("Answer to task 3"), 1)
+
     def test_a_tab_that_is_gone_gives_a_reason(self):
         self.assertEqual(fill_in.put(FERN, fill_in.engine.Handle("@999"), LINE), fill_in.NO_ANSWER)
 
@@ -100,7 +106,7 @@ class Decides(Stubbed):
         self._cockpit()
         handle = self._hosted("fern", "exec sleep 600")
         here = replace(FERN, tab=handle, pid=os.getpid())
-        self.assertEqual(self.fills(here), ("", 1))
+        self.assertEqual(self.fills(replace(here, pid=self.process(handle))), ("", 1))
         for group in (Group.WORKING, Group.WAITING):
             self.assertEqual(self.fills(replace(here, tool="claude", group=group)), (fill_in.IN_ITS_TURN, 0))
         self.assertEqual(self.fills(replace(here, group=Group.STOPPED)), (fill_in.STOPPED, 0))
@@ -109,6 +115,22 @@ class Decides(Stubbed):
         with idle._only((os.getpid(), seen.started(os.getpid()), ""), idle.BRING):
             self.assertEqual(self.fills(resting), (None, 0))
         self.assertEqual(self.fills(resting), ("", 1))
+
+    def process(self, handle):
+        return next(pane.pid for pane in self.hosting.panes() if pane.window == handle)
+
+    def test_the_text_goes_only_into_the_tab_where_the_process_of_the_session_runs(self):
+        self._cockpit()
+        for tool in ("codex", "copilot"):
+            handles = [self.hosting.open("fern", ["sleep", "600"], {}, key=key) for key in (opening.started_key(tool, "fern"), f"{tool}:other-1")]
+            for tab in ("", handles[0]):
+                with self.subTest(tool, tab=tab):
+                    here = replace(FERN, tool=tool, tab=tab)
+                    self.assertEqual(self.fills(replace(here, pid=os.getpid())), (fill_in.NO_ANSWER, 0))
+                    self.assertEqual(self.fills(here), (fill_in.NO_ANSWER, 0))
+                    with mock.patch.object(fill_in, "put", return_value="") as put:
+                        opening.Opener(self.hosting).fill(replace(here, pid=self.process(handles[1])), LINE)
+                    self.assertEqual(put.call_args.args[1], handles[1])
 
     def test_a_session_without_a_tab_of_steer_it_gives_the_reason(self):
         self._cockpit()

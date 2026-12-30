@@ -3,13 +3,14 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from steer_it import cockpit, fill_in, person_answer, person_box, person_give, team
+from steer_it import cockpit, fill_in, lifecycle, person_answer, person_box, person_give, team
 from steer_it.cockpit import BOLD, GREY, NEEDS_YOU, RUNS, SELECTED_LINE, Bar, Line, Row, View, clip, width_of
 from steer_it.goal_form import Field
 from steer_it.needs import age, visible
 from steer_it.person_answer import CHOSEN, DONE, REMOVED, WORDS, Answer
 from steer_it.person_box import ANSWER, DECIDE, DO, NO_SESSION, Task
 from steer_it.scene import Opened, Piece, laid
+from steer_it.seen import live
 from steer_it.session import TOOLS, Session, SourceError
 from steer_it.start_panel import CARET, ENTER, ESCAPE, PASTED, pasted_text
 
@@ -91,6 +92,8 @@ class Tasks:
         self.handed: dict[Id, str] = {}
         self._refused, self._on_screen = refused, on_screen
         self._stamp: object = None
+        self._begun: dict[str, dict] = {}
+        self._above: dict[int, list[int]] = {}
         self._shows = ""
         self._wide = NARROWEST
         self._enter_at = float("-inf")
@@ -99,11 +102,13 @@ class Tasks:
         self._marked: tuple[str, int] = ("", 0)
 
     def refresh(self) -> None:
+        self._above.clear()
         if (stamp := person_box.stamp()) == self._stamp:
             return
         self._stamp = stamp
         found = person_box.every()
         self.owners = {name: person_box.conversations(name) for name in {task.key for task in found}}
+        self._begun = {name: person_box.about(name) for name in self.owners}
         self.asked = tuple(sorted((task for task in found if task.is_open), key=lambda task: (not task.asks, task.at() or 0.0, task.key, task.number)))
         answered = [(task, answer) for task in found if not task.is_open and (answer := person_answer.of(task))]
         recent = sorted((one for one in answered if not person_answer.is_read(one[0]) or person_answer.now() - one[1].at < SENT_FOR), key=lambda one: -one[1].at)
@@ -142,10 +147,21 @@ class Tasks:
         if task := self.task:
             self._marked, self.told = (_digest(task), min(max(self.marked(task) + step, 1), len(task.options))), ""
 
+    def _of_the_box(self, key: str, rows: list[Row]) -> list[Row]:
+        if not live(begun := self._begun.get(key, {})):
+            return []
+        runs = [row for row in rows if (process := row.session.pid) and begun["pid"] in (process, *self._ancestors(process))]
+        return runs or [row for row in rows if row.session.pid is None]
+
+    def _ancestors(self, process: int) -> list[int]:
+        if process not in self._above:
+            self._above[process] = lifecycle.ancestors(process)
+        return self._above[process]
+
     def asker(self, task: Task, view: View) -> Asker:
         tool = task.key.partition("-")[0]
         same = [row for row in [*view.beyond, *view.hidden, *view.rows] if row.session.tool == tool]
-        rows = {row.session.id: row for row in same if row.session.id}
+        rows = {row.session.id: row for row in (self._of_the_box(task.key, same) if tool == "codex" else same) if row.session.id}
         row = next((rows[one] for one in self.owners.get(task.key, []) if one in rows), None)
         unseen = row is None and not all(one.session.id for one in same)
         name = "earlier question" if task.key == NO_SESSION else team.called(row) if row else f"{TOOLS.get(tool, tool)}{'' if unseen else ' (closed)'}"

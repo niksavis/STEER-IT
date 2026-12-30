@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import timedelta
 from unittest import mock
 
-from steer_it import cockpit, fill_in, live, mouse, person_answer, person_box, person_give, person_page, watch
+from steer_it import cockpit, fill_in, live, mouse, person_answer, person_box, person_give, person_page, seen, watch
 from steer_it.person_answer import CHOSEN, DONE, REMOVED, WORDS
 from steer_it.person_box import ANSWER, DECIDE, DO, Task
 from steer_it.session import Group, Session
@@ -34,12 +34,13 @@ class Page(Answers):
         super().setUp()
         self.wall, self.clock = time.time(), 1000.0
         self.enterContext(mock.patch.object(person_page.time, "monotonic", side_effect=lambda: self.clock))
-        self.view = view_of(Session(Group.WORKING, "claude", "plum", "/tmp", "reads the plan", self.wall - 60, id="plum-1"), Session(Group.IDLE, "codex", "fern", "/tmp", "", self.wall - 300, id="fern-1"))
+        self.enterContext(mock.patch.object(cockpit, "lives_elsewhere", return_value=False))
+        self.view = view_of(Session(Group.WORKING, "claude", "plum", "/tmp", "reads the plan", self.wall - 60, id="plum-1"), Session(Group.IDLE, "codex", "fern", "/tmp", "", self.wall - 300, id="fern-1", pid=os.getpid()))
         self.page = person_page.Tasks()
 
     def add(self, key, task):
         added = person_box.add(key, replace(task, opened_at=person_box.stamp_now()))
-        person_box.write(person_box.root() / key / person_box.ABOUT, {"conversations": [key.partition("-")[2]]})
+        person_box.write(person_box.root() / key / person_box.ABOUT, {"pid": os.getpid(), "conversations": [key.partition("-")[2]]})
         return added
 
     def picture(self, columns=110, rows=40):
@@ -615,6 +616,21 @@ class GoesOver(Page):
         self.press(ENTER)
         self.assertIsNone(self.page.take_over(self.view))
         self.assertIsNone(self.answers("1", key=CLOSED))
+
+    def test_an_answer_for_codex_goes_to_the_process_of_the_task_and_not_to_a_second_one_with_an_earlier_conversation(self):
+        def codex(name, process):
+            return Session(Group.IDLE, "codex", name, "/tmp", "", self.wall, id=f"{name}-1", pid=process)
+
+        person_give.give(self.add(FERN, RELEASE), CHOSEN, option=1)
+        for first, begun, wanted in ((codex("pear", 1), os.getpid(), "fern"), (codex("pear", None), os.getpid(), "fern"), (codex("pear", 1), 2**22 + 1, None)):
+            with self.subTest(process=first.pid, begun=begun):
+                self.view = view_of(first, codex("fern", os.getpid()))
+                person_box.write(person_box.root() / FERN / person_box.ABOUT, {"pid": begun, "pid_start": seen.started(begun), "conversations": ["pear-1", "fern-1"]})
+                self.page = person_page.Tasks()
+                self.opens()
+                self.press(ENTER, ENTER)
+                over = self.page.take_over(self.view)
+                self.assertEqual(over and over[0].name, wanted)
 
     def test_a_typed_answer_opens_the_session_and_the_page_says_where_it_stands(self):
         self.answers("1")
