@@ -102,7 +102,7 @@ class Cleared(OwnBox):
                 tool = self.tool(before)
                 tool.asks()
                 tool.begins(after, "clear")
-                self.assertEqual(self.open(), {f"claude-{after}": ["ws-1"]})
+                self.assertEqual(self.open(), {f"claude-{before}": ["ws-1"]})
                 code, said = tool.steer("ask", *words)
                 self.assertEqual((code, self.open()), (0, {}), said)
 
@@ -112,11 +112,12 @@ class Cleared(OwnBox):
         tool.asks()
         tool.begins("fig", "clear")
         with mock.patch.object(person_give.goal_yes, "in_agent", return_value=False):
-            person_give.give(next(task for task in person_box.tasks("claude-fig") if task.asks), CHOSEN, 1)
+            person_give.give(next(task for task in person_box.tasks("claude-plum") if task.asks), CHOSEN, 1)
         tool.begins("pear", "clear")
         self.assertEqual(tool.steer("ask", "--close", "1", "--note", "Not needed")[0], 0)
-        self.assertEqual([(task.record, answer.option) for task, answer in person_answer.unread("claude-pear")], [("ws-1", 1)])
-        self.assertEqual(person_box.keys(), ["claude-pear"])
+        self.assertEqual([(task.record, answer.option) for task, answer in person_answer.unread("claude-plum")], [("ws-1", 1)])
+        self.assertEqual(person_box.keys(), ["claude-plum"])
+        self.assertEqual(person_box.conversations("claude-plum"), ["pear", "fig", "plum"])
 
     def test_a_session_that_was_opened_again_keeps_its_question_through_a_clear(self) -> None:
         first = self.tool()
@@ -124,7 +125,34 @@ class Cleared(OwnBox):
         first.end()
         second = self.tool(source="resume")
         second.begins("fig", "clear")
-        self.assertEqual(self.open(), {"claude-fig": ["ws-1"]})
+        self.assertEqual(second.steer("ask", "--withdraw", "ws-1")[0], 0)
+
+    def test_the_conversation_that_asked_and_the_one_after_the_clear_keep_the_question(self) -> None:
+        tool = self.tool()
+        tool.asks()
+        tool.begins("fig", "clear")
+        for session in ("plum", "fig", "plum"):
+            tool.begins(session, "resume")
+            self.assertIn("Which lane?", tool.steer("ask", "--list")[1])
+            tool.asks()
+            self.assertEqual(self.open(), {"claude-plum": ["ws-1"]})
+        tool.begins("pear", "clear")
+        tool.end()
+        later = self.tool("pear", "resume")
+        self.assertEqual((later.steer("ask", "--withdraw", "ws-1")[0], self.open()), (0, {}))
+
+    def test_a_wait_that_runs_through_a_clear_brings_the_answer(self) -> None:
+        tool = self.tool()
+        tool.asks()
+        said = self.top / "said"
+        tool.run(f"CLAUDE_CODE_SESSION_ID=plum {shlex.join([sys.executable, '-m', 'steer_it', 'ask', '--wait'])} </dev/null >{shlex.quote(str(said))} 2>&1 & waits=$!")
+        tool.begins("fig", "clear")
+        self.assertEqual(tool.run("kill -0 $waits")[0], 0)
+        at = person_answer.now() - person_answer.CAN_TAKE_BACK
+        with mock.patch.object(person_give.goal_yes, "in_agent", return_value=False), mock.patch.object(person_give, "now", return_value=at):
+            person_give.give(person_box.tasks("claude-plum")[0], CHOSEN, 1)
+        self.assertEqual(tool.run("wait $waits")[0], 0)
+        self.assertIn("option 1", said.read_text())
 
 
 class Refused(OwnBox):
@@ -141,6 +169,15 @@ class Refused(OwnBox):
         self.refuses(other, session="plum", ways=3)
         other.begins("pear", "clear")
         self.refuses(other)
+
+    def test_a_second_window_of_the_conversation_after_its_clear_while_the_first_one_runs(self) -> None:
+        first = self.tool()
+        first.asks()
+        second = self.tool(source="resume")
+        second.begins("fig", "clear")
+        self.refuses(second)
+        first.begins("pear", "clear")
+        self.assertEqual((first.steer("ask", "--withdraw", "ws-1")[0], self.open()), (0, {}))
 
     def test_a_clear_that_another_process_only_tells(self) -> None:
         self.tool().asks()
@@ -182,6 +219,16 @@ class Refused(OwnBox):
 
 
 class Listed(OwnBox):
+    def test_a_listed_session_closes_its_question_after_a_clear_and_a_second_window(self) -> None:
+        first = self.tool()
+        first.asks()
+        first.begins("fig", "clear")
+        self.tool(source="resume").asks("ws-2")
+        process = (first.runs.pid, seat.started(first.runs.pid))
+        with mock.patch.object(role_holder, "who", return_value={"conversation": "plum"}):
+            self.assertEqual(own_box.of(process), "claude-plum")
+        self.assertEqual((first.steer("ask", "--withdraw", "ws-1")[0], self.open()), (0, {"claude-plum": ["ws-2"]}))
+
     def test_the_box_of_the_list_wins_while_it_exists_and_then_the_conversation_of_now(self) -> None:
         tool = self.tool()
         process = (tool.runs.pid, seat.started(tool.runs.pid))

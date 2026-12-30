@@ -190,8 +190,15 @@ class Read(Answers):
                 place = self.root / FIG / person_box.GIVEN / asked.file
                 place.write_text(json.dumps({"v": 1, "how": CHOSEN, "option": 1, "text": "Now", "at": 1.0, **damaged} if damaged else []))
                 self.assertEqual(person_answer.unread(FIG), [])
-                self.assertIn("When does the restart run?", self.ask("--list"))
+                self.assertRegex(self.ask("--list"), "When does the restart run\\?(.|\n)*cannot be read. To ask again, run steer ask --keep 1 --note TEXT")
                 place.unlink()
+
+    def test_a_task_with_a_damaged_answer_can_be_asked_again_or_closed(self):
+        for words, is_open in ((("--keep", "1", "--note", "Again"), True), (("--close", "2", "--note", "Not needed"), False)):
+            asked = person_box.add(FIG, ASKED)
+            (self.root / FIG / person_box.GIVEN / asked.file).write_text("{")
+            self.ask(*words)
+            self.assertEqual(next(task for task in person_box.tasks(FIG) if task.number == asked.number).is_open, is_open)
 
     def test_a_process_that_ends_while_it_reads_leaves_the_lock_free_and_the_answer_unread(self):
         asked = person_box.add(FIG, ASKED)
