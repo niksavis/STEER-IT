@@ -19,7 +19,7 @@ LAST_AGAIN = 5.0
 SELDOM = 60.0
 BETWEEN = 0.2
 TRIES = 5
-RUNS = ("idle", claude.BUSY)
+RUNS = ("idle", claude.BUSY, "shell")
 LONG = "a message of {sender} to {name} has more text or lines than STEER-IT can bring into a session. This one waits until {name} runs steer mail read"
 NO_TURN = "STEER-IT brought this message to {name} and did not see a turn begin with it. STEER-IT brings it once more when {name} rests after the person wrote there or after {name} started again"
 TYPED = "the input line of {name} holds text that was not sent. STEER-IT brings this message when that line is empty"
@@ -31,6 +31,10 @@ MOST_TEXT = 9_300
 LASTS = 30 * 86_400
 GRACE = 2.0
 CLAUDE = re.compile(r"claude|\d+\.\d+\.\d+")
+SERVICES = ("daemon", "bg-pty-host", "bg-spare", "mcp")
+NO_SCREEN = {"--json", "-p", "--print"}
+OPENS = ("agents", "attach", "--resume", "-r", "--continue", "-c")
+CONVERSATION = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
 def run() -> int:
@@ -242,10 +246,10 @@ def _unclear(owner: bring_kept.Owner, about: dict, session: str) -> str:
     known = processes.every()
     if owner[0] not in known:
         return NO_VIEW
-    if seen_in := _another_view(known, tab.program if tab else owner[0], name, session):
+    if seen_in := _another_view(known, {owner[0], tab.program if tab else owner[0]}, (name.casefold(), session, job)):
         return seen_in
     if tab is None:
-        return "" if kind == "bg" and about.get("status") in RUNS else NO_VIEW
+        return "" if kind == "bg" and about.get("status") in RUNS and not about.get("waitingFor") else NO_VIEW
     if tab.unclear or tab.waits:
         return NO_VIEW
     if why := _filled(tab, name):
@@ -261,15 +265,30 @@ def _filled(tab: host_tab.Tab, name: str) -> str:
     return UNSEEN if screen.text is None or screen.doubt else ""
 
 
-def _another_view(known: dict[int, processes.Process], own: int, name: str, session: str) -> str:
-    for pid in known.keys() - {own}:
-        words = host_tab._words(pid)
-        if CLAUDE.fullmatch(known[pid].name) and known[pid].state != "Z" and not any(words) and pid in processes.every():
+def _another_view(known: dict[int, processes.Process], own: set[int], wanted: tuple[str, str, str]) -> str:
+    for pid in known.keys() - own:
+        words = [part for word in " ".join(host_tab._words(pid)).split() for part in (word.split("=", 1) if word.startswith("--") else [word])]
+        shown = host_tab._of_claude(words) or (words if CLAUDE.fullmatch(known[pid].name) else [])
+        if not words and CLAUDE.fullmatch(known[pid].name) and known[pid].state != "Z" and pid in processes.every():
             return NO_VIEW
-        shown = host_tab._of_claude(words)
-        if shown and "--json" not in shown and host_tab._can_show(shown, name, session):
-            return VIEW.format(view=host_tab._view(shown), pid=pid, name="{name}")
+        if shown and _can_show(pid, shown[1:], wanted):
+            return VIEW.format(view=" ".join(["claude", *[word for word in shown[1:] if word in OPENS][:1]]), pid=pid, name="{name}")
     return ""
+
+
+def _can_show(pid: int, words: list[str], wanted: tuple[str, str, str]) -> bool:
+    name, session, job = wanted
+    if next(iter(words), "") in SERVICES or NO_SCREEN & set(words):
+        return False
+    if other := claude.of_process(pid, seen.started(pid) or 0).get("sessionId"):
+        return other == session
+    opens = next((word for word in words if word in OPENS), "")
+    target = next(iter(words[words.index(opens) + 1 :]), "").casefold() if opens else ""
+    if opens == "attach" and target and not target.startswith("-"):
+        return target in name or session.startswith(target) or bool(job) and job.startswith(target)
+    if opens in ("--resume", "-r") and CONVERSATION.fullmatch(target):
+        return bool(job) and target == session
+    return bool(job) or opens in ("agents", "attach")
 
 
 def _marks(owner: bring_kept.Owner) -> list[int]:
