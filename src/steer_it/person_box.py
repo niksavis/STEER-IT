@@ -51,13 +51,23 @@ class Task:
     opened_at: str = ""
     kept: str = ""
     closed: tuple[tuple[str, str], ...] = ()
+    again: int = 0
     key: str = NO_SESSION
     number: int = 0
+    answered: bool = False
 
     @property
     def digest(self) -> str:
-        shown = [self.kind, self.text, self.why, self.commands, self.options, self.recommended, self.record, self.opened_at, self.kept]
+        shown = [self.kind, self.text, self.why, self.commands, self.options, self.recommended, self.record, self.opened_at, self.kept, self.again]
         return hashlib.sha256(json.dumps(shown).encode()).hexdigest()[:32]
+
+    @property
+    def file(self) -> str:
+        return f"{self.number}-{self.digest}.json"
+
+    @property
+    def is_open(self) -> bool:
+        return not self.closed and not self.answered
 
     @property
     def how(self) -> str:
@@ -101,10 +111,14 @@ def make(name: str) -> Path:
     return place
 
 
+def of(tool: str, conversation: str) -> str:
+    return key(tool, conversation) if tool != "codex" else _owned(conversation)
+
+
 def begin(tool: str, conversation: str = "") -> Path:
-    with _locked():
+    with locked():
         _remove_empty()
-        name = key(tool, conversation) if tool != "codex" else _owned(conversation)
+        name = of(tool, conversation)
         taken = tool == "codex" and bool(name) and seen.live(about(name))
         if not name or taken:
             name = key(tool, secrets.token_hex(16))
@@ -116,7 +130,7 @@ def begin(tool: str, conversation: str = "") -> Path:
 
 
 def about(name: str) -> dict:
-    return _json(root() / name / ABOUT)
+    return read(root() / name / ABOUT)
 
 
 def conversations(name: str) -> list[str]:
@@ -130,7 +144,7 @@ def conversations(name: str) -> list[str]:
 def holds(name: str, threads: list[str]) -> None:
     if set(threads) <= set(conversations(name)):
         return
-    with _locked():
+    with locked():
         if saved := about(name):
             before = conversations(name)
             first = not before and len(threads) == 1 and not _owned(threads[0])
@@ -166,7 +180,7 @@ def _renew(name: str) -> None:
                 continue
             _put_down(here / each, raw)
             copied += 1
-        _flush(here)
+        flush(here)
         _drop(before, all_copied=copied == len(every))
 
 
@@ -199,9 +213,9 @@ def _remove_empty() -> None:
 
 
 def tasks(name: str) -> list[Task]:
-    found = (_task(name, place) for place in _files(name))
-    kept = [task for task in found if task]
-    waiting = [task for task in kept if not task.closed] if name.startswith(WALLED) else []
+    given = set(_names(root() / name / GIVEN))
+    kept = [replace(task, answered=task.file in given) for place in _files(name) if (task := _task(name, place))]
+    waiting = [task for task in kept if task.is_open] if name.startswith(WALLED) else []
     beyond = {task.number for task in waiting[MOST_OPEN:]}
     return [task for task in kept if task.number not in beyond]
 
@@ -233,18 +247,24 @@ def _put(name: str, task: Task) -> Task:
 def keep(task: Task, note: str) -> Task:
     if task.closed:
         _has_room(tasks(task.key))
-    return change(task, kept=note, closed=())
+    return change(task, kept=note, closed=(), again=task.again + 1)
 
 
 def _has_room(before: list[Task]) -> None:
-    if sum(not one.closed for one in before) >= MOST_OPEN:
+    if sum(one.is_open for one in before) >= MOST_OPEN:
         raise SourceError(FULL)
 
 
 def change(task: Task, **values: object) -> Task:
-    changed = replace(task, **values)
-    write(root() / task.key / TASKS / f"{task.number}.json", _raw(changed))
-    return changed
+    with hold(task.key):
+        if (root() / task.key / GIVEN / task.file).exists() and not (root() / task.key / READ / task.file).exists():
+            raise SourceError(f"the person answered task {task.number} already. Read the answer first: steer ask --list")
+        return save(replace(task, **values))
+
+
+def save(task: Task) -> Task:
+    write(root() / task.key / TASKS / f"{task.number}.json", _raw(task))
+    return task
 
 
 def close(task: Task, how: str, **more: str) -> Task:
@@ -266,7 +286,7 @@ def line(name: str, text: str) -> str:
 
 def option(text: str) -> str:
     flat = _flat("--options: each option", text)
-    if not _is_plain(flat):
+    if not is_plain(flat):
         raise SourceError("--options holds a text that looks like a secret. Write the option in other words")
     return flat
 
@@ -278,7 +298,7 @@ def _flat(name: str, text: str) -> str:
     return flat
 
 
-def _is_plain(text: str) -> bool:
+def is_plain(text: str) -> bool:
     spoken = SPOKEN.sub("x", text)
     return masked(spoken) == spoken
 
@@ -303,16 +323,16 @@ def is_command(text: object) -> bool:
 def move_old() -> None:
     if not any(each.endswith(".json") for each in _names(root())):
         return
-    with _locked():
+    with locked():
         for each in _names(root()):
             if each.endswith(".json"):
                 _move(root() / each)
 
 
 def _move(place: Path) -> None:
-    found = _json(place)
+    found = read(place)
     session, options = found.get("session"), found.get("choices")
-    texts = tuple(text if _is_plain(text := seen.clean(one["text"], LONGEST)) else safe(text) for one in options if isinstance(one, dict) and isinstance(one.get("text"), str)) if isinstance(options, list) else ()
+    texts = tuple(text if is_plain(text := seen.clean(one["text"], LONGEST)) else safe(text) for one in options if isinstance(one, dict) and isinstance(one.get("text"), str)) if isinstance(options, list) else ()
     good = found.get("recommended")
     name = f"claude-{session}" if session else NO_SESSION
     if "closed_at" not in found and "resolved" not in found and isinstance(text := found.get("question"), str) and (name == NO_SESSION or KEY.fullmatch(name)):
@@ -342,25 +362,27 @@ def _forget(name: str, before: list[Task]) -> None:
 def _raw(task: Task) -> dict:
     return {
         "v": seen.FORMAT, "kind": task.kind, "text": task.text, "why": task.why, "commands": list(task.commands), "options": list(task.options),
-        "recommended": task.recommended, "record": task.record, "opened_at": task.opened_at, "kept": task.kept, "closed": dict(task.closed),
+        "recommended": task.recommended, "record": task.record, "opened_at": task.opened_at, "kept": task.kept, "again": task.again, "closed": dict(task.closed),
     }
 
 
 def _task(name: str, place: Path) -> Task | None:
-    found = _json(place)
+    found = read(place)
     texts = {field: seen.clean(value, LONGEST) if isinstance(value := found.get(field), str) else "" for field in ("text", "why", "record", "opened_at", "kept")}
     commands, options, good, closed = found.get("commands"), found.get("options"), found.get("recommended"), found.get("closed")
-    kind = found.get("kind")
+    kind, again = found.get("kind"), found.get("again", 0)
     if kind not in (DO, ANSWER, DECIDE) or not texts["text"] or texts["record"] and not RECORD.fullmatch(texts["record"]):
         return None
     if not isinstance(commands, list) or len(commands) > MOST_COMMANDS or not all(map(is_command, commands)) or commands and kind != DO:
         return None
     if not isinstance(options, list) or not all(isinstance(one, str) and seen.clean(one, LONGEST) for one in options) or (len(options) in OPTIONS) != (kind == DECIDE) or options and kind != DECIDE:
         return None
+    if type(again) is not int:
+        return None
     if good is not None and (type(good) is not int or not 1 <= good <= len(options)):
         return None
     ended = tuple((str(field), seen.clean(value, LONGEST)) for field, value in closed.items() if isinstance(value, str)) if isinstance(closed, dict) else ()
-    return Task(kind, commands=tuple(commands), options=tuple(seen.clean(one, LONGEST) for one in options), recommended=good, closed=ended, key=name, number=int(place.stem), **texts)
+    return Task(kind, commands=tuple(commands), options=tuple(seen.clean(one, LONGEST) for one in options), recommended=good, closed=ended, again=again, key=name, number=int(place.stem), **texts)
 
 
 def _files(name: str) -> list[Path]:
@@ -379,7 +401,7 @@ def _names(folder: Path) -> list[str]:
         return []
 
 
-def _json(place: Path) -> dict:
+def read(place: Path) -> dict:
     try:
         found = json.loads(_bytes(place))
     except (OSError, ValueError, RecursionError):
@@ -400,7 +422,7 @@ def _bytes(place: Path) -> bytes:
 
 def write(place: Path, record: dict, once: bool = False) -> bool:
     is_new = _put_down(place, json.dumps(record, sort_keys=True).encode(), once)
-    _flush(place.parent)
+    flush(place.parent)
     return is_new
 
 
@@ -424,7 +446,7 @@ def _put_down(place: Path, raw: bytes, once: bool = False) -> bool:
         part.unlink(missing_ok=True)
 
 
-def _flush(folder: Path) -> None:
+def flush(folder: Path) -> None:
     handle = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
         os.fsync(handle)
@@ -448,7 +470,24 @@ def _moment(text: str) -> datetime | None:
 
 
 @contextlib.contextmanager
-def _locked() -> Iterator[None]:
+def hold(name: str, waits: bool = True) -> Iterator[bool]:
+    handle = os.open(root() / name / READ / LOCK, os.O_RDWR | os.O_CREAT | SAFE, 0o600)
+    try:
+        yield _takes(handle, waits)
+    finally:
+        os.close(handle)
+
+
+def _takes(handle: int, waits: bool) -> bool:
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | (0 if waits else fcntl.LOCK_NB))
+    except BlockingIOError:
+        return False
+    return True
+
+
+@contextlib.contextmanager
+def locked() -> Iterator[None]:
     seen._private(root())
     handle = os.open(root() / LOCK, os.O_RDWR | os.O_CREAT | SAFE, 0o600)
     try:

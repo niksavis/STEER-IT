@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from steer_it import ask_box, caller, person_box, role_holder, seen
+from steer_it import ask_box, caller, person_answer, person_box, role_holder, seen
 from steer_it.person_box import ANSWER, CLOSED, DECIDE, DO, LONGEST, NO_SESSION, REPLACED, SAID, WITHDRAWN, Task
 from steer_it.report import RECORD
 from steer_it.session import SourceError
@@ -21,11 +21,14 @@ TAKEN = ""
 CURLY = chr(0x2019)
 START = ",;:()[]{}\"'`*"
 END = START + "!." + chr(0x2026)
+NOT_YET = "No answer yet. To go on waiting, run steer ask --wait again. The open tasks:"
+REMOVED = "The person closed it without an answer."
 NO_BOX = "this session has no task box. STEER-IT opens one when it starts a session: steer start --tool codex, or steer start NAME --tool copilot"
 FLAGS = {
     "--question": ("--record", "--options", "--recommend", "--why"),
     "--do": ("--command", "--why"),
     "--list": (),
+    "--wait": (),
     "--keep": ("--note",),
     "--close": ("--note",),
     "--resolve": ("--words",),
@@ -44,7 +47,7 @@ class Asker:
 
 def run(
     record: str | None, question: str | None, options: str | None, recommend: str | None, resolve: str | None, words: str | None, withdraw: str | None,
-    do: str | None, shell: list[str] | None, why: str | None, listed: bool, keep: int | None, close: int | None, note: str | None, as_json: bool,
+    do: str | None, shell: list[str] | None, why: str | None, listed: bool, waits: bool, keep: int | None, close: int | None, note: str | None, as_json: bool,
 ) -> int:
     given = {"--record": record, "--options": options, "--recommend": recommend, "--why": why, "--command": shell, "--note": note, "--words": words}
     actions: dict[str, tuple[object, Callable[[Asker], tuple[str, list[Task]]]]] = {
@@ -52,7 +55,7 @@ def run(
         "--withdraw": (withdraw, lambda asks: _withdraw(asks, withdraw or "")),
         "--question": (question, lambda asks: _open(asks, question or "", options, recommend, why, record)),
         "--do": (do, lambda asks: _do(asks, do or "", shell or [], why)),
-        "--list": (listed or None, _list),
+        **{name: (value or None, lambda asks: ("", [])) for name, value in (("--list", listed), ("--wait", waits))},
         "--keep": (keep, lambda asks: _keep(asks, keep or 0, note or "")),
         "--close": (close, lambda asks: _close(asks, close or 0, note or "")),
     }
@@ -62,12 +65,26 @@ def run(
             raise SourceError(f"{action} does not take {', '.join(extra)}. See steer ask --help")
         asks = find()
         person_box.move_old()
-        said, tasks = actions[action][1](asks)
-        print(json.dumps({"version": FORMAT, "tasks": [_as_json(task) for task in tasks]}) if as_json else said)
+        if listed or waits:
+            _read(asks, waits, as_json)
+        else:
+            _print(*actions[action][1](asks), as_json)
     except (SourceError, OSError) as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
     return 0
+
+
+def _read(asks: Asker, waits: bool, as_json: bool) -> None:
+    in_time = not waits or person_answer.wait(asks.box)
+    with person_answer.reading(asks.box) as answers:
+        still = [task for task in person_box.tasks(asks.box) if task.is_open]
+        rows = [*map(_answered, answers), *([] if in_time or answers else [NOT_YET]), *map(_told, still)]
+        _print("\n".join(rows) or "No open task for the person.", [*answers, *still], as_json)
+
+
+def _print(said: str, tasks: list[Task], as_json: bool) -> None:
+    print(json.dumps({"version": FORMAT, "tasks": [_as_json(task) for task in tasks]}) if as_json else said, flush=True)
 
 
 def find() -> Asker:
@@ -90,7 +107,7 @@ def lines(now: datetime | None = None) -> list[str]:
         return []
     _move_old()
     moment = now or seen.now()
-    every = [task for task in person_box.every() if not task.closed]
+    every = [task for task in person_box.every() if task.is_open]
     own = [task for task in every if asks.person or task.key in asks.boxes()]
     asked, others = [task for task in own if task.asks], len(every) - len(own)
     fresh, old = [_label(task) for task in asked if task.age(moment) < OLD], [_label(task) for task in asked if task.age(moment) >= OLD]
@@ -111,7 +128,7 @@ def open_by() -> dict[str, tuple[str, float | None]]:
     _move_old()
     asked: dict[str, list[tuple[float | None, str]]] = {}
     for task in person_box.every():
-        if task.asks and not task.closed:
+        if task.asks and task.is_open:
             for conversation in person_box.conversations(task.key):
                 asked.setdefault(conversation, []).append((task.at(), person_box.safe(task.text)))
     return {session: _oldest(each) for session, each in asked.items()}
@@ -168,13 +185,9 @@ def _do(asks: Asker, text: str, commands: list[str], why: str | None) -> tuple[s
 def _replace(asks: Asker, made: Task, is_older: Callable[[Task], bool]) -> None:
     for name in asks.boxes() if made.record else ():
         for task in person_box.tasks(name):
-            if task.record == made.record and not task.closed and is_older(task):
-                person_box.close(task, REPLACED)
-
-
-def _list(asks: Asker) -> tuple[str, list[Task]]:
-    found = [task for task in person_box.tasks(asks.box) if not task.closed]
-    return "\n".join(map(_told, found)) or "No open task for the person.", found
+            if task.record == made.record and task.is_open and is_older(task):
+                with contextlib.suppress(SourceError):
+                    person_box.close(task, REPLACED)
 
 
 def _keep(asks: Asker, number: int, note: str) -> tuple[str, list[Task]]:
@@ -235,12 +248,12 @@ def _withdraw(asks: Asker, record: str) -> tuple[str, list[Task]]:
 
 def _found(boxes: list[str], record: str) -> list[Task]:
     _checked(record)
-    newest = [max(asked, key=lambda task: (not task.closed, task.at() or 0.0, task.number)) for name in boxes if (asked := [task for task in person_box.tasks(name) if task.asks and task.record == record])]
+    newest = [max(asked, key=lambda task: (task.is_open, task.at() or 0.0, task.number)) for name in boxes if (asked := [task for task in person_box.tasks(name) if task.asks and task.record == record])]
     waits = [task for task in newest if task.how in ("", SAID)]
     if not waits:
         raise SourceError(f"there is no open question for {record}. steer status names the open ones")
-    waits.sort(key=lambda task: (not task.closed, task.at() or 0.0, task.number), reverse=True)
-    return [task for task in waits if not task.closed] or waits[:1]
+    waits.sort(key=lambda task: (task.is_open, task.at() or 0.0, task.number), reverse=True)
+    return [task for task in waits if task.is_open] or waits[:1]
 
 
 def _checked(record: str) -> None:
@@ -253,6 +266,17 @@ def _as_json(task: Task) -> dict:
         "number": task.number, "kind": task.kind, "text": task.text, "why": task.why, "commands": list(task.commands), "options": list(task.options),
         "recommended": task.recommended, "record": task.record, "opened_at": task.opened_at, "kept": task.kept, "closed": dict(task.closed),
     }
+
+
+def _answered(task: Task) -> str:
+    said = dict(task.closed)
+    answer = {
+        person_answer.CHOSEN: f"Answer: option {said['option']}, {said['text']}",
+        person_answer.WORDS: f"Answer: {said['text']}",
+        person_answer.DONE: "Answer: done.",
+        person_answer.REMOVED: REMOVED,
+    }[said["answer"]]
+    return f"The person answered your task {task.number} in STEER-IT. Task: {task.text}{f' ({task.record})' if task.record else ''} {answer}"
 
 
 def _told(task: Task) -> str:
