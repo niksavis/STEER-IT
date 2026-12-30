@@ -8,7 +8,7 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from steer_it import bring, bring_kept, claude, hook, host_tab, idle, mail, mail_command, own_text, person_answer, person_box, processes, role_holder, room, seen
+from steer_it import bring, bring_kept, claude, hook, host_tab, idle, mail, mail_command, own_box, own_text, person_answer, person_box, processes, role_holder, room, seen
 from steer_it.session import SourceError, private, state_folder
 
 FOLDER = idle.BRING
@@ -112,8 +112,7 @@ def _look(owner: bring_kept.Owner, told: dict[str, str] | None = None) -> tuple[
 def _notice(owner: bring_kept.Owner) -> tuple[str, float]:
     about = claude.of_process(owner[0], owner[1])
     kept, now = _rested(bring_kept.read(owner), about), time.monotonic()
-    entry = role_holder.who(owner[:2]) or {}
-    found = person_answer.unread(person_box.key(bring_kept.TOOL, entry.get("conversation") or kept.session))
+    found = person_answer.unread(own_box.of(owner[:2], kept.session))
     if not found:
         return "", SELDOM
     ready = [task.file for task, answer in found if answer.is_ready()]
@@ -265,9 +264,8 @@ def _is_seen_elsewhere(own: int, name: str, session: str) -> bool:
 def _marks(owner: bring_kept.Owner) -> list[int]:
     boxes = mail._boxes()
     folders = [boxes / name / part for name in mail._names(boxes) for part in ("out", "in")]
-    session = bring_kept.read(owner).session
-    box = person_box.root() / f"{bring_kept.TOOL}-{session}"
-    return [mail._changed(each) for each in (*folders, bring_kept.place(owner), room.place(), *((box / person_box.GIVEN, box / person_box.READ) if session else ()))]
+    answers = [person_box.root() / name / part for name in person_box.keys() for part in (person_box.GIVEN, person_box.READ)]
+    return [mail._changed(each) for each in (*folders, bring_kept.place(owner), room.place(), *answers)]
 
 
 def _change(owner: bring_kept.Owner, work: Callable[[bring.Kept], bring.Kept]) -> bring.Kept:

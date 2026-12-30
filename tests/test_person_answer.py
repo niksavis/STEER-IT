@@ -85,7 +85,7 @@ class Give(Answers):
         self.assertEqual((question.lines(), question.open_by()), ([], {}))
         for words in (("--close", "1", "--note", "x"), ("--keep", "1", "--note", "x"), ("--withdraw", "ws-1")):
             with self.subTest(words):
-                self.assertIn("steer ask --list", self.ask(*words, code=1))
+                self.assertIn("steer ask --wait", self.ask(*words, code=1))
         self.ask("--question", "Which other name?", "--record", "ws-1")
         self.later()
         self.assertIn("Answer: plum", self.ask("--list"))
@@ -112,6 +112,7 @@ class Read(Answers):
         person_give.give(person_box.add(FIG, ASKED), CHOSEN, 2)
         person_box.add(FIG, Task(DO, "Restart it"))
         self.later(4)
+        self.assertEqual([(task["number"], task["closed"]) for task in json.loads(self.ask("--list", "--json"))["tasks"]], [(1, {}), (2, {})])
         self.assertNotIn("answered", self.ask("--list"))
         self.later(1)
         self.assertEqual(self.ask("--list"), "The person answered your task 1 in STEER-IT. Task: When does the restart run? Answer: option 2, After the release\n2  do: Restart it\n")
@@ -142,6 +143,12 @@ class Read(Answers):
         person_give.give(asked, CHOSEN, 2)
         self.later()
         self.ask("--list")
+        self.assertRaisesRegex(SourceError, "read this answer already", person_give.take_back, asked)
+
+    def test_a_receipt_that_is_a_dead_link_counts_as_read(self):
+        asked = person_box.add(FIG, ASKED)
+        person_give.give(asked, CHOSEN, 1)
+        os.symlink("nowhere", person_box.root() / FIG / person_box.READ / asked.file)
         self.assertRaisesRegex(SourceError, "read this answer already", person_give.take_back, asked)
 
     def test_an_answer_that_was_taken_back_is_never_read_and_the_task_waits_again(self):
@@ -178,12 +185,21 @@ class Read(Answers):
 
     def test_a_damaged_or_wrong_answer_file_is_never_an_answer(self):
         asked = person_box.add(FIG, ASKED)
-        for damaged in ({}, {"how": DONE}, {"option": 3}, {"option": True}, {"text": 5}, {"at": "now"}, {"how": []}):
+        for damaged in ({}, {"how": DONE}, {"option": 3}, {"option": True}, {"text": 5}, {"at": "now"}, {"at": float("nan")}, {"at": 1e300}, {"at": -1}, {"how": []}):
             with self.subTest(damaged):
                 place = self.root / FIG / person_box.GIVEN / asked.file
                 place.write_text(json.dumps({"v": 1, "how": CHOSEN, "option": 1, "text": "Now", "at": 1.0, **damaged} if damaged else []))
                 self.assertEqual(person_answer.unread(FIG), [])
+                self.assertRegex(self.ask("--list"), "When does the restart run\\?(.|\n)*cannot be read. To ask again, run steer ask --keep 1 --note TEXT")
                 place.unlink()
+
+    def test_a_task_with_a_damaged_answer_can_be_asked_again_or_closed(self):
+        for words, is_open in ((("--keep", "1", "--note", "Again"), True), (("--close", "2", "--note", "Not needed"), False)):
+            asked = person_box.add(FIG, ASKED)
+            (self.root / FIG / person_box.GIVEN / asked.file).write_text("{")
+            self.ask(*words)
+            self.assertEqual(next(task for task in person_box.tasks(FIG) if task.number == asked.number).is_open, is_open)
+            self.assertNotIn("cannot be read", self.ask("--list"))
 
     def test_a_process_that_ends_while_it_reads_leaves_the_lock_free_and_the_answer_unread(self):
         asked = person_box.add(FIG, ASKED)
@@ -210,6 +226,14 @@ class Wait(Answers):
         asked, began = person_box.add(FIG, ASKED), self.now
         self.assertIn("option 1, Now", self.wait(lambda: None, lambda: person_give.give(asked, CHOSEN, 1)))
         self.assertEqual((self.now - began).total_seconds(), 7)
+
+    def test_a_second_answer_that_is_not_ready_yet_stays_an_open_task_in_the_output(self):
+        first, second = person_box.add(FIG, ASKED), person_box.add(FIG, Task(ANSWER, "Which name?"))
+        said = self.wait(lambda: person_give.give(first, CHOSEN, 1), lambda: None, lambda: None, lambda: person_give.give(second, WORDS, text="plum"))
+        self.assertIn("option 1, Now", said)
+        self.assertIn("2  answer: Which name?", said)
+        self.assertNotIn("plum", said)
+        self.assertIn("Answer: plum", self.wait())
 
     def test_an_answer_that_is_taken_back_in_time_does_not_end_it(self):
         asked = person_box.add(FIG, ASKED)
