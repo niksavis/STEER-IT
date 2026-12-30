@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from steer_it import bring, entries, idle, seen
+from steer_it import bring, entries, idle, room, seen
 from steer_it.session import SourceError
 
 HOLDS = "{name} got {most} messages from {sender}, and that is the limit until the person writes to {name} or lets it go on in the cockpit. This one is stored and waits for that, so do not send it again"
@@ -26,6 +26,6 @@ def full(name: str, sender: str) -> str:
     try:
         entry = entries.read(name) or {}
         process = entry.get("process") if entry.get("tool") == TOOL else None
-        return holds(name, sender) if process and sender in read((process["pid"], process["began"], TOOL)).stopped() else ""
+        return holds(name, sender) if process and sender in read((process["pid"], process["began"], TOOL)).stopped() and not room.left(name, sender) else ""
     except (SourceError, OSError):
         return ""

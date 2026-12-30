@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from steer_it import appoint, asked, boxes, caller, claude, delivery, entries, half_way, host_tab, idle, job_count, json_answer, lifecycle, move, other_list, own_tab, processes, readers, ready, resolver, role, role_holder, seat, seen, start_values, take_over, turn_end
+from steer_it import appoint, asked, background_list, boxes, caller, claude, delivery, entries, half_way, host_tab, idle, job_count, json_answer, lifecycle, move, other_list, own_tab, processes, readers, ready, resolver, role, role_holder, seat, seen, start_values, take_over, turn_end
 from steer_it.session import Group, OnlyPerson, Session, SourceError, environment, state_folder, tokens
 
 FOLDER = half_way.FOLDER
@@ -439,7 +439,10 @@ def _and_its_mail(count: int | None) -> str:
 
 def _entry(name: str, pid: int, began: str) -> dict | None:
     held = role_holder.who((pid, int(began)))
-    if held is None and _known(name, kept := entries.read(name)) == entries.RUNS and kept["process"]["pid"] == pid:
+    kept = entries.read(name) if held is None else held
+    if background_list.is_kind(kept):
+        return None
+    if held is None and _known(name, kept) == entries.RUNS and kept["process"]["pid"] == pid:
         raise SourceError(f"{name} did not restart: its process {pid} does not show the conversation {kept['conversation']}, so it holds no role. End it in its tab first, then run: steer restart {shlex.quote(name)}")
     if held and held["name"] != name:
         known = shlex.quote(held["name"])
@@ -456,7 +459,7 @@ def _known(name: str, kept: dict | None) -> str:
 
 def _ended(name: str) -> dict | None:
     kept = entries.read(name)
-    if _known(name, kept) != entries.ENDED or not kept["conversation"] or kept["tool"] != "claude":
+    if background_list.is_kind(kept) or _known(name, kept) != entries.ENDED or not kept["conversation"] or kept["tool"] != "claude":
         return None
     return None if shown_as(kept) else kept
 
@@ -771,7 +774,7 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
             opened = move._go_on(session, before, "" if person else then, then) if why else ""
         if not person:
             _by_an_agent(session.id)
-        more = [*([f"This still runs after the end: {_listed(map(_shown, left))}."] if left else []), *_came_back(session)]
+        more = [*([f"This still runs after the end: {_listed(map(_shown, left))}."] if left else []), *_came_back(session), *filter(None, [background_list.goes_on(name, session.id)])]
         if offer.attach_id and (wakes := _opens_in(opened, session.folder)) != offer.opens_in:
             raise _other_mode(name, offer.opens_in, wakes, more)
     json_answer.found(name, session.id)
@@ -879,6 +882,7 @@ def _listed_as(offer: Offer, session: move.Offer) -> Iterator[Callable[[], entri
     if known:
         ticket = entries.again(session.name, **values, role=offer.role)
     else:
+        background_list.end(session.name)
         ticket = entries.add(session.name, tool="claude", role=offer.role, **values)
     try:
         start_values.taken(session.id, [session.pid, session.began], offer.role, list(session.options))

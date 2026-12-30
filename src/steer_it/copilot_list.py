@@ -2,7 +2,7 @@ import os
 import sys
 from collections.abc import Callable
 
-from steer_it import boxes, copilot, entries, seen
+from steer_it import background_list, boxes, copilot, entries, seen
 from steer_it.session import SourceError, checked_name
 
 TOOL = "copilot"
@@ -66,6 +66,7 @@ def _never_began(name: str) -> str | None:
 
 
 def _enter(name: str, conversation: str, instead: str | None = None) -> tuple[str, int]:
+    background_list.end(name)
     entry = entries.enter(*entries.add(name, tool=TOOL, folder=os.getcwd(), instead=instead, start=_here(), conversation=conversation))
     return entry["name"], entry["number"]
 

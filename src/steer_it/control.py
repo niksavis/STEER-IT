@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TextIO
 
-from steer_it import caller, claude, codex, copilot, copilot_list, engine, half_way, herdr, json_answer, lifecycle, resolver, restart, role, role_choice, role_holder, seen, start_values, still_runs, tracker, up_tab, wall
+from steer_it import background_list, caller, claude, codex, copilot, copilot_list, engine, half_way, herdr, json_answer, lifecycle, resolver, restart, role, role_choice, role_holder, room, seen, start_values, still_runs, tracker, up_tab, wall
 from steer_it.session import FULL_ACCESS, LOOK, NAMES, OnlyPerson, SourceError, WrongUse, check_state_folder, private, prompt_text, state_folder
 
 DRIVERS = {"claude": claude, "codex": codex, "copilot": copilot}
@@ -227,7 +227,8 @@ def _start_one(name: str | None, tool: str, sandbox: str | None, task: dict[str,
     begin = _action(tool, "start")
     given = task.get("role")
     kind = given or task.get("agent")
-    task = role.task(tool, task)
+    task, leads = role.task(tool, task), tool == "claude" and bool(name) and str(kind or "").casefold() == seen.ORCHESTRATOR.casefold()
+    task = role.takes_messages(task) if leads else task
     prompt = task.get("prompt")
     if tool == "claude" and name:
         _clear(tool, name)
@@ -245,6 +246,8 @@ def _start_one(name: str | None, tool: str, sandbox: str | None, task: dict[str,
             _write(log, "start", tool, session, kind, name)
             if tool == "claude":
                 role_holder.begins(kind, session)
+            if leads and name:
+                background_list.begin(name, session)
             if tool == "claude" and name:
                 start_values.started(name, session, given, task)
             _end_kept(prompt)
@@ -447,11 +450,14 @@ def _stop(name: str, tool: str, reason: str | None = None) -> None:
         herdr.close(tab)
         tab, name = None, session or name
         end = _patient(end) if not session or codex.saved(session) else _ended
+    holder = room.before_a_stop()
     with _event_log() as log:
         ended = end(name)
         _write(log, "stop", tool, ended, said=said)
+    room.stopped(holder, name, ended, tool)
     if tool == "claude":
         half_way.forget(ended)
+        background_list.end(name)
     if tab:
         herdr.close(tab)
     if tool == "codex":

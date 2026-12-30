@@ -4,11 +4,11 @@ import os
 import sys
 import time
 from collections import Counter
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from steer_it import bring, bring_kept, claude, hook, host_tab, idle, mail, mail_command, own_box, own_text, person_answer, person_box, processes, role_holder, seen
+from steer_it import bring, bring_kept, claude, hook, host_tab, idle, mail, mail_command, own_box, own_text, person_answer, person_box, processes, role_holder, room, seen
 from steer_it.session import SourceError, private, state_folder
 
 FOLDER = idle.BRING
@@ -134,8 +134,9 @@ def _messages(owner: bring_kept.Owner, told: dict[str, str] | None) -> tuple[str
     name, number, rules = entry["name"], entry["number"], mail_command.RULES
     about = claude.of_process(owner[0], owner[1])
     unread = mail.waiting(name, number, rules)
-    kept, now = _rested(_holds(owner, unread), about), time.monotonic()
-    new, again, reasons = _sorted(name, unread, kept, now)
+    roomy = room.senders(name, {mail.writer(one) for one in unread})
+    kept, now = _rested(_holds(owner, unread, roomy), about), time.monotonic()
+    new, again, reasons = _sorted(name, unread, kept, roomy)
     due, wait, why = new or again, _pause(new, again, kept, now), ""
     if due and not wait:
         why = _unclear(owner, about, kept.session).format(name=name)
@@ -145,24 +146,30 @@ def _messages(owner: bring_kept.Owner, told: dict[str, str] | None) -> tuple[str
     _says(name, number, unread, reasons | (dict.fromkeys(_keys([*new, *again]), why) if why else {}), {} if told is None else told)
     if wait:
         return "", wait
-    handed, _, _ = mail.bring(name, number, rules, _keys(_within(due, kept)))
+    paid, counted = _within(due, kept, roomy)
+    if paid and not room.take(name, mail.writer(paid[0]), len(paid)):
+        return "", FIRST_AGAIN
+    handed, _, _ = mail.bring(name, number, rules, _keys([*paid, *counted]))
+    if unused := _keys(paid) - _keys(handed):
+        room.put_back(len(unused))
     if not handed:
         return "", FIRST_AGAIN
-    kept = _change(owner, lambda found: _rested(found, about).woken(now, map(mail.writer, handed)).gave(_keys(handed), _keys(unread)))
+    against = [mail.writer(one) for one in handed if one.message["id"] not in _keys(paid)]
+    kept = _change(owner, lambda found: _rested(found, about).woken(now, against).gave(_keys(handed), _keys(unread)))
     return f"{bring.ASKS if kept.asks() else bring.FOLLOW}\n\n{mail.together(handed)}", 0.0
 
 
-def _holds(owner: bring_kept.Owner, unread: list[mail.Handed]) -> bring.Kept:
-    kept, writers = bring_kept.read(owner), {mail.writer(one) for one in unread}
+def _holds(owner: bring_kept.Owner, unread: list[mail.Handed], roomy: Mapping[str, int]) -> bring.Kept:
+    kept, writers = bring_kept.read(owner), {mail.writer(one) for one in unread} - roomy.keys()
     return kept if kept.holds(writers) == kept else _change(owner, lambda found: found.holds(writers))
 
 
-def _sorted(name: str, unread: list[mail.Handed], kept: bring.Kept, now: float) -> tuple[list[mail.Handed], list[mail.Handed], dict[str, str]]:
+def _sorted(name: str, unread: list[mail.Handed], kept: bring.Kept, roomy: Mapping[str, int]) -> tuple[list[mail.Handed], list[mail.Handed], dict[str, str]]:
     brought = [one for one in unread if one.how == mail.MAYBE_SEEN]
     reasons = dict.fromkeys(_keys(brought), NO_TURN.format(name=name))
     groups = []
     for group in ([one for one in unread if one.how != mail.MAYBE_SEEN], [one for one in brought if kept.may_come_again(one.message["id"])]):
-        stopped = _stopped(name, group, kept.stopped())
+        stopped = _stopped(name, group, kept.stopped() - roomy.keys())
         reasons |= {one.message["id"]: stopped[mail.writer(one)] for one in group if mail.writer(one) in stopped}
         groups.append([one for one in group if mail.writer(one) not in stopped])
     return groups[0], groups[1], reasons
@@ -175,15 +182,18 @@ def _pause(new: list[mail.Handed], again: list[mail.Handed], kept: bring.Kept, n
     return max(0.0, rest, kept.row_ends(now) - now)
 
 
-def _within(due: list[mail.Handed], kept: bring.Kept) -> list[mail.Handed]:
+def _within(due: list[mail.Handed], kept: bring.Kept, roomy: Mapping[str, int]) -> tuple[list[mail.Handed], list[mail.Handed]]:
     counts: Counter[str] = Counter()
-    found = []
+    paid: list[mail.Handed] = []
+    counted: list[mail.Handed] = []
     for one in due:
         sender = mail.writer(one)
-        counts[sender] += 1
-        if counts[sender] <= kept.room(sender):
-            found.append(one)
-    return found
+        if len(paid) < roomy.get(sender, 0):
+            paid.append(one)
+        elif counts[sender] < kept.room(sender):
+            counts[sender] += 1
+            counted.append(one)
+    return paid, counted
 
 
 def _keys(found: list[mail.Handed]) -> set[str]:
@@ -255,7 +265,7 @@ def _marks(owner: bring_kept.Owner) -> list[int]:
     boxes = mail._boxes()
     folders = [boxes / name / part for name in mail._names(boxes) for part in ("out", "in")]
     answers = [person_box.root() / name / part for name in person_box.keys() for part in (person_box.GIVEN, person_box.READ)]
-    return [mail._changed(each) for each in (*folders, bring_kept.place(owner), *answers)]
+    return [mail._changed(each) for each in (*folders, bring_kept.place(owner), room.place(), *answers)]
 
 
 def _change(owner: bring_kept.Owner, work: Callable[[bring.Kept], bring.Kept]) -> bring.Kept:
