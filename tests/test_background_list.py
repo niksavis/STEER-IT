@@ -130,16 +130,19 @@ class Starts(Background):
     def waits(self, given: dict) -> bool:
         return "mail wait" in (given.get("hooks") or "") and bring.TOLD in (given.get("system") or "")
 
-    def test_a_named_orchestrator_of_claude_code_takes_messages(self) -> None:
-        one = self.session("oak")
-        given = self.start("CHIEF", role="orchestrator")
-        self.assertTrue(self.waits(given))
-        self.assertEqual(self.who(one), ("CHIEF", "oak"))
-        self.assertIn("Stop", json.loads(given["hooks"]))
+    def test_a_named_orchestrator_or_worker_of_claude_code_takes_messages(self) -> None:
+        for number, task in enumerate(({"role": "orchestrator"}, {"role": "worker"}, {"role": "Worker"}, {"agent": "worker"})):
+            with self.subTest(task=task):
+                one = self.session("oak")
+                given = self.start(f"W{number}", **task)
+                self.assertTrue(self.waits(given))
+                self.assertEqual(self.who(one), (f"W{number}", "oak"))
+                self.assertIn("Stop", json.loads(given["hooks"]))
+                self.end(one)
 
     def test_each_other_claude_code_session_hears_answers_and_gets_no_box(self) -> None:
         one = self.session("oak")
-        for task in ({}, {"agent": "gardener"}, {"role": "reviewer"}, {"role": "worker"}, {"role": "overseer"}):
+        for task in ({}, {"agent": "gardener"}, {"role": "reviewer"}, {"role": "overseer"}):
             with self.subTest(task=task):
                 given = self.start("W1", **task)
                 commands = {event: [hook["command"] for each in entries for hook in each["hooks"]] for event, entries in json.loads(given["hooks"]).items()}
@@ -152,7 +155,7 @@ class Starts(Background):
 
     def test_no_other_start_takes_messages(self) -> None:
         one = self.session("oak")
-        for name, tool, task in (("W1", "claude", {}), (None, "claude", {"role": "orchestrator"}), ("CHIEF", "copilot", {"role": "orchestrator"})):
+        for name, tool, task in (("W1", "claude", {}), (None, "claude", {"role": "orchestrator"}), (None, "claude", {"role": "worker"}), ("W1", "codex", {"role": "worker"}), ("CHIEF", "copilot", {"role": "orchestrator"})):
             with self.subTest(name=name, tool=tool):
                 self.assertFalse(self.waits(self.start(name, tool, **task)))
                 self.assertIsNone(self.who(one))

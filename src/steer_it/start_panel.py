@@ -42,6 +42,9 @@ HINTS = {
     COMPACT: "Left and right choose, or type a number of tokens such as 200k. The tool shortens its memory at this size.",
     ACCESS: "Left and right choose. Full access runs everything without asking you.",
 }
+WOKEN = "Other sessions can send it messages, and these can start its work."
+WRITTEN_TO = "Other sessions can send it messages, but these do not start its work."
+ALONE = "Only you give it work: other sessions cannot send it messages."
 START, CANCEL = "start", "cancel"
 ESCAPE = "\x1b"
 TAB, BACK_TAB = "\t", "\x1b[Z"
@@ -139,6 +142,13 @@ class Plan:
     @property
     def saves(self) -> bool:
         return self.role in FIXED_NAMES and not self.record
+
+    def reach(self) -> str:
+        if self.tool == terminal.TERMINAL or self.held or self.error:
+            return ""
+        if self.tool == "copilot":
+            return WRITTEN_TO
+        return WOKEN if self.tool == "claude" and self.role in (WORKER, ORCHESTRATOR) else ALONE
 
     def said(self) -> str:
         if self.tool == terminal.TERMINAL and not self.error:
@@ -450,12 +460,14 @@ class Panel:
         style = ERROR if plan.error else FOCUSED if plan.held else ERROR if plan.full else ""
         inner = columns - 6
         said = [line.text.strip() for line in cockpit.told_lines(fitted(plan.said(), inner - 2, SAID_LINES), inner, SAID_LINES)]
+        reach = [f"  {line.text.strip()}" for line in cockpit.told_lines(plan.reach(), inner, 2)] if plan.reach() else []
         hints = self._hints(columns - width - 4 if beside else columns - LABEL_WIDTH - 4)
         below = [] if beside else hints[1:2]
         for field in (ACCESS, COMPACT, EFFORT, MODEL):
-            if field in fields and len(fields) + len(said) + len(below) > rows and self._quiet(field, plan):
+            if field in fields and len(fields) + len(said) + len(reach) + len(below) > rows and self._quiet(field, plan):
                 fields.remove(field)
-        below = below if len(fields) + len(said) + len(below) <= rows else []
+        below = below if len(fields) + len(said) + len(reach) + len(below) <= rows else []
+        reach = reach if len(fields) + len(said) + len(reach) <= rows else []
         while len(fields) + len(said) + len(below) > rows:
             spare = [field for field in fields if field != self.focus and not (field == ACCESS and plan.full)]
             if len(said) > 1:
@@ -468,10 +480,10 @@ class Panel:
         for field in fields:
             left.append(self._field(field, plan, width))
             left += [Line(f"{'':{LABEL_WIDTH + 2}}{line.text}", PLACEHOLDER) for line in below] if field == self.focus else []
-        free = rows - len(left) - len(said)
+        free = rows - len(left) - len(said) - len(reach)
         lead = [Line("")] if free > 0 else []
         gap = [Line("")] if free > 1 else []
-        lines = [*lead, *left, *gap, *(Line(f"  {text}", style) for text in said)]
+        lines = [*lead, *left, *gap, *(Line(f"  {text}", style) for text in said), *(Line(text, PLACEHOLDER) for text in reach)]
         if beside:
             lines += [Line("")] * (min(len(hints) + len(lead), rows) - len(lines))
             for place, hint in enumerate(hints[: rows - len(lead)]):
