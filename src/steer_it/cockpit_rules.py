@@ -5,6 +5,7 @@ from collections.abc import Callable
 from typing import NamedTuple
 
 QUIET_FOR = 10.0
+TAB_RESTS_FOR = 300.0
 HOLD_BACK_FOR = 2.0
 STAYS_FOR = 3.0
 START_WITHIN = 1.0
@@ -12,7 +13,7 @@ ANSWER_WITHIN = 4.0
 MOST = 5
 MOST_WITHIN = 10.0
 STILL_WORK = ("\x1b", "q")
-KEY, BOX, DOCKED, SMALL, KEYBOARD, ANOTHER, LIMIT, LATE, GONE, UNSURE = "key", "box", "docked", "small", "keyboard", "another", "limit", "late", "gone", "unsure"
+KEY, BOX, DOCKED, SMALL, KEYBOARD, ANOTHER, LIMIT, LATE, GONE, UNSURE, TAB = "key", "box", "docked", "small", "keyboard", "another", "limit", "late", "gone", "unsure", "tab"
 
 
 class Refusal(NamedTuple):
@@ -25,6 +26,7 @@ class Place(NamedTuple):
     docked: bool = False
     small: bool = False
     keyboard_here: bool | None = True
+    tab_rests: float | None = None
 
 
 class Shown(NamedTuple):
@@ -64,15 +66,18 @@ class Rules:
         if self.drawn_at == math.inf:
             self.drawn_at = now
 
-    def busy(self, place: Place, now: float) -> Refusal | None:
+    def busy(self, place: Place, now: float, behind_a_tab: bool = False) -> Refusal | None:
+        in_a_tab = behind_a_tab and not place.docked and place.tab_rests is not None
         if place.keyboard_here is None:
             return Refusal(KEYBOARD)
-        if place.docked or not place.keyboard_here:
+        if not in_a_tab and (place.docked or not place.keyboard_here):
             return Refusal(DOCKED)
         if place.box:
             return Refusal(BOX)
         if place.small:
             return Refusal(SMALL)
+        if in_a_tab and place.tab_rests is not None:
+            return Refusal(TAB, _seconds(left)) if (left := TAB_RESTS_FOR - max(place.tab_rests, 0)) > 0 else None
         return Refusal(KEY, _seconds(left)) if (left := self.key_at + QUIET_FOR - now) > 0 else None
 
 

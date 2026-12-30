@@ -78,6 +78,14 @@ class Notice:
         found = newer() if stamp else None
         self.new = found.version if found else ""
 
+    def sure(self) -> bool:
+        if self._looks is not None and self._looks.is_alive():
+            return False
+        if _stamp() == self._seen:
+            return True
+        self._looked_at = None
+        return False
+
     def shown(self, loads: bool) -> str:
         new = self.new
         return (IS_NEWER if loads else BY_HAND).format(new=new, runs=version.running()) if new else ""

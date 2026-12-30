@@ -30,6 +30,7 @@ FROM_COCKPIT = "STEER_IT_FROM_COCKPIT"
 WAIT = 10
 ENDS_WITHIN = 10
 PROVES_FOR = 2
+PROVES_AT_MOST = 6
 TURN_WITHIN = 30
 LOOK_EVERY = 0.05
 LONGEST_SOCKET = 100
@@ -311,6 +312,7 @@ class Engine(Protocol):
     def count_waiting(self, count: int) -> None: ...
     def say(self, words: str) -> None: ...
     def shown(self) -> Handle | None: ...
+    def last_key(self) -> float: ...
     def windows(self) -> list[Window]: ...
     def capture(self, handle: Handle, columns: int, rows: int) -> list[str]: ...
     def look(self, handle: Handle) -> tuple[str, list[str]]: ...
@@ -602,7 +604,8 @@ class TmuxEngine:
         old = self._must("display-message", "-p", "-t", place, "#{pane_id}")
         swaps = f"swap-pane -d -s {behind.pane} -t {place} ; set -gF {RUNS} '#{{{LOADS}}}' ; set -gu {LOADS}"
         taken = Taken(old, signed)
-        self._must("set", "-g", PROVES, "1", ";", "set", "-g", LOADS, f"{behind.pid} {version}", ";", "if-shell", "-F", "-t", behind.pane, "#{==:#{pane_dead},0}", swaps)
+        rests = f"if-shell -F '##{{==:##{{{PROVES}}},{behind.pid}}}' 'set -gu {PROVES}'"
+        self._must("set", "-g", PROVES, str(behind.pid), ";", "run-shell", "-b", "-d", str(PROVES_AT_MOST), "-C", rests, ";", "set", "-g", LOADS, f"{behind.pid} {version}", ";", "if-shell", "-F", "-t", behind.pane, "#{==:#{pane_dead},0}", swaps)
         found = self.cockpit()
         if found is not None and found.pid == behind.pid:
             return taken
@@ -624,6 +627,14 @@ class TmuxEngine:
         elif ended:
             self._give_back(behind, taken)
         return ended in ("", "1:0")
+
+    def proven(self) -> Cockpit | None:
+        return None if self._option(PROVES) else self.cockpit()
+
+    def took_over(self, behind: Behind) -> bool:
+        with contextlib.suppress(EngineError):
+            return (found := self.cockpit()) is not None and found.pid == behind.pid
+        return False
 
     def _end_of(self, behind: Behind) -> str:
         said = self._must("display-message", "-p", "-t", behind.pane, "#{pane_dead}:#{pane_dead_status}")
@@ -647,6 +658,9 @@ class TmuxEngine:
 
     def attached(self) -> bool:
         return bool(self._must("list-clients", "-t", f"={SESSION}", "-F", "#{client_name}"))
+
+    def last_key(self) -> float:
+        return max((float(at) for at in self._must("list-clients", "-t", f"={SESSION}", "-F", "#{client_activity}").splitlines()), default=0.0)
 
     def viewers(self) -> list[int]:
         return [int(pid) for pid in self._must("list-clients", "-t", f"={SESSION}", "-F", "#{client_pid}").splitlines()]

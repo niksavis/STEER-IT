@@ -106,6 +106,7 @@ These commands change the page of the open cockpit, as your keys do:
 | `steer cockpit set NAME STATE` | Turns `usage`, `details`, `changes`, `ended`, `helpers` or `idle` `on` or `off`. |
 | `steer cockpit scroll N` | Scrolls the list or the open goal by `N` lines, down above 0 and up below 0, at most 1000. The selected session stays. |
 | `steer cockpit back` | Closes the goals that an agent opened, or else hides the details, the last changes and the ended sessions. |
+| `steer cockpit load` | Loads the installed version, as the key `c` does. See [change the cockpit to a newer version](#change-the-cockpit-to-a-newer-version). |
 
 The rules of `choose` hold for them too: who may run them, the 10 seconds after your last key, the limit of 5 tries, the line with the name and the time, and the 2 seconds after a change. These rules come on top:
 
@@ -702,7 +703,7 @@ uvx --from SOURCE steer update SOURCE
 ```
 
 - The new version goes into a new folder in `~/.local/share/steer-it/versions`. STEER-IT checks that it runs, then switches to it in one step. So `steer` and the hooks of Claude Code work at each moment. `uv tool install --force` removes the old version first, and a hook that runs then fails.
-- A STEER-IT program that runs, such as the cockpit, keeps its version until you start it again. The first `steer update` after an install with `uv tool install` is different: a program that runs can then load parts of the new version. Start each one again after that update. The command says so.
+- A STEER-IT program that runs, such as the cockpit, keeps its version until you start it again. In a cockpit with tabs, the key `c` also loads the new version. The first `steer update` after an install with `uv tool install` is different: a program that runs can then load parts of the new version. Start each one again after that update. The command says so.
 - An open cockpit says within one minute that a newer version is installed, and loads it with one key. See [change the cockpit to a newer version](#change-the-cockpit-to-a-newer-version).
 - You can also press `q` in the cockpit and run `steer` again. When the cockpit that runs is older and no terminal shows it, STEER-IT ends that cockpit and starts the installed version. Each session keeps running in its tab, also one that was open below the list. Text that you typed in the cockpit and did not send is gone. When another terminal shows the cockpit, or the cockpit is newer than the program, `steer` changes nothing, names both versions and says what to do. Two builds with the same version number count as the same version.
 - When the update fails or stops halfway, `steer` still works. Run the same command again.
@@ -713,13 +714,14 @@ On macOS, stop your sessions and run `uv tool install --compile-bytecode --force
 
 ### Change the cockpit to a newer version
 
-When a newer version is installed, the cockpit shows one line with both versions, for example `STEER-IT 0.0.26 is installed, and this cockpit runs 0.0.25`. Press `c` in the list to load it in the same terminal. This takes a few seconds.
+When a newer version is installed, the cockpit shows one line with both versions, for example `STEER-IT 0.0.26 is installed, and this cockpit runs 0.0.25`. Press `c` in the list to load it in the same terminal. This takes a few seconds. Keys that you press in this time do nothing.
 
 - These stay: the tabs and their sessions, the selected session, the view, and each answer to a task that you typed and did not send.
 - These go: the last changes that the cockpit showed, the place in a list or a page, and a page that was open. A form takes its own keys, so finish or close it first.
 - The new version starts behind the old one. It takes the place of the old one only after it has drawn its first screen. When it does not start, the old cockpit goes on with all that it held and says why.
 - While a session starts, `c` changes nothing and says so.
-- In `steer --plain` and in Herdr, `c` does not work. The line then says what to do: press `q`, then run `steer`. Text that you typed and did not send is then gone.
+- In a cockpit without tabs, for example with `steer --plain` or without tmux 3.2, `c` does not work. In Herdr it works when the cockpit has tabs. Without tabs, the line says what to do: press `q`, then run `steer`. Text that you typed and did not send is then gone.
+- The Orchestrator does the same with `steer cockpit load`. The command sends no key, and the rules of the [other commands for the cockpit](#the-cockpit-without-a-person) hold: it is refused after your last key, while a box, a form or a typed text is open, and while a session waits for your permission, your choice or an answer to a task. The line after the change then says who loaded it. The command answers about 2 seconds after the change, when the new version has shown that it runs, or when the old one is back. One rule is different: when a session is open in the whole window, the command works after 5 minutes without a key of yours in that window. Output of the session does not count as a key. The session stays in front with the keyboard and with what you typed in it. Before that, the answer has the code `tab` and in `wait` the seconds that are left. When a session is open below the list, the command is refused. The field `runs` of its answer names the version that runs then.
 - A STEER-IT that runs from its source folder, and a [second STEER-IT](#open-a-second-steer-it), show no such line.
 
 ### Names of older versions

@@ -27,6 +27,8 @@ class Choosing(unittest.TestCase):
         self.acting = cockpit_act.Acting(self.actions, lambda: self.now)
         self.view, self.goals, self.size = cockpit.View(), openings.Goals(), (160, 50)
         self.sessions = [one("fig"), one("lime"), one("plum")]
+        self.loads = []
+        self.newer = cockpit_turn.Newer(True, False, lambda: True, "0.0.25", lambda: self.loads.append("0.0.25"))
         self.draw()
         self.now = 100.0
 
@@ -39,7 +41,7 @@ class Choosing(unittest.TestCase):
         asking = threading.Thread(target=lambda: got.append(self.actions.ask(Asked({"op": "choose"} | action, "Orchestrator", still_waits))))
         asking.start()
         self.assertTrue(self.asked.wait(10))
-        self.acting.take(self.view, lambda: place or Place(), partial(cockpit_turn.plan, view=self.view, goals=self.goals, columns=self.size[0], rows=self.size[1]))
+        self.acting.take(self.view, lambda: place or Place(), partial(cockpit_turn.plan, view=self.view, goals=self.goals, columns=self.size[0], rows=self.size[1], newer=self.newer))
         (redraw or self.draw)()
         self.acting.drawn(self.view, {"page": "cards"})
         asking.join(10)
@@ -226,6 +228,31 @@ class Choosing(unittest.TestCase):
         self.assertRegex(self.acting.text(100), r"^Orchestrator turned details on, [0-9]{2}:[0-9]{2}$")
         self.assertFalse(self.acting.key("x"))
         self.assertEqual([{name: each[name] for name in ("action", "value")} for each in cockpit_log.last()], [{"action": "set", "value": "details on"}])
+
+    def test_the_load_is_logged_and_answered_before_the_cockpit_ends(self):
+        said = []
+        self.assertEqual(self.ask({"op": "load"}, redraw=lambda: said.append(self.acting.leaves())), {"loads": True})
+        self.assertEqual((said, self.loads), (["Orchestrator"], ["0.0.25"]))
+        self.assertEqual([(each["action"], each["who"], each["value"]) for each in cockpit_log.last()], [("load", "Orchestrator", "installed")])
+
+    def test_the_load_is_refused_as_each_other_action_and_nothing_loads(self):
+        for place, code in ((Place(box=True), "box"), (Place(docked=True), "docked"), (Place(keyboard_here=False), "docked"), (Place(small=True), "small"), (Place(keyboard_here=None), "keyboard")):
+            with self.subTest(code=code):
+                self.refused(code, {"op": "load"}, place=place)
+        self.acting.key("x")
+        self.refused("key", {"op": "load"})
+        self.now += 11
+        self.sessions = [one("fig"), one("lime", Group.WAITING)]
+        self.draw()
+        self.refused(words.HELD, {"op": "load"})
+        self.assertEqual(self.loads, [])
+
+    def test_only_the_load_runs_behind_a_tab_that_rests(self):
+        behind = Place(keyboard_here=False, tab_rests=301.0)
+        for action in ({"name": "plum"}, {"op": "set", "name": "details", "on": True}):
+            self.refused("docked", action, place=behind)
+        self.assertEqual(self.refused("tab", {"op": "load"}, place=behind._replace(tab_rests=100.0))["wait"], 200)
+        self.assertEqual(self.ask({"op": "load"}, place=behind, redraw=self.acting.leaves), {"loads": True})
 
     def test_an_action_that_changes_nothing_says_so_and_holds_no_key_back(self):
         self.assertEqual(self.ask({"op": "set", "name": "usage", "on": True}), {"changed": False, "screen": {"page": "cards"}})

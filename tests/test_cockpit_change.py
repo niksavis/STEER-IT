@@ -11,7 +11,7 @@ from tests import test_cockpit_choose, test_cockpit_state
 from tests.test_caller import STEER
 
 FIELDS = {"version", "action", "changed", "page", "toggles", "part", "code", "wait", "reason"}
-EACH = (("show", "goals"), ("set", "usage", "off"), ("scroll", "1"), ("back",))
+EACH = (("show", "goals"), ("set", "usage", "off"), ("scroll", "1"), ("back",), ("load",))
 
 
 class Change(test_cockpit_state.InAWorkspace):
@@ -20,7 +20,7 @@ class Change(test_cockpit_state.InAWorkspace):
     def told(self, text, code):
         self.assertEqual(text.count("\n"), 1, text)
         found = json.loads(text)
-        self.assertEqual((set(found), found["version"]), (FIELDS, 1))
+        self.assertEqual((set(found), found["version"]), (FIELDS | {"runs"} if found["action"] == "load" else FIELDS, 1))
         self.assertEqual((code, found["reason"]), (1, cockpit_words.WORDS[found["code"]]) if found["code"] else (0, None))
         return found
 
@@ -148,7 +148,7 @@ class Change(test_cockpit_state.InAWorkspace):
 
     def test_a_lost_answer_says_that_the_change_is_not_known(self):
         for reply in ({"code": cockpit_words.UNSURE}, {"changed": True, "screen": {"page": "cards"}}, {}):
-            with self.subTest(reply), mock.patch.object(cockpit_reach, "ask", return_value=reply), contextlib.redirect_stdout(io.StringIO()) as out:
+            with self.subTest(reply), mock.patch.object(cockpit_reach, "ask_one", return_value=(reply, None)), contextlib.redirect_stdout(io.StringIO()) as out:
                 code = cockpit_change.run("back")
                 found = self.told(out.getvalue(), code)
                 self.assertEqual((found["code"], found["changed"], found["page"]), (cockpit_words.UNSURE, None, None))

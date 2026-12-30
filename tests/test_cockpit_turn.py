@@ -8,6 +8,7 @@ from tests.test_cockpit import NOW, one, texts, trees
 from tests.test_goal_page import page_of
 
 LARGE, LOW, SMALL = (160, 50), (80, 24), (60, 16)
+NOT_NEWER = cockpit_turn.Newer(True, False, lambda: True, "", lambda: None)
 
 
 class Turns(unittest.TestCase):
@@ -24,7 +25,7 @@ class Turns(unittest.TestCase):
         self.screen = scene.draw(self.view, [], NOW, *self.size, [], opened=opened)
 
     def plan(self, op, **more):
-        return cockpit_turn.plan({"op": op, **more}, self.view, self.goals, *self.size)
+        return cockpit_turn.plan({"op": op, **more}, self.view, self.goals, *self.size, NOT_NEWER)
 
     def does(self, value, says, op, **more):
         turn = self.plan(op, **more)
@@ -160,13 +161,30 @@ class Back(Turns):
         turn.run()
 
 
+class Load(Turns):
+    def load(self, **more):
+        self.loads = []
+        newer = cockpit_turn.Newer(True, False, lambda: True, "0.0.25", lambda: self.loads.append("0.0.25"))._replace(**more)
+        return cockpit_turn.plan({"op": "load"}, self.view, self.goals, *self.size, newer)
+
+    def test_a_newer_version_loads_and_the_line_names_it(self):
+        turn = self.load()
+        self.assertEqual((turn.value, turn.says, self.loads), ("installed", "loads STEER-IT 0.0.25", []))
+        turn.run()
+        self.assertEqual(self.loads, ["0.0.25"])
+
+    def test_nothing_loads_when_the_key_would_load_nothing(self):
+        self.assertIsNone(self.load(new=""))
+        self.assertEqual([self.load(here=False), self.load(starts=True), self.load(sure=lambda: False), self.load(new="", sure=lambda: False)], [words.NO_TABS_HERE, words.STARTS, words.LOOKS, words.LOOKS])
+
+
 class Known(unittest.TestCase):
     def test_only_the_fixed_forms_are_actions(self):
-        for found in (*({"op": "show", "page": page} for page in cockpit_turn.PAGES), {"op": "set", "name": "idle", "on": False}, {"op": "scroll", "by": -1000}, {"op": "back"}):
+        for found in (*({"op": "show", "page": page} for page in cockpit_turn.PAGES), {"op": "set", "name": "idle", "on": False}, {"op": "scroll", "by": -1000}, {"op": "back"}, {"op": "load"}):
             with self.subTest(found):
                 self.assertTrue(cockpit_turn.known(found))
         for found in (
-            {}, {"op": "press", "key": "y"}, {"op": "show"}, {"op": "show", "page": "screen"}, {"op": "show", "page": ["cards"]}, {"op": "back", "key": "y"}, {"op": "set", "name": "mouse", "on": True}, {"op": "set", "name": "idles", "on": True},
+            {}, {"op": "press", "key": "y"}, {"op": "show"}, {"op": "show", "page": "screen"}, {"op": "show", "page": ["cards"]}, {"op": "back", "key": "y"}, {"op": "load", "version": "0.0.1"}, {"op": "set", "name": "mouse", "on": True}, {"op": "set", "name": "idles", "on": True},
             {"op": "set", "name": "usage", "on": 1}, {"op": "set", "name": "usage", "on": True, "more": 1}, {"op": "scroll", "by": 0}, {"op": "scroll", "by": True}, {"op": "scroll", "by": 1001}, {"op": "scroll", "by": 1.0}, {"op": "scroll", "by": "1"},
         ):
             with self.subTest(found):
@@ -191,7 +209,7 @@ class AWaitStays(Turns):
                 self.view, self.goals, self.size, self.sessions = cockpit.View(), openings.Goals(), size, many
                 self.draw()
                 for step in ({"op": "show", "page": page}, *({"op": "set", "name": name, "on": on} for name, on in zip(cockpit_turn.SETTINGS, states)), {"op": "scroll", "by": 1000}):
-                    turn = cockpit_turn.plan(step, self.view, self.goals, *size)
+                    turn = cockpit_turn.plan(step, self.view, self.goals, *size, NOT_NEWER)
                     if isinstance(turn, cockpit_turn.Turn):
                         turn.run()
                         self.draw()

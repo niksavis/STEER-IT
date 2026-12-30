@@ -75,7 +75,7 @@ ACTIONS = (
     Action("let-go-on", "sessions", ("g",), "let the sessions go on whose messages wait after 20 from one sender without a word of yours, and take the line of a room that ended away", PERSON, "the last lines name such sessions or such a room"),
     Action("room-ask", "sessions", ("r",), "ask if the selected session gets room for more messages above the limit of 20 from one sender, or, when it has room, if the room ends", PERSON, "the session is in the list of sessions of STEER-IT"),
     Action("read-proposal", "sessions", ("v",), "read the goal that an agent proposes, with the old and the new text", PERSON, "the last lines name such a goal"),
-    Action("load-version", "sessions", ("c",), "load the installed version of STEER-IT in this terminal; the sessions, the selected session and the text of your answers stay", MISSING, "the last lines name a newer version than the one that runs; not in steer --plain, and not while a session starts"),
+    Action("load-version", "sessions", ("c",), "load the installed version of STEER-IT in this terminal; the sessions, the selected session and the text of your answers stay", "steer cockpit load", "the last lines name a newer version than the one that runs; not in steer --plain, and not while a session starts"),
     Action("mouse", "sessions", ("m",), "give the mouse to the terminal to mark text, or take it back", PERSON),
     Action("press-by-click", "sessions", ("click on a key name",), "the same as this key", SAME),
     Action("all-keys", "sessions", ("?",), "open the box with all keys", "steer cockpit keys"),
