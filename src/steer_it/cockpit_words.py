@@ -8,6 +8,7 @@ NO_LIST, NO_TABS, NO_TMUX, CRASHED, NOT_OPEN, OTHER_FOLDERS = "no-list", "no-tab
 NO_SESSION, NO_TAB, TWO_TABS, OTHER_TAB, OPENS, IN_FRONT, NOT_FREE = "no-session", "no-tab", "two-tabs", "other-tab", "opens", "in-front", "not-free"
 BUSY, TYPED, TEXT = "busy-session", "typed", "text"
 SEEN, OF_A_PERSON, HAS_TABS, STILL_RUNS = "seen", "of-a-person", "has-tabs", "still-runs"
+NO_TABS_HERE, STARTS, LOOKS, OLD_AGAIN = "no-tabs-here", "starts", "looks", "old-again"
 UNSURE = rules.UNSURE
 REFUSED = (OTHER_USER, NOT_KNOWN, LEFT, CODEX)
 STEP = "A person makes a running session the Orchestrator once, in a terminal: steer move NAME --role orchestrator"
@@ -27,6 +28,7 @@ WORDS = {
     rules.KEY: "busy: the person pressed a key or clicked in the last 10 seconds",
     rules.BOX: "busy: a panel, a question, a note or a session is open in the cockpit",
     rules.DOCKED: "busy: the keyboard is not in the cockpit. A session is open beside it or in front of it, or another pane of Herdr has the keyboard",
+    rules.TAB: "busy: the person used the open session a short time ago. The command works after 5 minutes without a key",
     rules.SMALL: "busy: the window is too small to show the person what an action did",
     rules.KEYBOARD: "busy: STEER-IT cannot tell where the keyboard is",
     rules.ANOTHER: "busy: another action still runs",
@@ -67,4 +69,8 @@ WORDS = {
     NO_ENDED: "no session has ended",
     NO_HELPER: "no idle helper is hidden",
     NO_IDLE: "no idle session is folded away",
+    NO_TABS_HERE: "this cockpit runs without the tabs of STEER-IT, so it cannot load another version. A person closes it with q and runs steer again",
+    STARTS: "busy: the cockpit starts a session now",
+    LOOKS: "the cockpit still reads the version that is installed. Ask again in some seconds",
+    OLD_AGAIN: "the installed version did not start, so the cockpit before it runs again and shows why",
 }

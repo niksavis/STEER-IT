@@ -3,9 +3,10 @@ from typing import NamedTuple
 
 from steer_it import board, cockpit, cockpit_words as words, openings, scene, spotlight
 
-SHOW, SET, SCROLL, BACK = "show", "set", "scroll", "back"
+SHOW, SET, SCROLL, BACK, LOAD = "show", "set", "scroll", "back", "load"
 CARDS, BOARD, GOALS, SESSIONS = "cards", "board", "goals", "sessions"
-ACTIONS = (SHOW, SET, SCROLL, BACK)
+ACTIONS = (SHOW, SET, SCROLL, BACK, LOAD)
+INSTALLED = "installed"
 PAGES = (CARDS, BOARD, GOALS)
 SETTINGS = {"usage": "usage", "details": "details", "changes": "changes", "ended": "ended", "helpers": "helpers", "idle": "idles"}
 FARTHEST = 1000
@@ -14,6 +15,7 @@ VALUES = {
     SET: tuple(f"{name} {state}" for name in SETTINGS for state in ("on", "off")),
     SCROLL: ("list up", "list down", "goals up", "goals down"),
     BACK: (GOALS, SESSIONS),
+    LOAD: (INSTALLED,),
 }
 
 
@@ -21,6 +23,14 @@ class Turn(NamedTuple):
     value: str
     says: str
     run: Callable[[], object]
+
+
+class Newer(NamedTuple):
+    here: bool
+    starts: bool
+    sure: Callable[[], bool]
+    new: str
+    load: Callable[[], object]
 
 
 def known(found: dict) -> bool:
@@ -31,13 +41,15 @@ def known(found: dict) -> bool:
             return name in SETTINGS and not rest
         case {"op": "scroll", "by": int(by), **rest}:
             return type(by) is int and 0 < abs(by) <= FARTHEST and not rest
-        case {"op": "back", **rest}:
+        case {"op": "back" | "load", **rest}:
             return not rest
     return False
 
 
-def plan(action: dict, view: cockpit.View, goals: openings.Goals, columns: int, rows: int) -> Turn | str | None:
+def plan(action: dict, view: cockpit.View, goals: openings.Goals, columns: int, rows: int, newer: Newer) -> Turn | str | None:
     match action["op"]:
+        case "load":
+            return _load(newer)
         case "show":
             return _show(action["page"], view, goals, columns, rows)
         case "set":
@@ -51,6 +63,16 @@ def part(view: cockpit.View, goals: openings.Goals) -> dict | None:
     if goals.open:
         return {"first": goals.scroll + 1, "last": goals.scroll + goals.page + 1, "of": goals.last + goals.page + 1} if goals.scrolls and goals.last else None
     return view.scroll.part()
+
+
+def _load(newer: Newer) -> Turn | str | None:
+    if not newer.here:
+        return words.NO_TABS_HERE
+    if newer.starts:
+        return words.STARTS
+    if not newer.sure():
+        return words.LOOKS
+    return Turn(INSTALLED, f"loads STEER-IT {newer.new}", newer.load) if newer.new else None
 
 
 def _show(page: str, view: cockpit.View, goals: openings.Goals, columns: int, rows: int) -> Turn | str | None:

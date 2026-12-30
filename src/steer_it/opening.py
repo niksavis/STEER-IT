@@ -368,6 +368,14 @@ class Opener:
         except (engine.EngineError, OSError, SourceError, subprocess.SubprocessError, ValueError):
             return None
 
+    def tab_rests(self) -> float | None:
+        try:
+            if self.hosting is None or self.hosting.docked() is not None or self.hosting.shown() is None:
+                return None
+            return time.time() - self.hosting.last_key()
+        except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
+            return None
+
     def dock(self, session: Session) -> str:
         hosting = self.hosting
         window = self._window(session)

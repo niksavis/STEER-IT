@@ -11,9 +11,11 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, cockpit_load, engine, home, mouse, person_box, person_page, version, version_notice
+from steer_it import cockpit, cockpit_load, cockpit_log, cockpit_words as words, engine, home, mouse, person_box, person_page, version, version_notice
 from steer_it.person_box import ANSWER, Task
 from steer_it.session import Group, Session
+from tests import test_cockpit_state
+from tests.test_caller import CLAUDE, STEER
 from tests.test_engine import COCKPIT_LINE, wait_until
 from tests.test_host_start import Started
 
@@ -22,7 +24,9 @@ RUNS = """#!/bin/sh
 shift 3
 [ "$1" = --version ] && echo "STEER-IT {version}" && exit 0
 {then}
-exec {python} -B -P -c 'import sys
+exec {python} -B -P {program} "$@"
+"""
+PROGRAM = """import sys
 from steer_it import home, version, version_notice
 version_notice.Notice.refresh.__defaults__ = (1,)
 version.number = lambda: "{version}"
@@ -30,7 +34,7 @@ version.number = lambda: "{version}"
 home._start_server = lambda: ""
 from steer_it import cli
 sys.argv[0] = "steer"
-sys.exit(cli.main())' "$@"
+sys.exit(cli.main())
 """
 BREAKS = """from steer_it import cockpit_state
 real, rounds = cockpit_state.Listener.publish, []
@@ -40,6 +44,15 @@ def breaks(*given):
         raise RuntimeError("pear")
     return real(*given)
 cockpit_state.Listener.publish = breaks"""
+LATER = """import os, threading, time
+from steer_it import cockpit_load
+shows = cockpit_load.shows
+def ends(*given):
+    shows(*given)
+    threading.Thread(target=lambda: (time.sleep(1.5), print("RuntimeError: pear", flush=True), os._exit(1)), daemon=True).start()
+cockpit_load.shows = ends"""
+RESTS = """from steer_it import cockpit_rules
+cockpit_rules.TAB_RESTS_FOR = 8.0"""
 SIGNS = 'rm -f "$STEER_IT_LOADS"; '
 KEY = ("lime", "orchard", "claude", 0)
 
@@ -206,6 +219,34 @@ class Loads(Started):
         os.kill(self.hosting.cockpit().pid, 9)
         wait_until(lambda: not self.hosting.attached(), "the terminal to be free")
 
+    def test_an_error_right_after_the_change_keeps_the_new_cockpit_and_frees_the_terminal_at_its_end(self):
+        real, failed = engine.TmuxEngine.cockpit, []
+
+        def fails_once(hosting: engine.TmuxEngine) -> engine.Cockpit | None:
+            found = real(hosting)
+            if not failed and found is not None and found.pid != self.old.pid:
+                failed.append(found.pid)
+                raise engine.EngineError("tmux gave no answer")
+            return found
+
+        self._attach_client()
+        with mock.patch.object(engine, "PROVES_AT_MOST", 1), mock.patch.object(engine.TmuxEngine, "cockpit", fails_once):
+            self.assertIn("tmux gave no answer", self.load(f"{SIGNS} exec sleep 600"))
+        self.assertEqual([self.hosting.cockpit().pid], failed)
+        wait_until(lambda: not self._engine("show-options", "-gqv", engine.PROVES), "the guard to rest")
+        self.nothing_is_left()
+        self.assertTrue(self.hosting.attached())
+        os.kill(failed[0], 9)
+        wait_until(lambda: not self.hosting.attached(), "the terminal to be free")
+
+    def test_the_timer_of_the_load_before_does_not_end_the_guard_of_the_next_load(self):
+        self._attach_client()
+        for lives, at_most in (("0.2", 1), ("1.6", 6)):
+            with self.subTest(lives=lives), mock.patch.object(engine, "PROVES_AT_MOST", at_most):
+                self.assertIn("ValueError: late", self.load(f"{SIGNS} sleep {lives}; echo 'ValueError: late'; exit 1"))
+                self.assertEqual((self.hosting.cockpit(), self.hosting.attached()), (self.old, True))
+        self.nothing_is_left()
+
     def test_nothing_changes_when_the_installed_version_is_no_longer_newer(self):
         self.found = None
         self.assertIn(cockpit_load.NOT_NEWER, self.load("exit 9"))
@@ -220,8 +261,10 @@ class Loads(Started):
 
 class InTheCockpit(Started):
     def build(self, number: str, then: str = "", breaks: str = "") -> str:
-        place = self.root / f"python-{number}"
-        place.write_text(RUNS.format(first="", then=then, breaks=breaks, version=number, python=shlex.quote(sys.executable)))
+        place, program = self.root / f"python-{number}", self.root / f"build-{number}" / "steer"
+        program.parent.mkdir(exist_ok=True)
+        program.write_text(PROGRAM.format(version=number, breaks=breaks))
+        place.write_text(RUNS.format(first="", then=then, version=number, python=shlex.quote(sys.executable), program=shlex.quote(str(program))))
         place.chmod(0o755)
         return str(place)
 
@@ -241,7 +284,7 @@ class InTheCockpit(Started):
             error.add_note(self.screen())
             raise
 
-    def begins(self) -> engine.Cockpit:
+    def begins(self, breaks: str = "") -> engine.Cockpit:
         settings = self.root / "config" / "steer-it" / "config.toml"
         settings.parent.mkdir(parents=True)
         settings.write_text("read_sessions = false\n")
@@ -252,7 +295,7 @@ class InTheCockpit(Started):
         person_box.add("claude-id-plum", Task(ANSWER, "Which tree gets water?", opened_at=person_box.stamp_now()))
         person_box.write(person_box.root() / "claude-id-plum" / person_box.ABOUT, {"conversations": ["id-plum"]})
         self.enterContext(contextlib.chdir(self.workspace))
-        self.hosting.start(home.cockpit(self.hosting, self.build("0.0.24"), *home.PROGRAM), "0.0.24")
+        self.hosting.start(home.cockpit(self.hosting, self.build("0.0.24", breaks=breaks), *home.PROGRAM), "0.0.24")
         self.tabs = [self.hosting.open(name, ["sleep", "600"], {}, key=f"claude:{name}") for name in names[:2]]
         self._attach_client()
         self.sees("lime", "plum", "[?] all keys")
@@ -324,6 +367,111 @@ class InTheCockpit(Started):
         self.sees("FOR YOU: 1")
         self._press("Enter")
         self.sees("the apple tree")
+
+    def tool(self, name: str) -> str:
+        program = self.root / "lead" / name
+        program.parent.mkdir()
+        (self.root / "listed").mkdir()
+        program.write_text(CLAUDE.format(python=sys.executable, root=str(self.root)))
+        program.chmod(0o755)
+        return str(program)
+
+    def leads(self) -> None:
+        self.env = dict(os.environ)
+        self.lead = test_cockpit_state.Agent(self, "pear")
+        self.assertEqual(self.lead.begins("orchestrator", "pear"), ("", 0))
+        (entry,) = [json.loads(place.read_text()) for place in (self.root / "listed").glob("*.json")]
+        place = self.root / "agents.json"
+        place.write_text(json.dumps([*json.loads(place.read_text()), entry]))
+
+    def told(self) -> dict:
+        text, code = self.lead.run(*STEER, "cockpit", "load")
+        found = json.loads(text)
+        self.assertEqual((found["action"], code), ("load", 1 if found["code"] else 0), found)
+        return found
+
+    def loads(self) -> dict:
+        until = time.monotonic() + 60
+        while (found := self.told())["code"] in ("key", "limit", words.LOOKS, words.NOT_LISTED):
+            self.assertLess(time.monotonic(), until, found)
+            time.sleep(found["wait"] or 1)
+        return found
+
+    def stays(self, name: str) -> None:
+        try:
+            wait_until(lambda: self.chosen() == name, "the same session to be selected")
+        except AssertionError as error:
+            error.add_note(self.screen())
+            raise
+
+    def test_the_command_does_not_say_loaded_before_the_new_version_has_proven_itself(self):
+        old = self.begins()
+        self.leads()
+        (question,) = person_box.every()
+        person_box.close(question, person_box.CLOSED)
+        self.install("0.0.25", breaks=LATER)
+        self.sees("STEER-IT 0.0.25 is installed")
+        found = self.loads()
+        self.assertEqual((found["code"], found["changed"], found["runs"], self.hosting.cockpit()), (words.OLD_AGAIN, False, "0.0.24", old))
+        self.sees("still runs 0.0.24", "it ended right after", "lime")
+
+    def test_the_command_loads_behind_a_tab_that_rests_and_the_tab_keeps_the_keyboard_and_its_text(self):
+        old = self.begins(RESTS)
+        self.leads()
+        (question,) = person_box.every()
+        person_box.close(question, person_box.CLOSED)
+        self.install("0.0.25")
+        self.sees("STEER-IT 0.0.25 is installed")
+        tab = self.tabs[1]
+        self.hosting.show(tab)
+        self._released()
+        typed = lambda: self._engine("capture-pane", "-p", "-t", tab)
+        self._press("grape")
+        wait_until(lambda: "grape" in typed(), "the typed text")
+        found = self.told()
+        while found["code"] in (words.LOOKS, words.NOT_LISTED, "limit"):
+            time.sleep(1)
+            self._press("s")
+            found = self.told()
+        self.assertEqual((found["code"], found["changed"], self.hosting.cockpit()), ("tab", False, old))
+        self.assertIn(found["wait"], range(1, 9))
+        time.sleep(found["wait"])
+        found = self.loads()
+        self.assertEqual((found["code"], found["changed"], found["runs"], self.hosting.shown()), (None, True, "0.0.25", tab))
+        self.assertIn("grape", typed())
+        self._press("fig")
+        wait_until(lambda: re.search(r"grapes*fig", typed()), "the keyboard in the same tab")
+        self.stays("lime")
+
+    def test_the_command_does_what_the_key_does_and_a_question_or_a_box_stops_it(self):
+        old = self.begins()
+        self.leads()
+        self.install("0.0.25", "echo 'ImportError: no such part'; exit 1")
+        self.sees("STEER-IT 0.0.25 is installed")
+        found = self.loads()
+        self.assertEqual((found["code"], found["changed"]), (words.HELD, False))
+        (question,) = person_box.every()
+        person_box.close(question, person_box.CLOSED)
+        self._press("?")
+        time.sleep(0.5)
+        found = self.loads()
+        self.assertEqual((found["code"], found["changed"]), ("box", False))
+        self._press("Escape")
+        self.assertEqual((self.hosting.cockpit(), cockpit_log.last()), (old, []))
+        found = self.loads()
+        self.assertEqual((found["code"], found["changed"]), (words.OLD_AGAIN, False))
+        self.sees("still runs 0.0.24", "ImportError: no such", "lime")
+        self.assertEqual(self.hosting.cockpit(), old)
+        self._press("Escape")
+        self.stays("lime")
+        self.install("0.0.26")
+        found = self.loads()
+        self.assertEqual(self._engine("show-options", "-gqv", engine.PROVES), "")
+        self.assertEqual((found["code"], found["changed"], found["runs"], self.hosting.cockpit().version), (None, True, "0.0.26", "0.0.26"))
+        self.sees("STEER-IT 0.0.26 runs now, before it was 0.0.24. Orchestrator loaded it")
+        self.stays("lime")
+        self.assertEqual([(each["action"], each["who"]) for each in cockpit_log.last()], [("load", "Orchestrator")] * 2)
+        self.assertFalse(self.loads()["changed"])
 
 
 if __name__ == "__main__":

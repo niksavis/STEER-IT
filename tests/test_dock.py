@@ -317,6 +317,17 @@ class InAHerdrPane(unittest.TestCase):
                 opener.hosting.viewers.side_effect = lambda viewers=viewers: _said(viewers)
                 self.assertIs(opener.on_screen(), here)
 
+    def test_a_tab_rests_only_while_it_is_in_front_and_its_last_key_can_be_read(self):
+        opener = opening.Opener(mock.create_autospec(engine.TmuxEngine, instance=True))
+        self.enterContext(mock.patch.object(opening.time, "time", return_value=1000.0))
+        self.assertIsNone(opening.Opener().tab_rests())
+        for front, docked, last, rests in (("@4", None, 700.0, 300.0), (None, None, 700.0, None), (None, "@4", 700.0, None), ("@4", None, engine.EngineError("gone"), None), ("@4", None, ValueError("no number"), None), (engine.EngineError("gone"), None, 700.0, None)):
+            with self.subTest(front=front, docked=docked, last=last):
+                opener.hosting.docked.side_effect = lambda docked=docked: _said(docked)
+                opener.hosting.shown.side_effect = lambda front=front: _said(front)
+                opener.hosting.last_key.side_effect = lambda last=last: _said(last)
+                self.assertEqual(opener.tab_rests(), rests)
+
     def test_one_person_who_is_not_known_refuses_the_action_and_each_person_is_asked_at_the_same_time(self):
         opener = opening.Opener(mock.create_autospec(engine.TmuxEngine, instance=True))
         opener.hosting.docked.return_value = opener.hosting.shown.return_value = None

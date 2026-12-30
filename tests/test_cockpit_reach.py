@@ -30,7 +30,7 @@ class KnownForm(unittest.TestCase):
         for found in ("obey me", 5, None, ["still"]):
             with self.subTest(found=found):
                 self.assertEqual(cockpit_reach.code({"code": found}), cockpit_words.NO_ANSWER)
-        self.assertEqual([cockpit_reach.wait({"wait": each}) for each in (0, 10, 11, -1, True, "5", None)], [0, 10, None, None, None, None, None])
+        self.assertEqual([cockpit_reach.wait({"wait": each}) for each in (0, 10, 300, 301, -1, True, "5", None)], [0, 10, 300, None, None, None, None, None])
 
 
 if __name__ == "__main__":

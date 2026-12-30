@@ -23,6 +23,10 @@ def place() -> Path:
 
 
 def ask(message: dict, within: float, lost: str = cockpit_words.NO_ANSWER) -> dict:
+    return ask_one(message, within, lost)[0]
+
+
+def ask_one(message: dict, within: float, lost: str = cockpit_words.NO_ANSWER) -> tuple[dict, int | None]:
     sent = False
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
@@ -31,15 +35,15 @@ def ask(message: dict, within: float, lost: str = cockpit_words.NO_ANSWER) -> di
             connection.connect(str(place() / "socket"))
             with Peer(connection) as peer:
                 if not _of_a_person(peer) and not _in_own_tabs(peer):
-                    return {"code": cockpit_words.RECEIVER}
+                    return {"code": cockpit_words.RECEIVER}, None
                 sent = True
                 connection.sendall(json.dumps(message).encode("ascii") + b"\n")
                 found = json.loads(_line(connection, until))
-                return found if isinstance(found, dict) and peer.same() else {"code": lost}
+                return (found, peer.pid) if isinstance(found, dict) and peer.same() else ({"code": lost}, None)
     except (FileNotFoundError, ConnectionRefusedError):
-        return {"code": lost if sent else cockpit_words.NO_COCKPIT}
+        return {"code": lost if sent else cockpit_words.NO_COCKPIT}, None
     except (OSError, ValueError, RecursionError, engine.EngineError):
-        return {"code": lost if sent else cockpit_words.NO_ANSWER}
+        return {"code": lost if sent else cockpit_words.NO_ANSWER}, None
 
 
 def _of_a_person(peer: Peer) -> bool:
@@ -73,7 +77,7 @@ def code(reply: dict, lost: str = cockpit_words.NO_ANSWER) -> str:
 
 def wait(reply: dict) -> int | None:
     found = reply.get("wait")
-    return found if _number(found) and found <= cockpit_rules.QUIET_FOR else None
+    return found if _number(found) and found <= cockpit_rules.TAB_RESTS_FOR else None
 
 
 def screen(found: object) -> dict | None:
