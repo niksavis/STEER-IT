@@ -72,15 +72,15 @@ jobs:
       - name: Lint markdown
         run: npx --no-install markdownlint-cli2
       - name: Catalog lint
-        run: uvx --from https://github.com/niksavis/basicly/releases/download/v0.81.10/basicly-0.81.10-py3-none-any.whl basicly catalog lint
+        run: uvx --from https://github.com/niksavis/basicly/releases/download/v0.81.12/basicly-0.81.12-py3-none-any.whl basicly catalog lint
       - name: Projection drift check
-        run: uvx --from https://github.com/niksavis/basicly/releases/download/v0.81.10/basicly-0.81.10-py3-none-any.whl basicly check
+        run: uvx --from https://github.com/niksavis/basicly/releases/download/v0.81.12/basicly-0.81.12-py3-none-any.whl basicly check
       - name: Skill projection drift check
-        run: uvx --from https://github.com/niksavis/basicly/releases/download/v0.81.10/basicly-0.81.10-py3-none-any.whl basicly skills-check
+        run: uvx --from https://github.com/niksavis/basicly/releases/download/v0.81.12/basicly-0.81.12-py3-none-any.whl basicly skills-check
       - name: Prepare bundled Lefthook runtime
-        run: uvx --from https://github.com/niksavis/basicly/releases/download/v0.81.10/basicly-0.81.10-py3-none-any.whl basicly hooks-build --runtime-only
+        run: uvx --from https://github.com/niksavis/basicly/releases/download/v0.81.12/basicly-0.81.12-py3-none-any.whl basicly hooks-build --runtime-only
       - name: Hook wiring drift check
-        run: uvx --from https://github.com/niksavis/basicly/releases/download/v0.81.10/basicly-0.81.10-py3-none-any.whl basicly hooks-check
+        run: uvx --from https://github.com/niksavis/basicly/releases/download/v0.81.12/basicly-0.81.12-py3-none-any.whl basicly hooks-check
 
   tests:
     runs-on: ubuntu-latest
@@ -94,7 +94,7 @@ jobs:
       - name: Install tmux for the engine tests
         run: sudo apt-get update && sudo apt-get install -y tmux
       - name: Configured verify checks
-        run: uvx --from https://github.com/niksavis/basicly/releases/download/v0.81.10/basicly-0.81.10-py3-none-any.whl basicly verify --mode full --ci
+        run: uvx --from https://github.com/niksavis/basicly/releases/download/v0.81.12/basicly-0.81.12-py3-none-any.whl basicly verify --mode full --ci
         env:
           STEER_IT_TESTS_JOB: ${{ strategy.job-index }}/${{ strategy.job-total }}
 
