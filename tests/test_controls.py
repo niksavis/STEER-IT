@@ -13,16 +13,16 @@ from pathlib import Path
 from types import ModuleType
 from unittest import mock
 
-from steer_it import cli, cockpit, controls, engine, goal_form, goals, mouse, openings, start_panel, watch
+from steer_it import cli, cockpit, controls, engine, goal_form, goals, mouse, openings, person_page, start_panel, watch
 
 SOURCE = Path(controls.__file__).resolve().parent
 KEYS = {
     "Up": cockpit.UP, "Down": cockpit.DOWN, "Left": start_panel.LEFT, "Right": start_panel.RIGHT, "PgUp": (cockpit.PAGE_UP,), "PgDn": (cockpit.PAGE_DOWN,),
     "Home": cockpit.HOME, "End": cockpit.END, "Enter": start_panel.ENTER, "Tab": ("\t",), "Shift+Tab": (start_panel.BACK_TAB,), "Space": (" ",), "Esc": ("\x1b",),
-    "Del": ("\x1b[3~",), "Backspace": start_panel.ERASE, "Ctrl+U": ("\x15",), "Ctrl+R": ("\x12",), "F6": ("\x1b[17~",), "F7": ("\x1b[18~",), "F12": ("\x1b[24~",),
+    "Del": ("\x1b[3~",), "Backspace": start_panel.ERASE, "Ctrl+U": ("\x15",), "Ctrl+R": ("\x12",), "F6": ("\x1b[17~",), "F7": ("\x1b[18~",), "F8": ("\x1b[19~",), "F12": ("\x1b[24~",),
 }
 IN_WORDS = {
-    "click on a session", "double click on a session", "click on a key name", "wheel", "click on a tab", "click", "a character", "a pasted text",
+    "click on a session", "double click on a session", "click on a key name", "wheel", "click on a tab", "click on a task", "click", "a character", "a pasted text",
     "any key", "any other key", "Ctrl+C", "F9", "F10",
 }
 BRANCHES = {
@@ -83,7 +83,7 @@ BRANCHES = {
     ("start_panel._typed", "key == CLEAR"): "panel-erase",
     ("watch.closes_panel", "return docking and key in CLOSE_KEYS"): "docked-close beside-close",
     ("watch._watch", "digits.typed and (key == ESCAPE or (key in NEEDS_NUMBER and digits.unknown()))"): "number-back number-unknown",
-    ("watch._watch", "key == cockpit.NEXT_WAIT"): "choose-waiting docked-next beside-next goals-waiting tab-waiting",
+    ("watch._watch", "key == cockpit.NEXT_WAIT"): "choose-waiting docked-next beside-next goals-waiting tasks-waiting task-others tab-waiting",
     ("watch._watch", "starter.popup[:1] == (openings.HELP,) and (not mouse.is_event(key)) / key in (ESCAPE, team.ALL_KEYS, ' ', *'\\r\\n')"): "keys-close",
     ("watch._watch", "starter.popup / not docking or key != CLOSE_KEYS[1]"): "docked-close beside-close",
     ("watch._watch", "not goals.open and key in STOP_KEYS"): "ask-stop",
@@ -117,18 +117,37 @@ BRANCHES = {
     ("watch.Starter.swallows", "self.mode or key not in ANSWERS or time.monotonic() - self.closed_at >= SWALLOW_FOR"): "late-answer",
     ("cockpit_rules.Rules.key", "now - self.drawn_at < HOLD_BACK_FOR / return key in STILL_WORK"): "front-page quit",
     ("cockpit_rules.Rules.key", "now - self.drawn_at < HOLD_BACK_FOR / self.held_back = self.held_back or key not in STILL_WORK"): "front-page quit",
+    ("watch._watch", "key in (person_page.KEY, cockpit.FOR_YOU)"): "tasks-open goals-others tab-tasks",
+    ("watch._watch", "tasks.open / key == DOCK_KEY"): "tasks-session task-session",
+    ("watch._watch", "tasks.open / key not in (mouse.KEY, team.ALL_KEYS, 'q')"): "tasks-others task-others",
+    ("person_page.Tasks.press", "key == cockpit.FOR_YOU"): "task-back task-text-stop",
+    ("person_page.Tasks.press", "key == ESCAPE"): "tasks-close task-back",
+    ("person_page.Tasks.press", "key == KEY"): "tasks-close task-close",
+    ("person_page.Tasks.press", "key in ENTER"): "tasks-open-one task-enter",
+    ("person_page.Tasks.press", "key in CHOICES"): "tasks-answer task-choose",
+    ("person_page.Tasks.press", "key == 'c'"): "tasks-answer task-write",
+    ("person_page.Tasks.press", "key == 'x'"): "tasks-answer task-remove",
+    ("person_page.Tasks.press", "key == 'u'"): "tasks-answer task-take-back",
+    ("person_page.Tasks._type", "not (field is None or task is None) / key == ESCAPE"): "task-text-stop",
+    ("person_page.Tasks._type", "not (field is None or task is None) / key in ENTER"): "task-send",
+    ("person_page.Tasks._type", "not (field is None or task is None) / not (clicked) / key in (cockpit.PAGE_UP, cockpit.PAGE_DOWN)"): "task-text-read",
+    ("person_page.Tasks._type", "not (field is None or task is None) / not (clicked) / key in (cockpit.PAGE_UP, cockpit.PAGE_DOWN) / key == cockpit.PAGE_DOWN"): "task-text-read",
 }
 GIVE_NO_MEANING = {"watch.Aim.pressed", "watch.Digits.pressed"}
 READ_ANOTHER_WAY = {
+    "person_page.Tasks._go: key in ways", "person_page.Tasks._go: key in {**ways, **pages}", "person_page.Tasks._go: ways[key]", "person_page.Tasks._go: {**ways, **pages}[key]", "person_page.Tasks._pick: key.removeprefix(PICK)",
+    "person_page.Tasks._type: key.removeprefix(PASTED)", "person_page.Tasks._type: key.startswith(PASTED)", "person_page.Tasks.press: int(key)", "person_page.Tasks.press: key.startswith(PICK)",
     "goal_form.Form._answered: key in steps", "goal_form.Form._answered: steps[key]", "goal_form.opened: KEYS[key]", "goal_form.Field.put: self.text[:self.at] + text", "goal_form.Field.put: len(text)", "watch.Starter._fill: key.startswith(start_panel.PASTED)", "watch.Starter._fill: key.removeprefix(start_panel.PASTED)", "goal_form.Field.press: len(key)", "goal_form.Field.press: key.isprintable()", "watch._watch: key in goal_form.KEYS",
     "mouse.Mouse.act: EVENT.fullmatch(token)", "mouse.is_event: token.startswith('\\x1b[<')", "openings.Goals.press: key in pages", "openings.Goals.press: key in ways", "openings.Goals.press: pages[key]", "openings.Goals.press: ways[key]",
     "start_panel.Panel._folder: self.typed = key", "start_panel._typed: key not in allowed", "start_panel._typed: key.isprintable()", "start_panel._typed: len(key)",
     "start_panel._typed: text + key", "watch.Digits.key: self.typed + digit", "watch.Starter.press: key.removeprefix(start_panel.PASTED)", "watch.Starter.press: key.startswith(start_panel.PASTED)",
 }
 SCROLLS_GOALS = "goals-open-one goals-line goals-page goals-end goals-project"
+IN_TASKS, IN_TASK = "tasks-close tasks-line tasks-page tasks-open-one tasks-answer", "task-back task-close task-read task-choose task-enter task-write task-remove task-take-back"
+TYPES = "task-text-type"
 CHANGES_GOALS, READS_ON = "goals-add goals-change goals-finish", "goal-read"
-MOUSE = {"wheel": "choose-wheel goals-line keys-click", "open": "open goals-click", "key": "press-by-click goals-others", "row": "choose-click goals-click"}
-TMUX = {"F6": "tab-waiting", "F7": "tab-scroll docked-scroll", "F9": "tab-near", "F10": "tab-near", "F12": "tab-cockpit", "MouseDown1Status": "tab-click", "DoubleClick1Status": "tab-click", "TripleClick1Status": "tab-click"}
+MOUSE = {"wheel": "choose-wheel goals-line keys-click tasks-line task-read task-text-read", "open": "open goals-click tasks-click", "key": "press-by-click goals-others tasks-others tasks-pick", "row": "choose-click goals-click tasks-click"}
+TMUX = {"F6": "tab-waiting", "F7": "tab-scroll docked-scroll", "F8": "tab-tasks", "F9": "tab-near", "F10": "tab-near", "F12": "tab-cockpit", "MouseDown1Status": "tab-click", "DoubleClick1Status": "tab-click", "TripleClick1Status": "tab-click"}
 READS_THE_KEYBOARD = {"watch._pressed", "watch._until_released"}
 ROWS = {action.name: action for action in controls.ACTIONS}
 
@@ -347,6 +366,17 @@ class TestEachKeyHasAnEntry(unittest.TestCase):
         every = {chr(code) for code in range(1, 127)} | {token for tokens in KEYS.values() for token in tokens}
         self.assertEqual({key for key in every if openings.Goals().press(key)}, {token for name in SCROLLS_GOALS.split() for token in tokens_of(name)})
 
+    def test_the_page_of_tasks_takes_exactly_the_keys_of_its_entries(self):
+        every = {chr(code) for code in range(1, 127)} | {token for tokens in KEYS.values() for token in tokens}
+        for entered, names in ((False, IN_TASKS), (True, IN_TASK)):
+            taken = set()
+            for key in every:
+                page = person_page.Tasks()
+                page.open, page.entered = True, entered
+                taken |= {key} if page.press(key) else set()
+            with self.subTest(names):
+                self.assertEqual(taken - tokens_of("task-back"), {token for name in names.split() for token in tokens_of(name)} - tokens_of("task-back"))
+
     def test_each_kind_of_click_has_an_entry(self):
         act = next(node for node in ast.walk(ast.parse(Path(mouse.__file__).read_text(encoding="utf-8"))) if isinstance(node, ast.FunctionDef) and node.name == "act")
         kinds = {node.elts[0].value for node in ast.walk(act) if isinstance(node, ast.Tuple) and isinstance(node.elts[0], ast.Constant) and isinstance(node.elts[0].value, str)}
@@ -367,7 +397,7 @@ class TestEachKeyHasAnEntry(unittest.TestCase):
         self.assertEqual(moves, tokens_of(READS_ON))
 
     def test_each_entry_is_named_by_the_code_or_has_no_key_of_its_own(self):
-        named = {name for names in [*BRANCHES.values(), *MOUSE.values(), *TMUX.values(), SCROLLS_GOALS, CHANGES_GOALS, READS_ON] for name in names.split()}
+        named = {name for names in [*BRANCHES.values(), *MOUSE.values(), *TMUX.values(), SCROLLS_GOALS, IN_TASKS, IN_TASK, TYPES, CHANGES_GOALS, READS_ON] for name in names.split()}
         self.assertEqual(named - set(ROWS), set())
         self.assertEqual({name for name, row in ROWS.items() if name not in named and not set(row.keys) <= IN_WORDS}, set())
         self.assertEqual({key for row in ROWS.values() for key in row.keys if len(key) > 1} - set(KEYS) - IN_WORDS, set())

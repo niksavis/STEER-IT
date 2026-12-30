@@ -47,11 +47,12 @@ With the mouse, a click selects a session, two clicks within 0.4 seconds open it
 
 `steer cockpit state` prints JSON: what `steer needs --json` prints, and `screen`, the last picture that the open cockpit drew, at most 5 seconds old. `screen` holds:
 
-- `page`: `cards`, `board` or `list` for the page with the sessions, `goals`, `screen` for the live screen of a session, `docked` when your keys go to a session beside the list, or `beside` when they go to the list next to it.
+- `page`: `cards`, `board` or `list` for the page with the sessions, `tasks` for the tasks for you, `goals`, `screen` for the live screen of a session, `docked` when your keys go to a session beside the list, or `beside` when they go to the list next to it.
 - `box`: what stands in front of the page, or `null`: `panel`, `goal` for the form of a goal, `goal-question` for its question, `stop`, `keys`, `note`, `question` or `number`. `page` is then the page that you see again when the box closes.
 - `chosen`: the tool, the number and the session id of the selected session, or `null` when no session is selected. For Codex and Copilot the id is `null`.
 - `toggles`, `size` and `at`: what is switched on, the size of the window, and the time of the picture.
 - `part`: the visible part when a list or an opened goal is longer than the window: `first`, `last` and `of`. It counts the sessions of the list and the lines of the goal. It is `null` when everything shows, and in a window that is too small to scroll the list.
+- `for_you`: the number of open tasks for you. The texts of the tasks and your answers are not in the state.
 - `actions`: the last 20 actions of the commands below, each with its time. `who` says if the Orchestrator or a person did it. `choose`, `open`, `send` and `close` have the name of the session; a Codex or Copilot session has its tool and its number in place of a name. `show`, `set`, `scroll` and `back` have a `value`, for example `usage off`.
 - `tabs`: the name of each background session of Claude Code that has a tab open, as `steer cockpit open` and `steer up` make them.
 
@@ -574,6 +575,8 @@ A session gives you a task with `steer ask`. There are three kinds:
 The session lists its open tasks and your new answers with `steer ask --list`. `steer ask --keep NUMBER --note TEXT` keeps a task open and says why, or opens a closed task again. `steer ask --close NUMBER --note TEXT` closes a task that is no longer needed. With `--json`, each of these commands prints its tasks in one form: `{"version": 1, "tasks": [...]}`. A session has at most 50 open tasks.
 
 `steer ask` works in Claude Code, and in each Codex and Copilot session that STEER-IT started. Such a session sees and changes only its own tasks, and it finds them again after `steer attach`. For Codex this has three limits. The cockpit or `steer status` must have seen the conversation while it ran. Tasks belong to the first conversation of a window, also when you began another one with `/new`. When you open Codex by a name, STEER-IT must be allowed to read the sessions; else use the id. A task that a session no longer finds still waits for you. A Codex or Copilot session that you started without STEER-IT gets a refusal that names the start command. A text that looks like a secret is masked, and a command line or an option that looks like one is refused. This check looks at the form and not at the meaning: a password in plain words, such as `the password is orchard`, can pass in an option. So never write a secret in a task. No option of `steer ask` stores an answer of yours: a task that a session closes is closed as a word of that session.
+
+You see all tasks in the cockpit and answer them there: press `f`, or `F8` in a tab. See [Tasks for you](guide.md#tasks-for-you). Only a person can answer. No command stores an answer, and a cockpit that an agent started takes none.
 
 A session reads your answer with `steer ask --list` or `steer ask --wait`. The output says that the person answered the task, names the task and gives the answer. The answer counts as read when it was printed. How a session hears that an answer waits:
 

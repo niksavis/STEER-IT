@@ -1,0 +1,305 @@
+import json
+import re
+import time
+from dataclasses import replace
+from datetime import timedelta
+from unittest import mock
+
+from steer_it import cockpit, live, person_answer, person_box, person_give, person_page, watch
+from steer_it.person_answer import CHOSEN, DONE, REMOVED, WORDS
+from steer_it.person_box import ANSWER, DECIDE, DO, Task
+from steer_it.session import Group, Session
+from steer_it.start_panel import PASTED
+from tests.test_caller import STEER
+from tests.test_cockpit_state import Cockpit, InAWorkspace
+from tests.test_person_answer import Answers
+
+PLUM, FERN, CLOSED = "claude-plum-1", "codex-fern-1", "copilot-gone-1"
+DOWN, ENTER, ESCAPE, F8 = "\x1b[B", "\r", "\x1b", cockpit.FOR_YOU
+RELEASE = Task(DECIDE, "Which release first?", why="Only one can be tested today", options=("The small one", "The board", "Both on Thursday"), recommended=2)
+SIGN_IN = Task(DO, "Renew the sign-in", commands=("tool sign-in --for work", "tool check"))
+FOLDER = Task(ANSWER, "What is the name of the new folder?")
+SIZES = ((80, 24), (110, 40), (150, 46))
+
+
+def view_of(*sessions):
+    view = cockpit.View()
+    view.update(list(sessions), [(one.tool, one.id) for one in sessions], lambda _: "orchard", lambda _: {}, lambda _: [])
+    return view
+
+
+class Page(Answers):
+    def setUp(self):
+        super().setUp()
+        self.wall, self.clock = time.time(), 1000.0
+        self.enterContext(mock.patch.object(person_page.time, "monotonic", side_effect=lambda: self.clock))
+        self.view = view_of(Session(Group.WORKING, "claude", "plum", "/tmp", "reads the plan", self.wall - 60, id="plum-1"), Session(Group.IDLE, "codex", "fern", "/tmp", "", self.wall - 300, id="fern-1"))
+        self.page = person_page.Tasks()
+
+    def add(self, key, task):
+        added = person_box.add(key, replace(task, opened_at=person_box.stamp_now()))
+        person_box.write(person_box.root() / key / person_box.ABOUT, {"conversations": [key.partition("-")[2]]})
+        return added
+
+    def picture(self, columns=110, rows=40):
+        self.page.refresh()
+        opened = self.page.opened(self.view, self.wall) if self.page.open else None
+        above = [] if opened else self.page.above_the_keys(self.view, self.wall, columns, rows)
+        bottom = [*above, *watch._bottom(self.page.bar(self.view) if opened else [("f", "for you")], columns)]
+        return watch._picture(self.view, [], columns, rows, bottom, live.Feed(self.wall), "", opened).lines
+
+    def text(self, *size):
+        return "\n".join(line.text for line in self.picture(*size))
+
+    def press(self, *keys, size=(110, 40)):
+        for key in keys:
+            self.page.press(key)
+            self.picture(*size)
+            self.clock += 1
+        return self.text(*size)
+
+    def opens(self, *size):
+        self.page.turn(self.view)
+        said = self.text(*size)
+        self.clock += 1
+        return said
+
+    def given(self, key):
+        return [(answer.how, answer.option, answer.text) for _, answer in person_answer.unread(key)]
+
+
+class Shows(Page):
+    def test_the_list_names_kind_session_age_and_text_of_each_open_task_of_all_sessions(self):
+        for key, task in ((PLUM, RELEASE), (FERN, FOLDER), (CLOSED, SIGN_IN)):
+            self.add(key, task)
+        self.wall += 7 * 60
+        for size in SIZES:
+            with self.subTest(size):
+                lines = self.opens(*size).splitlines()
+                for kind, name, text in (("decide", "plum", RELEASE.text), ("answer", "fern", FOLDER.text), ("do", "Copilot (closed)", SIGN_IN.text)):
+                    self.assertTrue(any(kind in line and name in line and "7m" in line and text[:16] in line for line in lines), "\n".join(line for line in lines if text in line))
+
+    def test_the_front_page_shows_the_tasks_also_when_no_session_runs(self):
+        self.add(CLOSED, SIGN_IN)
+        self.view = view_of()
+        for size in ((80, 24), (150, 46)):
+            with self.subTest(size):
+                said = self.text(*size)
+                self.assertIn("FOR YOU 1", said)
+                self.assertIn(SIGN_IN.text, said)
+                self.assertIn("[f] open", said)
+
+    def test_no_task_gives_no_row_on_the_front_page_and_a_page_that_says_so(self):
+        self.assertNotIn("FOR YOU", self.text())
+        self.assertIn("No session has a task for you.", self.opens())
+        self.press(ENTER, "1", "c", "x", "u", DOWN)
+        self.assertTrue(self.page.open)
+
+    def test_an_opened_task_shows_why_each_option_the_recommended_one_and_each_command(self):
+        for key, task in ((PLUM, RELEASE), (CLOSED, SIGN_IN)):
+            self.add(key, task)
+        self.opens(80, 24)
+        said = self.press(ENTER, size=(80, 24))
+        for part in (RELEASE.text, RELEASE.why, *(f"[{number}]  {text}" for number, text in enumerate(RELEASE.options, 1))):
+            self.assertIn(part, said)
+        self.assertEqual([line.split("recommended")[0].split()[0:2] for line in said.splitlines() if "The board" in line], [["│", "[2]"]])
+        said = self.press(ESCAPE, DOWN, ENTER, size=(80, 24))
+        for command in SIGN_IN.commands:
+            self.assertIn(f"$ {command}", said)
+
+    def test_the_tasks_that_wait_for_an_answer_stand_before_the_things_to_do(self):
+        for key, task in ((CLOSED, SIGN_IN), (PLUM, RELEASE), (FERN, FOLDER)):
+            self.add(key, task)
+        self.page.refresh()
+        self.assertEqual([task.kind for task in self.page.asked], [DECIDE, ANSWER, DO])
+
+    def test_the_page_opens_on_the_task_of_the_chosen_session(self):
+        self.add(PLUM, RELEASE)
+        self.add(FERN, FOLDER)
+        self.view.choose(next(row.number for row in self.view.rows if row.session.name == "fern"))
+        self.opens()
+        self.assertEqual(self.page.task.text, FOLDER.text)
+
+    def test_control_characters_of_a_task_never_reach_the_screen(self):
+        task = self.add(PLUM, RELEASE)
+        path = person_box.root() / PLUM / person_box.TASKS / f"{task.number}.json"
+        saved = json.loads(path.read_text())
+        path.write_text(json.dumps({**saved, "text": "Which \x1b]0;x\x07one\x1b[2J?", "why": "a\x1b[31mb"}))
+        for said in (self.text(), self.opens(), self.press(ENTER)):
+            self.assertNotRegex(said, r"[\x00-\x09\x0b-\x1f\x7f]")
+
+
+class TakesAnswers(Page):
+    def one(self, key, task, size=(110, 40)):
+        added = self.add(key, task)
+        self.opens(*size)
+        self.press(ENTER, size=size)
+        return added
+
+    def test_each_kind_takes_its_answer_and_shows_what_was_sent(self):
+        for key, task, keys, given, shown in (
+            ("claude-a", RELEASE, "3", (CHOSEN, 3, "Both on Thursday"), "[3] Both on Thursday"),
+            ("claude-b", RELEASE, ENTER, (CHOSEN, 2, "The board"), "[2] The board"),
+            ("claude-c", RELEASE, ["c", *"next week", ENTER], (WORDS, None, "next week"), "next week"),
+            ("claude-d", FOLDER, [ENTER, *"cxu1fq", ENTER], (WORDS, None, "cxu1fq"), "cxu1fq"),
+            ("claude-e", SIGN_IN, ENTER, (DONE, None, ""), "done"),
+            ("claude-f", SIGN_IN, ["c", *"it fails", ENTER], (WORDS, None, "it fails"), "it fails"),
+            ("claude-g", FOLDER, "x", (REMOVED, None, ""), "removed without an answer"),
+        ):
+            with self.subTest(key):
+                self.page = person_page.Tasks()
+                self.one(key, task)
+                said = self.press(*keys)
+                self.assertEqual(self.given(key), [given])
+                self.assertRegex(said, rf"SENT \d\d:\d\d: {shown.replace('[', '.').replace(']', '.')}")
+                self.assertIn("Not read yet. [u] takes it back.", said)
+
+    def test_a_pasted_text_with_a_line_end_waits_for_enter(self):
+        self.one(PLUM, FOLDER)
+        self.press(ENTER, f"{PASTED}plum\npear")
+        self.assertEqual(self.given(PLUM), [])
+        self.press(ENTER)
+        self.assertEqual([(how, " ".join(text.split())) for how, _, text in self.given(PLUM)], [(WORDS, "plum pear")])
+
+    def test_one_key_in_a_small_list_never_answers_a_task_that_is_not_shown(self):
+        self.add(PLUM, RELEASE)
+        self.opens(80, 24)
+        self.press("1", "c", "x", "2", size=(80, 24))
+        self.assertEqual(self.given(PLUM), [])
+
+    def test_a_key_that_was_pressed_before_the_task_could_be_read_does_not_answer(self):
+        self.add(PLUM, RELEASE)
+        self.page.turn(self.view)
+        self.page.press(ENTER)
+        self.page.press(ENTER)
+        self.picture()
+        self.page.press("1")
+        self.assertEqual((self.given(PLUM), self.page.told), ([], person_page.AGAIN))
+        self.clock += 1
+        self.page.press("1")
+        self.assertEqual(self.given(PLUM), [(CHOSEN, 1, "The small one")])
+
+    def test_a_long_task_takes_an_answer_only_after_its_end_was_shown(self):
+        size = (80, 24)
+        self.one(PLUM, Task(DO, "Run these", commands=tuple(f"tool {number} {'word ' * 60}" for number in range(8))), size)
+        self.assertIn("read to the end", self.text(*size))
+        self.press("\x1b[F", ENTER, size=size)
+        self.assertEqual((self.given(PLUM), self.page.told), ([], person_page.READ_FIRST))
+        self.press("\x1b[H", *[DOWN] * self.page.last, ENTER, size=size)
+        self.assertEqual(self.given(PLUM), [(DONE, None, "")])
+
+    def test_a_task_that_the_session_changes_must_be_read_again(self):
+        task = self.one(PLUM, RELEASE)
+        person_box.keep(task, "Now it is about the other computer")
+        self.page.refresh()
+        self.page.press("1")
+        self.assertEqual((self.given(PLUM), self.page.told), ([], person_page.READ_FIRST))
+        self.assertIn("Now it is about the other computer", self.text())
+
+    def test_a_task_that_the_session_closes_while_it_is_open_takes_no_answer_for_another(self):
+        task = self.one(PLUM, RELEASE)
+        self.add(FERN, RELEASE)
+        person_box.close(task, person_box.CLOSED)
+        self.assertIn(person_page.GONE, self.text(80, 24))
+        self.page.press("1")
+        self.assertEqual((self.given(PLUM), self.given(FERN), self.page.entered), ([], [], False))
+
+    def test_a_task_without_a_recommended_option_needs_a_number(self):
+        self.one(PLUM, Task(DECIDE, "Keep it?", options=("Yes", "No")))
+        self.press(ENTER, "3")
+        self.assertEqual((self.given(PLUM), self.page.told), ([], person_page.NO_GOOD))
+
+    def test_a_cockpit_that_an_agent_started_answers_nothing(self):
+        self.page = person_page.Tasks(lambda: True)
+        self.one(PLUM, RELEASE)
+        for key in ("1", ENTER, "c", "x"):
+            with self.subTest(key):
+                self.press(key)
+                self.assertIn("only a person", self.page.told.lower())
+        self.assertEqual(self.given(PLUM), [])
+        person_give.give(self.page.task, CHOSEN, 1)
+        self.press("u")
+        self.assertEqual(len(self.given(PLUM)), 1)
+
+    def test_the_text_that_was_typed_stays_after_escape_and_is_not_sent(self):
+        self.one(PLUM, FOLDER)
+        said = self.press(ENTER, *"pear", ESCAPE)
+        self.assertEqual(self.given(PLUM), [])
+        self.assertIn("pear", said)
+        self.press("c", "s", ENTER)
+        self.assertEqual(self.given(PLUM), [(WORDS, None, "pears")])
+
+    def test_an_answer_that_looks_like_a_secret_stays_in_the_field_with_the_reason(self):
+        self.one(PLUM, FOLDER)
+        said = self.press(ENTER, *"password=hunter2hunter2", ENTER)
+        self.assertEqual(self.given(PLUM), [])
+        self.assertIn("secret", said)
+        self.assertTrue(self.page.typing)
+
+
+class TakesBack(Page):
+    def test_a_key_takes_the_answer_back_until_the_session_read_it(self):
+        self.add(PLUM, RELEASE)
+        self.opens()
+        self.press(ENTER, "1", "u")
+        self.assertEqual(self.given(PLUM), [])
+        self.assertTrue(self.page.task.is_open)
+        self.press("3")
+        self.assertEqual(self.given(PLUM), [(CHOSEN, 3, "Both on Thursday")])
+        self.now += timedelta(seconds=person_answer.CAN_TAKE_BACK)
+        with person_answer.reading(PLUM) as answers:
+            self.assertEqual(len(answers), 1)
+        said = self.press("u")
+        self.assertRegex(said, r"The session has read it at \d\d:\d\d")
+        self.assertIn("read this answer already", self.page.told)
+        self.assertNotIn("[u] take it back", said)
+
+    def test_a_sent_answer_stays_in_the_list_with_its_words(self):
+        self.add(PLUM, RELEASE)
+        self.opens(80, 24)
+        said = self.press(ENTER, "1", ESCAPE, size=(80, 24))
+        self.assertIn("[1] The small one", said)
+        self.assertIn("not read yet", said)
+        self.assertNotIn("FOR YOU 1", self.press(ESCAPE, size=(80, 24)))
+
+
+class InTheCockpit(InAWorkspace):
+    def box(self):
+        return self.root / "state/steer-it/asks"
+
+    def ask(self, *words):
+        done = self.by_an_agent(*words)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def by_an_agent(self, *words):
+        return self.by_a_person("/usr/bin/env", "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=fig-1", *STEER, *words)
+
+    def test_a_person_answers_by_key_and_click_and_the_state_tells_no_text(self):
+        self.ask("ask", "--question", "Which zebra?", "--options", "The grey one|The brown one", "--recommend", "2")
+        running = Cockpit(self, 24, 80)
+        given = lambda: [json.loads(path.read_text()) for path in self.box().glob("claude-fig-1/given/*.json")]
+        self.until(lambda: b"FOR YOU 1" in running.shown, "no row for the task")
+        running.press(F8)
+        self.seen_by_a_person(lambda screen: screen["page"] == "tasks")
+        running.press(ENTER)
+        self.until(lambda: b"The brown one" in running.shown, "the task did not open")
+        time.sleep(0.6)
+        running.press("2")
+        self.assertEqual([(one["how"], one["option"]) for one in self.until(given, "no answer")], [("chosen", 2)])
+        self.until(lambda: b"takes it back" in running.shown, "the answer is not shown")
+        running.press("u")
+        self.until(lambda: not given(), "the answer was not taken back")
+        told = self.seen_by_a_person(lambda screen: screen["page"] == "tasks")
+        self.assertNotIn("zebra", json.dumps(told))
+        self.assertNotIn("brown", json.dumps(told))
+        drawn = re.findall(rb"\x1b\[(\d+);1H(.*?)(?=\x1b\[\d+;1H|\Z)", bytes(running.shown), re.DOTALL)
+        row = next(int(number) for number, text in reversed(drawn) if b"The brown one" in text and b"SENT" not in text)
+        running.press(f"\x1b[<0;12;{row}M\x1b[<0;12;{row}m")
+        self.assertEqual([one["option"] for one in self.until(given, "the click gave no answer")], [2])
+        self.assertIn("The brown one", self.until(lambda: said if "brown" in (said := self.ask("ask", "--wait")) else "", "the session heard nothing"))
+        running.press(ESCAPE)
+        time.sleep(0.2)
+        running.press(ESCAPE)
+        self.seen_by_a_person(lambda screen: screen["page"] != "tasks")
+        self.assertEqual(running.quit(), 0)

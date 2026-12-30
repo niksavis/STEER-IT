@@ -78,11 +78,11 @@ class Task:
         return self.kind != DO
 
     def at(self) -> float | None:
-        moment = _moment(self.opened_at)
+        moment = moment_of(self.opened_at)
         return moment.timestamp() if moment else None
 
     def age(self, now: datetime) -> timedelta:
-        moment = _moment(self.opened_at)
+        moment = moment_of(self.opened_at)
         return now - moment if moment else timedelta()
 
 
@@ -354,7 +354,7 @@ def _move(place: Path) -> None:
 
 def _forget(name: str, before: list[Task]) -> None:
     for task in before:
-        closed = _moment(dict(task.closed).get("at", ""))
+        closed = moment_of(dict(task.closed).get("at", ""))
         if closed and seen.now() - closed > KEPT_FOR:
             (root() / name / TASKS / f"{task.number}.json").unlink(missing_ok=True)
 
@@ -461,7 +461,7 @@ def _changed(place: Path) -> int:
         return 0
 
 
-def _moment(text: str) -> datetime | None:
+def moment_of(text: str) -> datetime | None:
     try:
         found = datetime.fromisoformat(text)
         return found if found.tzinfo and found.astimezone(UTC) else None

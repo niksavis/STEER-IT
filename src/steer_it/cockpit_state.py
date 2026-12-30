@@ -56,7 +56,7 @@ def _asked() -> tuple[dict | None, str | None]:
     return None, cockpit_words.WORDS[code]
 
 
-def picture(view: cockpit.View, page: str, box: str | None, mouse: bool, columns: int, rows: int, part: dict | None = None) -> dict:
+def picture(view: cockpit.View, page: str, box: str | None, mouse: bool, columns: int, rows: int, part: dict | None = None, for_you: int = 0) -> dict:
     row = view.selected()
     return {
         "page": page,
@@ -64,6 +64,7 @@ def picture(view: cockpit.View, page: str, box: str | None, mouse: bool, columns
         "chosen": chosen(row) if row else None,
         "toggles": {"usage": view.usage, "details": view.details, "changes": view.changes, "ended": view.ended, "helpers": view.helpers, "idle": view.idles, "mouse": mouse},
         "part": part,
+        "for_you": for_you,
         "size": {"columns": columns, "rows": rows},
         "at": round(time.time(), 3),
     }

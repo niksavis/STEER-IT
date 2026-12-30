@@ -68,7 +68,8 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `Enter` | Show the selected session full screen. A Claude Code background session gets a tab first. A second or held `Enter` does not reach the session |
 | `F12` | From a session you type into, back to the list. Otherwise, switch between the cockpit and the last session shown |
 | `F6` | Go to the session that has waited longest, except the one you look at. It works from the list and from a tab. Pressed again, it goes on to the next one that waits. The key line names it only while another session waits |
-| `F9` `F10` | The previous or next tab. These keys do not reach the session: in a Codex tab, `F9` does not mute the voice. `F8` still turns the voice of Codex on or off |
+| `F9` `F10` | The previous or next tab. These keys do not reach the session: in a Codex tab, `F9` does not mute the voice |
+| `f` `F8` | Open the list of [the tasks that sessions have for you](#tasks-for-you). `F8` works from a tab too, so it does not reach the session: in a Codex tab, it does not turn the voice on or off |
 | `F7` or the wheel | In a tab: show the earlier output. See [Scroll back and copy](#scroll-back-and-copy) |
 | `h` | Show or hide idle Codex helpers. A helper that has work or a question stays visible |
 | `w` | The same as `F6` in the list |
@@ -85,6 +86,26 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `m` | Give the mouse back to the terminal, to mark text |
 | `?` | Show all keys |
 | `q` | Quit the cockpit. The sessions in the tabs keep running, and `steer` brings them back, after `steer update` to a newer version in the cockpit of that version. After a restart of the computer it opens the tabs again: see [tabs after a restart](usage.md#tabs-after-a-restart) |
+
+### Tasks for you
+
+A session can give you a task with [`steer ask`](usage.md#give-the-person-a-task). While one is open, the cockpit shows `FOR YOU` and the number of tasks above the key line. In a window of at least 120 columns and 40 rows, it shows up to 5 of them.
+
+Press `f`, or `F8` from a tab. The list has the open tasks of all sessions, also of sessions that do not run now. Under them, `SENT` holds the answers that no session has read yet, and the answers of the last 24 hours. In a window of at least 100 columns, the selected task shows beside the list.
+
+| Key | What it does |
+| --- | --- |
+| `↑` `↓` | In the list, select a task. In an open task, scroll |
+| `PgUp` `PgDn` `Home` `End` | Scroll the task |
+| `Enter` | Open the selected task. In an open task: send the recommended option, say that the work is done, or start to type an answer |
+| `1` to `4` or a click on the option | Send this option |
+| `c` | Type an answer in your own words, for each kind of task. `Enter` sends it. `Esc` stops, and the text stays there until you send it or the cockpit closes |
+| `x` | Remove the task without an answer. The session reads that you removed it |
+| `u` | Take your answer back, until the session has read it |
+| `Tab` | Go to the session that gave you the task |
+| `Esc` | Back to the list, then back to the sessions. `f` closes both |
+
+An answer counts only when the end of the task was on the screen for 0.4 seconds. So a key that you meant for something else answers nothing. After you answer, the task shows what was sent, and `not read yet` or the time when the session read it.
 
 ### Open a terminal tab
 

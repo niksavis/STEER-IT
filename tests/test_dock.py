@@ -9,7 +9,7 @@ from pathlib import Path
 import unittest
 from unittest import mock
 
-from steer_it import cockpit, cockpit_rules, engine, herdr, mouse, opening, openings, scene, team, watch
+from steer_it import cockpit, cockpit_rules, engine, herdr, mouse, opening, openings, person_page, scene, team, watch
 from steer_it.session import Group, Session, SourceError
 from tests.test_cockpit import NOW, one
 from tests.test_engine import Hosting, wait_until
@@ -384,7 +384,7 @@ class Opened(Stubbed):
             for sessions in ([one("fig")], [one("fig", Group.WAITING), one("kiwi")]):
                 with self.subTest(typing=typing, sessions=len(sessions)):
                     self._drawn(view, sessions, None)
-                    opened, keys = watch._opened(starter, view, view.selected(), openings.Goals(), mock.Mock(), mock.Mock(), [], 100, True, typing, False, mock.Mock(), mouse.Mouse())
+                    opened, keys = watch._opened(starter, view, view.selected(), person_page.Tasks(), openings.Goals(), mock.Mock(), mock.Mock(), [], 100, True, typing, False, mock.Mock(), mouse.Mouse())
                     lines = self._drawn(view, sessions, opened, keys, rows=12)
                     title = next(line for line in lines if line.startswith("── fig "))
                     self.assertIn(told, title)
