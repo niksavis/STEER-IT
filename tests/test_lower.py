@@ -75,7 +75,8 @@ class Lower(unittest.TestCase):
         stage.view.rows[0] = replace(stage.view.rows[0], session=replace(stage.view.rows[0].session, group=Group.IDLE, text=words, question=words, question_read=True))
         stage.view.choose(stage.view.rows[0].number)
         stage.view.press("d", stage.now)
-        self.assertNotIn("read it all", drawn(stage, 5)[0])
+        self.assertIn("[Enter] read it all", drawn(stage, 5)[0])
+        self.assertNotIn("read it all", drawn(stage, 6)[0])
 
     def test_only_keys_that_work_are_named(self):
         text, _ = drawn(with_usage(staged(4, 0, 170, 50)))

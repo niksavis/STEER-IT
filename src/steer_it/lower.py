@@ -41,6 +41,8 @@ def height(stage: Stage, room: int) -> int:
     loose = max(2 * len(found) - 1, 0)
     lines = max(lines, _whole(stage, width - LABEL) - 1)
     wanted = LISTED + max(OWN, min(lines + 3, MOST)) if stage.view.changes and stage.rows >= 40 else max(LISTED if stage.view.changes else FACTS, min(lines + 3, MOST))
+    if stage.view.details and not stage.view.changes and (asks := _longest_question(stage, width - LABEL, 0)):
+        wanted = max(wanted, asks + _whole(stage, width - LABEL) + 2)
     tidy = next((size for size in (len(found), loose) if size >= wanted), wanted)
     return max(min(tidy + 2, room), 0)
 
@@ -51,9 +53,15 @@ def _whole(stage: Stage, width: int) -> int:
     return max((sum(len(folded(words, room)) for words in texts if words) for texts in both), default=0)
 
 
-def _longest_question(stage: Stage, width: int) -> int:
+def cuts_a_question(stage: Stage, high: int) -> bool:
+    width = stage.columns - 10 if stage.small else left_edge(stage) - 3 - LABEL
+    asks = _longest_question(stage, width, 0)
+    return asks > 0 and asks + 2 > high - 2
+
+
+def _longest_question(stage: Stage, width: int, least: int = 1) -> int:
     asks = (asked(row) or (team.question(row) if row.waits and not row.prompts else "") for row in stage.view.rows)
-    return max((len(folded(words, max(width, 8))) for words in asks if words), default=1)
+    return max((len(folded(words, max(width, 8))) for words in asks if words), default=least)
 
 
 def limits(stage: Stage) -> list[tuple[str, str, Meter | str]]:
@@ -209,10 +217,23 @@ def _chosen(canvas: Canvas, top: int, bottom: int, right: int, stage: Stage) -> 
         hot = name in ("Asks", "Error")
         canvas.put(at, 2, name, strong(NEED) if hot else SOFT, LABEL - 1)
         for place in range(high):
-            text = clip(" ".join(lines[place:]), width - LABEL) if place == high - 1 else lines[place]
+            key = _reads_on(stage, row) if name == "Asked" and place == high - 1 and high < len(lines) else ""
+            hint = f" [{key}] {READ_ALL}" if key else ""
+            text = clip(" ".join(lines[place:]), width - LABEL - width_of(hint)) if place == high - 1 else lines[place]
+            if key:
+                _cap(canvas, at, 3 + width - width_of(hint), key, READ_ALL)
             canvas.put(at, 2 + LABEL, text, strong(WHITE) if hot else SOFT if value == NO_TASK else TEXT, width - LABEL)
             at += 1
     return shown
+
+
+def _reads_on(stage: Stage, row: Row) -> str:
+    if stage.mode != LIST:
+        return ""
+    if not stage.view.details:
+        return "d"
+    way = stage.view.way_of(row.session)
+    return "Enter" if way and not way.failed else ""
 
 
 def changes(canvas: Canvas, top: int, bottom: int, right: int, stage: Stage) -> list[str]:
@@ -244,8 +265,8 @@ def _after(event: Event) -> str:
     return f"after {kinds[event.before].format(span(event.lasted))}" if event.lasted is not None and event.before in kinds else ""
 
 
-def _cap(canvas: Canvas, row: int, at: int, key: str) -> int:
-    return canvas.cap(row, at, key, pressed=PRESSED.get(key, key if len(key) == 1 else ""))
+def _cap(canvas: Canvas, row: int, at: int, key: str, words: str = "") -> int:
+    return canvas.cap(row, at, key, words, SOFT, PRESSED.get(key, key if len(key) == 1 else ""))
 
 
 def _percent(meter: Meter) -> str:
@@ -390,13 +411,13 @@ def _small(canvas: Canvas, top: int, height: int, stage: Stage) -> list[str]:
             hot = name in ("Asks", "Error")
             after = canvas.put(at, 2, f"{name} ", strong(NEED) if hot else SOFT)
             lines = folded(value, right - 1 - after)
-            hint = f" [d] {READ_ALL}" if name == "Asked" and high < len(lines) and stage.mode == LIST and not stage.view.details else ""
-            hint = hint if width_of(hint) * 3 < right - after else ""
+            key = _reads_on(stage, row) if name == "Asked" and high < len(lines) else ""
+            hint = f" [{key}] {READ_ALL}" if key and width_of(f" [{key}] {READ_ALL}") * 3 < right - after else ""
             for text in [*lines[: high - 1], clip(" ".join(lines[high - 1 :]), right - 1 - after - width_of(hint))]:
                 canvas.put(at, after, text, strong(WHITE) if hot else TEXT, right - 1 - after)
                 at += 1
             if hint:
-                canvas.cap(at - 1, right - width_of(hint), "d", READ_ALL, SOFT, "d")
+                _cap(canvas, at - 1, right - width_of(hint), key, READ_ALL)
     end = _title(canvas, top, 0, right, stage)
     if row is not None:
         end = _edges(canvas, top, bottom, right, stage, row, end)
