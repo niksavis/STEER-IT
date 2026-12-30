@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import own_box, person_answer, person_box, person_give, role_holder, seat
+from steer_it import entries, own_box, person_answer, person_box, person_give, seat
 from steer_it.person_answer import CHOSEN
 
 ENDS = "@end "
@@ -219,24 +219,40 @@ class Refused(OwnBox):
 
 
 class Listed(OwnBox):
+    def listed(self) -> Tool:
+        tool = self.tool()
+        entries.add("lane", tool="claude", folder=str(self.top), conversation="plum")
+        entries._write({**entries.read("lane"), "process": entries.process(tool.runs.pid), "starter": None, "unseen": False})
+        return tool
+
     def test_a_listed_session_closes_its_question_after_a_clear_and_a_second_window(self) -> None:
-        first = self.tool()
+        first = self.listed()
         first.asks()
         first.begins("fig", "clear")
         self.tool(source="resume").asks("ws-2")
-        process = (first.runs.pid, seat.started(first.runs.pid))
-        with mock.patch.object(role_holder, "who", return_value={"conversation": "plum"}):
-            self.assertEqual(own_box.of(process), "claude-plum")
         self.assertEqual((first.steer("ask", "--withdraw", "ws-1")[0], self.open()), (0, {"claude-plum": ["ws-2"]}))
 
-    def test_the_box_of_the_list_wins_while_it_exists_and_then_the_conversation_of_now(self) -> None:
+    def test_a_listed_session_keeps_one_box_through_clear_and_resume_in_both_directions(self) -> None:
+        tool = self.listed()
+        tool.begins("fig", "clear")
+        tool.asks()
+        tool.begins("plum", "resume")
+        tool.asks("ws-2")
+        tool.asks()
+        self.assertEqual(self.open(), {"claude-plum": ["ws-2", "ws-1"]})
+        tool.begins("fig", "resume")
+        self.assertEqual((tool.steer("ask", "--resolve", "ws-1", "--words", "keep")[0], self.open()), (0, {"claude-plum": ["ws-2"]}))
+
+    def test_a_listed_session_without_the_hook_keeps_its_question_through_two_clears(self) -> None:
+        tool = self.listed()
+        tool.is_in("fig")
+        tool.asks()
+        tool.is_in("pear")
+        self.assertEqual((tool.steer("ask", "--withdraw", "ws-1")[0], self.open()), (0, {}))
+
+    def test_a_stated_id_counts_only_without_a_file_of_the_tool(self) -> None:
         tool = self.tool()
-        process = (tool.runs.pid, seat.started(tool.runs.pid))
-        with mock.patch.object(role_holder, "who", return_value={"conversation": "old"}):
-            self.assertEqual(own_box.of(process, "stale"), "claude-plum")
-            person_box.make("claude-old")
-            self.assertEqual(own_box.of(process, "stale"), "claude-old")
-        self.assertEqual(own_box.of(process, "stale"), "claude-plum")
+        self.assertEqual(own_box.of((tool.runs.pid, seat.started(tool.runs.pid)), "stale"), "claude-plum")
         self.assertEqual((own_box.of(None, "stale"), own_box.of(None)), ("claude-stale", ""))
 
 

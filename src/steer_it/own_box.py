@@ -10,9 +10,8 @@ CLEARED = "clear"
 
 def of(process: tuple[int, int] | None, session: str = "") -> str:
     entry = (role_holder.who(process) if process else None) or {}
-    names = [person_box.of(TOOL, each) for each in (entry.get("conversation"), _now(process) or session) if each]
-    here = person_box.keys()
-    return next((name for name in names if name in here), names[-1] if names else "")
+    asked = entry.get("conversation") or _now(process) or session
+    return person_box.of(TOOL, asked) if asked else ""
 
 
 def link(process: tuple[int, int] | None, name: str) -> None:
