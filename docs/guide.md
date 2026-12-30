@@ -121,8 +121,8 @@ When you go to the tab of a session that has an open question for you, the quest
 
 | Key | What it does |
 | --- | --- |
-| `Alt+1` to `Alt+4` or a click on the option | Send this option. The question leaves the screen, and nothing is typed into the session |
-| `F8` | Open the question on the page of the tasks, to answer in your own words. In the minute after an answer, it opens that answer: `u` takes it back until the session read it. It also says how the session hears it |
+| `Alt+1` to `Alt+4` or a click on the option | Send this option. The question goes away or the next one takes its place, and nothing is typed into the session. A held key sends one answer only |
+| `F8` | Open the question on the page of the tasks, to answer in your own words. In the minute after an answer, it opens that answer when no other question stands there. Else press `Esc` for the list and open the answer there. `u` takes it back until the session read it. The page also says how the session hears it |
 | `Alt+0` | Show the session in the whole window until you change the tab |
 | The wheel on the question | Scroll a question that is longer than its place |
 | `F12` | Go to the list of the sessions |

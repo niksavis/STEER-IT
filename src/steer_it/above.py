@@ -8,7 +8,7 @@ from steer_it.person_box import Task
 LEAST_SESSION, LEAST_QUESTION = 8, 4
 WHOLE = engine.alt(0)
 NUMBERS = tuple(engine.alt(number) for number in range(1, 5))
-SENT = "You answered {name}. F8 shows how it hears the answer, and u there takes it back until it is read"
+SENT = "You answered {name}. Under F8 you can take it back until it is read"
 SHOWS_FOR = 60
 FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
 
@@ -18,6 +18,8 @@ class Above:
         self.opener, self.tasks = opener, tasks
         self.task: Task | None = None
         self.answered: tuple[Task, float] | None = None
+        self.held_at: float | None = None
+        self.known = False
         self.raised: Handle | None = None
         self.rested: Handle | None = None
         self.place: engine.Place | None = None
@@ -40,11 +42,12 @@ class Above:
         if hosting is None:
             return False
         asked = self._asked(view)
-        if not asked and self.place is None:
+        if not asked and self.place is None and self.known:
             return False
         try:
             before, task = self.place, self.task
             place = hosting.place()
+            self.known = True
             self._settle(hosting, place, asked, view, columns)
             self.place = hosting.place() if asked or self.raised else None
         except FAILED:
@@ -122,11 +125,14 @@ class Above:
             self.answer(NUMBERS.index(key) + 1, view)
 
     def answer(self, number: int, view: cockpit.View) -> None:
-        task = self.task
+        task, now = self.task, time.monotonic()
+        if self.held_at is not None and now - self.held_at < person_page.HELD_FOR:
+            self.held_at, self.tasks.told = now, person_page.AGAIN
+            return
         asker = self.tasks.answer(number, view) if task else None
         if task is None or asker is None or self.opener.hosting is None:
             return
-        self.answered = task, time.monotonic()
+        self.answered, self.held_at = (task, now), time.monotonic()
         try:
             self.opener.hosting.tell(SENT.format(name=asker.name))
         except FAILED:

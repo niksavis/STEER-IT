@@ -150,12 +150,34 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.assertEqual((self.root / "typed").read_text(), "ok\n")
         self.answered(f"Answer: option 1, {OPTIONS[0]}")
 
+    def test_the_next_question_is_on_the_screen_before_a_key_answers_it(self):
+        self.begins(100, 30)
+        self.ask(*ASK)
+        self.ask(*STEER, "ask", "--json", "--question", "Delete the old backups?", "--options", "Delete all of them|Keep them|Ask me in May", "--why", WHY)
+        self.sees("(+1 more)")
+        self.press("Enter")
+        self.sees("Which names do we use?", "atlas is at work")
+        time.sleep(person_page.SEEN_FOR + 0.2)
+        self.press("M-1")
+        begun = time.monotonic()
+        self.shows(self.sees("Delete the old backups?", "Delete all of them", "You answered atlas", without=("Which names do we use?",)))
+        self.assertLess(time.monotonic() - begun, engine.TOLD_FOR / 2)
+        for _ in range(12):
+            self.press("M-1")
+            time.sleep(0.1)
+        self.shows(self.sees("Delete the old backups?", person_page.AGAIN))
+        time.sleep(person_page.HELD_FOR + 0.2)
+        self.press("M-3")
+        self.sees("atlas is at work", without=("Delete the old backups?",))
+        self.answered(f"Answer: option 1, {OPTIONS[0]}")
+        self.until(lambda: "Answer: option 3, Ask me in May" in self.ask(*STEER, "ask", "--list"), "the second answer", 12)
+
     def test_a_first_answer_can_be_taken_back_and_own_words_go_over_f8_after_the_tab_was_closed(self):
         self.in_the_tab()
         self.press("M-1")
         self.sees("You answered atlas")
         self.press("F8")
-        self.shows(self.sees("Which names do we use?", OPTIONS[0]))
+        self.shows(self.sees("Which names do we use?", OPTIONS[0], "[u] takes it back"))
         self.press("u")
         self.sees("Your answer is taken back")
         [tab] = [window for window in self.hosting.windows() if window.name == "atlas"]

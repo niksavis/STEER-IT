@@ -72,6 +72,8 @@ bind -n TripleClick1Status select-window -t =
 - F8 in a tab goes to the pane of the cockpit, and the cockpit opens the list of the tasks for the person. Codex uses F8 to turn its voice on or off, and in a tab that key no longer reaches it.
 - Alt with a digit from 0 to 4 has a binding in each table. While the option `@above` is set, the digit goes to the pane of the cockpit as one key, `ESC [ 49 ; 3 u` for Alt+1. At every other time the binding sends the key to the program, as if it had no binding.
 - `@above` holds the window id of the session under a question. The session stays in the pane below the cockpit, so the shown window is the one of the cockpit. The bar still marks the tab of that session, and F9 and F10 count from it.
+- After an answer, the option `@answered` puts a note in the bar for 6 seconds. It is no `display-message`, because tmux draws no output of a pane while such a message shows. The next question would then take a key before the person saw it.
+- When the question goes away, the session gets the whole window only if its pane still has the keyboard. So F8 at that moment stays in the cockpit.
 - F6 in a tab goes to the pane of the cockpit, and the cockpit shows the next waiting session. A digit in the cockpit opens no tab: a person who types an answer in the wrong place must not land in another session.
 - STEER-IT loads the tab settings and the tab keys again at each `start`, so an engine that already runs gets them too.
 

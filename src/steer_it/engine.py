@@ -41,6 +41,7 @@ RESTARTS = "@steer_restarts"
 LOCKS = "@steer_locks"
 DOCKED = "@docked"
 ABOVE = "@above"
+ANSWERED = "@answered"
 RUNS = "@steer_runs"
 ENDS = "@steer_ends"
 TOLD = "@steer_told"
@@ -89,11 +90,12 @@ set -g pane-active-border-style fg=colour238
 set -g status-left ""
 set -g @lives "#{W:#{?#{&&:#{==:#{window_id},#{@cockpit}},#{!=:#{pane_dead},1}},1,}}"
 set -g @told "#{?#{==:#{window_id},#{@cockpit}},,#{?#{E:@lives},#{@says},}}"
-set -g @next "#{e|>:#{@waits},#{?#{@waits_here},1,0}}"
+set -g @next "#{e|>:#{@waits},#{?#{||:#{@waits_here},#{@above}},1,0}}"
 set -g @tight "#{&&:#{&&:#{!=:#{E:@told},},#{E:@next}},#{e|<:#{client_width},110}}"
 set -g @scroll "#{?#{&&:#{&&:#{!=:#{window_id},#{@cockpit}},#{!=:#{alternate_on},1}},#{&&:#{&&:#{==:#{E:@told},},#{!=:#{E:@next},1}},#{e|>=:#{client_width},110}}}, F7: scroll back ,}"
 set -g @back "#{?#{E:@tight}, Esc: back , Space: mark  Enter: copy  Esc: back }"
-set -g status-right "#{?#{!=:#{E:@told},}, #{E:@told} ,}#{?#{E:@next}, F6: next waiting ,}#{?#{pane_in_mode},#{E:@back},#{?#{E:@tight}, F12: cockpit ,#{@steer}#{E:@scroll}}}"
+set -g @bar "#{?#{!=:#{E:@told},}, #{E:@told} ,}#{?#{E:@next}, F6: next waiting ,}#{?#{pane_in_mode},#{E:@back},#{?#{E:@tight}, F12: cockpit ,#{@steer}#{E:@scroll}}}"
+set -g status-right "#{?#{!=:#{@answered},}, #{@answered} ,#{E:@bar}}"
 set -g status-right-style dim
 set -g @steer " F9 F10: tabs  F12: cockpit "
 set -g status-right-length 110
@@ -180,7 +182,7 @@ bind {table} M-{number} {{ if -F '#{{@above}}' {{ send-keys -t {cockpit}.0 -H {s
 OPENED, SAME, ROOT = "opened", "same", "root"
 PASSED = {"-n": "send-keys", "-T opened": "switch-client -T opened", "-T same": f"if -F '#{{{LEFT}}}' {{ switch-client -T root ; send-keys }} {{ set -gF @again '#{{e|+:#{{@again}},1}}' ; switch-client -T same }}"}
 ALL_KEYS_FOR = 0.3
-TOLD_FOR = 6000
+TOLD_FOR = 6
 RELEASED_AFTER = 1.1
 TRIES = 30
 WINDOW_ID = re.compile(r"@[0-9]+")
@@ -710,16 +712,15 @@ class TmuxEngine:
         parts = self._option(DOCKED).split()
         if len(parts) == 4:
             handle, pane, holder, _ = parts
-            here = f"#{{==:#{{window_id}},{self._cockpit()}}}"
+            here = f"#{{&&:#{{==:#{{window_id}},{self._cockpit()}}},#{{==:#{{pane_id}},{holder}}}}}"
             self.tmux("swap-pane", "-d", "-s", holder, "-t", pane, ";", "set", "-gu", DOCKED, ";", "set", "-gu", ABOVE, ";", "if-shell", "-F", "-t", f"={SESSION}:", here, f"select-window -t {handle}", ";", "kill-pane", "-t", holder)
             if self.docked() is None:
                 self._bury(pane)
         self.undock()
 
     def tell(self, words: str) -> None:
-        said = _literal("".join(letter for letter in words if letter.isprintable())).replace("%", "%%")
-        for client in self._must("list-clients", "-F", "#{client_name}").splitlines():
-            self.tmux("display-message", "-c", client, "-d", str(TOLD_FOR), said)
+        self._must("set", "-g", ANSWERED, "".join(letter for letter in words if letter.isprintable() and letter != "#"))
+        self._must("run-shell", "-b", "-d", str(TOLD_FOR), "-C", f"set -gu {ANSWERED}")
 
     def fit(self, share: int) -> None:
         if pane := self._docked_pane():

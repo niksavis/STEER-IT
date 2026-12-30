@@ -87,7 +87,7 @@ BRANCHES = {
     ("watch._watch", "digits.typed and (key == ESCAPE or (key in NEEDS_NUMBER and digits.unknown()))"): "number-back number-unknown",
     ("watch._watch", "key == cockpit.NEXT_WAIT"): "choose-waiting docked-next beside-next goals-waiting tasks-waiting task-others tab-waiting",
     ("watch._watch", "starter.popup[:1] == (openings.HELP,) and (not mouse.is_event(key)) / tasks.open or key in (ESCAPE, team.ALL_KEYS, ' ', *'\\r\\n')"): "keys-close",
-    ("watch._watch", "starter.popup / not docking or key != CLOSE_KEYS[1]"): "docked-close beside-close",
+    ("watch._watch", "starter.popup / key != cockpit.FOR_YOU and (not docking or key != CLOSE_KEYS[1])"): "tasks-open docked-close beside-close",
     ("watch._watch", "not goals.open and key in STOP_KEYS"): "ask-stop",
     ("watch._watch", "not goals.open and key == room_notice.KEY"): "room-ask",
     ("watch._watch", "key in (consent.KEY, consent.NO) and hidden and (not asks) and (not goals.open)"): "question-hidden",

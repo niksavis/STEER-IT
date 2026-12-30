@@ -169,6 +169,61 @@ class Stands(Hosting):
         self.above.answer(1, self.view)
         self.assertEqual(person_answer.of(task).option, 1)
 
+    def test_a_held_key_answers_one_question_and_not_the_next_one(self):
+        tasks = [self.asks(), self.asks(text="Delete the old backups?")]
+        self.hosting.show(self.tabs["atlas"])
+        self.look()
+        self.drawn()
+        time.sleep(person_page.SEEN_FOR)
+        self.above.press(engine.alt(1), self.view)
+        with mock.patch.object(person_page, "SEEN_FOR", 0.0):
+            for _ in range(3):
+                self.look()
+                self.assertIn("Delete the old backups?", self.drawn())
+                time.sleep(person_page.HELD_FOR * 0.6)
+                self.above.press(engine.alt(1), self.view)
+            self.assertIn(person_page.AGAIN, self.drawn())
+            self.assertEqual([person_answer.of(task) is None for task in tasks], [False, True])
+            time.sleep(person_page.HELD_FOR)
+            self.above.press(engine.alt(1), self.view)
+        self.assertEqual(person_answer.of(tasks[1]).option, 1)
+
+    def test_the_note_after_an_answer_stands_in_the_bar_and_goes_away(self):
+        self.hosting.show(self.tabs["atlas"])
+        bar = ("display-message", "-p", "-t", self.tabs["atlas"], "#{T:status-right}")
+        with mock.patch.object(engine, "TOLD_FOR", 1):
+            self.hosting.tell("You answered #{pid}#(id) 100%")
+            self.assertEqual(self._engine(*bar).strip(), "You answered {pid}(id) 100%")
+            wait_until(lambda: "F12: cockpit" in self._engine(*bar), "the note to go away")
+
+    def test_f8_right_after_an_answer_stays_in_the_cockpit_when_the_question_goes_away(self):
+        self.asks()
+        self.hosting.show(self.tabs["atlas"])
+        self._released()
+        self.look()
+        self.drawn()
+        time.sleep(person_page.SEEN_FOR)
+        self.above.answer(1, self.view)
+        first = self._engine("display-message", "-p", "-t", f"{self.cockpit}.0", "#{pane_id}")
+        self._press("F8")
+        wait_until(lambda: self.where() == (True, first), "the cockpit to take the keys")
+        self.look()
+        self.assertEqual((self.above.on, self.where()), (False, (True, first)))
+
+    def test_a_question_that_ended_while_no_cockpit_ran_leaves_the_alt_keys_to_the_session(self):
+        self._engine("set", "-g", engine.ABOVE, self.tabs["atlas"])
+        self.hosting.show(self.tabs["atlas"])
+        self.look()
+        self.assertFalse(self.hosting.place().above)
+
+    def test_the_bar_names_f6_above_a_session_only_when_another_one_waits(self):
+        self._engine("set", "-g", engine.ABOVE, self.tabs["atlas"])
+        self.hosting.show(self.cockpit)
+        for waits, named in ((1, False), (2, True)):
+            with self.subTest(waits=waits):
+                self._engine("set", "-g", engine.WAITS, str(waits))
+                self.assertEqual("F6: next waiting" in self._engine("display-message", "-p", "-t", self.cockpit, "#{T:status-right}"), named)
+
     def test_after_an_answer_f8_opens_it_and_says_how_the_session_hears_it(self):
         task = self.asks()
         self.hosting.show(self.tabs["atlas"])

@@ -179,7 +179,7 @@ class Tasks:
     def _question(self, view: View, width: int) -> list[Line]:
         if (task := self.task) is None:
             return []
-        lines, end = self._detail(task, self.asker(task, view), width - 3, 0.0)
+        lines, end = self._detail(task, self.asker(task, view), width - 3, 0.0, pointed=False)
         return lines[:end]
 
     def above(self, view: View, now: float, width: int, room: int) -> list[Line]:
@@ -578,13 +578,13 @@ class Tasks:
         at = person_box.moment_of(str(found.get("at", "")))
         return f"read {at.astimezone():%H:%M}" if at else "read" if found else "not read yet"
 
-    def _detail(self, task: Task, asker: Asker, width: int, now: float) -> tuple[list[Line], int]:
+    def _detail(self, task: Task, asker: Asker, width: int, now: float, pointed: bool = True) -> tuple[list[Line], int]:
         lines = _quoted(task.text, width, BOLD)
         lines += _quoted(f"Why: {task.why}", width) if task.why else []
         lines += _quoted(f"Still open: {task.kept}", width) if task.kept else []
         lines += _quoted(f"Record {task.record}", width, GREY) if task.record else []
         lines += [Line(""), *([Line(f" {EXACTLY}")] if task.kind == DECIDE else []), *(line for command in task.commands for line in _command(command, width))] if task.commands else []
-        marked = self.marked(task) if self.entered and task.is_open and not self.typing else 0
+        marked = self.marked(task) if pointed and self.entered and task.is_open and not self.typing else 0
         lines += [Line(""), *(line for number, option in enumerate(task.options, 1) for line in _choice(number, option, number == task.recommended, number == marked, width))] if task.options else []
         end = len(lines)
         if answer := self.answers.get(_id(task)) if not task.is_open else None:
