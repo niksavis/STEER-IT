@@ -188,7 +188,7 @@ def transcript_name(place: object) -> str | None:
                 continue
             try:
                 entry = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             value = entry.get(key) if isinstance(entry, dict) and entry.get("type") == kind else None
             if isinstance(value, str) and value.strip():
