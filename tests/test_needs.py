@@ -56,6 +56,16 @@ def setting(name):
     return "--settings=" + json.dumps({"env": {"BASICLY_TRACKER_SESSION": name}})
 
 
+def without_hooks(line):
+    before, option, rest = line.partition("--settings=")
+    if not option:
+        return line
+    settings, end = json.JSONDecoder().raw_decode(rest)
+    hooks = json.dumps(settings.pop("hooks"))
+    missing = [command for command in ("hook --state", "mail wait") if command not in hooks]
+    return f"{before}{option}{json.dumps(settings)}{rest[end:]} {missing}"
+
+
 REQUEST = json.dumps(
     {"session_id": "plum", "tool_name": "Bash", "tool_input": {"command": "water trees --password hunter2"}}
 ).encode()
@@ -1797,7 +1807,7 @@ class NeedsCommand(unittest.TestCase):
         for code in (0, 1):
             with self.subTest(code=code):
                 self.assertEqual(self.steer_it("stop", "plum").returncode, code)
-        self.assertEqual((self.root / "calls").read_text().splitlines(), [f"--bg {setting('plum')} --name=plum --append-system-prompt={NOTICE}", "attach 0a1b", "stop 0a1b"])
+        self.assertEqual([without_hooks(line) for line in (self.root / "calls").read_text().splitlines()], [f"--bg {setting('plum')} --name=plum --append-system-prompt={NOTICE} []", "attach 0a1b", "stop 0a1b"])
         events = [json.loads(line) for line in log.read_text().splitlines()]
         self.assertEqual([(event["event"], event["id"]) for event in events], [("start", entry["sessionId"]), ("stop", entry["sessionId"])])
         self.assertEqual(log.stat().st_mode & 0o777, 0o600)
@@ -1829,8 +1839,8 @@ class NeedsCommand(unittest.TestCase):
                 self.assertEqual(command.returncode, code, errors)
                 self.assertIn(message, errors)
         self.assertEqual(
-            (self.root / "calls").read_text().splitlines(),
-            ["--bg", setting("plum"), "--name=plum", "--agent=gardener", "--model=opus", "--effort=high", "--", HOW_TO_ADD, "", "--water the trees", "then stop"],
+            [without_hooks(line) for line in (self.root / "calls").read_text().splitlines()],
+            ["--bg", f"{setting('plum')} []", "--name=plum", "--agent=gardener", "--model=opus", "--effort=high", "--", HOW_TO_ADD, "", "--water the trees", "then stop"],
         )
 
     def test_up_starts_each_session_of_a_file_once(self):
@@ -1873,9 +1883,9 @@ class NeedsCommand(unittest.TestCase):
             output, errors = command.communicate(timeout=30)
             self.assertEqual((command.returncode, errors), (0, ""))
             self.assertEqual(output.count("runs already"), 0 if count == 1 else 2)
-            started = [f"orchard {setting('plum')} --name=plum --model=opus -- {HOW_TO_ADD}", "", "water the trees"]
-            started.append(f"{self.root.name} {setting('fig')} --name=fig --append-system-prompt={NOTICE}")
-            self.assertEqual((self.root / "calls").read_text().splitlines(), started)
+            started = [f"orchard {setting('plum')} --name=plum --model=opus -- {HOW_TO_ADD} []", "", "water the trees"]
+            started.append(f"{self.root.name} {setting('fig')} --name=fig --append-system-prompt={NOTICE} []")
+            self.assertEqual([without_hooks(line) for line in (self.root / "calls").read_text().splitlines()], started)
         main = '[[session]]\nname = "{}"\nfolder = "orchard"\nhere = true\nagent = "gardener"\nautocompact = "200k"\n'
         file.write_text(main.format("oak") + '[[session]]\nname = "elm"\n')
         command = self.steer_it("up", str(file))
@@ -1887,9 +1897,9 @@ class NeedsCommand(unittest.TestCase):
         for _ in range(2):
             process, _, _, _ = self.watch(("-m", "steer_it", "up", str(file)))
             self.assertEqual((process.communicate(timeout=30)[1], process.returncode), (b"", 0))
-            started = [f"{self.root.name} {setting('ash')} --name=ash --append-system-prompt={NOTICE}"]
-            started.append(f"orchard --name=oak --agent=gardener --autocompact=200k --append-system-prompt={NOTICE}")
-            self.assertEqual((self.root / "calls").read_text().splitlines(), started)
+            started = [f"{self.root.name} {setting('ash')} --name=ash --append-system-prompt={NOTICE} []"]
+            started.append(f"orchard --name=oak --agent=gardener --autocompact=200k --settings={{}} --append-system-prompt={NOTICE} []")
+            self.assertEqual([without_hooks(line) for line in (self.root / "calls").read_text().splitlines()], started)
         file.write_text('[[session]]\nname = "pear"\ntool = "codex"\n')
         command = self.steer_it("up", str(file))
         _, errors = command.communicate(timeout=30)

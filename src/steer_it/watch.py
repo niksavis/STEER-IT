@@ -169,7 +169,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     acting = cockpit_act.Acting(listener.actions)
     signal.signal(signal.SIGWINCH, lambda *_: _wake(waker))
     goals = openings.Goals()
-    tasks = person_page.Tasks(lambda: opener.hosting is not None and opening.of_an_agent(opener.hosting), opener.on_screen)
+    tasks = person_page.Tasks(lambda: opener.hosting is not None and opening.of_an_agent(opener.hosting), opener.on_screen, opener.has_tab)
     above = above_page.Above(opener, tasks)
     reading = False
     aim, digits = Aim(), Digits()
@@ -236,7 +236,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         note_room = scene.note_room(view, columns, rows)
         acting.look()
         if not acting.text(note_room):
-            starter.fade(note_room, time.monotonic())
+            starter.fade(note_room, time.monotonic(), tasks.open or above.on)
         starter.take_acted()
         if (existing := starter.take_showing()) is not None:
             starter.take(_open(opener, existing, before, mice.mode()))
@@ -381,6 +381,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         continue
                     if key == cockpit.FOR_YOU:
                         asked_now = above.leave()
+                        if starter.popup:
+                            _box_closed(starter, opener, key)
                         goals.open = docking = False
                         tasks.turn(view, asked_now)
                         size, collected_at = None, None
@@ -414,7 +416,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     if (not mouse.is_event(key) or mice.act(key, lines, time.monotonic())) and _box_closed(starter, opener, key):
                         starter.told, collected_at = consent.off(), None
                         break
-                    if not docking or key != CLOSE_KEYS[1]:
+                    if key != cockpit.FOR_YOU and (not docking or key != CLOSE_KEYS[1]):
                         continue
                 if clicked := mouse.is_event(key):
                     kind, value = mice.act(key, lines, time.monotonic()) or ("", "")
@@ -438,7 +440,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     key = mouse.arrow(int(value)) if kind == "wheel" else "\r" if kind == "open" else str(value)
                 if tasks.open:
                     if tasks.press(key, clicked):
-                        if told := _handed_over(tasks, view, opener, before, mice.mode()):
+                        if told := _to_its_tab(tasks, view, opener, before, mice.mode()):
                             starter.take(told)
                             _draw(drawn, [])
                             size, collected_at = None, None
@@ -904,9 +906,12 @@ def _paint(lines: list[cockpit.Line], columns: int, rows: int, colour: bool, dra
     return painted
 
 
-def _handed_over(tasks: person_page.Tasks, view: cockpit.View, opener: opening.Opener, before: list, mode: str) -> str | opening.NoWay:
-    over = tasks.take_over(view)
-    return _open(opener, over[0], before, mode) if over and tasks.takes_over(opener.fill(*over)) else ""
+def _to_its_tab(tasks: person_page.Tasks, view: cockpit.View, opener: opening.Opener, before: list, mode: str) -> str | opening.NoWay:
+    if not tasks.goes_on:
+        return ""
+    opener.look()
+    session = tasks.goes_to(view)
+    return _open(opener, session, before, mode) if session else ""
 
 
 def _to_the_asker(tasks: person_page.Tasks, view: cockpit.View) -> bool:
@@ -1135,13 +1140,15 @@ class Starter:
         if not (self.told or self.mode or self.popup or (self.running is not None and self.running.is_alive())) and (text := news.take(tracker.vaults(), NEWS_EVERY)):
             self.popup = ("Your shared tasks", text, "")
 
-    def fade(self, room: int, now: float) -> None:
+    def fade(self, room: int, now: float, answers: bool = False) -> None:
         since = self.told_at
         if since is None:
             self.told_at = since = now
         if not self.told or self.mode or self.popup or (self.running is not None and self.running.is_alive()):
             return
         if len(self.told.splitlines()) > 1 or cockpit.width_of(visible(self.told)) > room:
+            if answers:
+                return
             self.popup, self.noted, self.told = ("Note", *self.told.splitlines(), ""), self.told, ""
         elif now - since >= TOLD_FOR and self.told_at == since:
             self.told = ""

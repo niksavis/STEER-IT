@@ -228,7 +228,8 @@ def _start_one(name: str | None, tool: str, sandbox: str | None, task: dict[str,
     given = task.get("role")
     kind = given or task.get("agent")
     task, leads = role.task(tool, task), tool == "claude" and bool(name) and str(kind or "").casefold() == seen.ORCHESTRATOR.casefold()
-    task = role.takes_messages(task) if leads else task
+    if tool == "claude":
+        task = role.takes_messages(task) if leads else role.hears_answers(task)
     prompt = task.get("prompt")
     if tool == "claude" and name:
         _clear(tool, name)

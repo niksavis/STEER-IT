@@ -8,8 +8,7 @@ from steer_it.person_box import Task
 LEAST_SESSION, LEAST_QUESTION = 8, 4
 WHOLE = engine.alt(0)
 NUMBERS = tuple(engine.alt(number) for number in range(1, 5))
-SENT = "You answered {name}. F8, then u, takes it back until it is read"
-BY_YOU = "You answered {name}. It reads the answer when it looks for it. F8 and then Enter can put the answer into its input line"
+SENT = "You answered {name}. F8 shows how it hears the answer, and u there takes it back until it is read"
 SHOWS_FOR = 60
 FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
 
@@ -128,9 +127,8 @@ class Above:
         if task is None or asker is None or self.opener.hosting is None:
             return
         self.answered = task, time.monotonic()
-        said = SENT if asker.row and self.opener.hears(asker.row.session) else BY_YOU
         try:
-            self.opener.hosting.tell(said.format(name=asker.name))
+            self.opener.hosting.tell(SENT.format(name=asker.name))
         except FAILED:
             return
 

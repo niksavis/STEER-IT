@@ -111,7 +111,7 @@ def _open_here(entry: dict[str, str], runs: bool) -> bool:
             task = role.task("claude", control.filled("claude", task)[1])
         with role.one_start(entry.get("role"), agent=entry.get("agent")):
             role_holder.begins(entry.get("role") or entry.get("agent"), pid=os.getpid())
-            claude.open_here(entry["name"], **task)
+            claude.open_here(entry["name"], **role.hears_answers(task))
     return False
 
 

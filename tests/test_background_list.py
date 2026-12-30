@@ -108,6 +108,63 @@ class Events(Background):
             self.assertEqual((self.who(one), self.who(other)), (("CHIEF", "oak"), None))
 
 
+class Guest(Background):
+    def setUp(self) -> None:
+        super().setUp()
+        chief = self.session("oak")
+        self.begin("CHIEF", "oak")
+        role_holder.begins("orchestrator", "oak")
+        self.end(chief)
+
+    def opens(self, one: subprocess.Popen, conversation: str, source: str, listed: bool = True) -> None:
+        self.shown = {session: pid for session, pid in self.shown.items() if pid != one.pid} | ({conversation: one.pid} if listed else {})
+        vendor = (one.pid, entries.process(one.pid)["began"], "claude")
+        with mock.patch.object(seen, "vendor_process", return_value=vendor):
+            for keep in (seen.write, role_holder.at_event, background_list.at_event):
+                keep({"hook_event_name": "SessionStart", "source": source, "session_id": conversation, "cwd": str(self.root)})
+
+    def leads(self, one: subprocess.Popen) -> bool:
+        return role_holder.leads((one.pid, entries.process(one.pid)["began"]), [{"sessionId": session, "pid": pid} for session, pid in self.shown.items()])
+
+    def visit(self) -> subprocess.Popen:
+        mine = self.session("elm")
+        self.opens(mine, "elm", "startup")
+        self.assertEqual((self.who(mine), self.leads(mine)), (None, False))
+        self.opens(mine, "oak", "resume")
+        self.assertEqual((self.who(mine), self.leads(mine)), (("CHIEF", "oak"), True))
+        return mine
+
+    def test_a_session_that_leaves_the_conversation_again_keeps_nothing_of_it(self) -> None:
+        for back_to, listed in (("elm", True), ("elm", False), ("ash", True)):
+            with self.subTest(back_to=back_to, listed=listed):
+                mine = self.visit()
+                self.opens(mine, back_to, "resume", listed)
+                self.assertEqual((self.who(mine), self.leads(mine)), (None, False))
+                self.opens(mine, "fig", "clear")
+                self.assertEqual((self.who(mine), self.leads(mine)), (None, False))
+                self.end(mine)
+
+    def test_the_conversation_gets_its_entry_back_in_the_next_process(self) -> None:
+        mine = self.visit()
+        self.opens(mine, "elm", "resume")
+        other = self.session("oak")
+        self.opens(other, "oak", "resume")
+        self.assertEqual((self.who(other), self.leads(other), self.who(mine)), (("CHIEF", "oak"), True, None))
+
+    def test_a_new_conversation_after_it_keeps_the_entry(self) -> None:
+        for source in ("clear", "fork"):
+            with self.subTest(source=source):
+                mine = self.visit()
+                self.opens(mine, "fig", source)
+                self.assertEqual((self.who(mine), self.leads(mine)), (("CHIEF", "fig"), True))
+                self.end(mine)
+                again = self.session("fig")
+                self.opens(again, "fig", "resume")
+                self.opens(again, "oak", "resume")
+                self.assertEqual(self.who(again), ("CHIEF", "oak"))
+                self.end(again)
+
+
 class Starts(Background):
     def start(self, name: str | None, tool: str = "claude", **task: str) -> dict:
         given: dict = {}
@@ -137,7 +194,20 @@ class Starts(Background):
         self.assertEqual(self.who(one), ("CHIEF", "oak"))
         self.assertIn("Stop", json.loads(given["hooks"]))
 
-    def test_no_other_start_changes(self) -> None:
+    def test_each_other_claude_code_session_hears_answers_and_gets_no_box(self) -> None:
+        one = self.session("oak")
+        for task in ({}, {"agent": "gardener"}, {"role": "reviewer"}, {"role": "worker"}, {"role": "overseer"}):
+            with self.subTest(task=task):
+                given = self.start("W1", **task)
+                commands = {event: [hook["command"] for each in entries for hook in each["hooks"]] for event, entries in json.loads(given["hooks"]).items()}
+                for event in ("SessionStart", "UserPromptSubmit", "Stop"):
+                    self.assertEqual([sum(words in command for command in commands[event]) for words in ("hook --state", "mail wait")], [1, 1], event)
+                self.assertNotIn(bring.TOLD, given.get("system") or "")
+                self.assertIsNone(self.who(one))
+        for tool in ("codex", "copilot"):
+            self.assertNotIn("hooks", self.start("W1", tool))
+
+    def test_no_other_start_takes_messages(self) -> None:
         one = self.session("oak")
         for name, tool, task in (("W1", "claude", {}), (None, "claude", {"role": "orchestrator"}), ("CHIEF", "copilot", {"role": "orchestrator"})):
             with self.subTest(name=name, tool=tool):

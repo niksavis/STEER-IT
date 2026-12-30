@@ -93,13 +93,13 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 
 A session can give you a task with [`steer ask`](usage.md#give-the-person-a-task). While one is open, the cockpit shows `FOR YOU` and the number of tasks above the key line. In a window of at least 120 columns and 40 rows, it shows up to 5 of them.
 
-Press `f`, or `F8` from a tab. The list has the open tasks of all sessions, also of sessions that do not run now. Under them, `SENT` holds the answers that no session has read yet, and the answers of the last 24 hours. In a window of at least 100 columns, the selected task shows beside the list. When the session closes the task that you look at, no key answers another task until you select one.
+Press `f`, or `F8` from a tab. The list has the open tasks of all sessions, also of sessions that do not run now. Under them, `SENT` holds your 5 newest answers that no session has read yet or that are from the last 24 hours. In a window of at least 100 columns, the selected task shows beside the list. When the session closes the task that you look at, no key answers another task until you select one.
 
 | Key | What it does |
 | --- | --- |
 | `↑` `↓` | In the list, select a task. In an open task, select an option. When the task is longer than the window, scroll |
 | `PgUp` `PgDn` `Home` `End` | Scroll the task. `PgUp` and `PgDn` also work while you type an answer |
-| `Enter` | Open the selected task. In an open task: send the selected option, say that the work is done, or start to type an answer. In a task of Claude Code that you answered and that is not read yet: go to the session with your answer in its input line |
+| `Enter` | Open the selected task. In an open task: send the selected option, say that the work is done, or start to type an answer. In a task that you answered and that is not read yet: go to the tab of the session |
 | `1` to `4` or a click on the option | Send this option |
 | `c` | Type an answer in your own words, for each kind of task. `Enter` sends it. `Esc` stops, and the text stays there until you send it or the cockpit closes. When the session closes the task first, the page shows your text once more, so that you can copy it |
 | `x` | Remove the task without an answer. The session reads that you removed it |
@@ -111,11 +111,9 @@ An open task shows the whole question with all its options. The recommended opti
 
 An answer counts only when the end of the task was on the screen for half a second, with the cockpit in front of you. When the session changes the task while you read it, the page says so, and the first key that answers does nothing. The page tells you when the window is too narrow for an answer. A second `Enter` counts only after one second, so an `Enter` that you hold down answers nothing. So a key that you meant for something else answers nothing. After you answer, the task shows what was sent, and `not read yet` or the time when the session read it.
 
-Claude Code hears your answer by itself when STEER-IT's hooks run. A resting Claude Code without these hooks does not. Then STEER-IT types the answer into the input line of the session, on one line, and opens its tab. It does not send it: read it there and press `Enter`. The line ends with the command that the session runs to take over the answer, `steer ask --wait`. An answer of more than 400 characters is cut in this line, and the command gives the session all of it.
+Before and after your answer, the page says how this session hears it. A session without the message hooks of STEER-IT gets no notice, and neither does Codex or Copilot: see [how the answer arrives](usage.md#give-the-person-a-task). STEER-IT types nothing into a session. While the answer is not read, the page shows one line of text that you can copy into the session. For an option it holds only the number, and else your own words. It ends with the command that gives the session the whole answer, `steer ask --wait`. The line cuts an answer of more than 400 characters.
 
-STEER-IT types nothing into Codex or Copilot. They read your answer when they look for it, with `steer ask --wait`. The task page shows the text to copy into a session that does not look.
-
-In Claude Code, STEER-IT types only into an empty input line of a session at rest that has a tab of STEER-IT. It types nothing over a draft, into a permission prompt, a question or a menu, or while the session works. Then the task page stays open and says why, and when you must bring the answer yourself, it shows the text to copy. When you take an answer back, delete its text in the input line of the session too.
+`Enter` on that page goes to the tab of the session. When STEER-IT cannot prove which tab belongs to the session, or two running sessions have the same name, it says so and opens nothing.
 
 ### A question above its session
 
@@ -124,7 +122,7 @@ When you go to the tab of a session that has an open question for you, the quest
 | Key | What it does |
 | --- | --- |
 | `Alt+1` to `Alt+4` or a click on the option | Send this option. The question leaves the screen, and nothing is typed into the session |
-| `F8` | Open the question on the page of the tasks, to answer in your own words. In the minute after an answer, it opens that answer: `u` takes it back until the session read it. `Enter` puts it into the input line of a session that does not hear it by itself, and you press `Enter` there |
+| `F8` | Open the question on the page of the tasks, to answer in your own words. In the minute after an answer, it opens that answer: `u` takes it back until the session read it. It also says how the session hears it |
 | `Alt+0` | Show the session in the whole window until you change the tab |
 | The wheel on the question | Scroll a question that is longer than its place |
 | `F12` | Go to the list of the sessions |
@@ -251,7 +249,7 @@ These reads happen with or without your yes:
 | your Git settings with the files that they include, and the settings of uv, Go and Cargo | at the start of a Codex or Copilot session, to make a [cleaned copy](session-view.md#your-home-folder) for it without passwords and tokens |
 | a certificate file that a variable such as `SSL_CERT_FILE` or your Git settings name | at the start of such a session, a copy for it, when the file holds no key |
 | the event that the Claude Code hook receives | the session id, folder and title; for a permission request, the tool and its input |
-| the event that the message hooks of a Claude Code session in the list receive | the session id; the text of each prompt, only to see if it is a message that STEER-IT brought, a text of another program or your own; the text of each prompt that the session schedules, to know it again; and if the command `echo STEER-IT receipt` ran or opened a permission dialog. STEER-IT saves no word of a prompt, only a hash of each of the last 50 scheduled ones |
+| the event that the message hooks of a Claude Code session that STEER-IT started receive | the session id; the text of each prompt, only to see if it is a message that STEER-IT brought, a text of another program or your own; the text of each prompt that the session schedules, to know it again; and if the command `echo STEER-IT receipt` ran or opened a permission dialog. STEER-IT saves no word of a prompt, only a hash of each of the last 50 scheduled ones |
 | the tabs of STEER-IT, while a message waits for a Claude Code session, and before STEER-IT restarts or moves one | the visible screen, to find the session and to see if its input line is empty |
 | the Claude Code settings files | the hook commands and `disableAllHooks`, only for `steer doctor` |
 | `~/.local/state/basicly/usage-snapshots/` | the Claude Code usage percent and reset time that the basicly status line writes |
