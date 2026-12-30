@@ -1,3 +1,4 @@
+import contextlib
 import errno
 import fcntl
 import json
@@ -40,10 +41,14 @@ class Disk:
             self.link(path, held)
 
     def entries(self, folder: Path) -> None:
-        found = {each.name: each.lstat().st_ino for each in folder.iterdir()}
+        found = {}
+        for each in folder.iterdir():
+            with contextlib.suppress(FileNotFoundError):
+                found[each.name] = each.lstat().st_ino
         place = self.side / "folders" / f"{folder.stat().st_ino}.json"
-        place.with_suffix(".part").write_text(json.dumps(found))
-        os.rename(place.with_suffix(".part"), place)
+        part = place.with_suffix(f".{os.getpid()}")
+        part.write_text(json.dumps(found))
+        os.rename(part, place)
 
     def forced(self, handle: int) -> None:
         path = Path(os.readlink(f"/proc/self/fd/{handle}"))
