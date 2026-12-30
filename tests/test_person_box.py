@@ -200,13 +200,13 @@ class CodexBox(Store):
         self.assertEqual(person_box.keys(), sorted([full.name, now.name]))
 
     def test_a_start_that_was_cut_off_loses_no_task_and_no_answer(self):
-        real = person_box.write
+        real = person_box._put_down
         for step in range(8):
             with self.subTest(step):
                 place, left = self.begin(f"fig-{step}", "copilot"), [step]
                 for text in ("one", "two"):
                     person_box.add(place.name, Task(DO, text))
-                    real(place / person_box.GIVEN / f"1-{text.encode().hex():a<32}.json", {"text": text})
+                    person_box.write(place / person_box.GIVEN / f"1-{text.encode().hex():a<32}.json", {"text": text})
                 before = person_box.tasks(place.name)
                 self.ended(place)
 
@@ -216,7 +216,7 @@ class CodexBox(Store):
                         raise KeyboardInterrupt
                     return real(*given)
 
-                with mock.patch.object(person_box, "write", cut), contextlib.suppress(KeyboardInterrupt):
+                with mock.patch.object(person_box, "_put_down", cut), contextlib.suppress(KeyboardInterrupt):
                     self.begin(f"fig-{step}", "copilot")
                 self.begin("other", "copilot")
                 self.assertEqual(self.begin(f"fig-{step}", "copilot"), place)
@@ -234,6 +234,37 @@ class CodexBox(Store):
         self.assertEqual([each.name for each in (place / person_box.TASKS).iterdir()], ["1.json"])
         self.assertEqual([each.name.rpartition(".")[0] for each in (self.root / person_box.OLD).iterdir()], [f"{place.name}.tasks.before"])
         self.assertEqual(person_box.keys(), [place.name])
+
+    def test_a_broken_folder_of_one_session_stops_no_start_and_loses_nothing(self):
+        deep = '{"text": ' + "[" * 3000 + "]" * 3000 + "}"
+        for name, spoil in (
+            ("nested", lambda folder: (folder / "5.json").write_text(deep)),
+            ("closed", lambda folder: folder.chmod(0)),
+            ("read-only", lambda folder: folder.chmod(0o555)),
+            ("closed-file", lambda folder: (folder / "1.json").chmod(0)),
+        ):
+            with self.subTest(name):
+                place = self.begin(name, "copilot")
+                person_box.add(place.name, Task(DO, "Restart it"))
+                person_box.add(place.name, Task(DO, "Read it"))
+                spoil(place / person_box.TASKS)
+                self.ended(place)
+                self.assertTrue(self.begin("other", "copilot"))
+                self.assertEqual(self.begin(name, "copilot"), place)
+                self.assertTrue(self.begin("other", "copilot"))
+                self.assertEqual([task.text for task in person_box.tasks(place.name)], ["Read it"] if name == "closed-file" else ["Restart it", "Read it"])
+        self.assertEqual([sorted(each.name for each in folder.iterdir()) for folder in (self.root / person_box.OLD).iterdir()], [["1.json", "2.json"]])
+
+    def test_a_start_that_cannot_write_deletes_no_task(self):
+        place = self.begin("fig-1", "copilot")
+        person_box.add(place.name, Task(DO, "Restart it"))
+        before = person_box.tasks(place.name)
+        self.ended(place)
+        with mock.patch.object(person_box, "_put_down", side_effect=OSError(28, "No space left on device")), self.assertRaises(OSError):
+            self.begin("fig-1", "copilot")
+        self.assertTrue(self.begin("other", "copilot"))
+        self.assertEqual(self.begin("fig-1", "copilot"), place)
+        self.assertEqual(person_box.tasks(place.name), before)
 
     def test_the_cockpit_notes_the_thread_of_the_process_in_the_wall(self):
         place = self.begin()
