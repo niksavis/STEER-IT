@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
 
-from steer_it import ask_box, consent, facts, herdr, lifecycle, memory_place, person_box, repository, tracker, wall
+from steer_it import ask_box, consent, facts, herdr, lifecycle, memory_place, person_answer, person_box, repository, tracker, wall
 from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, WrongUse, not_started, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder, tokens
 from steer_it.transcript import TAIL_BYTES, newest_records, part, shown_line, time_of
 
@@ -230,7 +230,7 @@ def attach(name: str, sandbox: str | None, fixed: Iterable[Path] = ()) -> None:
         print(READS, file=sys.stderr, flush=True)
     if not (known := _thread(name)):
         print(NO_THREAD, file=sys.stderr, flush=True)
-    _open(sandbox, [known or name], "resume", fixed=fixed, thread=known)
+    _open(sandbox, [known or name, *(person_answer.notice("codex", known) if known else [])], "resume", fixed=fixed, thread=known)
 
 
 def saved(thread: str) -> bool:

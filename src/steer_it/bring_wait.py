@@ -8,7 +8,7 @@ from collections.abc import Callable, Collection
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from steer_it import bring, bring_kept, claude, hook, host_tab, idle, mail, mail_command, own_text, processes, role_holder, seen
+from steer_it import bring, bring_kept, claude, hook, host_tab, idle, mail, mail_command, own_text, person_answer, person_box, processes, role_holder, seen
 from steer_it.session import SourceError, private, state_folder
 
 FOLDER = idle.BRING
@@ -18,6 +18,7 @@ LAST_AGAIN = 5.0
 SELDOM = 60.0
 BETWEEN = 0.2
 TRIES = 5
+RUNS = ("idle", claude.BUSY)
 LONG = "a message of {sender} to {name} has more text or lines than STEER-IT can bring into a session. This one waits until {name} runs steer mail read"
 NO_TURN = "STEER-IT brought this message to {name} and did not see a turn begin with it. STEER-IT brings it once more when {name} rests after the person wrote there or after {name} started again"
 TYPED = "the input line of {name} holds text that was not sent. STEER-IT brings this message when that line is empty"
@@ -26,6 +27,7 @@ NO_VIEW = "STEER-IT cannot find the one tab that shows {name}, or the session is
 WORKS = "the count of messages and notices in a row for {name} is at {most} or more, and STEER-IT did not see the command {receipt} run. STEER-IT brings this message when {name} has rested for about 2 seconds"
 MOST_TEXT = 9_300
 LASTS = 30 * 86_400
+GRACE = 2.0
 
 
 def run() -> int:
@@ -98,6 +100,35 @@ def _waits(owner: bring_kept.Owner) -> int:
 
 
 def _look(owner: bring_kept.Owner, told: dict[str, str] | None = None) -> tuple[str, float]:
+    text, wait = "", SELDOM
+    with contextlib.suppress(Exception):
+        text, wait = _notice(owner)
+    if text:
+        return text, 0.0
+    text, later = _messages(owner, told)
+    return text, later if text else min(wait, later)
+
+
+def _notice(owner: bring_kept.Owner) -> tuple[str, float]:
+    about = claude.of_process(owner[0], owner[1])
+    kept, now = _rested(bring_kept.read(owner), about), time.monotonic()
+    entry = role_holder.who(owner[:2]) or {}
+    found = person_answer.unread(person_box.key(bring_kept.TOOL, entry.get("conversation") or kept.session))
+    if not found:
+        return "", SELDOM
+    ready = [task.file for task, answer in found if answer.is_ready()]
+    later = min((answer.ready_in() + GRACE for _, answer in found if not answer.is_ready()), default=SELDOM)
+    if not ready:
+        return "", later
+    if wait := max(kept.tells_in(ready, now), kept.row_ends(now) - now):
+        return "", min(wait, later)
+    if _unclear(owner, about, kept.session, can_be_alone=True):
+        return "", FIRST_AGAIN
+    _change(owner, lambda found: found.tell(ready, now))
+    return person_answer.NOTICE.format(command="steer ask --list"), 0.0
+
+
+def _messages(owner: bring_kept.Owner, told: dict[str, str] | None) -> tuple[str, float]:
     entry = role_holder.who(owner[:2])
     if entry is None:
         return "", FIRST_AGAIN
@@ -185,7 +216,7 @@ def _rested(kept: bring.Kept, about: dict) -> bring.Kept:
     return kept.rests(time.monotonic() - max(0.0, time.time() - since / 1000))
 
 
-def _unclear(owner: bring_kept.Owner, about: dict, session: str) -> str:
+def _unclear(owner: bring_kept.Owner, about: dict, session: str, can_be_alone: bool = False) -> str:
     name, kind = about.get("name"), about.get("kind")
     job = about.get("jobId") if kind == "bg" else ""
     if not session or about.get("sessionId") != session or not isinstance(name, str) or not name:
@@ -196,7 +227,9 @@ def _unclear(owner: bring_kept.Owner, about: dict, session: str) -> str:
         tab = host_tab.of(session, job, name, owner[0])
     except (SourceError, OSError):
         return NO_VIEW
-    if tab is None or tab.unclear or tab.waits or _is_seen_elsewhere(tab, name, session):
+    if tab is None and can_be_alone and kind == "bg" and about.get("status") in RUNS and not _is_seen_elsewhere(owner[0], name, session):
+        return ""
+    if tab is None or tab.unclear or tab.waits or _is_seen_elsewhere(tab.program, name, session):
         return NO_VIEW
     if why := _filled(tab, name):
         return why
@@ -211,9 +244,9 @@ def _filled(tab: host_tab.Tab, name: str) -> str:
     return UNSEEN if screen.text is None or screen.doubt else ""
 
 
-def _is_seen_elsewhere(tab: host_tab.Tab, name: str, session: str) -> bool:
+def _is_seen_elsewhere(own: int, name: str, session: str) -> bool:
     for pid in processes.every():
-        words = host_tab._of_claude(host_tab._words(pid)) if pid != tab.program else []
+        words = host_tab._of_claude(host_tab._words(pid)) if pid != own else []
         if words and "--json" not in words and host_tab._can_show(words, name, session):
             return True
     return False
@@ -222,7 +255,9 @@ def _is_seen_elsewhere(tab: host_tab.Tab, name: str, session: str) -> bool:
 def _marks(owner: bring_kept.Owner) -> list[int]:
     boxes = mail._boxes()
     folders = [boxes / name / part for name in mail._names(boxes) for part in ("out", "in")]
-    return [mail._changed(each) for each in (*folders, bring_kept.place(owner))]
+    session = bring_kept.read(owner).session
+    box = person_box.root() / f"{bring_kept.TOOL}-{session}"
+    return [mail._changed(each) for each in (*folders, bring_kept.place(owner), *((box / person_box.GIVEN, box / person_box.READ) if session else ()))]
 
 
 def _change(owner: bring_kept.Owner, work: Callable[[bring.Kept], bring.Kept]) -> bring.Kept:
