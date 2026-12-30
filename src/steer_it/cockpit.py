@@ -488,6 +488,8 @@ def works_on(row: Row) -> bool:
 def state_of(row: Row) -> tuple[str, str, str]:
     if asked(row):
         return "?", "asks", ASKED
+    if row.session.fault and not row.waits:
+        return "▲", "error", ASKED
     if not row.waits and answer_not_read(row):
         return STATES[Group.IDLE][0], NOT_READ, GREY
     return STATES[Group.WAITING if row.waits else row.session.group]

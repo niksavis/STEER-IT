@@ -8,7 +8,7 @@ A person looks at the cockpit for a second, also from across the room, and knows
 
 | Area | What it says |
 | --- | --- |
-| The first row | The words of the sign, then how many sessions work or are idle. "NOTHING WAITING" needs proof: each listed session was read, none waits or asked, and no wait in another STEER-IT is known, except in a trial. One wait has a name: "Orchestrator waits" when it cannot go on, "Orchestrator asks" when its last answer has a question. Several have a number, "3 waiting". Sessions without proof follow the known waits, "1 waiting, 2 not checked". An idle session has proof only when its last answer was read and any question mark in it stands at the end of its last line, or before a short choice such as "Yes or no." that ends the line. In a narrow window the number never gives way |
+| The first row | The words of the sign, then how many sessions work, are idle or stopped with an error. "NOTHING WAITING" needs proof: each listed session was read, none waits or asked, and no wait in another STEER-IT is known, except in a trial. One wait has a name: "Orchestrator waits" when it cannot go on, "Orchestrator asks" when its last answer has a question. Several have a number, "3 waiting". Sessions without proof follow the known waits, "1 waiting, 2 not checked". An idle session has proof only when its last answer was read and any question mark in it stands at the end of its last line, or before a short choice such as "Yes or no." that ends the line. In a narrow window the number never gives way |
 | The top | A frame for the sessions that wait: number, name, how long, the question or the whole command, the reason, the task and the key that answers. The large sign says the words of the first row. For sessions that were not checked, it names them and says why, in a frame without a signal color |
 | The line of tabs | In the tab of a session, the words of the first row while the cockpit runs |
 | The sessions | One frame for each project in its own color. Each session has a number, name, tool, state, time in that state, task and last step. The time starts where the last unbroken bar of the timeline starts. The goal of the project stands after the word goal |
@@ -27,9 +27,10 @@ One word for each state, the same on every page. Each state has a color, a sign 
 | waits: it cannot go on without the person | `!` | red | A heavy frame, a full bar `█` across the line of the state | red |
 | asks: its last answer has a question | `?` | amber | A thick edge `▌` at the left, a full bar `█` across the line of the state | amber |
 | works | `●` | green | A thin edge `┃` at the left, a thin line `━` across the line of the state | green |
+| error: its last turn stopped with an error | `▲` | amber | A thin edge `┃` at the left, a thin line `━` across the line of the state | amber |
 | idle | `○` | grey | No edge, no line | grey |
 
-The number and the name have the color of the state in the cards, the board, the list and the lanes. The lanes show the sign before the number. In the timeline a wait and a question have a stretch each, and the legend names both. With `NO_COLOR` the sign stays in every row, and the timeline fills a wait with `!` and a question with `?`. When the window has no room for a session, the last line of the list names its number behind the sign of its state.
+The number and the name have the color of the state in the cards, the board, the list and the lanes. The lanes show the sign before the number. In the timeline a wait and a question have a stretch each, and the legend names both. Idle sessions that share one box have their sign in the title of the box. With `NO_COLOR` the signs stay, and the timeline fills a wait with `!` and a question with `?`. When the window has no room for a session, the last line says so. In the cards it names the number of the session behind the sign of its state, as far as the line has room. The board and the list give counts there, and the board also names the numbers of the sessions that wait. The counts of a page never count a session with an error as idle.
 
 ## The views
 
