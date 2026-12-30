@@ -51,7 +51,8 @@ With the mouse, a click selects a session, two clicks within 0.4 seconds open it
 - `box`: what stands in front of the page, or `null`: `panel`, `goal` for the form of a goal, `goal-question` for its question, `stop`, `keys`, `note`, `question` or `number`. `page` is then the page that you see again when the box closes.
 - `chosen`: the tool, the number and the session id of the selected session, or `null` when no session is selected. For Codex and Copilot the id is `null`.
 - `toggles`, `size` and `at`: what is switched on, the size of the window, and the time of the picture.
-- `actions`: the last 20 sessions that `steer cockpit choose` selected, each with its time. A Codex or Copilot session has its tool and its number in place of a name. The sessions that `steer cockpit open`, `send` and `close` changed stand there too, with the word of the action. `who` says if the Orchestrator or a person did it.
+- `part`: the visible part when a list or an opened goal is longer than the window: `first`, `last` and `of`. It counts the sessions of the list and the lines of the goal. It is `null` when everything shows, and in a window that is too small to scroll the list.
+- `actions`: the last 20 actions of the commands below, each with its time. `who` says if the Orchestrator or a person did it. `choose`, `open`, `send` and `close` have the name of the session; a Codex or Copilot session has its tool and its number in place of a name. `show`, `set`, `scroll` and `back` have a `value`, for example `usage off`.
 - `tabs`: the name of each background session of Claude Code that has a tab open, as `steer cockpit open` and `steer up` make them.
 
 It holds no text from the screen of a session and nothing that you typed. Only you and the session that leads get `screen`: the Orchestrator that STEER-IT knows, or the Overseer that STEER-IT started while it has the seat. Every other session gets `null`, and `screen_missing` says why. This keeps a session from a view that is not its own. It does not stop a program that hides that an agent started it. Codex and Copilot cannot run the command. With two open cockpits, the command shows the one that opened first. When that one closes, open the other again to see it. The command changes nothing. It also reads a cockpit that `steer cockpit open` started without a terminal.
@@ -66,9 +67,27 @@ It is made for you, in a terminal of your own, and for the Orchestrator that STE
 - When two sessions in the list have the same name, use the id. An ended session that the list folds away does not count as the second one.
 - The cockpit shows who did it and when, for example `Orchestrator chose "plum", 12:40`. For 2 seconds after the change, only Esc and `q` work, so a key that you meant for the session before does nothing to another one. The line then says `Your key did nothing`.
 
-The command prints one line of JSON: `chosen`, and after a refusal `code`, `reason` and, when it is known, `wait`, the seconds after which to try again. The exit code is 1 after a refusal. Each change goes into `actions.jsonl` in the state folder of STEER-IT, with the time and the name of the session and no text of a conversation. At 1 MB the oldest lines go.
+The command prints one line of JSON: `chosen`, and after a refusal `code`, `reason` and, when it is known, `wait`, the seconds after which to try again. The exit code is 1 after a refusal. Each change by a command goes into `actions.jsonl` in the state folder of STEER-IT, with the time and the name of the session or the value, and no text of a conversation. At 1 MB the oldest lines go.
 
 `steer cockpit choose` sends its message only to a cockpit that a person opened in a terminal, or to the one that runs with the tabs of STEER-IT, also when `steer cockpit open` started it. A program of the same user that pretends to be a cockpit at a terminal of its own can still get that message, with the name of a session in it.
+
+These commands change the page of the open cockpit, as your keys do:
+
+| Command | What it does |
+| --- | --- |
+| `steer cockpit show PAGE` | Opens `cards`, `board` or `goals`. |
+| `steer cockpit set NAME STATE` | Turns `usage`, `details`, `changes`, `ended`, `helpers` or `idle` `on` or `off`. |
+| `steer cockpit scroll N` | Scrolls the list or the open goal by `N` lines, down above 0 and up below 0, at most 1000. The selected session stays. |
+| `steer cockpit back` | Closes the goals that an agent opened, or else hides the details, the last changes and the ended sessions. |
+
+The rules of `choose` hold for them too: who may run them, the 10 seconds after your last key, the limit of 5 tries, the line with the name and the time, and the 2 seconds after a change. These rules come on top:
+
+- While a session in the list waits for your permission or your choice, only `back` works. A session in another STEER-IT and a session that ended with a question do not count.
+- When you press a key on the page of goals, or opened it yourself, the page is yours. Every action is refused until you close it.
+- A change by a command ends with the cockpit. The next start shows the settings that you chose last.
+- No command changes the mouse. With the mouse off, the cockpit does not see your clicks, so it could not know that you use it.
+
+Each prints one line of JSON after the page is drawn: `version`, `action`, `changed`, `page`, `toggles` and `part`, and after a refusal `code`, `reason` and, when it is known, `wait`. `changed` is `false` when the page was like that already, and `null` when the answer got lost. The exit code is 1 after a refusal.
 
 ### The cockpit without a person
 

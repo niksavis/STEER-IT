@@ -857,10 +857,20 @@ class Pages(unittest.TestCase):
         for count in (12, 120):
             view = view_of(crowd(count))
             for key, end in ((cockpit.PAGE_DOWN, count), (cockpit.PAGE_UP, 1)):
-                for _ in range(20):
+                for _ in range(count // 2):
                     drawn(view, 100, 24)
                     view.press(key, NOW)
                 self.assertEqual(view.selected().number, end)
+
+    def test_a_page_key_skips_no_session_of_a_small_window(self):
+        view, seen = view_of(crowd(120)), set()
+        view.choose(1)
+        for _ in range(60):
+            drawn(view, 100, 24)
+            part = view.scroll.part()
+            seen.update(range(part["first"], part["last"] + 1))
+            view.press(cockpit.PAGE_DOWN, NOW)
+        self.assertEqual(seen, set(range(1, part["of"] + 1)))
 
 
 class Reach(unittest.TestCase):
