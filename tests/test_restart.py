@@ -882,6 +882,12 @@ class Restarts(Restarting):
                 self.assertEqual(offer.ends, ())
                 self.assertTrue(any("kept no count" in each for each in offer.unknown))
 
+    def test_the_lost_hooks_of_a_start_without_a_role_name_no_role(self):
+        self.turn(self.session())
+        for more, words in (({}, "the hooks of its first start"), ({"role": "worker"}, "the hooks of its role")):
+            with self.subTest(words), mock.patch.object(start_values, "read", return_value={"hooks": ["Stop"], **more}):
+                self.assertEqual(restart.look("plum").ends, (words,))
+
     def test_the_own_watcher_of_steer_it_is_no_loss_and_goes_on_after_the_restart(self):
         hook = self.watcher()
         (self.root / "hook").write_text(hook)

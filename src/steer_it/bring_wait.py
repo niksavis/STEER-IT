@@ -8,7 +8,7 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from steer_it import bring, bring_kept, claude, hook, host_tab, idle, mail, mail_command, own_box, own_text, person_answer, person_box, processes, role_holder, room, seen
+from steer_it import background_list, bring, bring_kept, claude, hook, host_tab, idle, mail, mail_command, own_box, own_text, person_answer, person_box, processes, role_holder, room, seen
 from steer_it.session import SourceError, private, state_folder
 
 FOLDER = idle.BRING
@@ -129,7 +129,7 @@ def _notice(owner: bring_kept.Owner) -> tuple[str, float]:
 
 def _messages(owner: bring_kept.Owner, told: dict[str, str] | None) -> tuple[str, float]:
     entry = role_holder.who(owner[:2])
-    if entry is None:
+    if entry is None or background_list.is_left(entry, bring_kept.read(owner).session):
         return "", FIRST_AGAIN
     name, number, rules = entry["name"], entry["number"], mail_command.RULES
     about = claude.of_process(owner[0], owner[1])
