@@ -163,14 +163,55 @@ class Tasks:
         name = "earlier question" if task.key == NO_SESSION else team.called(row) if row else f"{TOOLS.get(tool, tool)}{'' if unseen else ' (closed)'}"
         return Asker(visible(name), tool, row, unseen)
 
-    def turn(self, view: View) -> None:
+    def turn(self, view: View, task: Task | None = None) -> None:
         self.leave()
         self.open = True
         self.refresh()
         current = view.selected()
         mine = next((task for task in self.asked if current and (row := self.asker(task, view).row) and row.key == current.key), None)
-        first = mine or next(iter(self.rows), None)
+        first = task or mine or next(iter(self.rows), None)
         self._choose(_id(first) if first else None)
+        self.entered = task is not None and self.task is not None
+
+    def stand(self, task: Task) -> None:
+        self.open = self.typing = False
+        self._choose(_id(task))
+        self.entered = True
+
+    def wants(self, view: View, width: int) -> int:
+        return len(self._question(view, width)) + 2
+
+    def answer(self, number: int, view: View) -> Asker | None:
+        task = self.task
+        self._option(number)
+        self._over = None
+        return self.asker(task, view) if task and _id(task) in self.answers else None
+
+    def _question(self, view: View, width: int) -> list[Line]:
+        if (task := self.task) is None:
+            return []
+        lines, end = self._detail(task, self.asker(task, view), width - 3, 0.0)
+        return lines[:end]
+
+    def above(self, view: View, now: float, width: int, room: int) -> list[Line]:
+        if (task := self.task) is None or room < 1:
+            return []
+        asker, lines = self.asker(task, view), self._question(view, width)
+        body = max(room - 2, 0)
+        self.last = max(len(lines) - body, 0)
+        self.scroll = min(self.scroll, self.last)
+        shown = lines[self.scroll : self.scroll + body]
+        self._shown(task, width, self.scroll, self.scroll + len(shown), len(lines))
+        since = self._from(asker, task, now)
+        head = Line(clip(f" {self.told}", width), BOLD) if self.told else laid(width, [(1, clip(f"{asker.name} {HEADS[task.kind]}", width - width_of(since) - 4), NEEDS_YOU), (width - width_of(since) - 1, since, GREY)])
+        moved = [replace(laid(width, [(1, line, "")]), keys=tuple((first + 1, last + 1, key) for first, last, key in line.keys)) for line in shown]
+        return [head, *moved, *cockpit.key_lines(self._above_bar(task), width, 1)][:room]
+
+    def _above_bar(self, task: Task) -> Bar:
+        read = self._read_at[0] == _digest(task)
+        if task.options and not read:
+            return [("wheel", "read to the end, then answer"), ("F8", "open it on a page"), ("Alt+0", "hide it")]
+        return [*([(f"Alt+1-{len(task.options)}", "answer")] if task.options else []), ("F8", "own words" if task.options else "write the answer"), ("Alt+0", "hide it")]
 
     def leave(self) -> None:
         self.open = self.entered = self.typing = False

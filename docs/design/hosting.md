@@ -70,6 +70,8 @@ bind -n TripleClick1Status select-window -t =
 - F10 and F9 run only when the session has more than one window. That avoids the "No next window" message. `next-window` and `previous-window` wrap around by themselves.
 - tmux reads a second click within the double-click time as `DoubleClick1Status`, also on another tab (measured on tmux 3.6). So the double-click and triple-click keys also select the tab under the mouse.
 - F8 in a tab goes to the pane of the cockpit, and the cockpit opens the list of the tasks for the person. Codex uses F8 to turn its voice on or off, and in a tab that key no longer reaches it.
+- Alt with a digit from 0 to 4 has a binding in each table. While the option `@above` is set, the digit goes to the pane of the cockpit as one key, `ESC [ 49 ; 3 u` for Alt+1. At every other time the binding sends the key to the program, as if it had no binding.
+- `@above` holds the window id of the session under a question. The session stays in the pane below the cockpit, so the shown window is the one of the cockpit. The bar still marks the tab of that session, and F9 and F10 count from it.
 - F6 in a tab goes to the pane of the cockpit, and the cockpit shows the next waiting session. A digit in the cockpit opens no tab: a person who types an answer in the wrong place must not land in another session.
 - STEER-IT loads the tab settings and the tab keys again at each `start`, so an engine that already runs gets them too.
 

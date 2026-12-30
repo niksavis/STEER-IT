@@ -1,3 +1,4 @@
+import itertools
 import json
 import os
 import shutil
@@ -310,9 +311,13 @@ class InAHerdrPane(unittest.TestCase):
     def test_the_cockpit_is_on_the_screen_only_in_front_with_a_person_whose_keyboard_is_there(self):
         self.enterContext(mock.patch.object(herdr, "place_of", return_value=("w1:p1", {})))
         opener = opening.Opener(mock.create_autospec(engine.TmuxEngine, instance=True))
-        opener.hosting.docked.return_value = None
-        for front, viewers, focused, here in ((None, [1], True, True), ("@4", [1], True, False), (None, [], True, False), (None, [1], False, False), (engine.EngineError("gone"), [1], True, False), (None, engine.EngineError("gone"), True, False)):
-            with self.subTest(front=front, viewers=viewers, focused=focused), mock.patch.object(herdr, "focused", return_value=focused):
+        seen = ((None, [1], True, True), ("@4", [1], True, False), (None, [], True, False), (None, [1], False, False), (engine.EngineError("gone"), [1], True, False), (None, engine.EngineError("gone"), True, False))
+        below = ((None, False), ("@4", True), ("@4", False))
+        for (docked, above), (front, viewers, focused, here) in itertools.product(below, seen):
+            opener.hosting.docked.return_value = docked
+            opener.hosting.place.return_value = engine.Place(None, docked, above, bool(docked))
+            here = here and (above or docked is None)
+            with self.subTest(docked=docked, above=above, front=front, viewers=viewers, focused=focused), mock.patch.object(herdr, "focused", return_value=focused):
                 opener.hosting.shown.side_effect = lambda front=front: _said(front)
                 opener.hosting.viewers.side_effect = lambda viewers=viewers: _said(viewers)
                 self.assertIs(opener.on_screen(), here)

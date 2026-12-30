@@ -337,6 +337,10 @@ class Opener:
         except (engine.EngineError, OSError, subprocess.SubprocessError):
             return None
 
+    def running(self, session: Session) -> engine.Handle | None:
+        window = self._window(session)
+        return window.handle if window is not None and not window.ended else None
+
     def cockpit_shown(self) -> bool:
         if self.hosting is None:
             return True
@@ -348,13 +352,14 @@ class Opener:
     def on_screen(self) -> bool:
         try:
             is_watched = self.hosting is None or bool(self.hosting.viewers())
+            above = self.hosting is not None and self.hosting.place().above
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
             return False
-        return is_watched and self.cockpit_shown() and self.keyboard_here() is not False
+        return is_watched and self.cockpit_shown() and self.keyboard_here(above) is not False
 
-    def keyboard_here(self) -> bool | None:
+    def keyboard_here(self, above: bool = False) -> bool | None:
         try:
-            if self.hosting is not None and (self.hosting.docked() is not None or self.hosting.shown() is not None):
+            if self.hosting is not None and not above and (self.hosting.docked() is not None or self.hosting.shown() is not None):
                 return False
             if self.hosting is None:
                 return not herdr.inside() or herdr.focused(os.environ.get("HERDR_PANE_ID", ""))
@@ -610,6 +615,9 @@ class Opener:
         self.gone = {key: at for key, at in self.gone.items() if read_at - at < GONE_FOR}
         return found
 
+    def hears(self, session: Session) -> bool:
+        return session.tool == "claude" and session.pid is not None and idle.listens(session.pid)
+
     def fill(self, session: Session, line: str) -> str | None:
         if session.tool != "claude":
             return fill_in.BY_HAND
@@ -617,7 +625,7 @@ class Opener:
             return fill_in.STOPPED
         if session.group in idle.AWAKE:
             return fill_in.IN_ITS_TURN
-        if session.pid is not None and idle.listens(session.pid):
+        if self.hears(session):
             return None
         with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError):
             self._read_windows()

@@ -70,6 +70,7 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `F6` | Go to the session that has waited longest, except the one you look at. It works from the list and from a tab. Pressed again, it goes on to the next one that waits. The key line names it only while another session waits |
 | `F9` `F10` | The previous or next tab. These keys do not reach the session: in a Codex tab, `F9` does not mute the voice |
 | `f` `F8` | Open the list of [the tasks that sessions have for you](#tasks-for-you). `F8` works from a tab too, so it does not reach the session: in a Codex tab, it does not turn the voice on or off |
+| `Alt+1` to `Alt+4`, `Alt+0` | While [a question stands above a session](#a-question-above-its-session): answer it, or hide it. At every other time these keys go to the session |
 | `F7` or the wheel | In a tab: show the earlier output. See [Scroll back and copy](#scroll-back-and-copy) |
 | `h` | Show or hide idle Codex helpers. A helper that has work or a question stays visible |
 | `w` | The same as `F6` in the list |
@@ -115,6 +116,20 @@ Claude Code hears your answer by itself when STEER-IT's hooks run. A resting Cla
 STEER-IT types nothing into Codex or Copilot. They read your answer when they look for it, with `steer ask --wait`. The task page shows the text to copy into a session that does not look.
 
 In Claude Code, STEER-IT types only into an empty input line of a session at rest that has a tab of STEER-IT. It types nothing over a draft, into a permission prompt, a question or a menu, or while the session works. Then the task page stays open and says why, and when you must bring the answer yourself, it shows the text to copy. When you take an answer back, delete its text in the input line of the session too.
+
+### A question above its session
+
+When you go to the tab of a session that has an open question for you, the question stands above the session: its text, the reason, the options and the mark `recommended`. This happens each time you open that tab, until the question has an answer. Your keys still go to the session, so you can type there as before. A task of the kind do does not show there.
+
+| Key | What it does |
+| --- | --- |
+| `Alt+1` to `Alt+4` or a click on the option | Send this option. The question leaves the screen, and nothing is typed into the session |
+| `F8` | Open the question on the page of the tasks, to answer in your own words. In the minute after an answer, it opens that answer: `u` takes it back until the session read it. `Enter` puts it into the input line of a session that does not hear it by itself, and you press `Enter` there |
+| `Alt+0` | Show the session in the whole window until you change the tab |
+| The wheel on the question | Scroll a question that is longer than its place |
+| `F12` | Go to the list of the sessions |
+
+The session keeps at least 8 rows. In a window that is too low for that and the question, the session shows alone, and the question waits in the list. When a session has more than one open question, they come one after the other.
 
 ### Open a terminal tab
 
