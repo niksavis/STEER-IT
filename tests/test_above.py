@@ -234,6 +234,7 @@ class Stands(Hosting):
     def test_a_key_held_down_after_the_answer_reaches_no_session(self):
         for name, comes in (("a tab", self.hosting.show), ("a docked session", self.hosting.dock)):
             with self.subTest(session=name):
+                wait_until(lambda: not self.hosting.just_pressed(), "the time after the last press")
                 self.asks()
                 comes(self.tabs["atlas"])
                 self._released()
@@ -252,6 +253,32 @@ class Stands(Hosting):
                 self.assertEqual(typed.read_text().lstrip("\0"), "ok\n")
                 typed.write_text("")
                 self.hosting.undock()
+
+    def on_the_bar(self, name: str) -> tuple[str, str]:
+        rows = self._outer("capture-pane", "-p", "-t", "outer").stdout.split("\n")
+        row = next(number for number, line in enumerate(rows) if "atlas" in line and "birch" in line)
+        at = f"0;{rows[row].index(name) + 1};{row + 1}"
+        return "-l", f"\x1b[<{at}M\x1b[<{at}m"
+
+    def test_a_key_held_down_while_the_tab_changes_reaches_no_session(self):
+        typed = self.root / "birch"
+        self.asks()
+        for name, keys in (("F10", lambda: ("F10",)), ("a click", lambda: self.on_the_bar("birch"))):
+            with self.subTest(way=name):
+                self.goes("birch", "atlas")
+                self._released()
+                self._engine("set", "-gu", engine.LET_GO)
+                self.assertTrue(self.above.on)
+                self._press("M-1")
+                self._press(*keys())
+                wait_until(lambda: self.hosting.shown() == self.tabs["birch"], "the tab birch")
+                for _ in range(8):
+                    self._press("M-1")
+                    time.sleep(0.1)
+                self._press("o", "k", "Enter")
+                wait_until(lambda: typed.exists() and typed.read_text().endswith("\n"), "the session to read a line")
+                self.assertEqual(typed.read_text().lstrip("\0"), "ok\n")
+                typed.write_text("")
 
     def test_the_second_click_of_a_double_click_reaches_no_program_and_a_later_click_does(self):
         clicks = self.root / "clicks"

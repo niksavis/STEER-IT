@@ -14,6 +14,7 @@ SENT = "You answered {name}. Under F8 you can take it back until it is read"
 CLOSE_FIRST = "Close the open form in the cockpit first"
 SHOWS_FOR = 60
 LET_GO_FOR = 2.2
+CLICKS_AGAIN = 1.0
 LET_GO = "Read this question, then press again after 2 seconds"
 FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
 
@@ -82,6 +83,7 @@ class Above:
         if here is None or task is None or not stands or not (place.shown or place.typing or place.above):
             return self._goes(hosting.lower if self.raised else hosting.not_above if place.above else None)
         fits, was_away = self.share if self.on else 0, bool(place.shown) or not place.above
+        comes = was_away or task != self.task
         self._shows(task, again=was_away)
         share = tall - 1 - min(self.tasks.wants(view, columns), tall - 1 - LEAST_SESSION)
         if place.shown:
@@ -90,6 +92,8 @@ class Above:
             self.raised = here
         elif not place.above or not (place.typing or self.key_waits()):
             hosting.stand_above(here, share, coming=False)
+        if comes and hosting.just_pressed():
+            self.held_at = time.monotonic()
         if place.shown or share != fits:
             hosting.fit(share)
         self.share, self.room = share, tall - 1 - share
@@ -142,6 +146,9 @@ class Above:
         self.held_at = time.monotonic()
         self.answered = task, self.held_at
         self.say(SENT.format(name=asker.name))
+
+    def clicks_again(self) -> bool:
+        return not self.on and self.held_at is not None and self.tasks.pressed_at() - self.held_at < CLICKS_AGAIN
 
     def say(self, words: str) -> None:
         if self.opener.hosting is None:

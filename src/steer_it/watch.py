@@ -424,6 +424,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     _back(view, digits)
                     continue
                 digits.pressed(key)
+                if mouse.is_event(key) and above.clicks_again():
+                    continue
                 if above.on:
                     if mouse.is_event(key):
                         kind, value = mice.act(key, lines, time.monotonic()) or ("", "")

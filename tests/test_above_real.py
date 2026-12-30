@@ -70,7 +70,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.hosting = engine.TmuxEngine(engine.folder())
         self.outer = self.root / "outer"
 
-    def begins(self, columns, rows, told="is taken. Stop that program"):
+    def begins(self, columns, rows, told="is taken. Stop that program", ready="[Enter] open"):
         here = os.getcwd()
         os.chdir(self.root)
         self.addCleanup(os.chdir, here)
@@ -81,7 +81,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.assertEqual(self.on_the_outer("new-session", "-d", "-s", "outer", "-x", str(columns), "-y", str(rows), "--", *client).returncode, 0)
         self.sees("atlas", told)
         self.press("Escape")
-        self.sees("atlas", "[Enter] open", without=(told,))
+        self.sees("atlas", ready, without=(told,))
 
     def ends(self):
         ran = self.hosting.tmux("list-panes", "-a", "-F", "#{pane_pid}").stdout.split() if self.hosting.running() else []
@@ -298,6 +298,9 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.press("F12")
         self.sees(LIST, without=("atlas is at work",))
 
+    def let_go(self):
+        self.until(lambda: not self.hosting.just_pressed(), "the time after the last press")
+
     def asks(self, seen=""):
         self.asked += 1
         question = f"Question {self.asked} for you?"
@@ -309,6 +312,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.questions(rows=56)
         for name, keys, words, form in UNDER:
             with self.subTest(open=name):
+                self.let_go()
                 question = self.asks()
                 if name == "the question for room":
                     entries.enter(*entries.add("atlas", tool="claude", folder=str(self.root)))
@@ -386,6 +390,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
             self.press("M-1")
             time.sleep(0.5)
             self.assertEqual(self.given(), [])
+            self.let_go()
             self.press("F10")
             self.sees(question, *OPTIONS, "atlas is at work")
         with self.subTest(beside="a double click"):
@@ -467,6 +472,60 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
                 os.kill(process, signal.SIGCONT)
 
         self.held_down(stalls)
+
+    def test_a_key_pressed_again_and_again_answers_no_later_question(self):
+        self.questions()
+        self.press("F12")
+        self.sees("atlas is at work")
+        for name, last in (("after an answer", True), ("while the session has the keys", False)):
+            with self.subTest(name):
+                if last:
+                    self.returns_to_a_new_question()
+                else:
+                    time.sleep(engine.LET_GO_FOR + 1)
+                sent, ends = len(self.given()) + last, threading.Event()
+                again = threading.Thread(target=lambda: [self.press("M-1") or ends.wait(0.8) for _ in range(12) if not ends.is_set()])
+                again.start()
+                try:
+                    time.sleep(engine.LET_GO_FOR + 0.5)
+                    self.assertEqual(len(self.given()), sent)
+                    question = self.asks()
+                    time.sleep(2.5)
+                    self.assertEqual(len(self.given()), sent)
+                finally:
+                    ends.set()
+                    again.join()
+                self.sees(question, above.LET_GO)
+                time.sleep(above.LET_GO_FOR + 0.2)
+                self.press("M-1")
+                self.until(lambda: len(self.given()) == sent + 1, "the answer")
+                self.sees("atlas is at work", without=(question,))
+
+    def test_the_second_click_of_a_slow_double_click_chooses_nothing_in_the_list(self):
+        for name in ("birch", "cedar", "daisy", "elder", "fir"):
+            Agent(self, name)
+        self.read = self.asked = 0
+        self.begins(120, 50, ready="[1-6] choose")
+        self.press("n")
+        self.sees("birch", "fir", "[1-6] choose", without=("STEER-IT asks",))
+        number = next(line.split("atlas")[0].split()[-1] for line in self.screen().splitlines() if "atlas" in line and "claude" in line)
+        self.press(number, "Tab")
+        self.sees("atlas is at work", "your keys go here")
+        question = self.asks()
+        self.takes_keys()
+        time.sleep(person_page.SEEN_FOR + 0.2)
+        shown = self.screen().splitlines()
+        row = next(at for at, line in enumerate(shown, 1) if OPTIONS[0] in line)
+        clicked = [f"\x1b[<0;{shown[row - 1].index(OPTIONS[0]) + 1};{row}{end}" for end in "Mm"]
+        self.press("-l", "".join(clicked))
+        time.sleep(0.4)
+        listed = self.sees("atlas is at work", without=(question,)).splitlines()[row - 1]
+        self.assertRegex(listed, "birch|cedar|daisy|elder|fir")
+        self.press("-l", "".join(clicked))
+        time.sleep(0.6)
+        self.assertIsNotNone(self.hosting.place().docked, self.screen())
+        self.reads("hi", "h", "i")
+        self.assertEqual(len(self.given()), 1)
 
     def types(self, words, goes):
         begun = threading.Thread(target=goes)

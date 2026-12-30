@@ -122,7 +122,7 @@ When you go to the tab of a session that has an open question for you, the quest
 
 | Key | What it does |
 | --- | --- |
-| `Alt+1` to `Alt+4` or a click on the option | Send this option. The question goes away or the next one takes its place, and nothing is typed into the session. A held key sends one answer only: after an answer, the next one counts only when you pressed none of these keys for about 2 seconds, and the page says so. The question must stand on the screen for half a second first, also when you come back to it |
+| `Alt+1` to `Alt+4` or a click on the option | Send this option. The question goes away or the next one takes its place, and nothing is typed into the session. A key that you hold or press again and again sends one answer only: when another question comes, the next answer counts only when you pressed none of these keys for about 2 seconds, and the page says so. For up to 2 seconds after the question went away, a click into the session is not taken. The question must stand on the screen for half a second first, also when you come back to it |
 | `F8` | Open the question on the page of the tasks, to answer in your own words. In the minute after an answer, it opens that answer when no other question stands there. Else press `Esc` for the list and open the answer there. `u` takes it back until the session read it. The page also says how the session hears it. While a form that you did not finish is open in the cockpit, `F8` opens nothing, and the last row says that you close the form first |
 | `Alt+0` | Show the session in the whole window until you change the tab |
 | The wheel on the question | Scroll a question that is longer than its place |
