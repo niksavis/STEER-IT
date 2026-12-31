@@ -25,7 +25,7 @@ ASKED = "Do you want one file for each session, or the shared one?"
 GUESSED = f"{TOLD[0]} One file for each session\nsurvives a crash. {TOLD[1]}.\n\n{ASKED}"
 LIST = "[Enter] open  [Tab]"
 YES = (
-    ("stop", ("x",), "stop atlas? y/n", "press y again to stop atlas? y/n"),
+    ("stop", ("x",), "Stop atlas?", "Press y again to stop atlas."),
     ("room", ("r",), "Give atlas room for", "Give atlas room for"),
     ("goal", ("b", "a", "t", "Tab", "g", "Enter"), "yes, store it", "yes, store it"),
 )
@@ -42,7 +42,7 @@ UNDER = (
     ("the question for room", ("r",), "Give atlas room for", False),
     ("the form of a new session", ("s",), "NEW SESSION", True),
     ("its choice of a role", ("s", "C-r"), "hide role and record", True),
-    ("the question before a stop", ("x",), "stop atlas? y/n", True),
+    ("the question before a stop", ("x",), "Stop atlas?", True),
     ("the form of a goal", ("b", "a"), "NEW GOAL", True),
     ("the session below the list", ("Tab",), "atlas is at work", False),
 )
@@ -97,7 +97,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.addCleanup(self.on_the_outer, "kill-server")
         client = ["env", "-u", "TMUX", "-u", "TMUX_PANE", "TERM=xterm-256color", "tmux", "-S", str(self.hosting.socket), "-f", str(self.hosting.config), "attach-session", "-t", "=steer-it"]
         self.assertEqual(self.on_the_outer("new-session", "-d", "-s", "outer", "-x", str(columns), "-y", str(rows), "--", *client).returncode, 0)
-        self.sees("atlas", told)
+        self.sees(told)
         self.press("Escape")
         self.sees("atlas", ready, without=(told,))
 
@@ -408,17 +408,17 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.questions(rows=56)
         question = self.asks()
         self.press("x")
-        self.sees("stop atlas? y/n")
+        self.sees("Stop atlas?")
         time.sleep(watch.SEEN_FOR + 0.2)
         self.press("F12")
-        self.sees(question, *OPTIONS, "atlas is at work", without=("stop atlas?",))
+        self.sees(question, *OPTIONS, "atlas is at work", without=("Stop atlas?",))
         self.press("F12")
-        self.sees("stop atlas? y/n", without=(OPTIONS[0], "atlas is at work"))
+        self.sees("Stop atlas?", without=(OPTIONS[0], "atlas is at work"))
         self.press("y")
-        self.shows(self.sees("press y again to stop atlas? y/n"))
+        self.shows(self.sees("Press y again to stop atlas."))
         time.sleep(watch.SEEN_FOR + 0.2)
         self.press("y")
-        self.sees("steer exited 0", without=("stop atlas?",))
+        self.sees("steer exited 0", without=("Stop atlas?", "to stop atlas."))
 
     def test_a_yes_counts_only_after_the_cockpit_was_on_the_screen_again(self):
         self.enterContext(mock.patch.object(watch, "SEEN_FOR", 3.0))
@@ -546,7 +546,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.addCleanup(self.on_the_outer, "kill-server")
         self.assertEqual(self.on_the_outer("new-session", "-d", "-s", "outer", "-x", "120", "-y", "56", "-c", str(self.root), "--", sys.executable, "-P", "-c", program, "--plain").returncode, 0)
         self.looks_on()
-        self.sees("atlas", "is taken. Stop that program")
+        self.sees("is taken. Stop that program")
         self.press("Escape")
         self.sees("atlas", "[Enter] go to it", without=("is taken. Stop that program",))
 
@@ -561,19 +561,19 @@ exec {shutil.which("tmux", path=os.defpath)} "$@"
         self.opens_without_tabs(times.replace("runpy.run_module", "from steer_it import outer_tmux\nouter_tmux.QUICK = 9.0\nrunpy.run_module"))
         slow.touch()
         self.press("x")
-        self.sees("stop atlas? y/n")
+        self.sees("Stop atlas?")
         self.press("y")
-        self.sees("press y again to stop atlas? y/n")
+        self.sees("Press y again to stop atlas.")
         slow.unlink()
         time.sleep(5)
         self.press("y")
-        self.sees("steer exited 0", without=("stop atlas? y/n",))
+        self.sees("steer exited 0", without=("Stop atlas?", "to stop atlas."))
 
     def test_a_yes_in_a_cockpit_without_tabs_waits_for_the_time_of_reading(self):
         self.enterContext(mock.patch.object(watch, "SEEN_FOR", 3.0))
         self.opens_without_tabs(WITH_TIMES.format(let_go=above.LET_GO_FOR, clicks=above.CLICKS_AGAIN, seen=watch.SEEN_FOR))
         self.press("x")
-        self.sees("stop atlas? y/n")
+        self.sees("Stop atlas?")
         time.sleep(watch.SEEN_FOR + 0.3)
         for way, (leaves, returns) in self.ways().items():
             if way != "the terminal closed":
@@ -581,18 +581,18 @@ exec {shutil.which("tmux", path=os.defpath)} "$@"
                     leaves()
                     time.sleep(0.6)
                     returns()
-                    self.sees("stop atlas? y/n")
+                    self.sees("top atlas")
                     self.press("y")
-                    self.sees("press y again to stop atlas? y/n")
+                    self.sees("Press y again to stop atlas.")
                     time.sleep(watch.SEEN_FOR + 0.6)
         for way, keys in {"away and back in one read": LEFT + CAME + "y", "a yes while away": LEFT + "y"}.items():
             with self.subTest(way):
                 self.press("-l", keys)
                 time.sleep(0.5)
-                self.sees("press y again to stop atlas? y/n")
+                self.sees("Press y again to stop atlas.")
                 time.sleep(watch.SEEN_FOR + 0.6)
         self.press("y")
-        self.sees("steer exited 0", without=("stop atlas? y/n",))
+        self.sees("steer exited 0", without=("Stop atlas?", "to stop atlas."))
 
     def test_a_yes_after_another_tab_of_herdr_waits_for_the_time_of_reading(self):
         self.nobody_reads_before_the_yes("another tab of Herdr")
