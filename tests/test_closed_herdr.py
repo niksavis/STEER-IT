@@ -6,7 +6,7 @@ import shlex
 import sys
 from unittest import mock
 
-from steer_it import codex, control, copilot, herdr, json_answer, opening, tracker, up, wall
+from steer_it import codex, control, copilot, engine, herdr, json_answer, opening, tracker, up, up_tab, wall
 from tests.test_engine import wait_until
 from tests.test_host_start import Started
 
@@ -95,6 +95,26 @@ class ClosedHerdr(Started):
             said = self._start("fig", "copilot", 1)
         self.assertTrue(said.endswith(f"{self._command('steer', 'start', 'fig', '--tool', 'copilot')}\n"), said)
 
+    def test_the_command_for_the_person_keeps_the_choice_to_use_nothing_saved(self):
+        os.environ["CLAUDECODE"] = "1"
+        command = f"{self._command('steer', 'start', '--tool', 'codex', '--role=overseer', '--unsaved')}\n"
+        self.assertTrue((said := self._start("Boss", "codex", 1, role="overseer", unsaved=True)).endswith(command), said)
+        self._herdr("no space for a tab.", 1)
+        self.assertTrue((said := self._start("Boss", "codex", 1, role="overseer", unsaved=True)).endswith(command), said)
+
+    def test_a_tab_of_steer_it_that_does_not_open_names_the_command(self):
+        self.hosting.start(["/bin/sleep", "600"])
+        os.environ["CLAUDECODE"] = "1"
+        message = self.root / "message.txt"
+        message.write_text("water the trees")
+        with mock.patch.object(engine.TmuxEngine, "open", side_effect=engine.EngineError("tmux new-window failed: no space")):
+            for name, tool, words in ((None, "codex", ()), ("fig", "copilot", ("fig",))):
+                with self.subTest(tool):
+                    said = self._start(name, tool, 1, prompt=str(message))
+                    self.assertIn("tmux new-window failed: no space. Look first if STEER-IT shows a new tab for it.", said)
+                    self.assertTrue(said.endswith(f"{self._command('steer', 'start', *words, '--tool', tool, f'--prompt={message}')}\n"), said)
+        self.assertEqual(list((self.state_home / "steer-it" / control.FIRST_MESSAGES).glob("*")), [])
+
     def test_each_codex_start_of_an_agent_in_one_folder_gets_a_tab_of_its_own(self):
         self.hosting.start(["/bin/sleep", "600"])
         os.environ["CLAUDECODE"] = "1"
@@ -105,6 +125,13 @@ class ClosedHerdr(Started):
             self._opened(number)
         key = opening.codex_key(self.workspace)
         self.assertEqual([window.key for window in self.hosting.windows() if window.key], [key, f"{key[:-1]}.2:", f"{key[:-1]}.3:"])
+        first, second, third = (window for window in self.hosting.windows() if window.key)
+        tabs = up_tab.Tabs(self.hosting)
+        self.hosting.close(first.handle)
+        self.hosting.close(third.handle)
+        self.assertTrue(tabs.by_hand(self.workspace))
+        self.hosting.close(second.handle)
+        self.assertFalse(tabs.by_hand(self.workspace))
         kept = (self.state_home / "steer-it" / control.FIRST_MESSAGES).glob("*")
         self.assertEqual(sorted(one.read_text() for one in kept), ["tree 1", "tree 2", "tree 3"])
 
@@ -128,13 +155,24 @@ class ClosedHerdr(Started):
         self.hosting.start(["/bin/sleep", "600"])
         file = self.workspace / "steer-it.toml"
         file.write_text("".join(f'[[session]]\nname = "{name}"\ntool = "{tool}"\n' for name, tool in (("fig", "copilot"), ("pear", "codex"))))
+        for tool in (copilot, codex):
+            patch = mock.patch.object(tool, "available")
+            patch.start()
+            self.addCleanup(patch.stop)
+        calls = self.root / "herdr-calls"
         for variable in ("", "CLAUDECODE"):
-            with self.subTest(variable or "a person"), contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(said):
-                if variable:
-                    os.environ[variable] = "1"
-                self.assertEqual(up.run(str(file)), 1)
-                for name in ("fig", "pear"):
-                    self.assertIn(f"{name} was not started.", said.getvalue())
+            for answer in (CLOSED, "no space for a tab."):
+                with self.subTest(variable or "a person", answer=answer), contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(said):
+                    if variable:
+                        os.environ[variable] = "1"
+                    self._herdr(answer, 1)
+                    calls.unlink(missing_ok=True)
+                    self.assertEqual(up.run(str(file)), 1)
+                    self.assertEqual(sum(call.startswith("tab create") for call in calls.read_text().splitlines()), 2)
+                    for name in ("fig", "pear"):
+                        self.assertIn(f"{name} was not started.", said.getvalue())
+                    self.assertNotIn("--here", said.getvalue())
+                    self.assertNotIn("Ask the person", said.getvalue())
         self.assertEqual(self.here, [])
         self.assertFalse(self.log.exists())
         self.assertEqual(len(self.hosting.windows()), 0)
@@ -144,6 +182,13 @@ class ClosedHerdr(Started):
         self._start(None, "codex")
         self.assertEqual(self.here, ["steer_it.codex"])
         self.assertFalse(self.log.exists())
+
+    def test_a_person_gets_codex_from_the_saved_choices_of_a_role_with_a_name(self):
+        with mock.patch.object(control, "filled", side_effect=lambda tool, given: ("codex", given)):
+            self._start("Boss", None, role="overseer")
+        self._start("Boss", "codex", role="overseer", save=True)
+        self.assertEqual(self.here, ["steer_it.codex"] * 2)
+        self.assertEqual([call.args[0] for call in codex.start.call_args_list], [None, None])
 
     def test_an_open_herdr_gets_its_tab_as_before(self):
         self.hosting.start(["/bin/sleep", "600"])

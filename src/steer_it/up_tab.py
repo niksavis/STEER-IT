@@ -23,8 +23,9 @@ class Tabs:
             return self._has(key(name, tool, folder)) or self._came_back(name, tool, folder)
 
     def by_hand(self, folder: Path) -> bool:
+        first = opening.codex_key(folder)
         with _told():
-            return self._has(opening.codex_key(folder))
+            return any(not window.ended and (window.key == first or window.key.startswith(f"{first[:-1]}.") and window.key.endswith(":")) for window in self.hosting.windows())
 
     def start(self, name: str, tool: str, argv: list[str], approves: bool = False, by_hand: bool = False) -> bool:
         several = by_hand and tool == "codex"
