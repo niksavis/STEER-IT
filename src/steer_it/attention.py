@@ -1,10 +1,11 @@
 import time
 from itertools import product
 
-from steer_it import cockpit, letters, signs, team
+from steer_it import cockpit, front_task, letters, signs, team
 from steer_it.cells import width_of
 from steer_it.cockpit import PRESSED, Row, View, clip, middle
 from steer_it.frames import IDLE, NEED, NOW, PICK, SOFT, TEXT, WHITE, Canvas, strong
+from steer_it.front_task import Focus
 from steer_it.guess import ASKS_YOU, MAY_ASK
 from steer_it.needs import visible
 from steer_it.phrases import folded
@@ -12,6 +13,9 @@ from steer_it.session import Group
 from steer_it.stage import LIST, TYPE, Stage, number, span
 
 NEXT = "w"
+LEFT = 3
+HAS_A_TASK = "has a task for you"
+FULL_TEXT = cockpit.FULL_TEXT.removeprefix(" … (").removesuffix(")")
 ONE_WAITS, NAMED, NAMED_LOW, TALL_FROM = 5, 4, 2, 34
 NAME_ROOM, TITLE, LEAST_QUESTION = 20, 14, 12
 BESIDE_FROM = 110
@@ -22,6 +26,8 @@ Pieces = list[tuple[str, str]]
 
 def height(stage: Stage) -> int:
     waits = len(stage.waiting)
+    if found := focus(stage):
+        return min(1 + front_task.wants(found.task, _wide(stage)) + len(_others(stage, found)), _most(stage)) + _around(stage) + bool(_asking(stage))
     frame = _own_height(stage) if stage.view.asks and not waits else 1 if not waits else ONE_WAITS if waits == 1 else min(waits, max(NAMED_LOW if stage.rows < TALL_FROM else NAMED, stage.rows // 2 - 4)) + _around(stage)
     return frame + bool(_asking(stage))
 
@@ -30,7 +36,25 @@ def _around(stage: Stage) -> int:
     return 2 if stage.rows < TALL_FROM else 3
 
 
+def focus(stage: Stage) -> Focus | None:
+    return front_task.focus(stage.view) if stage.mode == LIST and not stage.view.covered else None
+
+
+def _wide(stage: Stage) -> int:
+    return stage.columns - 5
+
+
+def _most(stage: Stage) -> int:
+    return stage.rows * 3 // 5 - _around(stage)
+
+
+def _others(stage: Stage, found: Focus) -> list[Row]:
+    return [row for row in stage.waiting if found.row is None or row.key != found.row.key]
+
+
 def names_all(stage: Stage) -> bool:
+    if found := focus(stage):
+        return 1 + front_task.wants(found.task, _wide(stage)) + len(_others(stage, found)) <= _most(stage)
     return len(stage.waiting) < 2 or height(stage) - bool(_asking(stage)) - _around(stage) >= len(stage.waiting)
 
 
@@ -114,6 +138,8 @@ def draw(canvas: Canvas, top: int, height: int, stage: Stage, ended: int = 0) ->
     if height > 1 and (asking := _asking(stage)):
         height -= 1
         _asked(canvas, top + height, right, asking, stage)
+    if height > 3 and (found := focus(stage)):
+        return _task(canvas, top, height, right, found, stage, ended)
     if stage.view.asks and not waiting:
         _own(canvas, top, height, right, stage, ended if top == 0 else None)
         return []
@@ -126,6 +152,74 @@ def draw(canvas: Canvas, top: int, height: int, stage: Stage, ended: int = 0) ->
     if len(waiting) == 1:
         return _one(canvas, top + 1, right, height - 2, waiting[0], stage)
     return _some(canvas, top + 1, right, height + 1 - _around(stage), waiting, stage)
+
+
+def _task(canvas: Canvas, top: int, height: int, right: int, found: Focus, stage: Stage, ended: int) -> list[str]:
+    row, others, inner = found.row, _others(stage, found), height - _around(stage)
+    canvas.box(0, top, right, top + height - 1, NEED, 2)
+    end = canvas.title(top, 0, right, [(signs.words(stage.view, right - TITLE), strong(NEED))])
+    _at_the_right(canvas, top, end + 1, right - 3, stage, ended)
+    lines = front_task.content(found.task, _wide(stage), inner - 1)
+    who = whose(found, stage)
+    beside = right - 7 - max(_size(who[:2]), *map(_size_of, lines))
+    large = signs.large(stage.view, beside)[0] if not others and stage.rows >= TALL_FROM and inner >= letters.height() else ""
+    at = letters.draw(canvas, top + 1, 3, large, NEED) + 3 if large else 3
+    _place(canvas, top + 1, at, right - 2, _fitting(who, right - 1 - at, 2))
+    for line, pieces in enumerate(lines, top + 2):
+        write(canvas, line, at, pieces)
+    if row is not None:
+        for line in range(top + 1, top + 2 + len(lines)):
+            canvas.places[line].append((1, right, row.number))
+    named = others[: max(inner - 1 - len(lines), 0)]
+    shown, whole = _names(canvas, top + 2 + len(lines), right, named, stage) if named else ([], True)
+    _keys(canvas, top + height - (1 if _around(stage) == 2 else 2), right, task_ways(found, stage, others[len(named) :], whole), stage, strong(WHITE))
+    return shown
+
+
+def _size_of(pieces: Pieces) -> int:
+    return sum(width_of(text) for text, _ in pieces)
+
+
+def write(canvas: Canvas, line: int, at: int, pieces: Pieces) -> None:
+    for text, style in pieces:
+        at = canvas.put(line, at, text, style)
+
+
+def whose(found: Focus, stage: Stage) -> Pieces:
+    row, task = found.row, found.task
+    lasted = stage.lasted(row) if row is not None and row.waits else None if (at := task.at()) is None else max(stage.now - at, 0.0)
+    does = ASKS_YOU if task.asks else HAS_A_TASK
+    name = f"{number(row)}  {team.called(row)}" if row is not None else found.given.name
+    return [(name, strong(NEED)), (does if lasted is None else f"{does} {_long(lasted)}", strong(WHITE)), *([(found.one_of, strong(WHITE))] if found.one_of else []), *([(place_of(row), SOFT)] if row is not None else [])]
+
+
+def task_ways(found: Focus, stage: Stage, unnamed: list[Row], whole: bool = True) -> list[str]:
+    waiting, chosen = stage.waiting, stage.chosen
+    aimed = chosen if chosen is not None and any(row.key == chosen.key for row in waiting) else found.row
+    parts = [f"[{front_task.KEY}] {front_task.HERE}", *_also(unnamed)]
+    parts += [f"[{NEXT}] next"] if len(waiting) > 1 else []
+    parts += [] if whole else [FULL_TEXT]
+    if aimed is None:
+        return parts
+    parts += [] if chosen is not None and chosen.key == aimed.key else [f"[{number(aimed)}] choose"]
+    way = stage.view.way_of(aimed.session)
+    if way is None:
+        return [*parts, "[y] its approval page"] if any(prompt.get("answer") for prompt in aimed.prompts) else parts
+    if way.failed:
+        return [*parts, "[Enter] see why", "[x] close its tab"]
+    return [*parts, f"[Enter] open {number(aimed)}" if way.hosted else "[Enter] go to its window"]
+
+
+def _also(rows: list[Row]) -> list[str]:
+    others = [str(number(row)) for row in rows]
+    return [f"also {' '.join(others[:8])}{f' and {len(others) - 8} more' if len(others) > 8 else ''}"] if others else []
+
+
+def _keys(canvas: Canvas, line: int, right: int, parts: list[str], stage: Stage, first: str = TEXT) -> None:
+    room = right - 1 - LEFT
+    if _around(stage) == 2:
+        canvas.put(line, LEFT - 1, " " * min(sum(width_of(part) + 3 for part in parts) - 1, room + 1))
+    said(canvas, line, LEFT, room, parts, first)
 
 
 def _asked(canvas: Canvas, line: int, right: int, asking: list[Row], stage: Stage) -> None:
@@ -165,17 +259,30 @@ def held(row: Row) -> list[str]:
 
 
 def _some(canvas: Canvas, top: int, right: int, height: int, waiting: list[Row], stage: Stage) -> list[str]:
-    listed, shown, whole = waiting[: height - 1], [], True
+    listed = waiting[: height - 1]
+    shown, whole = _names(canvas, top, right, listed, stage)
+    chosen = next((row for row in waiting if stage.chosen is not None and stage.chosen.key == row.key), None)
+    parts = _also(waiting[len(listed) :])
+    if stage.mode == TYPE:
+        parts += ["type your answer below" if chosen else "[F12] list"]
+    else:
+        parts += [] if under_a_page(stage) else [f"[{NEXT}] next", *(ways(chosen, stage) if chosen else ["[number] choose"])]
+        parts += [] if whole else [FULL_TEXT]
+    _keys(canvas, top + height - 1, right, parts, stage)
+    return shown
+
+
+def _names(canvas: Canvas, top: int, right: int, listed: list[Row], stage: Stage) -> tuple[list[str], bool]:
+    shown, whole = [], True
     size = max(len(str(number(row))) for row in listed)
     names = min(max(width_of(team.called(row)) for row in listed), NAME_ROOM, max(right // 3, 6))
     ages = [span(lasted) if (lasted := stage.lasted(row)) is not None else "" for row in listed]
     aged = max(width_of(age) for age in ages)
-    left = 3
     for place, (row, age) in enumerate(zip(listed, ages, strict=True)):
         line = top + place
         canvas.places[line].append((1, right, row.number))
         canvas.put(line, 1, "!", strong(NEED))
-        at = canvas.put(line, left, f"{number(row):>{size}}", strong(NEED)) + 2
+        at = canvas.put(line, LEFT, f"{number(row):>{size}}", strong(NEED)) + 2
         canvas.put(line, at, middle(team.called(row), names), strong(WHITE), names)
         canvas.put(line, at + names + 2, f"{age:>{aged}}", NEED)
         at += names + 2 + aged + 2
@@ -185,18 +292,11 @@ def _some(canvas: Canvas, top: int, right: int, height: int, waiting: list[Row],
             shown += held(row)
         elif any(prompt.get("id") for prompt in row.prompts):
             whole = False
-    chosen = next((row for row in waiting if stage.chosen is not None and stage.chosen.key == row.key), None)
-    others = [str(number(row)) for row in waiting[len(listed) :]]
-    parts = [f"also {' '.join(others[:8])}{f' and {len(others) - 8} more' if len(others) > 8 else ''}"] if others else []
-    if stage.mode == TYPE:
-        parts += ["type your answer below" if chosen else "[F12] list"]
-    else:
-        parts += [f"[{NEXT}] next", *(ways(chosen, stage) if chosen else ["[number] choose"]), *([] if whole else [cockpit.FULL_TEXT.removeprefix(" … (").removesuffix(")")])]
-    line, room = top + height - 1, right - 1 - left
-    if _around(stage) == 2:
-        canvas.put(line, left - 1, " " * min(sum(width_of(part) + 3 for part in parts) - 1, room + 1))
-    said(canvas, line, left, room, parts)
-    return shown
+    return shown, whole
+
+
+def under_a_page(stage: Stage) -> bool:
+    return stage.view.covered and stage.mode == LIST
 
 
 def ways(row: Row, stage: Stage) -> list[str]:
@@ -204,6 +304,8 @@ def ways(row: Row, stage: Stage) -> list[str]:
     chosen = stage.chosen is not None and stage.chosen.key == row.key
     if stage.mode == TYPE:
         return ["type your answer below"] if chosen else ["[F12] list", own]
+    if under_a_page(stage):
+        return []
     way, first = stage.view.way_of(row.session), [] if chosen else [own]
     if way and way.failed:
         return [*first, "[Enter] see why", "[x] close its tab"]
@@ -219,11 +321,11 @@ def _long(seconds: float) -> str:
     return f"{minutes} minute{'' if minutes == 1 else 's'}" if minutes < 60 else span(seconds)
 
 
-def said(canvas: Canvas, line: int, at: int, room: int, parts: list[str]) -> None:
+def said(canvas: Canvas, line: int, at: int, room: int, parts: list[str], first: str = TEXT) -> None:
     end = at + room
     if sum(width_of(part) + 3 for part in parts) - 3 > room:
         parts = [part.removesuffix(" choose") if part[1:2].isdigit() else part for part in parts]
-    for part in parts:
+    for place, part in enumerate(parts):
         before, opened, rest = part.partition("[")
         key, _, words = rest.partition("]")
         if at + width_of(part) > end:
@@ -233,7 +335,7 @@ def said(canvas: Canvas, line: int, at: int, room: int, parts: list[str]) -> Non
         at = canvas.put(line, at, before, TEXT, end - at)
         if opened:
             at = canvas.cap(line, at, key, pressed=PRESSED.get(key, key if len(key) == 1 and not key.isdigit() else ""))
-            at = canvas.put(line, at, words, TEXT, end - at)
+            at = canvas.put(line, at, words, TEXT if place else first, end - at)
         at += 3
 
 
