@@ -32,6 +32,8 @@ Why: Claude Code keeps its versions in the data folder, and `~/.local/bin/claude
 | --- | --- |
 | It starts nothing when `XDG_DATA_HOME` names another folder than `.local/share` in your home, or names that folder through a link. | 125 |
 | It starts your trial with `DISABLE_UPDATES=1`. This variable blocks [every update of Claude Code](https://code.claude.com/docs/en/env-vars). | |
+| It gives each new session that the command `claude` starts an id that starts with `57ee1747-7e57-8`. STEER-IT knows the trial by this id: its question never stands on the front page as a question to you. Your trial finds a ready id in `STEER_TRIAL_ID`, for a `claude` that a script starts: `claude --session-id "$STEER_TRIAL_ID"`. | |
+| It refuses a new session with `--bg`, because Claude Code gives such a session an id of its own. It names the two steps that work: start the session with `-p` and the id, then open it with `--bg --resume`. | 125 |
 | It looks where the `claude` command leads before and after the trial. When that changed, it shows both targets and the command that puts the link back, alone on a line. When the old place is gone, it names the folder that must stay until Claude Code is installed again. | 125 |
 | The `claude` command leads to the same place. | the code of your trial |
 | It got no command. | 2 |
@@ -42,6 +44,7 @@ Limits:
 
 - Do not set `XDG_DATA_HOME` inside your trial. The script sees only the environment that it gets.
 - Stop every session of the trial before the trial ends. The script does not see what a session does later.
+- A script that starts `claude` without `STEER_TRIAL_ID` starts a session that STEER-IT takes for a real one. Its question then stands on the front page of the person.
 - A background session can start from a process of Claude Code that already runs. It is not known if that process gets the variable. The comparison at the end holds for it too.
 
 ## More for a contributor

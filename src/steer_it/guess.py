@@ -1,4 +1,4 @@
-from steer_it.session import Group, Session, visible
+from steer_it.session import Group, Session, is_trial, visible
 from steer_it.transcript import Answer, ends_with_a_question
 
 ASKS_YOU, MAY_ASK = "asks you", "may ask"
@@ -39,4 +39,6 @@ def may_ask(session: Session, told: dict) -> str:
 
 
 def word(session: Session, told: dict) -> str | None:
+    if is_trial(session):
+        return None
     return ASKS_YOU if waits(session, told) else MAY_ASK if may_ask(session, told) else None

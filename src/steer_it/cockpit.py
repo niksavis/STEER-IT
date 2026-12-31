@@ -16,7 +16,7 @@ from steer_it.person_box import Task
 from steer_it.privacy import CODEX_OR_COPILOT_TOOLS
 from steer_it.progress import Progress
 from steer_it.scrolling import Scroll
-from steer_it.session import Group, Kind, Session, in_a_trial, lives_elsewhere
+from steer_it.session import Group, Kind, Session, in_a_trial, is_trial, lives_elsewhere
 from steer_it.transcript import is_classed
 
 PROMPT_INDENT = 3
@@ -227,11 +227,11 @@ class View:
         self.runs = sum(session.kind is Kind.RUN and session.group is not Group.STOPPED for session in sessions)
         self.goals = {name: without_ids(str(goal)) for name, goal in (goals or {}).items()}
         shown = [(key, session) for key, session in zip(keys, sessions, strict=True) if session.kind is not Kind.RUN]
-        here = [(key, session) for key, session in shown if session.group is Group.STOPPED or self.tab_of(session) is not None or not lives_elsewhere(session.pid)]
+        here = [(key, session) for key, session in shown if session.group is Group.STOPPED or (not is_trial(session) and (self.tab_of(session) is not None or not lives_elsewhere(session.pid)))]
         known = {key for key, _ in here}
         self.beyond = away = [Row(key, 0, session, "", about(session), prompts_of(session), listed=False) for key, session in shown if key not in known]
-        self.trials = {row.key for row in away if in_a_trial(row.session.pid)}
-        self.elsewhere, self.waits_elsewhere = len(away), len(self.waiting_away())
+        self.trials = {row.key for row in away if is_trial(row.session) or in_a_trial(row.session.pid)}
+        self.elsewhere, self.waits_elsewhere = sum(not is_trial(row.session) for row in away), len(self.waiting_away())
         live = {key: session for key, session in here if session.group is Group.IDLE or session.question_at is not None}
         self.looked = {key: seen for key, seen in self.looked.items() if key in live}
         every = [(key, session, project_of(session) or OTHER, self._seen(key, session, _led(session, about(session)))) for key, session in here]
@@ -495,6 +495,10 @@ def _is_read(row: Row) -> bool:
 
 def works_on(row: Row) -> bool:
     return row.session.group is Group.WORKING and row.waits
+
+
+def calls_from_its_tab(sessions: list[Session], about: Callable[[Session], dict]) -> list[Session]:
+    return [session for session in sessions if not is_trial(session) and waits(session, about(session))]
 
 
 def state_of(row: Row) -> tuple[str, str, str]:

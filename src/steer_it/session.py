@@ -22,6 +22,12 @@ NAME = re.compile(r"[A-Za-z0-9][\w.-]{0,63}", re.ASCII)
 PROGRAMS = ("steer", "steer-it", migration.LEGACY)
 PROCESSES = Path("/proc")
 TERMINALS = ("/dev/pts/", "/dev/tty")
+TRIAL = re.compile(r"57ee1747-7e57-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+LONGEST_PLACE = 24
+IN_TMUX = "STEER-IT cannot open it. It runs in "
+IN_TERMINAL = f"{IN_TMUX}the terminal "
+NO_TERMINAL = "STEER-IT cannot open it and cannot name its terminal."
+SHORTER = {IN_TERMINAL: "cannot open it: terminal ", IN_TMUX: "cannot open it: ", NO_TERMINAL: "cannot open it, terminal not known"}
 NAMES = PROGRAMS
 DID_NOT_START = "did not start"
 NOT_ON_PATH = " is not on PATH"
@@ -198,14 +204,47 @@ def process_folder(pid: int) -> str:
         return ""
 
 
-def _runtime_of(pid: int | None) -> str:
+def _variable(pid: int | None, name: str) -> str:
     if pid is None:
         return ""
     try:
         variables = (PROCESSES / str(pid) / "environ").read_bytes().split(b"\0")
     except OSError:
         return ""
-    return os.fsdecode(next((line.partition(b"=")[2] for line in variables if line.startswith(b"XDG_RUNTIME_DIR=")), b""))
+    start = os.fsencode(f"{name}=")
+    return os.fsdecode(next((line.removeprefix(start) for line in variables if line.startswith(start)), b""))
+
+
+def _runtime_of(pid: int | None) -> str:
+    return _variable(pid, "XDG_RUNTIME_DIR")
+
+
+def is_trial(session: Session) -> bool:
+    return session.tool == "claude" and TRIAL.fullmatch(session.id) is not None
+
+
+def terminal_of(pid: int | None) -> str:
+    if pid is None:
+        return ""
+    if server := _variable(pid, "TMUX").partition(",")[0]:
+        name, pane = (visible(text)[:LONGEST_PLACE] for text in (os.path.basename(server), _variable(pid, "TMUX_PANE")))
+        return f"tmux {name}, pane {pane}" if pane else f"tmux {name}"
+    try:
+        device = os.readlink(PROCESSES / str(pid) / "fd" / "0")
+    except OSError:
+        return ""
+    return visible(device.removeprefix("/dev/"))[:LONGEST_PLACE] if device.startswith(TERMINALS) else ""
+
+
+def not_opened(session: Session) -> str:
+    place = terminal_of(session.pid)
+    if not place:
+        return NO_TERMINAL
+    return f"{IN_TMUX}{place}." if place.startswith("tmux ") else f"{IN_TERMINAL}{place}."
+
+
+def shorter(text: str) -> str:
+    return next((short + text.removeprefix(whole).removesuffix(".") for whole, short in SHORTER.items() if text.startswith(whole)), text)
 
 
 def lives_elsewhere(pid: int | None) -> bool:

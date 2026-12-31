@@ -6,6 +6,7 @@ from steer_it.cockpit import ASKED, GREY, Line, Row, View, middle
 from steer_it.needs import visible
 from steer_it.opening import ATTACH_ID
 from steer_it.phrases import wrap
+from steer_it.session import not_opened
 
 NAME_ROOM, FOLDER_ROOM = 24, 40
 NAMED = 3
@@ -59,4 +60,4 @@ def _folder(row: Row) -> str:
 def _way(row: Row) -> str:
     session = row.session
     known = session.tool == "claude" and ATTACH_ID.fullmatch(session.attach_id)
-    return f"Open it: claude attach {session.attach_id}." if known else "Answer it in its own window."
+    return f"Open it: claude attach {session.attach_id}." if known else not_opened(session)
