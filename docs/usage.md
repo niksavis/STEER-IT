@@ -63,7 +63,7 @@ A smaller window shows a list with a lane of time for each session. A window bel
 
 Type the number of a session to select it. For a number with two digits, type the second digit within 1.5 seconds. A number stays with its session, also when others end, so the numbers can have gaps. Ten minutes after a session ended, its number is free again.
 
-The colors are made for a dark terminal. With `NO_COLOR` each state keeps its own sign. A short message stands in the last lines for 8 seconds. A longer one opens in a frame, and any key closes it. When the sessions cannot be read, the last lines say why, at every window size. The cockpit needs a terminal. `q` or Ctrl-C ends it.
+The colors are made for a dark terminal. With `NO_COLOR` each state keeps its own sign. A short message stands in the last lines for 8 seconds. A longer one opens in a box, and any key closes it. This box, the question before a stop and the question about room for messages stand in the middle of the window, and the page behind them stays where it was and turns dim. In a window that is too small for the box they stand in a frame below the list. When the sessions cannot be read, the last lines say why, at every window size. The cockpit needs a terminal. `q` or Ctrl-C ends it.
 
 ### Keys and mouse
 

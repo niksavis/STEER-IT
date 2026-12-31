@@ -64,6 +64,14 @@ class RunTests(unittest.TestCase):
                     self.assertIn(shown, said)
             (self.folder / name).write_text(GOOD)
 
+    def test_a_part_without_a_result_has_no_memory_and_the_others_have(self):
+        ends, passes = self.names[1:]
+        (self.folder / ends).write_text(GOOD.replace(PASSES, "os._exit(0)", 1))
+        code, said = self.result()
+        self.assertEqual(code, 1, said)
+        self.assertRegex(said, rf"(?m)^FAILED {ends}: 0 tests in .* s, unknown memory$")
+        self.assertRegex(said, rf"(?m)^ok {passes}: 2 tests in .* s, \d+ MB$")
+
     def test_a_part_that_is_left_out_fails_the_run(self):
         todo = run_tests.parts(self.folder)
         self.assertEqual(len(todo), 4)

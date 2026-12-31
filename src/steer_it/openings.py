@@ -3,10 +3,10 @@ from collections.abc import Callable, Sequence
 from datetime import datetime
 
 from steer_it import cells, cockpit, goal_page, spotlight, tab_screen, team
-from steer_it.cockpit import ASKED, BOLD, GREY, GUESSED, STATES, Line, Row, View, clip, state_of, width_of
+from steer_it.cockpit import ASKED, BOLD, GREY, GUESSED, STATES, Bar, Line, Row, View, clip, state_of, width_of
 from steer_it.frames import HOT, NEED, NOW, SOFT
 from steer_it.needs import held_by, visible
-from steer_it.scene import Opened, Piece, laid
+from steer_it.scene import Opened, Piece, Popup, laid
 from steer_it.session import Group
 from steer_it.stage import READ, TYPE
 
@@ -73,13 +73,20 @@ def note(title: str, body: tuple[str, ...], width: int) -> Opened:
         kept = lines[len(lines) - room :]
         return [Line(clip(f"… {kept[0].text.strip()}", width)), *kept[1:]] if kept and len(kept) < len(lines) else kept
 
-    return Opened(title, "", "[any key] close", fill, len(lines) + 2)
+    paragraphs = tuple((visible(text), "") for text in body)
+    while paragraphs and not paragraphs[-1][0].strip():
+        paragraphs = paragraphs[:-1]
+    return Opened(title, "", "[any key] close", fill, len(lines) + 2, popup=Popup("", paragraphs, [("any key", "close")], click=True))
 
 
-def stop(row: Row | None, question: str) -> Opened:
+def room(name: str, question: str, keys: Bar) -> Opened:
+    return Opened("Room for messages", "", "", lambda width, room: [], popup=Popup(visible(name), ((question, BOLD),), keys))
+
+
+def stop(row: Row | None, question: str, whole: str = "", keys: Bar | None = None, name: str = "") -> Opened:
     facts = team.facts_line(row) if row else ""
     lines = [Line(""), Line(f"  {question}", f"1;{ASKED}"), *([Line(f"  {facts}", GREY)] if facts else [])]
-    return Opened("Stop a session", "", "[n] no, let it run", lambda width, room: [Line(clip(line.text, width), line.style) for line in lines[room < len(lines) :][:room]], len(lines) + 1)
+    return Opened("Stop a session", "", "[n] no, let it run", lambda width, room: [Line(clip(line.text, width), line.style) for line in lines[room < len(lines) :][:room]], len(lines) + 1, popup=Popup(name, ((whole or question, f"1;{ASKED}"), *([(facts, GREY)] if facts else [])), keys or []))
 
 
 def groups(view: View, activity: str, mouse: str, width: int) -> list[tuple[str, list[tuple[str, str]]]]:
