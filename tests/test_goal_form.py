@@ -409,7 +409,7 @@ class Typing(Cockpit):
                             self.assertIn(f"[{key}] {word}", line.text)
                         if columns >= 80 and asked != "questions":
                             self.assertRegex(line.text, r"\[f\] (answer )?(2 questions|12 tasks)")
-                        if columns >= 110:
+                        if columns >= (110 if asked != "questions" else 160):
                             self.assertIn(f"[f] {asked}", line.text)
 
     def test_the_keys_on_the_page_are_the_ones_that_work_on_the_chosen_goal(self):

@@ -801,7 +801,7 @@ def _goal_bar(way_out: str, entered: bool, offered: cockpit.Bar, asked: tuple[st
     if (is_open := asked[1] != cockpit.QUESTIONS) and _wide([*needed, asked]) > columns:
         asked = (asked[0], asked[1].removeprefix("answer ").removesuffix(" for you"))
     named, moves = [key for key, _ in needed], [key for key, _ in reversed(first)]
-    ranks = (*named, asked[0], *moves) if is_open else (*named, *moves, asked[0])
+    ranks = (*named, *([asked[0]] if is_open else []), *moves)
     return cockpit.kept_keys([needed[0], *first, *offered, asked, *last], columns, KEY_GAP, ranks)
 
 

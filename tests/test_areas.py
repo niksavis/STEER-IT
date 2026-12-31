@@ -6,7 +6,7 @@ from itertools import product
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, counts, frames, scene, session, signs, spotlight
+from steer_it import cockpit, counts, frames, scene, session, signs, spotlight, team
 from steer_it.cockpit import View
 from steer_it.progress import Finished, Progress
 from steer_it.session import Group, Kind, Session
@@ -287,9 +287,19 @@ class BottomLine(unittest.TestCase):
                 self.assertIn(f"[f] {words}  ", self.last(size, waiting, opened, asked, page))
 
     def test_without_an_open_task_a_wide_window_still_names_the_key(self):
-        for size, waiting, page in product(((120, 40), *SIZES), (0, 2), ("", "board", "details", "changes")):
+        for (size, waiting), page in product((((160, 45), 0), ((200, 58), 0), ((200, 58), 2)), ("", "board", "details", "changes")):
             with self.subTest(size=size, waiting=waiting, page=page):
                 self.assertIn("[f] questions  ", self.last(size, waiting, 0, 0, page))
+
+    def test_without_an_open_task_the_key_for_questions_takes_the_place_of_no_other_key(self):
+        stage = staged(8, 3, 80, 24, 2)
+        stage.view.choose(stage.view.rows[4].number)
+        bar = team.keys(stage.view)
+        others = [one for one in bar if one != cockpit.NO_QUESTION]
+        self.assertEqual(len(others), len(bar) - 1)
+        for room in range(20, 240):
+            for keep in (lambda keys: [one for one in cockpit.kept_keys(keys, room, 5) if one != cockpit.NO_QUESTION], lambda keys: cockpit.key_lines(keys, room, 1)[0].text.replace(" [f] questions ", "")):
+                self.assertEqual(keep(bar), keep(others), room)
 
 
 if __name__ == "__main__":
