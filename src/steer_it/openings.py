@@ -83,10 +83,10 @@ def room(name: str, question: str, keys: Bar) -> Opened:
     return Opened("Room for messages", "", "", lambda width, room: [], popup=Popup(visible(name), ((question, BOLD),), keys, click=True))
 
 
-def stop(row: Row | None, question: str, whole: str = "", keys: Bar | None = None) -> Opened:
+def stop(row: Row | None, question: str, whole: str = "", keys: Bar | None = None, name: str = "") -> Opened:
     facts = team.facts_line(row) if row else ""
     lines = [Line(""), Line(f"  {question}", f"1;{ASKED}"), *([Line(f"  {facts}", GREY)] if facts else [])]
-    return Opened("Stop a session", "", "[n] no, let it run", lambda width, room: [Line(clip(line.text, width), line.style) for line in lines[room < len(lines) :][:room]], len(lines) + 1, popup=Popup(team.called(row) if row else "", ((whole or question, f"1;{ASKED}"), *([(facts, GREY)] if facts else [])), keys or []))
+    return Opened("Stop a session", "", "[n] no, let it run", lambda width, room: [Line(clip(line.text, width), line.style) for line in lines[room < len(lines) :][:room]], len(lines) + 1, popup=Popup(name, ((whole or question, f"1;{ASKED}"), *([(facts, GREY)] if facts else [])), keys or []))
 
 
 def groups(view: View, activity: str, mouse: str, width: int) -> list[tuple[str, list[tuple[str, str]]]]:

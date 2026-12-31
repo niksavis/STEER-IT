@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest import mock
 
 from steer_it import frames, mouse, openings, room_notice, scene, team, watch
+from steer_it.session import Group
 from tests.test_team import NOW, crowd, feed_of, view_of
 
 SIZES = ((80, 24), (100, 30), (160, 45))
@@ -147,6 +148,11 @@ class Popup(unittest.TestCase):
         self.assertIsNotNone(self.over(160, 45))
         self.assertEqual(self.today(80, 24)[0].title, "Note")
 
+    def test_a_name_that_does_not_fit_in_the_edge_gets_the_box_of_today(self):
+        self.stops("orchard gate with a name of many words that goes on for a line")
+        self.assertIsNone(self.over(80, 24))
+        self.assertIn("orchard gate", "\n".join(line.text for line in self.today(80, 24)[0].fill(80, 10)))
+
     def test_a_name_that_breaks_the_question_gets_the_box_of_today(self):
         self.stops(BREAKS)
         self.assertIsNone(self.over(80, 24))
@@ -159,8 +165,8 @@ class Popup(unittest.TestCase):
         self.assertIn(f" {address} ", "\n".join(line.text for line in self.page(160, 45, self.over(160, 45)).lines))
 
     def test_the_whole_question_stands_in_the_box(self):
-        for name in ("Overseer", "orchard gate with a name of many words that goes on for a line"):
-            for columns, rows in SIZES:
+        for name, sizes in (("Overseer", SIZES), ("orchard gate with a name of many words that goes on for a line", SIZES[1:])):
+            for columns, rows in sizes:
                 with self.subTest(name=name, columns=columns):
                     self.title = "STOP A SESSION"
                     self.stops(name)
@@ -176,6 +182,24 @@ class Popup(unittest.TestCase):
         text = "\n".join(line.text for line in self.drawn(80, 24).lines)
         self.assertNotIn("\x1b", text)
         self.assertNotIn("\u202e", text)
+
+    def test_the_name_of_the_session_stays_when_the_list_is_read_again(self):
+        self.title = "STOP A SESSION"
+        for columns, rows in SIZES:
+            for gone in (False, True):
+                with self.subTest(columns=columns, gone=gone):
+                    self.setUp()
+                    row = self.view.rows[4]
+                    session = replace(row.session, tool="codex", name="orchard", id="", tab="tab-7")
+                    self.view.rows[4] = replace(row, session=session)
+                    self.starter.stopping = session
+                    before = self.drawn(columns, rows)
+                    self.view.rows[4] = replace(row, session=replace(session, group=Group.STOPPED if gone else session.group))
+                    after = self.drawn(columns, rows)
+                    top, _, left, right = self.box(after)
+                    self.assertIn("orchard", after.lines[top].text[left:right])
+                    if not gone:
+                        self.assertEqual(self.box(after), self.box(before))
 
     def test_a_form_and_the_list_of_keys_keep_their_page(self):
         self.stops()

@@ -1017,8 +1017,8 @@ def _begins(starter: Starter, over: scene.Opened | None, columns: int) -> str:
 
 def _stop(starter: Starter, view: cockpit.View, columns: int) -> scene.Opened:
     stopping = starter.stopping
-    row = next((one for one in view.rows if stopping is not None and (one.session is stopping or (one.session.id and one.session.id == stopping.id))), None)
-    return openings.stop(row, starter.asked(columns - 4), starter.sentence(), STOP_BAR)
+    row = next((one for one in view.rows if stopping is not None and (one.session is stopping or starter._same(stopping, one.session))), None)
+    return openings.stop(row, starter.asked(columns - 4), starter.sentence(), STOP_BAR, starter._name(stopping) if stopping else "")
 
 
 def _opened(
@@ -1039,6 +1039,7 @@ def _opened(
     popped: bool = False,
 ) -> tuple[scene.Opened | None, cockpit.Bar]:
     view.over = _over(starter, tasks.open, goals.open, docking, reading)
+    tasks.behind = popped and tasks.open
     if (panel := starter.panel) is not None:
         return scene.Opened("New session", "", "[Esc] close, nothing starts", starter.fill, panel.wants()), panel.keys(starter.taken())
     if (form := starter.form) is not None:

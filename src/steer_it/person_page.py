@@ -100,6 +100,7 @@ class Tasks:
         self._read_to: tuple[str, int, int] = ("", 0, 0)
         self._read_at: tuple[str, float] = ("", 0.0)
         self._marked: tuple[str, int] = ("", 0)
+        self.behind = False
 
     def refresh(self) -> None:
         if (stamp := person_box.stamp()) == self._stamp:
@@ -476,6 +477,8 @@ class Tasks:
         self._read_to, self._read_at, self._marked = ("", 0, 0), ("", 0.0), ("", 0)
 
     def _shown(self, task: Task, width: int, first: int, last: int, end: int) -> None:
+        if self.behind:
+            return
         digest, self._wide, self.away = _digest(task), width, False
         if self._read_at[0] == digest or width < NARROWEST:
             return
