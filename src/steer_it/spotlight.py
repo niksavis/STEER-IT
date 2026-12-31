@@ -1,7 +1,7 @@
 import time
 from dataclasses import dataclass
 
-from steer_it import attention, board, cockpit, letters, live, lower, scrolling, signs, team, timeline
+from steer_it import attention, board, cockpit, guess_page, letters, live, lower, scrolling, signs, team, timeline
 from steer_it.board import lasts
 from steer_it.cells import coloured, width_of
 from steer_it.cockpit import ASKED, BUSY, GUESSED, Key, Row, asked, clip, middle, tool_of, works_on
@@ -993,6 +993,7 @@ def _card(canvas: Canvas, at: int, top: int, room: int, bottom: int, row: Row, t
     most = 3 if bottom - top < 20 else 4
     free = bottom - head_at + 1
     calls, is_whole = _asks(asked(row), room, min(most, free - 2)) if asked(row) else ([], True)
+    is_whole = is_whole and not (asked(row) and guess_page.tells_more(row))
     done = next((words for words in _finishes(stage, row) if width_of(words) <= room - 2), "")
     task, style = board._task(stage, row)
     lines = wrap(task, room, max(free - (len(calls) + 2 if calls else 0), 1))[: max(free - len(calls) - 1, 0) if calls else None]

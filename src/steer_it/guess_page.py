@@ -1,0 +1,123 @@
+from dataclasses import dataclass, field
+
+from steer_it import cockpit, guess, team
+from steer_it.cockpit import GREY, GUESSED, Bar, Line, Row, clip, width_of
+from steer_it.frames import WHITE, laid
+from steer_it.needs import age, visible
+from steer_it.session import TOOLS
+from steer_it.transcript import Answer
+
+THIN, THICK = "│", "┃"
+QUESTION = f"1;{WHITE}"
+MOST_LINES = 400
+HEAD = "may ask you"
+PLACE = "Type your answer below"
+WHEEL, HIDE = ("wheel", "what it said before"), ("Alt+0", "hide it")
+DOWN = ("wheel", "down to the question")
+
+
+@dataclass(frozen=True)
+class Guess:
+    key: str
+    name: str
+    tool: str
+    answer: Answer = field(repr=False)
+    at: float | None
+
+    @property
+    def identity(self) -> tuple[str, float | None, str]:
+        return self.key, self.at, self.answer.question
+
+
+@dataclass(frozen=True)
+class Text:
+    lines: list[Line]
+    starts: list[int]
+    asks: tuple[int, int]
+
+    def first(self, room: int) -> int:
+        first, last = self.asks
+        end = len(self.lines) if len(self.lines) - first <= room else last
+        fits = next((start for start in self.starts if end - start <= room), first)
+        return max(end - room, 0) if fits == first and first not in self.starts and last - first <= room else fits
+
+
+def of(row: Row) -> Guess | None:
+    answer, session = guess.whole(row.session, row.told), row.session
+    if answer is None:
+        return None
+    return Guess(row.key, visible(team.called(row)), session.tool, answer, session.since if session.question_at is None else session.question_at)
+
+
+def text(answer: Answer, width: int) -> Text:
+    before = [*answer.before]
+    while before and not before[0].strip():
+        before.pop(0)
+    lines: list[Line] = []
+    starts: list[int] = []
+    for at, line in enumerate(before):
+        if at == 0 or not before[at - 1].strip():
+            starts.append(len(lines))
+        lines += _edged(line, width, THIN, GREY, GREY)
+    if not before or not before[-1].strip():
+        starts.append(len(lines))
+    first = len(lines)
+    lines += _edged(answer.question, width, THICK, QUESTION, QUESTION)
+    last = len(lines)
+    for line in answer.after:
+        lines += _edged(line, width, THIN, GREY, GREY)
+    return Text(lines, starts, (first, last))
+
+
+def _edged(said: str, width: int, edge: str, edge_style: str, style: str) -> list[Line]:
+    if not said.strip():
+        return [Line(edge, "", ((0, 1, edge_style),))]
+    lead = f"{edge} "
+    return [Line(f"{lead}{line.text}", "", ((0, 1, edge_style), (len(lead), len(lead) + len(line.text), style))) for line in team.wrapped(said, max(width - len(lead), 1), MOST_LINES)]
+
+
+def wants(found: Guess, columns: int, most: int) -> int:
+    said, body = text(found.answer, columns - 2), max(most - 2, 1)
+    return min(len(said.lines) - said.first(body), body) + 2
+
+
+def block(row: Row, columns: int, most: int) -> list[Line]:
+    answer = guess.whole(row.session, row.told)
+    if answer is None:
+        return []
+    said = text(answer, columns)
+    first, last = said.asks
+    return shown(said, most, 0)[1] if last - first <= most else []
+
+
+def tells_more(row: Row) -> bool:
+    answer = guess.whole(row.session, row.told)
+    return answer is not None and any(line.strip() for line in answer.before)
+
+
+def shown(said: Text, room: int, back: int) -> tuple[int, list[Line]]:
+    first = min(max(said.first(room) + back, 0), max(len(said.lines) - room, said.first(room)))
+    return first, said.lines[first : first + room]
+
+
+def above(found: Guess, now: float, columns: int, room: int, back: int = 0) -> tuple[list[Line], int]:
+    if room < 1:
+        return [], 0
+    said, body = text(found.answer, columns - 2), max(room - 2, 0)
+    first, lines = shown(said, body, back)
+    since = ", ".join(part for part in (TOOLS.get(found.tool, visible(found.tool)), f"{age(found.at, now)} ago" if found.at is not None else "") if part)
+    left = columns - width_of(since) - 1
+    head = laid(columns, [(1, clip(f"{found.name} {HEAD}", max(left - 3, 1)), GUESSED), *([(left, since, GREY)] if left > 3 else [])])
+    moved = [laid(columns, [(1, line, "")]) for line in lines]
+    return [head, *moved, _bar(columns, first, said.first(body))][:room], first - said.first(body)
+
+
+def _bar(columns: int, first: int, starts: int) -> Line:
+    wheel = [WHEEL] if first > 0 else [DOWN] if starts > 0 else []
+    ways: tuple[tuple[str, Bar], ...] = ((PLACE, [*wheel, HIDE]), ("", [*wheel, HIDE]), ("", [HIDE]))
+    for words, keys in ways:
+        line = cockpit.key_lines(keys, max(columns - len(words), 1), 1)[0]
+        needs = sum(len(f" [{key}] {word} ") for key, word in keys) + len(words) + 3
+        if needs <= columns:
+            break
+    return laid(columns, [*([(1, words, GUESSED)] if words else []), (len(words) + 3 if words else 0, line, "")])

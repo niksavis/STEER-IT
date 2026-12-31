@@ -150,8 +150,8 @@ class Spotlight(unittest.TestCase):
                 stage.view.choose(row.number)
                 stage.view.press("d", stage.now)
                 screen = scene.draw(stage.view, [], stage.now, columns, rows, [], stage.feed)
-                lines = [line.text[1:].partition("┃")[0].removeprefix(" Asked").strip() for line in screen.lines]
-                asked = next(place for place, line in enumerate(screen.lines) if re.search(r"^┃ Asked +0th", line.text))
+                lines = [line.text[1:].removeprefix(" ┃").partition("┃")[0].strip() for line in screen.lines]
+                asked = next(place for place, line in enumerate(screen.lines) if re.search(r"^┃ ┃ +0th", line.text))
                 self.assertIn(asks, " ".join(lines[asked:]))
                 self.assertNotIn("No room", "".join(line.text for line in screen.lines) if size > 108 else "")
 

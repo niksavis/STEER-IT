@@ -1,7 +1,7 @@
 import time
 from dataclasses import replace
 
-from steer_it import live, team
+from steer_it import guess, guess_page, live, team
 from steer_it.attention import NEXT, acted, enters
 from steer_it.cells import width_of
 from steer_it.cockpit import GOALS, PRESSED, TOOL_COLOURS, Row, asked, clip, for_you, kept_keys, middle
@@ -32,7 +32,7 @@ def height(stage: Stage, room: int) -> int:
     if stage.small:
         chosen = stage.chosen
         calls = len(team.call_lines(chosen, stage.columns - 4, 99)[0]) if chosen and chosen.prompts else 0
-        needs = _whole(stage, stage.columns - 9) + _longest_question(stage, stage.columns - 10)
+        needs = _whole(stage, stage.columns - 9) + max(_longest_question(stage, stage.columns - 10), _longest_block(stage, stage.columns - 4) if _pages(stage) else 0)
         wanted = max(5 + (stage.rows >= 30), needs + 2) + (stage.rows >= 27 and any(row.waits for row in stage.view.rows)) + bool(stage.view.usage) + max(min(calls, stage.rows // 4) - 2, 0) + (LISTED if stage.view.changes and stage.rows >= 30 else 0)
         return max(min(wanted, room), 0)
     row, width = stage.chosen, left_edge(stage) - 3
@@ -41,7 +41,7 @@ def height(stage: Stage, room: int) -> int:
     loose = max(2 * len(found) - 1, 0)
     lines = max(lines, _whole(stage, width - LABEL) - 1)
     wanted = LISTED + max(OWN, min(lines + 3, MOST)) if stage.view.changes and stage.rows >= 40 else max(LISTED if stage.view.changes else FACTS, min(lines + 3, MOST))
-    if stage.view.details and not stage.view.changes and (asks := _longest_question(stage, width - LABEL, 0)) + 2 > wanted:
+    if stage.view.details and not stage.view.changes and (asks := max(_longest_question(stage, width - LABEL, 0), _longest_block(stage, width))) + 2 > wanted:
         wanted = asks + _whole(stage, width - LABEL) + 2
     tidy = next((size for size in (len(found), loose) if size >= wanted), wanted)
     return max(min(tidy + 2, room), 0)
@@ -56,7 +56,29 @@ def _whole(stage: Stage, width: int) -> int:
 def cuts_a_question(stage: Stage, high: int) -> bool:
     width = stage.columns - 10 if stage.small else left_edge(stage) - 3 - LABEL
     asks = _longest_question(stage, width, 0)
+    if stage.chosen and guess_page.tells_more(stage.chosen):
+        return True
     return asks > 0 and asks + 2 > high - 2
+
+
+def _pages(stage: Stage) -> bool:
+    return stage.view.details and not stage.view.changes
+
+
+def _most(stage: Stage) -> int:
+    return max(stage.rows // 2 - 2, 1)
+
+
+def _longest_block(stage: Stage, width: int) -> int:
+    return max((len(guess_page.block(row, width, _most(stage))) for row in stage.view.rows), default=0)
+
+
+def _block(canvas: Canvas, at: int, bottom: int, width: int, stage: Stage, row: Row, facts: list[Fact]) -> tuple[int, list[Fact]]:
+    lines = guess_page.block(row, width, min(_most(stage), bottom - at)) if _pages(stage) and not row.prompts else []
+    for line in lines:
+        canvas.put(at, 2, line, room=width)
+        at += 1
+    return at, [fact for fact in facts if fact[0] != "Asked"] if lines else facts
 
 
 def _longest_question(stage: Stage, width: int, least: int = 1) -> int:
@@ -199,6 +221,7 @@ def _chosen(canvas: Canvas, top: int, bottom: int, right: int, stage: Stage) -> 
             canvas.put(at, 1, replace(line, style=strong(WHITE)), room=width)
             at += 1
         facts = [fact for fact in facts if fact[0] != "Asks"]
+    at, facts = _block(canvas, at, bottom, width, stage, row, facts)
     wrapped = [folded(value, max(width - LABEL, 8)) for _, value in facts]
     first = [place for place, (name, _) in enumerate(facts) if name in FIRST]
     needs = sum(len(wrapped[place]) for place in first)
@@ -217,7 +240,7 @@ def _chosen(canvas: Canvas, top: int, bottom: int, right: int, stage: Stage) -> 
         hot = name in ("Asks", "Error")
         canvas.put(at, 2, name, strong(NEED) if hot else SOFT, LABEL - 1)
         for place in range(high):
-            key = _reads_on(stage, row) if name == "Asked" and place == high - 1 and high < len(lines) else ""
+            key = _reads_on(stage, row) if name == "Asked" and place == high - 1 and _has_more(row, lines, high, width - LABEL) else ""
             hint = f" [{key}] {READ_ALL}" if key else ""
             text = clip(" ".join(lines[place:]), width - LABEL - width_of(hint)) if place == high - 1 else lines[place]
             if key:
@@ -225,6 +248,10 @@ def _chosen(canvas: Canvas, top: int, bottom: int, right: int, stage: Stage) -> 
             canvas.put(at, 2 + LABEL, text, strong(WHITE) if hot else SOFT if value == NO_TASK else TEXT, width - LABEL)
             at += 1
     return shown
+
+
+def _has_more(row: Row, lines: list[str], high: int, room: int) -> bool:
+    return high < len(lines) or (guess_page.tells_more(row) and width_of(lines[-1]) + width_of(f" [d] {READ_ALL}") <= room)
 
 
 def _reads_on(stage: Stage, row: Row) -> str:
@@ -405,13 +432,14 @@ def _small(canvas: Canvas, top: int, height: int, stage: Stage) -> list[str]:
             for line in lines[:room]:
                 canvas.put(at, 1, replace(line, style=strong(WHITE)), room=width)
                 at += 1
+        at, facts = _block(canvas, at, bottom, width, stage, row, facts)
         fitting = _that_fit(facts, bottom - at, right - 3)
         left_out = len(facts) - len(fitting)
         for name, value, high in fitting:
             hot = name in ("Asks", "Error")
             after = canvas.put(at, 2, f"{name} ", strong(NEED) if hot else SOFT)
             lines = folded(value, right - 1 - after)
-            key = _reads_on(stage, row) if name == "Asked" and high < len(lines) else ""
+            key = _reads_on(stage, row) if name == "Asked" and _has_more(row, lines, high, right - 1 - after) else ""
             hint = f" [{key}] {READ_ALL}" if key and width_of(f" [{key}] {READ_ALL}") * 3 < right - after else ""
             for text in [*lines[: high - 1], clip(" ".join(lines[high - 1 :]), right - 1 - after - width_of(hint))]:
                 canvas.put(at, after, text, strong(WHITE) if hot else TEXT, right - 1 - after)
@@ -459,7 +487,7 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
     works = {key for key, _ in team.keys(view, stage.mode == READ)}
     wide, following = canvas.columns >= 110, view.next_wait()
     way = view.way_of(chosen.session) if chosen else None
-    answers = chosen is not None and chosen.waits
+    answers = chosen is not None and (chosen.waits or bool(guess.stands(chosen.session, chosen.told)))
     keys = [("y", "approval page")] if "y" in works else []
     if stage.mode == READ:
         keys += [*([("Tab", "answer" if answers else "write")] if way and "Tab" in works else []), ("Esc", team.back(view))]

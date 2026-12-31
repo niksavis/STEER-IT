@@ -1,12 +1,15 @@
+import io
 import json
+import os
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, cockpit, codex, copilot, keepalive, order, transcript, wake
+from steer_it import claude, cockpit, cockpit_state, codex, copilot, guess, keepalive, needs, order, privacy, transcript, wake
 from steer_it.open_question import OpenQuestions
 from steer_it.session import Group, Session
 from tests.test_team import drawn, texts, view_of
@@ -358,3 +361,71 @@ class Closing(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WholeText(unittest.TestCase):
+    def session(self, tool: str, answer: str, level_one: bool = True, level_two: bool = True, more: tuple[dict, ...] = ()) -> Session:
+        records = {
+            "claude": [prompt(), says(answer)],
+            "codex": [{"type": "event_msg", "timestamp": at(9), "payload": {"type": "task_complete", "last_agent_message": answer}}],
+            "copilot": [{"type": "assistant.message", "timestamp": at(8), "data": {"content": answer}}, {"type": "assistant.turn_end", "timestamp": at(9), "data": {}}],
+        }[tool]
+        yes = {"read_answers": mock.Mock(return_value=level_two), "read_sessions": mock.Mock(return_value=level_one)}
+        with tempfile.TemporaryDirectory() as name, mock.patch.multiple(claude.consent, **yes):
+            folder = Path(name)
+            path = {"claude": folder / "projects" / "garden" / "tree.jsonl", "codex": folder / "sessions" / "2026" / "01" / "01" / "rollout-x-tree.jsonl", "copilot": folder / "tree" / "events.jsonl"}[tool]
+            path.parent.mkdir(parents=True)
+            path.write_text("".join(json.dumps(record) + "\n" for record in (*records, *more)))
+            if tool == "codex":
+                return codex._session(folder, "tree", os.getpid())
+            if tool == "copilot":
+                return copilot._session(path.parent, os.getpid())
+            with mock.patch.object(claude, "_config", return_value=folder), mock.patch.object(claude, "OPEN", OpenQuestions()):
+                return claude._session({"sessionId": "tree", "pid": 1, "status": "idle", "name": "plum"}, {}, set())
+
+    def test_each_tool_gives_the_whole_text_with_its_secrets_masked(self):
+        for tool in ("claude", "codex", "copilot"):
+            with self.subTest(tool=tool):
+                choices = "\n\n1. Yes\n2. No" if tool == "claude" else ""
+                answer = self.session(tool, f"The key is password=hunter2secret.\n\nShall I also water\nthe ferns?{choices}").answer
+                self.assertEqual((answer.question, answer.after), ("Shall I also water the ferns?", ("1. Yes", "2. No") if choices else ()))
+                self.assertNotIn("hunter2secret", str((answer.before, answer.question, answer.after)))
+                self.assertTrue(answer.before[0].startswith("The key is"))
+
+    def test_without_the_yes_for_the_last_answer_no_tool_gives_the_text(self):
+        for tool, level_one, level_two in (("claude", True, False), ("claude", False, False), ("codex", False, False), ("copilot", False, False)):
+            with self.subTest(tool=tool, level_one=level_one):
+                one = self.session(tool, ASKS, level_one, level_two)
+                self.assertIsNone(one.answer)
+                self.assertIsNone(guess.whole(one, {}))
+
+    def test_a_next_answer_without_a_question_leaves_no_text(self):
+        more = {
+            "claude": (prompt("yes"), says("I watered them.")),
+            "codex": ({"type": "event_msg", "timestamp": at(12), "payload": {"type": "task_started"}}, {"type": "event_msg", "timestamp": at(13), "payload": {"type": "task_complete", "last_agent_message": "I watered them."}}),
+            "copilot": ({"type": "assistant.message", "timestamp": at(12), "data": {"content": "I watered them."}}, {"type": "assistant.turn_end", "timestamp": at(13), "data": {}}),
+        }
+        for tool, records in more.items():
+            with self.subTest(tool=tool):
+                self.assertIsNotNone(self.session(tool, ASKS).answer)
+                self.assertIsNone(self.session(tool, ASKS, more=records).answer)
+
+    def test_a_hidden_session_has_no_text(self):
+        for tool in ("codex", "copilot"):
+            with self.subTest(tool=tool), mock.patch.dict(os.environ, {"TMUX": "x"}), mock.patch("sys.stdout.isatty", return_value=True):
+                (hidden,), _ = privacy.hide([self.session(tool, ASKS)])
+                self.assertIsNone(hidden.answer)
+                self.assertNotIn("ferns", str((hidden.question, hidden.text)))
+
+    def test_the_state_of_the_cockpit_and_steer_needs_hold_no_words_before_the_question(self):
+        one = self.session("claude", ASKS)
+        self.assertIn("hedge", one.answer.before[0])
+        view = view_of([(one, {})])
+        view.chosen, view.details = view.rows[0].key, True
+        self.assertNotIn("hedge", json.dumps(cockpit_state.picture(view, "list", None, False, 80, 22)))
+        for run in (needs.run, needs.run_json):
+            output = io.StringIO()
+            with self.subTest(run=run.__name__), mock.patch.object(needs, "collect", return_value=([one], [])), mock.patch.object(needs, "context", return_value=needs.Context({}, {}, None, [])), redirect_stdout(output):
+                run()
+            self.assertIn("plum", output.getvalue())
+            self.assertNotIn("hedge", output.getvalue())

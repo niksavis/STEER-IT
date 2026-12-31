@@ -14,9 +14,13 @@ from tests import test_cockpit_state
 from tests.test_above import OPTIONS, WHY
 from tests.test_caller import STEER
 from tests.test_cockpit_state import Agent
+from tests.test_open_question import prompt, says
 
 ASK = (*STEER, "ask", "--json", "--question", "Which names do we use?", "--options", "|".join(OPTIONS), "--recommend", "2", "--why", WHY)
 SHOW = os.environ.get("STEER_SHOW")
+TOLD = ("I compared two ways to keep the drafts.", "One shared file stays small")
+ASKED = "Do you want one file for each session, or the shared one?"
+GUESSED = f"{TOLD[0]} One file for each session\nsurvives a crash. {TOLD[1]}.\n\n{ASKED}"
 LIST = "[Enter] open  [Tab]"
 YES = (
     ("stop", ("x",), "stop atlas? y/n", "press y again to stop atlas? y/n"),
@@ -278,6 +282,67 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         time.sleep(person_page.SEEN_FOR + 0.2)
         self.press("M-2")
         self.answered(f"Answer: option 2, {OPTIONS[1]}")
+
+    def says(self, *records):
+        place = self.root / "home/projects/orchard/id-atlas.jsonl"
+        place.parent.mkdir(parents=True, exist_ok=True)
+        with place.open("a", encoding="utf-8") as out:
+            out.writelines(json.dumps(record) + "\n" for record in records)
+
+    def is_now(self, status, **more):
+        [listed] = (self.root / "listed").glob("*.json")
+        beside = self.root / "beside"
+        entry = json.loads(listed.read_text()) | {"status": status} | more
+        beside.write_text(json.dumps(entry))
+        beside.replace(listed)
+        changed = self.root / "home/sessions" / listed.name
+        changed.parent.mkdir(exist_ok=True)
+        beside.write_text(json.dumps({"sessionId": entry["sessionId"], "statusUpdatedAt": time.time() * 1000}))
+        beside.replace(changed)
+
+    def guesses(self, columns, rows):
+        with consent.config_path().open("r+", encoding="utf-8") as settings:
+            kept = settings.read()
+            settings.seek(0)
+            settings.write(f"{consent.NAME} = true\n{consent.MORE} = true\n{kept}")
+        self.says(prompt(), says(GUESSED, int(time.time()) - 120))
+        self.is_now("idle")
+        self.begins(columns, rows)
+        self.sees("may ask")
+        self.press("Enter")
+        self.shows(self.sees("atlas may ask you", *TOLD, ASKED, "Type your answer below", "[Alt+0]", "atlas is at work"))
+
+    def answers_below(self, columns, rows):
+        self.guesses(columns, rows)
+        self.takes_keys()
+        self.press("o", "n", "e", "M-1", "Enter")
+        self.until(lambda: (self.root / "typed").read_text(), "the session read no line")
+        self.assertEqual((self.root / "typed").read_text(), "one\\x1b1\n")
+        self.says(prompt("one"))
+        begun = time.monotonic()
+        self.is_now("busy")
+        self.shows(self.sees("atlas is at work", without=("atlas may ask you", ASKED)))
+        self.shows(f"the block stayed {time.monotonic() - begun:.2f} s")
+        kept = [place for place in self.root.rglob("*") if place.is_file() and "/home/projects/" not in str(place) and TOLD[0].encode() in place.read_bytes()]
+        self.assertEqual(kept, [])
+
+    def test_an_answer_goes_into_the_session_below_its_question_in_a_small_window(self):
+        self.answers_below(80, 24)
+
+    def test_an_answer_goes_into_the_session_below_its_question_in_a_large_window(self):
+        self.answers_below(160, 45)
+
+    def test_a_permission_prompt_takes_the_place_of_the_question_and_alt_0_hides_it(self):
+        self.guesses(80, 24)
+        self.is_now("waiting", waitingFor="permission prompt")
+        self.shows(self.sees("atlas is at work", without=("atlas may ask you", ASKED)))
+        self.is_now("idle", waitingFor=None)
+        self.sees("atlas may ask you", ASKED, "atlas is at work")
+        self.press("M-0")
+        self.shows(self.sees("atlas is at work", without=("atlas may ask you", ASKED)))
+        self.press("o", "k", "Enter")
+        self.until(lambda: (self.root / "typed").read_text(), "the session read no line")
+        self.assertEqual((self.root / "typed").read_text(), "ok\n")
 
     def given(self):
         return sorted(place for place in self.root.rglob("given/*") if place.is_file())

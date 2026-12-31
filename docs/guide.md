@@ -70,7 +70,7 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `F6` | Go to the session that has waited longest, except the one you look at. It works from the list and from a tab. Pressed again, it goes on to the next one that waits. The key line names it only while another session waits |
 | `F9` `F10` | The previous or next tab. These keys do not reach the session: in a Codex tab, `F9` does not mute the voice |
 | `f` `F8` | Answer [the questions and tasks that sessions have for you](#tasks-for-you): open their list. The bottom line of the cockpit names `f` with their number. `F8` works from a tab too, so it does not reach the session: in a Codex tab, it does not turn the voice on or off |
-| `Alt+1` to `Alt+4`, `Alt+0` | While [a question stands above a session](#a-question-above-its-session): answer it, or hide it. In the 3 seconds after the question went away, these keys do nothing. At every other time they go to the session |
+| `Alt+1` to `Alt+4`, `Alt+0` | While [a question stands above a session](#a-question-above-its-session): answer it, or hide it. In the 3 seconds after the question went away, these keys do nothing. At every other time they go to the session. While [the end of the last answer](#a-question-in-the-last-answer) stands there, only `Alt+0` belongs to STEER-IT |
 | `F7` or the wheel | In a tab: show the earlier output. See [Scroll back and copy](#scroll-back-and-copy) |
 | `h` | Show or hide idle Codex helpers. A helper that has work or a question stays visible |
 | `w` | The same as `F6` in the list |
@@ -129,6 +129,23 @@ When you go to the tab of a session that has an open question for you, the quest
 | `F12` | Go to the list of the sessions |
 
 The session keeps at least 8 rows. In a window that is too low for that and the question, the session shows alone, and the question waits in the list. When a session has more than one open question, they come one after the other.
+
+### A question in the last answer
+
+A session can also ask only in the text of its answer. STEER-IT then guesses that it asks: the cockpit shows `may ask`. When you go to the tab of such a session, the end of that answer stands above the session: the whole question in white behind a thick edge, and in grey the paragraphs before it that say what it is about. Passwords and tokens are masked.
+
+Type your answer into the session right below, as always. STEER-IT types nothing there, and it offers no options: a list in the text is only text. The keyboard stays in the session, and `Alt+1` to `Alt+4` go to its tool.
+
+| Key | What it does |
+| --- | --- |
+| `Alt+0` | Hide the text until the next answer of this session |
+| The wheel on the text | Show what the answer said before |
+
+The text goes away when the session works again and when it asks for a permission. When the session has a question of `steer ask`, that question stands there and not the text. The text takes at most half of the window, and the session keeps at least 8 rows. In a window that is too low for that and the whole question, the session shows alone.
+
+In the cockpit, the page of the selected session (`d`) shows the same text. `Tab` puts the keyboard into the session below the list, and `Enter` opens its tab.
+
+For a Claude Code session this needs your yes to the second level of [the activity question](#privacy). For Codex and Copilot, your yes to their activity is enough. Without it, you see the one line as before.
 
 ### Open a terminal tab
 
@@ -204,7 +221,7 @@ STEER-IT sends nothing over the internet. It has no telemetry and no server on t
 - The only network listener is the passkey page. It listens on 127.0.0.1, so only programs on your computer can reach it.
 - STEER-IT never reads a password, a token or a login file of an agent.
 - STEER-IT opens the session files of an agent only after you say yes. These files hold the conversation. The cockpit asks you one time: "Show what each agent is doing?" Press `a` for yes or `n` for no. No other key turns the reading on.
-- There are two levels, and a yes to this question allows both. The first level shows what each agent does. The second level also shows the last answer, the last calls and the command or question that waits for you, for Claude Code sessions only. STEER-IT hides the passwords and tokens that it recognizes and saves none of these texts.
+- There are two levels, and a yes to this question allows both. The first level shows what each agent does. The second level also shows the last answer, the last calls and the command or question that waits for you, for Claude Code sessions only. For Codex and Copilot, the first level also shows the end of an answer that asks you something. STEER-IT hides the passwords and tokens that it recognizes and saves none of these texts.
 - The prompt log is apart from these levels. When you use `steer hook` or the gate, it keeps the command of each permission request, with recognized passwords and tokens hidden, whatever you answer. It is in the runtime folder of your login, and `steer prompts --json` shows it.
 - STEER-IT keeps your answer as `read_sessions` for the first level and `read_answers` for the second level in `~/.config/steer-it/config.toml`. It does not ask again.
 - When you said yes in a version that had only the first level, the cockpit asks one time about the second level: "Show more of each Claude Code session?" Until you answer, STEER-IT reads only the first level.
@@ -263,11 +280,11 @@ These reads happen only after your yes:
 | File | What STEER-IT takes from it |
 | --- | --- |
 | `~/.claude/projects/*/SESSION.jsonl`, the Claude Code conversation | the last line of the last answer, and the tool in use with its short description or file name |
-| the same file, only after your yes to the second level | while a session waits for you: the whole command, file path or address of the open call, or the text of the question. With one to three running sessions: also the last lines of the last answer, and the last calls, each with its short description or file name, its time and how long it took. For each session: the question at the end of an answer that you did not reply to yet, and who started each turn, to know when you replied. For a question that a session saved with `steer state set`, also of a session that ended: if you typed a message after it. To recognize a prompt that STEER-IT typed itself, it compares the words of the prompt with its own texts and keeps nothing of them. Passwords and tokens are masked. Only the cockpit shows these texts, not `steer needs`, the page or a log |
+| the same file, only after your yes to the second level | while a session waits for you: the whole command, file path or address of the open call, or the text of the question. With one to three running sessions: also the last lines of the last answer, and the last calls, each with its short description or file name, its time and how long it took. For each session: the question at the end of an answer that you did not reply to yet, with the text of that answer before it and the choices below it, 4,000 characters at most and only in memory, and who started each turn, to know when you replied. For a question that a session saved with `steer state set`, also of a session that ended: if you typed a message after it. To recognize a prompt that STEER-IT typed itself, it compares the words of the prompt with its own texts and keeps nothing of them. Passwords and tokens are masked. Only the cockpit shows these texts, not `steer needs`, the page or a log |
 | the conversation file that the Claude Code hook names | the session title |
-| `~/.codex/sessions/**/rollout-*.jsonl`, the Codex conversation | the folder, who started the conversation, the last line of the last answer, the start and end times, and the usage limits |
+| `~/.codex/sessions/**/rollout-*.jsonl`, the Codex conversation | the folder, who started the conversation, the last line of the last answer, the start and end times, and the usage limits. While the session is idle and that answer ends with a question: the text of the answer up to that question and the choices below it, 4,000 characters at most, only in memory. Passwords and tokens are masked. Only [the block above the session](#a-question-in-the-last-answer) and the page of the session in the cockpit show it, not `steer needs`, the page or a log |
 | `~/.codex/session_index.jsonl` | the session name |
-| `~/.copilot/session-state/*/events.jsonl`, the Copilot conversation | the state, the last line of the last answer, and the credits used |
+| `~/.copilot/session-state/*/events.jsonl`, the Copilot conversation | the state, the last line of the last answer, and the credits used. While the session is idle and that answer ends with a question: the text of the answer up to that question and the choices below it, 4,000 characters at most, only in memory. Passwords and tokens are masked. Only [the block above the session](#a-question-in-the-last-answer) and the page of the session in the cockpit show it, not `steer needs`, the page or a log |
 | the Herdr pane of the Claude Code session that you select in a cockpit with tabs | the visible screen, about once a second while the cockpit shows it. STEER-IT reads no other tab for this, sends no key to it, hides text that looks like a secret and saves none of it |
 | `~/.copilot/session-state/*/workspace.yaml` | the session name and folder, for the cockpit and for `steer start`, `attach`, `stop` and `up` with Copilot |
 
