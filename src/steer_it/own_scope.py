@@ -8,7 +8,7 @@ SECONDS = 2
 AGAIN = 60
 SHELL = "bash"
 CGROUP = "/proc/self/cgroup"
-LOGOUT = "a logout ends each scope, because lingering is off for this user"
+LOGOUT = "a logout could end each scope, because systemd did not say that lingering is on for this user"
 APART = "note: each tab and each background session starts in its own systemd scope, so a process that takes too much memory ends alone."
 TOGETHER = (
     "note: tabs and background sessions start without a systemd scope of their own, because this check failed: {why}. "

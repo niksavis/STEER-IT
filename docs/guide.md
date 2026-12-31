@@ -178,7 +178,9 @@ Linux ends a program that takes more memory than there is. STEER-IT starts each 
 
 This needs bash and systemd 254 or later with a user session. Without them, everything starts as in older versions, and one program can take other sessions with it.
 
-On many computers, systemd ends these parts when you log out, for example at the end of an SSH connection. STEER-IT uses them only where a logout takes nothing with it that would stay without them. If `steer doctor` says "lingering is off", the command `loginctl enable-linger` lets your programs run on after a logout, and then STEER-IT uses the parts too.
+On many computers, systemd ends these parts when you log out, for example at the end of an SSH connection. STEER-IT uses them only where a logout takes nothing with it that would stay without them. If `steer doctor` says that lingering is not on, the command `loginctl enable-linger` lets your programs run on after a logout, and then STEER-IT uses the parts too, a minute later at most. A restart of the systemd user manager (`systemctl restart user@UID`) still ends all these parts with their sessions. The conversations stay saved.
+
+`steer doctor` answers for the terminal where you type it. Inside a tab of STEER-IT the answer can be another one.
 
 STEER-IT cannot protect these:
 

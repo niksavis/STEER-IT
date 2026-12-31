@@ -107,7 +107,7 @@ class OwnScopeTest(Programs):
             self.assertEqual(len(self.calls()), 3)
             own_scope.CHECKED.clear()
             self.assertEqual(own_scope.start(["claude"]), ["claude"])
-            self.assertIn("because lingering is off", own_scope.told()[0])
+            self.assertIn("did not say that lingering is on", own_scope.told()[0])
             own_scope.CHECKED.clear()
             self.outside.write_text(f"0::/user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service/app.slice/x.scope\n")
             self.assertNotEqual(own_scope.start(["claude"]), ["claude"])
