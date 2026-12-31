@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, clean, cockpit_change, cockpit_choose, cockpit_state, cockpit_tab, cockpit_turn, consent, control, controls, coordinator, decision, doctor, engine, facts, goal_propose, goal_set, goal_start, goals, guard, health, home, hook, idle, json_answer, keepalive, kept_tabs, ledger, lessons, mail_command, memory, memory_entries, migration, move, needs, note_command, overseer, own_tab, pace, prompts, question, ready, report, restart, room, room_command, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
+from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, clean, cockpit_change, cockpit_choose, cockpit_state, cockpit_tab, cockpit_turn, consent, control, controls, coordinator, decision, doctor, engine, facts, goal_propose, goal_set, goal_start, goals, guard, health, home, hook, idle, json_answer, keepalive, kept_tabs, ledger, lessons, mail_command, memory, memory_about, memory_entries, migration, move, needs, note_command, overseer, own_tab, pace, prompts, question, ready, report, restart, room, room_command, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -286,6 +286,9 @@ def main() -> int:
     command.add_argument("--all-projects", action="store_true", help="search the code, the entries and the records of every project that shares this tracker; the folder of a workspace searches all its projects without it")
     command.add_argument("--private", action="store_true", help="also search private notes and the lessons of the workspace, which are personal and not project memory; Codex and Copilot never get them. Add it only when the person asks for them")
     command.add_argument("--most", type=int, choices=range(1, memory.MOST + 1), default=memory.MOST, metavar="N", help=f"at most this number of hits, 1 to {memory.MOST}")
+    command = kept.add_parser("about", help="print one JSON answer with the neighbours of one function, class, file, record or commit: who calls it, what it calls, which commits changed it and for which record", description=memory_about.ABOUT)
+    command.set_defaults(run=memory_about.about)
+    command.add_argument("thing", metavar="THING", help="a name, a path, PATH:NAME, PATH:LINE, a record id or the hash of a commit")
     command = commands.add_parser("report", help="write a report on a record in the tracker")
     command.set_defaults(run=report.write)
     command.add_argument("record", help="the record id, such as demo-cb7so")

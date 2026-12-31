@@ -533,6 +533,34 @@ The index does not hold:
 
 Functions and classes come from Python files. Files in other languages are found by their text, in parts of some lines.
 
+### See what belongs to one thing
+
+`steer memory about THING` shows the neighbours of one thing in the project of the folder. Use it before you change a function, to see who calls it, and to see for which task a line was written.
+
+```sh
+steer memory about plan.draw_beds
+steer memory about garden/plan.py
+steer memory about garden/plan.py:52
+steer memory about garden-4f2a1c
+steer memory about 3f9c2d1e
+```
+
+| THING | What the answer shows |
+| --- | --- |
+| a function or a class, alone or after its file or module | who calls it (`called_by`), what it calls (`calls`), the commits that its lines come from, and their tasks |
+| a file | its functions and classes, the files that use it, the files that it uses, its commits and their tasks |
+| a file with a line | the smallest function or class around this line |
+| the id of a task | the commits that name it, and the files that they changed |
+| the id of a commit, at least 7 characters | its files and its task |
+
+When several things have the name, the answer lists them, and you ask again with one of the ids.
+
+**Each link has the field `sure`.** `true` means that the code or Git says so: the name is imported from this file or defined in it, the line comes from this commit, or the subject of the commit ends with the id of the task. `false` is a guess: only the name is the same, the commit changed the file but not the lines of today, or the id stands somewhere else in the subject. `how` gives the reason. A guess is a place to look, not a fact.
+
+Calls come from Python files only. A call through `getattr`, a call of a method through a variable that holds an object, and a call in a line that was left out of the index can be missing or be a guess. So an empty list does not prove that nothing calls a function. The answer says this in `not_in_the_links`. A long answer shows the first links, and `not_shown` counts the rest.
+
+The links between functions are part of the index of the code. Commits are read from Git at each question and are not saved. A subject, a file name or a task id that can hold something private stays out, and `left_out` counts it. The answer never shows the author of a commit. When Git gives an error or no answer in time, `unreadable` says so. Codex and Copilot sessions can use the command for their own project. They get no text of a task from it, only the ids in the commits.
+
 ## Share facts
 
 `steer facts` prints the notes that sessions share. The commands call a note a fact. Each Claude Code session that STEER-IT starts with a prompt file gets them before its first message. Without a prompt file, it gets one line that names this command. A session does not get facts that are added after its start.

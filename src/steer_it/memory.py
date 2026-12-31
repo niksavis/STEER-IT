@@ -288,5 +288,8 @@ def _fitted(head: dict[str, object], hits: list[_Hit]) -> str:
 
 
 def _printed(answer: dict[str, object]) -> str:
-    text = json.dumps(answer, ensure_ascii=False, indent=1)
+    return printable(json.dumps(answer, ensure_ascii=False, indent=1))
+
+
+def printable(text: str) -> str:
     return "".join(sign if sign == "\n" or sign.isprintable() else json.dumps(sign)[1:-1] for sign in text)
