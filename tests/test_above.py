@@ -389,7 +389,7 @@ class Stands(Hosting):
 
     def low(self, rows: int) -> None:
         self.assertEqual(self._outer("resize-window", "-t", "outer", "-x", "100", "-y", str(rows)).returncode, 0)
-        wait_until(lambda: abs(self.hosting.height() - rows) < 2, f"the window to be {rows} rows high")
+        wait_until(lambda: self.hosting.height() == rows - 2, f"the window to be {rows} rows high with the bar")
         self.look()
 
     def round_the_tabs(self) -> None:

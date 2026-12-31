@@ -6,7 +6,7 @@ from itertools import product
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, counts, frames, scene, session, signs, spotlight
+from steer_it import cockpit, counts, frames, scene, session, signs, spotlight, team
 from steer_it.cockpit import View
 from steer_it.progress import Finished, Progress
 from steer_it.session import Group, Kind, Session
@@ -268,6 +268,38 @@ class OtherSteerIt(unittest.TestCase):
         view = self.view({11: "/run/ours"}, pid=99)
         self.assertEqual([row.session.name for row in view.rows], ["worker-11"])
         self.assertEqual(view.elsewhere, 0)
+
+
+class BottomLine(unittest.TestCase):
+    def last(self, size: tuple[int, int], waiting: int, opened: int, asked: int, page: str = "") -> str:
+        stage = staged(8, 3, *size, waiting)
+        view = stage.view
+        view.choose(view.rows[4].number)
+        view.for_you, view.questions = opened, asked
+        if page:
+            setattr(view, page, True)
+        return crowds.drawn(view, *size, stage.feed).lines[-1].text
+
+    def test_an_open_task_is_named_at_its_key_in_every_view_and_size(self):
+        cases = ((1, 1, "answer 1 question"), (2, 2, "answer 2 questions"), (1, 0, "1 task for you"), (12, 5, "12 tasks for you"))
+        for size, waiting, page, (opened, asked, words) in product(((80, 24), (100, 30), *SIZES), (0, 2), ("", "board", "details", "changes"), cases):
+            with self.subTest(size=size, waiting=waiting, page=page, words=words):
+                self.assertIn(f"[f] {words}  ", self.last(size, waiting, opened, asked, page))
+
+    def test_without_an_open_task_a_wide_window_still_names_the_key(self):
+        for (size, waiting), page in product((((160, 45), 0), ((200, 58), 0), ((200, 58), 2)), ("", "board", "details", "changes")):
+            with self.subTest(size=size, waiting=waiting, page=page):
+                self.assertIn("[f] questions  ", self.last(size, waiting, 0, 0, page))
+
+    def test_without_an_open_task_the_key_for_questions_takes_the_place_of_no_other_key(self):
+        stage = staged(8, 3, 80, 24, 2)
+        stage.view.choose(stage.view.rows[4].number)
+        bar = team.keys(stage.view)
+        others = [one for one in bar if one != cockpit.NO_QUESTION]
+        self.assertEqual(len(others), len(bar) - 1)
+        for room in range(20, 240):
+            for keep in (lambda keys: [one for one in cockpit.kept_keys(keys, room, 5) if one != cockpit.NO_QUESTION], lambda keys: cockpit.key_lines(keys, room, 1)[0].text.replace(" [f] questions ", "")):
+                self.assertEqual(keep(bar), keep(others), room)
 
 
 if __name__ == "__main__":

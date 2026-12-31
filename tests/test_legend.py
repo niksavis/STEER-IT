@@ -132,6 +132,24 @@ class Legends(unittest.TestCase):
                 for key in ("PgUp PgDn", "F6", "f F8", "Enter", "Del", "Space", "Esc"):
                     self.assertIn(key, text)
 
+    def test_the_help_names_the_key_for_questions_under_open_and_write(self):
+        for tabs, columns in ((False, 80), (True, 80), (True, 160)):
+            view = View()
+            view.tabs = tabs
+            groups = dict(openings.groups(view, "turn off", "let the mouse mark text", columns))
+            text = " ".join(" ".join(line.text for line in openings.keys(view, "turn off", "let the mouse mark text", [], columns).fill(columns - 2, 21)).split())
+            with self.subTest(tabs=tabs, columns=columns):
+                self.assertEqual([key for key, told in groups["Open and write"] if "questions" in told], ["f" if tabs else "f F8"])
+                self.assertIn("answer questions and tasks", text)
+                self.assertEqual("F8 the same as f, from a tab" in text, tabs)
+
+    def test_the_help_names_the_key_for_questions_also_where_only_six_rows_have_room(self):
+        view = View()
+        view.tabs = True
+        text = " ".join(" ".join(line.text for line in openings.keys(view, "turn off", "let the mouse mark text", ["a note"], 80).fill(78, 6)).split())
+        self.assertIn("f answer questions and tasks", text)
+        self.assertIn("F8 the same as f, from a tab", text)
+
 
 if __name__ == "__main__":
     unittest.main()

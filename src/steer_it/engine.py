@@ -66,6 +66,7 @@ PANE_FIELDS = "#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
 WINDOW_FIELDS = f"#{{window_id}}\t{PANE_FIELDS}\t#{{{KEY_OPTION}}}\t#{{pane_pid}}\t#{{window_name}}"
 PANES = f"#{{pane_id}}\t#{{window_id}}\t#{{{RESTARTS}}}\t#{{pane_dead}}\t#{{pane_pid}}"
 WAITING_STYLE = "fg=colour209,bold"
+WIDEST = 1000
 WAITS_HERE, WAITS, SAYS = "@waits_here", "@waits", "@says"
 CONFIG = """\
 set -s escape-time 0
@@ -102,7 +103,7 @@ set -g @scroll "#{?#{&&:#{&&:#{!=:#{window_id},#{@cockpit}},#{!=:#{alternate_on}
 set -g @back "#{?#{E:@tight}, Esc: back , Space: mark  Enter: copy  Esc: back }"
 set -g @bar "#{?#{!=:#{E:@told},}, #{E:@told} ,}#{?#{E:@next}, F6: next waiting ,}#{?#{pane_in_mode},#{E:@back},#{?#{E:@tight}, F12: cockpit ,#{@steer}#{E:@scroll}}}"
 set -g status-right "#{?#{!=:#{@answered},}, #{@answered} ,#{E:@bar}}"
-set -g status-right-style dim
+set -g status-right-style default
 set -g @steer " F9 F10: tabs  F12: cockpit "
 set -g status-right-length 110
 set -g window-status-separator ""
@@ -119,6 +120,12 @@ set -g mode-style fg=colour221,bold,underscore
 set -g history-limit 10000
 set -s set-clipboard external
 set -s terminal-features[90] "*:clipboard"
+"""
+BAR = """\
+set -g status-format[0] "#[align=left fg=colour245]#{?#{client_utf8},""" + "\\u2500" * WIDEST + "," + "-" * WIDEST + """}"
+set -g status-format[1] "#[align=left range=left]#{E:status-left}#[norange default]#[list=on align=left]#[list=left-marker]<#[list=right-marker]>#[list=on]#{W:#[range=window|#{window_index} #{E:window-status-style}#{?window_bell_flag, #{E:window-status-bell-style},}]#[push-default]#{E:window-status-format}#[pop-default]#[norange default],#[range=window|#{window_index} list=focus #{E:window-status-current-style}#{?window_bell_flag, #{E:window-status-bell-style},}]#[push-default]#{E:window-status-current-format}#[pop-default]#[norange list=on default]}#[nolist align=right range=right #{E:status-right-style}]#[push-default]#{E:status-right}#[pop-default]#[norange default]"
+set -gq message-line 1
+set -g status 2
 """
 TOLD_FOR = 6
 TELLS = f"set -g {ANSWERED} \"{{words}}\" ; run-shell -b -d {TOLD_FOR} -C 'set -gu {ANSWERED}'"
@@ -531,11 +538,14 @@ class TmuxEngine:
         return self._must("display-message", "-p", "-t", f"{self._cockpit()}.0", "#{pane_dead}") == "0"
 
     def cockpit(self) -> Cockpit | None:
+        return self._read_cockpit("#{pane_dead}")
+
+    def _read_cockpit(self, gone: str) -> Cockpit | None:
         self._own_folder()
         window = self._option("@cockpit") if self.running() else ""
         if not WINDOW_ID.fullmatch(window):
             return None
-        said = self.tmux("display-message", "-p", "-t", f"{window}.0", "#{pane_dead} #{pane_pid}")
+        said = self.tmux("display-message", "-p", "-t", f"{window}.0", f"{gone} #{{pane_pid}}")
         dead, _, pid = said.stdout.strip().partition(" ")
         if said.returncode != 0 or dead != "0" or not PROCESS_ID.fullmatch(pid):
             return None
@@ -629,7 +639,7 @@ class TmuxEngine:
         return ended in ("", "1:0")
 
     def proven(self) -> Cockpit | None:
-        return None if self._option(PROVES) else self.cockpit()
+        return self._read_cockpit(f"#{{?{PROVES},1,#{{pane_dead}}}}")
 
     def took_over(self, behind: Behind) -> bool:
         with contextlib.suppress(EngineError):
@@ -1081,7 +1091,7 @@ class TmuxEngine:
 
     def _toggle(self, cockpit: Handle) -> None:
         tabs = self.folder / "tabs.conf"
-        self._write(tabs, TABS + (LINE.format(line=self.line) if self.line else "") + HELD_KEYS + "".join(KEY_TABLES.format(table=table, stay=stay, gone=GONE, own=OWN, fills=FILLS, nothing=NOTHING_EARLIER) for table, stay in TABLES.items()) + "".join(SCROLL_KEYS.format(table=table, stay=stay, passes=PASSES, wheel=WHEEL) for table, stay in TABLES.items() if table != "-T opened") + COPY_KEYS.replace("COPIED", COPIED))
+        self._write(tabs, TABS + BAR + (LINE.format(line=self.line) if self.line else "") + HELD_KEYS + "".join(KEY_TABLES.format(table=table, stay=stay, gone=GONE, own=OWN, fills=FILLS, nothing=NOTHING_EARLIER) for table, stay in TABLES.items()) + "".join(SCROLL_KEYS.format(table=table, stay=stay, passes=PASSES, wheel=WHEEL) for table, stay in TABLES.items() if table != "-T opened") + COPY_KEYS.replace("COPIED", COPIED))
         self._must("source-file", str(tabs))
         place = self.folder / "toggle.conf"
         self._write(place, MARKED.format(cockpit=cockpit, session=SESSION) + "".join(TOGGLE.format(cockpit=cockpit, left=LEFT, table=table, stay=stay) for table, stay in TABLES.items()) + "".join(ALT_NUMBER.format(table=table, number=number, cockpit=cockpit, sent=alt(number).encode().hex(" "), stay=stay, other=PASSED[table], is_held=IS_HELD, pressed=PRESSED, waits=WAITS_FOR_THE_RELEASE) for table, stay in TABLES.items() for number in range(5)) + CLICKS)

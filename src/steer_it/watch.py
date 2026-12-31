@@ -81,7 +81,7 @@ BOARD_KEYS = [("↑↓", "goal"), ("Enter", "open")]
 BOARD_KEYS_LAST = [("←→", "project"), ("PgDn", "read on"), ("s", "new session")]
 OPENED_KEYS = [("↑↓", "one line"), ("PgDn", "page down")]
 OPENED_KEYS_LAST = [("PgUp", "page up"), ("←→", "another project"), ("s", "new session")]
-GOAL_BAR_WIDE = 110
+KEY_GAP = 5
 STOP_BAR = [("y", "yes, stop it"), ("n", "no, let it run")]
 TYPING_BAR = [("F12", "back to the lanes"), ("F6", "next waiting")]
 ESCAPE = "\x1b"
@@ -322,7 +322,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             kept.keep_tints(coloured)
         _first_look(starter, opener, view.selected() if reading else None)
         tasks.refresh()
-        view.for_you = len(tasks.asked)
+        view.for_you, view.questions = len(tasks.asked), sum(task.asks for task in tasks.asked)
         if not carried and above.look(view, columns):
             docking, fitted, drawn = opener.docked(), None, []
         if docking and not above.on:
@@ -862,12 +862,18 @@ def _notices(
     return noticed, confirmable, ". ".join(filter(None, (held_back, asks))), holding, proposed
 
 
-def _goal_bar(way_out: str, entered: bool, offered: cockpit.Bar, columns: int) -> cockpit.Bar:
+def _goal_bar(way_out: str, entered: bool, offered: cockpit.Bar, asked: tuple[str, str], columns: int) -> cockpit.Bar:
     first, last = (OPENED_KEYS, OPENED_KEYS_LAST) if entered else (BOARD_KEYS, BOARD_KEYS_LAST)
-    if columns >= (80 if len(offered) < 2 else GOAL_BAR_WIDE):
-        return [("Esc", way_out), *first, *offered, *last]
-    short = [("Esc", way_out), *first[entered or columns < 80 :], *offered]
-    return short if sum(len(f" [{key}] {word} ") for key, word in short) <= columns else [("Esc", way_out), *offered]
+    needed = [("Esc", way_out), *offered]
+    if (is_open := asked[1] != cockpit.QUESTIONS) and _wide([*needed, asked]) > columns:
+        asked = (asked[0], asked[1].removeprefix("answer ").removesuffix(" for you"))
+    named, moves = [key for key, _ in needed], [key for key, _ in reversed(first)]
+    ranks = (*named, *([asked[0]] if is_open else []), *moves)
+    return cockpit.kept_keys([needed[0], *first, *offered, asked, *last], columns, KEY_GAP, ranks)
+
+
+def _wide(keys: cockpit.Bar) -> int:
+    return sum(cells.width_of(key) + cells.width_of(word) + KEY_GAP for key, word in keys)
 
 
 def _fits(columns: int, text: str, most: int = NOTICE_LINES) -> bool:
@@ -981,13 +987,13 @@ def _opened(
         return tasks.opened(view, time.time()), tasks.bar(view)
     if goals.open:
         if not (root := starter.workspace):
-            return openings.without_goals(f"The goals need a workspace, a folder that holds {resolver.FILE}. Run steer there.", team.back(view)), [("Esc", team.back(view)), ("s", "new session")]
+            return openings.without_goals(f"The goals need a workspace, a folder that holds {resolver.FILE}. Run steer there.", team.back(view)), [("Esc", team.back(view)), cockpit.for_you(view), ("s", "new session")]
         places = needs.blocks(root, found.aims, known.claims.records or [], known.claims.silent or ())
         unread = TRACKER_NOT_READ if known.claims.silent is None else openings.READING if known.claims.records is None else ""
         standing = known.standing.result
         page = goal_page.Page(standing, goal_page.rows(standing.history, root.name, [name for name, *_ in places]), known.progress.result, found.aims, known.goals.agreed)
         entered = goals.entered
-        return goals.opened(page, places, view, time.time(), unread), _goal_bar("list of goals" if entered else team.back(view), bool(entered), goal_form.keys(goals.chosen), columns)
+        return goals.opened(page, places, view, time.time(), unread), _goal_bar("list of goals" if entered else team.back(view), bool(entered), goal_form.keys(goals.chosen), cockpit.for_you(view), columns)
     if docking:
         return openings.docked(row, typing, team.back(view)), TYPING_BAR if typing else team.keys(view, True)
     if reading and row is not None:

@@ -434,7 +434,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         for name in ("the session whole", "a small screen"):
             with self.subTest(beside=name):
                 small = name == "a small screen"
-                self.on_the_outer("resize-window", "-t", "outer", "-x", "120", "-y", "9") if small else self.press("M-0")
+                self.on_the_outer("resize-window", "-t", "outer", "-x", "120", "-y", "10") if small else self.press("M-0")
                 self.sees("atlas is at work", without=(question,))
                 time.sleep(engine.LET_GO_FOR)
                 self.reads("\\x1b1ok", "M-1", "o", "k")

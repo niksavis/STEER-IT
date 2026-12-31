@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from itertools import product
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -400,12 +401,16 @@ class Typing(Cockpit):
         offers = ([("a", "add"), ("c", "change"), ("x", "end")], [("a", "add"), ("c", "choose a version")], [("a", "add"), ("x", "discard")], [("a", "add")])
         for columns in (62, 72, 80, 109, 110, 160):
             for entered, back in ((False, "front page"), (False, "2 times to front page"), (True, "list of goals")):
-                for offered in offers:
-                    with self.subTest(columns=columns, entered=entered, offered=offered):
-                        (line,) = cockpit.key_lines(watch._goal_bar(back, entered, offered, columns), columns, 1)
+                for offered, asked in product(offers, ("questions", "answer 2 questions", "12 tasks for you")):
+                    with self.subTest(columns=columns, entered=entered, offered=offered, asked=asked):
+                        (line,) = cockpit.key_lines(watch._goal_bar(back, entered, offered, ("f", asked), columns), columns, 1)
                         self.assertTrue(line.text.startswith(f" [Esc] {back} "))
                         for key, word in offered:
                             self.assertIn(f"[{key}] {word}", line.text)
+                        if columns >= 80 and asked != "questions":
+                            self.assertRegex(line.text, r"\[f\] (answer )?(2 questions|12 tasks)")
+                        if columns >= (110 if asked != "questions" else 160):
+                            self.assertIn(f"[f] {asked}", line.text)
 
     def test_the_keys_on_the_page_are_the_ones_that_work_on_the_chosen_goal(self):
         for title, shown in ((START.title, "acx"), (WATER.title, "ac"), ("", "a")):
