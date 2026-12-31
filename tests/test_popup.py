@@ -133,8 +133,8 @@ class Popup(unittest.TestCase):
             self.starter.again = False
             self.starter.stopping = None
 
-    def test_a_click_presses_a_key_of_the_room_and_the_note_and_no_key_of_the_stop(self):
-        for (title, opens), keys in zip(self.opened().items(), ([], ["y", "r", "n"], ["any key"])):
+    def test_a_click_closes_the_note_and_answers_no_question(self):
+        for (title, opens), keys in zip(self.opened().items(), ([], [], ["any key"])):
             with self.subTest(title):
                 self.setUp()
                 self.title = title

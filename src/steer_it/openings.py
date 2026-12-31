@@ -80,7 +80,7 @@ def note(title: str, body: tuple[str, ...], width: int) -> Opened:
 
 
 def room(name: str, question: str, keys: Bar) -> Opened:
-    return Opened("Room for messages", "", "", lambda width, room: [], popup=Popup(visible(name), ((question, BOLD),), keys, click=True))
+    return Opened("Room for messages", "", "", lambda width, room: [], popup=Popup(visible(name), ((question, BOLD),), keys))
 
 
 def stop(row: Row | None, question: str, whole: str = "", keys: Bar | None = None, name: str = "") -> Opened:
