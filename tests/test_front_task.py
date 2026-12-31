@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from unittest import mock
 
-from steer_it import front_task, letters, person_page, scene, signs, team, watch
+from steer_it import cockpit_press, front_task, letters, person_page, scene, signs, team, watch
 from steer_it.cockpit import Given, View
 from steer_it.opening import Way
 from steer_it.person_box import ANSWER, DECIDE, DO, Task
@@ -53,6 +53,24 @@ def listed(view, columns, rows):
 
 def said(lines):
     return " ".join(re.sub("[━┃┏┓┗┛]", " ", " ".join(lines)).split())
+
+
+class WhatAnAgentReads(unittest.TestCase):
+    def test_no_word_of_a_question_or_a_task_reaches_the_page_that_an_agent_reads(self):
+        kept = replace(TO_DO, kept="The hose leaks.", record="orchard-7")
+        for task, secrets in ((QUESTION, ("orders", "faster", "Friday", "week", front_task.GOOD)), (kept, ("Turn", "pump", "valve", "hose", "orchard-7"))):
+            for columns, rows in SIZES:
+                for chosen in (None, "herb-garden"):
+                    for board in (False, True):
+                        view, _ = front([(task, "herb-garden")], chosen=chosen)
+                        view.board = board
+                        with self.subTest(kind=task.kind, columns=columns, rows=rows, chosen=chosen, board=board):
+                            page = " ".join(crowds.texts(crowds.drawn(view, columns, rows)))
+                            self.assertEqual([word for word in secrets if word not in page], [])
+                            public = " ".join(crowds.texts(crowds.drawn(cockpit_press.public(view), columns, rows)))
+                            self.assertEqual([word for word in secrets if word in public], [])
+                            self.assertIn("herb-garden", public)
+                            self.assertEqual(front_task.meant(view), task)
 
 
 class TheRedBox(unittest.TestCase):

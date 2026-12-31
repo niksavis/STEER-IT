@@ -9,6 +9,7 @@ NO_SESSION, NO_TAB, TWO_TABS, OTHER_TAB, OPENS, IN_FRONT, NOT_FREE = "no-session
 BUSY, TYPED, TEXT = "busy-session", "typed", "text"
 SEEN, OF_A_PERSON, HAS_TABS, STILL_RUNS = "seen", "of-a-person", "has-tabs", "still-runs"
 NO_TABS_HERE, STARTS, LOOKS, OLD_AGAIN = "no-tabs-here", "starts", "looks", "old-again"
+PERSONS, NO_KEY, NO_MEANING, NOT_BY_PRESS, ONLY_PERSON, NONE_CHOSEN, PRIVATE, NOT_SHOWN = "persons", "no-key", "no-meaning", "not-by-press", "only-person", "none-chosen", "private", "not-shown"
 UNSURE = rules.UNSURE
 REFUSED = (OTHER_USER, NOT_KNOWN, LEFT, CODEX)
 STEP = "A person makes a running session the Orchestrator once, in a terminal: steer move NAME --role orchestrator"
@@ -72,5 +73,13 @@ WORDS = {
     NO_TABS_HERE: "this cockpit runs without the tabs of STEER-IT, so it cannot load another version. A person closes it with q and runs steer again",
     STARTS: "busy: the cockpit starts a session now",
     LOOKS: "the cockpit still reads the version that is installed. Ask again in some seconds",
+    PERSONS: "a person opened this cockpit. steer cockpit press and steer cockpit read without a name work only in a cockpit that steer cockpit open started for an agent",
+    NO_KEY: "the cockpit has no key with this name",
+    NO_MEANING: "the list of steer cockpit keys names no action for this key on the page that shows",
+    NOT_BY_PRESS: "steer cockpit press does not do this key on the page that shows",
+    ONLY_PERSON: "only a person does this",
+    NONE_CHOSEN: "no session is selected",
+    PRIVATE: "the text of a Codex or Copilot session is private, so no agent opens its screen",
+    NOT_SHOWN: "STEER-IT could not show the screen of this session, so the page is as before. Its tab can be open now",
     OLD_AGAIN: "the installed version did not start, so the cockpit before it runs again and shows why",
 }

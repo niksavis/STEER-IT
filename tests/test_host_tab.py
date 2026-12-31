@@ -938,7 +938,7 @@ class InATab(Asking):
         self.assertIn(f"but its tab does not show it: its tab closed. Open it: steer attach {NAME}", out)
 
     def test_a_session_that_did_not_end_keeps_the_text_and_hard_goes_on_there(self):
-        self.touch("deaf")
+        self.refuses_to_end()
         self.background()
         code, _, err = self.run_it("y")
         self.assertEqual((code, self.calls()), (1, []))
