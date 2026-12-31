@@ -432,11 +432,12 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
     def test_a_number_key_that_comes_after_its_question_went_leaves_a_stop_question_open(self):
         self.enterContext(mock.patch.object(watch, "SEEN_FOR", 3.0))
         self.questions(rows=56)
-        for number in range(5):
-            with self.subTest(number=number):
+        for key in (*map(engine.alt, range(5)), *(f"\x1b{number}" for number in range(5))):
+            with self.subTest(key=key):
                 self.press("x")
                 self.sees("Stop atlas?")
-                self.reads_late(engine.alt(number) + "y")
+                self.reads_late(key)
+                self.reads_late("y")
                 self.sees("Press y again to stop atlas.")
                 self.press("n")
                 self.sees(LIST, "the stop question was cancelled; nothing changed", without=("Stop atlas?", "to stop atlas."))
