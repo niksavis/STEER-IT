@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 
 from steer_it import cockpit, cockpit_turn, cockpit_words as words, consent, controls, engine, openings, opening, privacy, up_tab
 from steer_it.cockpit_rules import Refusal
+from steer_it.session import Group
 
 UNDER = {"screen": ("screen", "sessions"), "tasks": ("tasks", "task", "task-text"), "docked": ("docked",), "beside": ("beside",), "goals": ("goals",)}
 STROKES = {"Enter": "\r", "Up": cockpit.UP[0], "Down": cockpit.DOWN[0], "Home": cockpit.HOME[0], "End": cockpit.END[0], "Left": openings.LEFT_RIGHT[0], "Right": openings.LEFT_RIGHT[2]}
@@ -158,10 +159,11 @@ def public(view: cockpit.View) -> cockpit.View:
 
 def _public(row: cockpit.Row) -> cockpit.Row:
     told = {**row.told, "question": A_TASK} if row.told.get("open") and row.told.get("question") else row.told
-    session = row.session
-    if session.asked or session.open_call:
-        session = replace(session, asked="", open_call="", action="", latest=None)
-    return replace(row, told=told, session=session)
+    session = replace(row.session, asked="", open_call="")
+    if session.group is Group.WAITING:
+        session = replace(session, action="", latest=None)
+    held = [prompt for prompt in row.prompts if prompt.get("answer")]
+    return replace(row, told=told, session=session, prompts=held)
 
 
 def without_tasks(bottom: list[cockpit.Line], tasks: list[cockpit.Line], count: int) -> list[cockpit.Line]:

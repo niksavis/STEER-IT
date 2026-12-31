@@ -180,16 +180,19 @@ class WhatAnAgentReads(test_cockpit_act.unittest.TestCase):
             one("fig", test_cockpit_act.Group.IDLE),
             one("lime", waiting, asked="Bash: deploy the orchard"),
             one("plum", waiting, open_call="Bash: burn the orchard", action="Bash: burn the orchard"),
+            one("rose", waiting, action="Bash: flood the orchard"),
             one("pear"),
         ]
         told = {"fig": {"question": "Pay the gardener", "open": True}, "pear": {"question": "Pay the gardener", "open": True}}
-        texts_of = ("Pay the", "deploy", "burn")
+        logged = {"id": "a", "session": "id-lime", "tool": "Bash", "command": "deploy the orchard", "asked_at": NOW, "place": "orchard"}
+        prompts = {"lime": [logged]}
+        texts_of = ("Pay the", "deploy", "burn", "flood")
         for columns, rows in ((60, 16), (120, 40), (200, 50)):
             for details in (False, True):
                 found = {False: "", True: ""}
-                for number in range(1, 5):
+                for number in range(1, 6):
                     view = cockpit.View()
-                    shown(view, sessions, columns, rows, told=told)
+                    shown(view, sessions, columns, rows, prompts=prompts, told=told)
                     view.details = details
                     view.choose(number)
                     for public in found:
@@ -201,6 +204,15 @@ class WhatAnAgentReads(test_cockpit_act.unittest.TestCase):
                     self.assertFalse([text for text in texts_of if text in found[True]])
                     self.assertIn("fig", found[True])
                     self.assertIn(cockpit_press.A_TASK[:17], found[True])
+
+    def test_a_call_that_steer_it_holds_shows_and_a_logged_request_does_not(self):
+        logged = {"id": "a", "session": "id-vine", "tool": "Bash", "command": "water the orchard", "asked_at": NOW, "place": "orchard"}
+        for prompt, shows in ((logged, False), (logged | {"answer": "answer on a page"}, True)):
+            view = cockpit.View()
+            shown(view, [one("vine", test_cockpit_act.Group.WAITING)], 200, 50, prompts={"vine": [prompt]})
+            with self.subTest(shows=shows):
+                self.assertIn("water the orchard", texts(scene.draw(view, [], NOW, 200, 50, [])))
+                self.assertEqual("water the orchard" in texts(scene.draw(cockpit_press.public(view), [], NOW, 200, 50, [])), shows)
 
     def test_a_secret_stays_hidden_when_its_name_is_above_the_part_that_shows(self):
         screen = [*(f"row {number}" for number in range(10)), "The password is:", "", "  plum7shed", *(f"row {number}" for number in range(6)), "", ""]
