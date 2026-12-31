@@ -11,7 +11,7 @@ from tests import test_cockpit_state, test_host_tab, test_killed_restart
 from tests.test_caller import STEER
 from tests.test_cockpit_state import Agent
 from tests.test_engine import wait_until
-from tests.test_host_tab import NEW_ATTACH
+from tests.test_host_tab import NEW_ATTACH, PROMPT, RULE
 from tests.test_move import ATTACH, NAME
 
 COCKPIT = (*STEER, "cockpit")
@@ -138,12 +138,98 @@ class TabOfASession(test_host_tab.InATab):
         self.opens()
         real = engine.TmuxEngine.type_text
 
-        def then_busy(hosting, pane, text):
-            real(hosting, pane, text)
+        def then_busy(hosting, *words):
+            done = real(hosting, *words)
             self.now("waiting")
+            return done
 
         with mock.patch.object(engine.TmuxEngine, "type_text", then_busy):
             self.refused(cockpit_words.TYPED, cockpit_tab.send, NAME, "yes")
+
+    def in_the_gap(self, move):
+        real, moves = cockpit_tab._is_idle, [move]
+
+        def idle(name):
+            if moves:
+                moves.pop()()
+            return real(name)
+
+        return mock.patch.object(cockpit_tab, "_is_idle", idle)
+
+    def types(self, words):
+        self.hosting.tmux("send-keys", "-l", "-t", self.handle, "--", words)
+        wait_until(lambda: words in self.text(self.handle), "the words of the person")
+
+    def test_words_that_came_after_the_first_look_get_no_text_behind_them_and_no_enter(self):
+        self.opens()
+        for text in ("pear", "a long line " * 20):
+            with self.subTest(text[:9]), self.in_the_gap(lambda: self.types("half a thought")):
+                self.refused(cockpit_words.NOT_FREE, cockpit_tab.send, NAME, text)
+                self.assertNotIn(text[:4], self.text(self.handle).split("half a thought")[1])
+            self.empties()
+
+    def empties(self):
+        self.hosting.tmux("send-keys", "-t", self.handle, "C-u")
+        wait_until(lambda: "half a thought" not in self.text(self.handle), "the empty input")
+
+    def then_drawn(self, **screen):
+        real = engine.TmuxEngine.type_text
+
+        def typed(hosting, *words):
+            done = real(hosting, *words)
+            wait_until(lambda: "pear" in self.text(self.handle), "the text")
+            self.draws(**screen)
+            wait_until(lambda: screen["line"].split("\r\n")[-1].strip() in self.text(self.handle), "the new screen")
+            return done
+
+        return mock.patch.object(engine.TmuxEngine, "type_text", typed)
+
+    def test_enter_follows_only_when_the_line_shows_the_whole_text_and_nothing_else(self):
+        self.opens()
+        text = "pear plum fig quince"
+        for screen in (
+            {"line": f"{PROMPT}half a thought {text}"},
+            {"line": f"{PROMPT}{text} half a thought"},
+            {"line": f"{PROMPT}fig\r\n  quince", "rule": f"{RULE * 9} \u2191 3 more {RULE * 9} {NAME} {RULE}"},
+            {"line": f"{PROMPT}{text}", "name": "orchard"},
+            {"line": f"{PROMPT}[Pasted text #1]"},
+        ):
+            with self.subTest(screen), self.then_drawn(**screen), mock.patch.object(cockpit_tab, "DRAWN_WITHIN", 0.3):
+                answer = self.told(cockpit_tab.send, NAME, text)
+                self.assertEqual((answer["code"], self.taken()), (cockpit_words.TYPED, ""))
+                self.assertIn(cockpit_tab.NOT_ALONE, answer["reason"])
+            self.draws()
+            self.hosting.tmux("send-keys", "-t", self.handle, "C-u")
+            wait_until(lambda: "\u2191" not in self.text(self.handle) and self.told(cockpit_tab.read, NAME)["input_free"], "the empty input")
+        press = engine.TmuxEngine.press_enter
+
+        def pressed(hosting, *words):
+            done = press(hosting, *words)
+            self.draws()
+            return done
+
+        with self.then_drawn(line=f"{PROMPT}pear plum\r\n  fig quince"), mock.patch.object(engine.TmuxEngine, "press_enter", pressed):
+            self.assertIsNone(self.told(cockpit_tab.send, NAME, text)["code"])
+        wait_until(lambda: self.taken().split() == text.split(), "the text")
+
+    def test_no_enter_follows_when_a_word_comes_after_the_last_look(self):
+        self.opens()
+        press = engine.TmuxEngine.press_enter
+
+        def pressed(hosting, *words):
+            self.types("half a thought")
+            return press(hosting, *words)
+
+        with mock.patch.object(engine.TmuxEngine, "press_enter", pressed):
+            self.refused(cockpit_words.TYPED, cockpit_tab.send, NAME, "pear")
+        self.assertIn("pear half a thought", self.text(self.handle))
+
+    def test_a_text_that_the_input_line_cannot_show_whole_is_refused_before_it_is_typed(self):
+        self.opens()
+        for text in ("pear " * 200, "\u68a8" * 200, "x" * 400):
+            with self.subTest(text[:5]):
+                self.refused(cockpit_words.LONG, cockpit_tab.send, NAME, text)
+                self.assertNotIn(text[:4], self.text(self.handle))
 
     def test_a_tab_that_a_person_has_in_front_is_left_alone(self):
         self.opens()
