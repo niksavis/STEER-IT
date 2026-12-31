@@ -633,7 +633,7 @@ exec {shutil.which("tmux", path=os.defpath)} "$@"
                 if name != "the session below the list":
                     self.press("F12")
                 self.sees(question, *OPTIONS, "atlas is at work", without=() if words == "atlas is at work" else (words,))
-                self.reads("\\x1bhi", "Escape", "h", "i")
+                self.reads("\\x1bon", "Escape", "o", "n")
                 self.press("F8", "Enter")
                 if form:
                     self.shows(self.sees(question, above.CLOSE_FIRST, "atlas is at work"))
