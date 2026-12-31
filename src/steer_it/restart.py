@@ -352,7 +352,7 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
         tracked = start_values.tracker(session_id, options, about)
         options, size = start_values.sized(session_id, move._with_name(options, name if tracked is None else tracked), folder, autocompact)
         agent, doubt = start_values.agent_of(session_id, about, given, folder) if kind else ("", "")
-        options = take_over.options(options, kind, folder, agent) if kind else options
+        options = take_over.options(options, kind, folder, agent) if kind else take_over.with_new_hooks(options)
     except ValueError as error:
         raise _refused(name, f"it was started with {error}, which STEER-IT cannot take along") from None
     commands, stamp = _commands(pid, began, below, known), _stamp(session_id, pid, began)

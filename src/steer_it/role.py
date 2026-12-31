@@ -11,7 +11,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import TypeGuard
 
-from steer_it import bring, claude, codex, coordinator, decide_repo, idle, lifecycle, needs, privacy, resolver, role_holder, seat
+from steer_it import bring, claude, codex, coordinator, decide_repo, idle, lifecycle, needs, privacy, question_box, resolver, role_holder, seat
 from steer_it.session import EVENTS, NAMES, ROLES, Group, Session, SourceError, WrongUse, own_program, private, state_folder
 from steer_it.transcript import newest_records
 
@@ -41,6 +41,7 @@ SHIPPED = (ORCHESTRATOR, OVERSEER, WORKER)
 STATE_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop")
 HOOK_SECONDS = 10
 WATCH_SECONDS = 7 * 24 * 60 * 60
+QUESTION = ("hook", "--question")
 HEAD = re.compile(r"---\n(?P<head>.*?)\n---\n+(?P<text>.*)", re.DOTALL)
 ABOUT = re.compile(r"^description: (?P<text>.+)$", re.MULTILINE)
 WRITE = {
@@ -202,7 +203,9 @@ def takes_messages(task: dict) -> dict:
 
 
 def with_messages(hooks: dict[str, list[dict]]) -> dict[str, list[dict]]:
-    return joined(hooks, bring.hooks(_program(), WATCH_SECONDS))
+    added = bring.hooks(_program(), WATCH_SECONDS)
+    added["PermissionRequest"].append({"matcher": question_box.TOOL, "hooks": [{"type": "command", "command": f"{shlex.join([_program(), *QUESTION])} || exit 0", "timeout": WATCH_SECONDS}]})
+    return joined(hooks, added)
 
 
 def joined(before: dict[str, list[dict]], added: dict[str, list[dict]]) -> dict[str, list[dict]]:

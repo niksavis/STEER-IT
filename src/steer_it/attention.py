@@ -308,13 +308,15 @@ def ways(row: Row, stage: Stage) -> list[str]:
     if under_a_page(stage):
         return []
     way, first = stage.view.way_of(row.session), [] if chosen else [own]
+    if (boxed := front_task.boxed(stage.view)) is not None and boxed.key == row.key:
+        first = [f"[{front_task.KEY}] {front_task.HERE}", *first]
     if way and way.failed:
         return [*first, "[Enter] see why", "[x] close its tab"]
     if way:
         return [*first, f"[Enter] open {number(row)} to answer" if way.hosted else "[Enter] go to its window"]
     if any(prompt.get("answer") for prompt in row.prompts):
         return [*first, "[y] its approval page"]
-    return [not_opened(row.session)]
+    return [*first, not_opened(row.session)] if row.key in stage.view.boxes else [not_opened(row.session)]
 
 
 def _long(seconds: float) -> str:

@@ -5,7 +5,7 @@ import socket
 import struct
 from types import TracebackType
 
-from steer_it import seat, verifier
+from steer_it import caller, seat, verifier
 
 PEER_HANDLE = 77
 NOT_IN_THIS_KERNEL = (errno.ENOPROTOOPT, errno.EINVAL, errno.EOPNOTSUPP)
@@ -38,3 +38,7 @@ def _ready(handle: int) -> bool:
     poll = select.poll()
     poll.register(handle, select.POLLIN)
     return bool(poll.poll(0))
+
+
+def of_a_person(peer: Peer) -> bool:
+    return peer.user == os.getuid() and caller.is_cockpit(peer.pid) and caller.of(peer.pid).person and peer.same()

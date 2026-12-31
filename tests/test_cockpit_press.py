@@ -9,7 +9,7 @@ from tests import test_cockpit_act, test_cockpit_change, test_cockpit_state, tes
 from tests.test_caller import STEER
 from tests.test_cockpit import NOW, one, shown, texts
 
-BOXES = ("number", "panel", "goal", "goal-question", "stop", "question", "room", "docked", "keys", "note")
+BOXES = ("number", "panel", "goal", "goal-question", "stop", "question", "session-question", "room", "docked", "keys", "note")
 
 
 class Pressing(test_cockpit_act.Choosing):
@@ -151,7 +151,7 @@ class Pressing(test_cockpit_act.Choosing):
         self.keeps("Tab", words.ONLY_PERSON, "write-in-herdr")
         self.view.outside = lambda session: False
         self.keeps("Tab", words.NOT_BY_PRESS, "write")
-        for box, name, code, row in (("room", "y", words.ONLY_PERSON, "room-yes"), ("room", "l", words.NOT_BY_PRESS, "room-no"), ("docked", "y", words.ONLY_PERSON, "docked-write"), ("note", "l", words.ONLY_PERSON, "note-close"), ("question", "l", words.NO_MEANING, "")):
+        for box, name, code, row in (("room", "y", words.ONLY_PERSON, "room-yes"), ("room", "l", words.NOT_BY_PRESS, "room-no"), ("docked", "y", words.ONLY_PERSON, "docked-write"), ("note", "l", words.ONLY_PERSON, "note-close"), ("session-question", "1", words.ONLY_PERSON, "session-question-answer"), ("session-question", "9", words.ONLY_PERSON, "session-question-answer"), ("session-question", "f", words.ONLY_PERSON, "session-question-tasks"), ("session-question", "Esc", words.ONLY_PERSON, "session-question-close"), ("session-question", "Enter", words.NO_MEANING, ""), ("session-question", "y", words.NO_MEANING, ""), ("question", "l", words.NO_MEANING, "")):
             with self.subTest(box=box, name=name):
                 self.page.box = box
                 self.keeps(name, code, row)

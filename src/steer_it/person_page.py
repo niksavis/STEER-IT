@@ -48,10 +48,10 @@ LOST = "This text was not sent, because its task is not open now. It goes away w
 NO_WORDS = "Type an answer first"
 NOT_IN_LIST = "This session is not in the list now, so no tab opens"
 NO_TABS = "This STEER-IT runs without tabs, so go to the session yourself"
-HAS_HOOK = "The message hooks of STEER-IT run in this session and can tell it that your answer waits. Without such a notice, it reads your answer when it looks for it."
-NO_HOOK = "STEER-IT does not see its message hooks in this session. Without them the session gets no notice, and reads your answer when it looks for it."
+HAS_HOOK = "STEER-IT can tell this session that your answer waits. Without that notice, the session reads your answer when it looks for it."
+NO_HOOK = "STEER-IT cannot tell this session that your answer waits. It can do that only in a session that it started. This session reads your answer when it looks for it."
 LOOKS = "This session reads your answer when it waits for it or looks for it. It gets no notice."
-CLOSED_CLAUDE = "This session does not run now. When you open it again, it hears your answer by itself only with the message hooks of STEER-IT."
+CLOSED_CLAUDE = "This session does not run now. When you open it again, it hears your answer by itself only if STEER-IT can tell it. Else it reads your answer when it looks for it."
 CLOSED = "This session does not run now. When you open it again with steer attach, its first message says that an answer waits."
 UNSEEN = "STEER-IT does not see which session in its list asked this. That session reads your answer when it looks for it."
 TAKEN_BACK = "Your answer is taken back. The task is open again"
@@ -646,7 +646,8 @@ class Tasks:
     def above_the_keys(self, view: View, now: float, columns: int, rows: int) -> list[Line]:
         if not self.asked:
             return []
-        way, count = f"[{KEY}] {front_task.HERE if front_task.answers_here(view) else 'open'}", f" FOR YOU {len(self.asked)}"
+        way = "" if front_task.boxed(view) else f"[{KEY}] {front_task.HERE if front_task.answers_here(view) else 'open'}"
+        count = f" FOR YOU {len(self.asked)}"
         if columns < LEAST_FRAME[0] or rows < LEAST_FRAME[1]:
             first = front_task.meant(view) or self.asked[0]
             words = f"{self.asker(first, view).name} {_verb(first)}: {visible(first.text)}"
@@ -662,7 +663,7 @@ class Tasks:
 
 
 def _clickable(line: Line, way: str) -> Line:
-    at = line.text.rfind(way)
+    at = line.text.rfind(way) if way else -1
     return replace(line, keys=((at, at + len(way), KEY),)) if at >= 0 else line
 
 

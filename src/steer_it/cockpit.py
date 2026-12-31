@@ -182,6 +182,7 @@ class View:
         self.helpers = False
         self.elsewhere = 0
         self.waits_elsewhere = 0
+        self.boxes: frozenset[Key] = frozenset()
         self.for_you = 0
         self.questions = 0
         self.tasks: tuple[Given, ...] = ()

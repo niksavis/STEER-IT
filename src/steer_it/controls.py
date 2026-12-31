@@ -23,6 +23,7 @@ STATES = {
     "goal-question": "The question to store or to discard a change of a goal is open",
     "stop": "The question to stop a session is open",
     "question": "The cockpit asks if it may show what each agent does",
+    "session-question": "The question that a session asks in its own window is open",
     "room": "The cockpit asks if the selected session gets room for more messages, or if its room ends",
     "keys": "The box with all keys is open",
     "note": "A box with a message is open",
@@ -181,6 +182,10 @@ ACTIONS = (
     Action("tab-tasks", "tab", ("F8",), "answer the questions and tasks for you: go to the cockpit and open the one that the front page shows, else their list", PERSON, why=ANSWERS),
     Action("tab-scroll", "tab", ("F7", "wheel"), "show the earlier output of the tab; there, the arrows, PgUp, PgDn, Home and End move, Space marks, Enter copies, and Esc goes back to the program", PERSON, "the program in the tab does not fill the whole screen; for the wheel also: it did not ask for the mouse", ("steer cockpit read NAME",), why=FRONT),
     Action("restart", "none", (), "end a session and open the same conversation again", "steer restart NAME"),
+    Action("session-question-answer", "session-question", tuple("123456789"), "answer with this option; the key only counts after the whole question stood on the screen", PERSON, "it is one question with one answer, and it fits the window", why=ANSWERS),
+    Action("session-question-open", "session-question", ("o",), "open the session, to answer there", PERSON, "STEER-IT can open the session", ("steer cockpit open NAME",), why=ANSWERS),
+    Action("session-question-tasks", "session-question", ("f", "F8"), "go to the list of the tasks for you", PERSON, "there are tasks for you", why=ANSWERS),
+    Action("session-question-close", "session-question", ("Esc",), "close the question; it stays open in the session", PERSON, why=ANSWERS),
     Action("move", "none", (), "bring a session from another window into STEER-IT", PERSON, part=("steer move NAME",)),
     Action("send", "none", (), "send an order to a session", "steer send --order --to NAME --record RECORD --repo REPO --deliver"),
 )

@@ -35,6 +35,23 @@ def options(given: list[str], kind: str, folder: str, agent: str = "") -> list[s
     return ["--settings", json.dumps(settings), *(word for pair in chosen.items() for word in pair), "--append-system-prompt", "\n".join(texts), *kept]
 
 
+def with_new_hooks(given: list[str]) -> list[str]:
+    try:
+        pairs = _pairs(given)
+        settings = _object(dict(pairs).get("--settings"))
+        if not brings(settings.get("hooks")):
+            return given
+        settings["hooks"] = role.with_messages(settings["hooks"])
+    except (AttributeError, IndexError, TypeError, ValueError):
+        return given
+    return [word for option, value in pairs for word in ((option,) if value is None else (option, json.dumps(settings) if option == "--settings" else value))]
+
+
+def brings(hooks: object) -> bool:
+    ours = role._after_program(bring.hook(role._program()))
+    return isinstance(hooks, dict) and any(role._after_program(each["command"]) == ours for entry in hooks.get("SessionStart") or [] for each in entry["hooks"])
+
+
 def _pairs(given: list[str]) -> list[tuple[str, str | None]]:
     found, left = [], list(given)
     while left:

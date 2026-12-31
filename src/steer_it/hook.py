@@ -7,7 +7,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from steer_it import asked, background_list, claude, own_box, pane, prompts, role_holder, seen, start_steps, start_values, turn_end
+from steer_it import asked, background_list, claude, own_box, pane, prompts, question_box, question_hook, role_holder, seen, start_steps, start_values, turn_end
 from steer_it.masking import masked
 
 INPUT_SECONDS = 2
@@ -19,7 +19,7 @@ FULL_AT_MOST = 16384
 TEXT_FIELDS = ("command", "file_path", "notebook_path", "url", "query", "pattern")
 
 
-def run(label: bool = False, state: bool = False) -> int:
+def run(label: bool = False, state: bool = False, question: bool = False) -> int:
     for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(number, lambda *_: sys.exit(0))
     try:
@@ -28,6 +28,8 @@ def run(label: bool = False, state: bool = False) -> int:
         return 0
     if not isinstance(event, dict):
         return 0
+    if question:
+        return _asks(event)
     if state:
         for keep in (seen.write, role_holder.at_event, own_box.at_event, background_list.at_event, start_values.at_event, turn_end.at_event):
             try:
@@ -48,6 +50,18 @@ def run(label: bool = False, state: bool = False) -> int:
         return 0
     try:
         _record(event)
+    except Exception:
+        pass
+    return 0
+
+
+def _asks(event: dict) -> int:
+    if event.get("hook_event_name") != "PermissionRequest" or event.get("tool_name") != question_box.TOOL:
+        return 0
+    try:
+        before = claude.running(event["session_id"])
+        if before is not None:
+            question_hook.wait(event, Prompt(event["session_id"], before).stands, lambda answer: print(answer, flush=True))
     except Exception:
         pass
     return 0
@@ -97,18 +111,26 @@ def _noted(write) -> bool:
 
 
 def _until_prompt_closes(session: str, before: dict) -> None:
-    seen = _prompt(before)
-    opened = seen[0]
-    deadline = time.monotonic() + PROMPT_OPENS_WITHIN
-    while (saved := claude.running(session)) is not None:
-        now = _prompt(saved)
-        if now != seen and (opened or not now[0]):
-            return
-        opened = opened or now[0]
-        if not opened and time.monotonic() > deadline:
-            return
-        seen = now
+    prompt = Prompt(session, before)
+    while prompt.stands():
         time.sleep(CHECK_EVERY)
+
+
+class Prompt:
+    def __init__(self, session: str, before: dict) -> None:
+        self.session, self.seen = session, _prompt(before)
+        self.opened = self.seen[0]
+        self.deadline = time.monotonic() + PROMPT_OPENS_WITHIN
+
+    def stands(self) -> bool:
+        if (saved := claude.running(self.session)) is None:
+            return False
+        now = _prompt(saved)
+        if now != self.seen and (self.opened or not now[0]):
+            return False
+        self.opened = self.opened or now[0]
+        self.seen = now
+        return self.opened or time.monotonic() <= self.deadline
 
 
 def _prompt(saved: dict) -> tuple:

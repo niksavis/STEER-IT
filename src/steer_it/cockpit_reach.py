@@ -7,14 +7,14 @@ import time
 from pathlib import Path
 
 from steer_it import caller, cockpit_rules, cockpit_words, engine
-from steer_it.cockpit_peer import Peer
+from steer_it.cockpit_peer import Peer, of_a_person
 
 LONGEST = 65536
 LONGEST_ANSWER = 1 << 20
 MOST = 10_000
 TOOLS = ("claude", "codex", "copilot")
 PAGES = ("cards", "board", "list", "tasks", "goals", "screen", "docked", "beside")
-BOXES = ("panel", "goal", "goal-question", "stop", "keys", "note", "question", "number")
+BOXES = ("panel", "goal", "goal-question", "stop", "keys", "note", "question", "session-question", "number")
 TOGGLES = ("usage", "details", "changes", "ended", "helpers", "idle", "mouse")
 ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{0,63}")
 
@@ -35,7 +35,7 @@ def ask_one(message: dict, within: float, lost: str = cockpit_words.NO_ANSWER) -
             connection.settimeout(within)
             connection.connect(str(place() / "socket"))
             with Peer(connection) as peer:
-                if not _of_a_person(peer) and not _in_own_tabs(peer):
+                if not of_a_person(peer) and not _in_own_tabs(peer):
                     return {"code": cockpit_words.RECEIVER}, None
                 sent = True
                 connection.sendall(json.dumps(message).encode("ascii") + b"\n")
@@ -45,10 +45,6 @@ def ask_one(message: dict, within: float, lost: str = cockpit_words.NO_ANSWER) -
         return {"code": lost if sent else cockpit_words.NO_COCKPIT}, None
     except (OSError, ValueError, RecursionError, engine.EngineError):
         return {"code": lost if sent else cockpit_words.NO_ANSWER}, None
-
-
-def _of_a_person(peer: Peer) -> bool:
-    return peer.user == os.getuid() and caller.is_cockpit(peer.pid) and caller.of(peer.pid).person and peer.same()
 
 
 def _in_own_tabs(peer: Peer) -> bool:

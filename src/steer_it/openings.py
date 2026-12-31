@@ -2,7 +2,7 @@ import re
 from collections.abc import Callable, Sequence
 from datetime import datetime
 
-from steer_it import cells, cockpit, goal_page, spotlight, tab_screen, team
+from steer_it import cells, cockpit, goal_page, question_popup, spotlight, tab_screen, team
 from steer_it.cockpit import ASKED, BOLD, GREY, GUESSED, STATES, Bar, Line, Row, View, clip, state_of, width_of
 from steer_it.frames import HOT, NEED, NOW, SOFT
 from steer_it.needs import held_by, visible
@@ -81,6 +81,10 @@ def note(title: str, body: tuple[str, ...], width: int) -> Opened:
 
 def room(name: str, question: str, keys: Bar) -> Opened:
     return Opened("Room for messages", "", "", lambda width, room: [], popup=Popup(visible(name), ((question, BOLD),), keys))
+
+
+def asks(name: str, shown: question_popup.Shown) -> Opened:
+    return Opened("A question for you", "", "", lambda width, room: [], popup=Popup(name, shown.lines, shown.keys, click=True, choices=shown.choices, after=shown.after))
 
 
 def stop(row: Row | None, question: str, whole: str = "", keys: Bar | None = None, name: str = "") -> Opened:

@@ -742,13 +742,14 @@ class Hooks(Boxes):
         self.assertEqual(both, new | {"Stop": [*own, *new["Stop"]]})
         self.assertEqual(role.joined(both, new), both)
 
-    def test_no_hook_waits_in_front_of_a_tool_or_answers_a_dialog(self) -> None:
+    def test_no_hook_waits_in_front_of_a_tool_and_only_the_question_box_has_one_for_its_dialog(self) -> None:
         added = role.with_messages({})
         self.assertEqual(set(added), {"SessionStart", "UserPromptSubmit", "Stop", "PostToolUse", "PermissionRequest"})
         for name in ("PostToolUse", "PermissionRequest"):
             each = added[name][0]["hooks"][0]
             self.assertEqual((added[name][0]["matcher"], each["if"]), ("Bash", f"Bash({bring.RECEIPT})"))
             self.assertNotIn("asyncRewake", each)
+        self.assertEqual([each["matcher"] for each in added["PermissionRequest"]], ["Bash", "AskUserQuestion"])
         scheduled = added["PostToolUse"][1]
         self.assertEqual((scheduled["matcher"], sorted(scheduled["hooks"][0])), ("CronCreate|ScheduleWakeup", ["command", "timeout", "type"]))
         self.assertNotIn("permissions", json.dumps(added))

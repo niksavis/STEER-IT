@@ -916,7 +916,9 @@ class TakeOver(OwnTab):
                     found = [hook for each in settings["hooks"][event] for hook in each["hooks"] if hook["command"].endswith("|| exit 2") and "mail wait" in hook["command"]]
                     self.assertEqual([(hook["asyncRewake"], hook["rewakeMessage"]) for hook in found], [(True, take_over.bring.LEAD)])
                 for event in ("PostToolUse", "PermissionRequest"):
-                    self.assertEqual([hook.get("if") for each in settings["hooks"][event] for hook in each["hooks"]], [f"Bash({take_over.bring.RECEIPT})", *([None] if event == "PostToolUse" else [])])
+                    self.assertEqual([hook.get("if") for each in settings["hooks"][event] for hook in each["hooks"]], [f"Bash({take_over.bring.RECEIPT})", None])
+                (asks,) = [(each["matcher"], [hook["command"].split(" ", 1)[1] for hook in each["hooks"]]) for each in settings["hooks"]["PermissionRequest"] if each["matcher"] != "Bash"]
+                self.assertEqual(asks, ("AskUserQuestion", ["hook --question || exit 0"]))
 
     def test_a_worker_keeps_its_own_agent(self):
         given = ["--agents", '{"reviewer": {}}', "--agent=reviewer", "--model", "small"]

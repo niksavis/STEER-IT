@@ -37,6 +37,8 @@ def asks_itself(row: Row) -> bool:
 
 def focus(view: View) -> Focus | None:
     waiting = sorted((row for row in view.rows if row.waits), key=cockpit.waited_longest)
+    if view.chosen is not None and view.chosen in view.boxes:
+        return None
     if waiting:
         rows = sorted((row for row in waiting if not asks_itself(row)), key=lambda row: row.key != view.chosen)
         found = next(((given, row) for row in rows for given in view.tasks if given.task.asks and given.key == row.key), None)
@@ -52,6 +54,12 @@ def focus(view: View) -> Focus | None:
     return Focus(given, row, same.index(given) + 1, len(same))
 
 
+def boxed(view: View) -> Row | None:
+    row = view.asking()
+    hidden = bool(view.tasks) if view.over else focus(view) is not None
+    return row if row is not None and row.key in view.boxes and not hidden else None
+
+
 def meant(view: View) -> Task | None:
     if view.over:
         return None
@@ -65,7 +73,7 @@ def answers_here(view: View) -> bool:
 
 
 def key(view: View) -> tuple[str, str]:
-    return (KEY, HERE) if answers_here(view) else cockpit.for_you(view)
+    return (KEY, HERE) if answers_here(view) or boxed(view) else cockpit.for_you(view)
 
 
 def parts_of(command: str, room: int) -> list[str]:

@@ -125,6 +125,9 @@ BRANCHES = {
     ("watch._watch", "key in (person_page.KEY, cockpit.FOR_YOU) / key == cockpit.FOR_YOU"): "tasks-open goals-others tab-tasks",
     ("watch._watch", "tasks.open / key == DOCK_KEY"): "tasks-session task-session",
     ("watch._watch", "tasks.open / key not in (mouse.KEY, team.ALL_KEYS, 'q')"): "tasks-others task-others",
+    ("watch._watch", "box.on / key == question_popup.OPEN and box.opens and (asker is not None)"): "session-question-open",
+    ("watch._watch", "box.on / key in question_popup.TASKS and tasks.asked"): "session-question-tasks",
+    ("question_popup.Asking.press", "key == cockpit.ESCAPE"): "session-question-close",
     ("watch._watch", "above.on / key == cockpit.FOR_YOU and starter.mode"): "above-open",
     ("watch._watch", "above.on / key == cockpit.FOR_YOU"): "above-open",
     ("watch._watch", "above.on / key == CLOSE_KEYS[1]"): "docked-close",
@@ -148,6 +151,7 @@ BRANCHES = {
 GIVE_NO_MEANING = {"watch.Aim.pressed", "watch.Digits.pressed", "watch.Sight.pressed"}
 READ_ANOTHER_WAY = {
     "above.Above.press: NUMBERS.index(key)",
+    "question_popup.Asking.press: key not in KEYS[:len(self.box.questions[0].options)]", "question_popup.Asking.press: KEYS.index(key)",
     "person_page.Tasks._go: key in ways", "person_page.Tasks._go: key in {**ways, **pages}", "person_page.Tasks._go: ways[key]", "person_page.Tasks._go: {**ways, **pages}[key]", "person_page.Tasks._pick: key.removeprefix(PICK)",
     "person_page.Tasks._type: key.removeprefix(PASTED)", "person_page.Tasks._type: key.startswith(PASTED)", "person_page.Tasks.press: int(key)", "person_page.Tasks.press: key.startswith(PICK)",
     "goal_form.Form._answered: key in steps", "goal_form.Form._answered: steps[key]", "goal_form.opened: KEYS[key]", "goal_form.Field.put: self.text[:self.at] + text", "goal_form.Field.put: len(text)", "watch.Starter._fill: key.startswith(start_panel.PASTED)", "watch.Starter._fill: key.removeprefix(start_panel.PASTED)", "goal_form.Field.press: len(key)", "goal_form.Field.press: key.isprintable()", "watch._watch: key in goal_form.KEYS",
@@ -159,7 +163,7 @@ SCROLLS_GOALS = "goals-open-one goals-line goals-page goals-end goals-project"
 IN_TASKS, IN_TASK = "tasks-close tasks-line tasks-page tasks-open-one tasks-answer", "task-back task-close task-read task-mark task-choose task-enter task-write task-remove task-take-back"
 TYPES = "task-text-type"
 CHANGES_GOALS, READS_ON = "goals-add goals-change goals-finish", "goal-read"
-MOUSE = {"wheel": "choose-wheel goals-line keys-click tasks-line task-read task-text-read above-read", "open": "open goals-click tasks-click", "key": "press-by-click goals-others tasks-others tasks-pick above-answer", "row": "choose-click goals-click tasks-click"}
+MOUSE = {"wheel": "choose-wheel goals-line keys-click tasks-line task-read task-text-read above-read", "open": "open goals-click tasks-click", "key": "press-by-click goals-others tasks-others tasks-pick above-answer session-question-answer session-question-open session-question-close", "row": "choose-click goals-click tasks-click"}
 TMUX = {"F6": "tab-waiting", "F7": "tab-scroll docked-scroll", "F8": "tab-tasks", "F9": "tab-near", "F10": "tab-near", "F12": "tab-cockpit", "M-{number}": "above-answer above-hide", "MouseDown1Status": "tab-click", "DoubleClick1Status": "tab-click", "TripleClick1Status": "tab-click"}
 READS_THE_KEYBOARD = {"watch._pressed", "watch._until_released"}
 ROWS = {action.name: action for action in controls.ACTIONS}

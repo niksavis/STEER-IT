@@ -354,6 +354,7 @@ def main() -> int:
     command.set_defaults(run=hook.run)
     command.add_argument("--label", action="store_true", help="also label the Herdr pane as blocked or paused, from any hook event")
     command.add_argument("--state", action="store_true", help="also save the state of the session that the hook event shows")
+    command.add_argument("--question", action="store_true", help="only wait at the question box of Claude Code, so that a person can answer it in the cockpit; any other event ends at once without an output")
     for name, run, text in (
         ("start", control.start, "start a session that keeps running when its window closes"),
         ("attach", control.attach, "open such a session in this window; close the window to leave it running"),

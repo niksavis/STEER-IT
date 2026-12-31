@@ -19,11 +19,21 @@ ASIDE, ABOVE, INSIDE, WIDEST = 8, 4, 5, 84
 
 
 @dataclass(frozen=True)
+class Choice:
+    key: str
+    label: str
+    about: str = ""
+    advice: str = ""
+
+
+@dataclass(frozen=True)
 class Popup:
     about: str
     body: tuple[tuple[str, str], ...]
     keys: Bar
     click: bool = False
+    choices: tuple[Choice, ...] = ()
+    after: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -78,13 +88,36 @@ def _inside(opened: Opened, columns: int, rows: int) -> list[Line] | None:
     lines: list[Line] = []
     room = min(columns - ASIDE - INSIDE, WIDEST)
     for text, style in popup.body:
-        told = team.wrapped(text, room, rows, style) if text else [Line("")]
-        if visible(text).split() != " ".join(line.text for line in told).split():
+        if (told := _whole(text, room, rows, style)) is None:
             return None
         lines += told
+    for choice in popup.choices:
+        if (told := _choice(choice, room, rows)) is None:
+            return None
+        lines += [Line(""), *told]
+    for text, style in popup.after:
+        if (told := _whole(text, room, rows, style)) is None:
+            return None
+        lines += [Line(""), *told]
     head = [opened.title, *([popup.about] if popup.about else [])]
     edges = (sum(width_of(text) + 2 for text in head), sum(width_of(key) + width_of(words) + 5 for key, words in popup.keys))
     return lines if len(lines) + 2 <= rows - ABOVE and max(edges) <= columns - ASIDE - INSIDE else None
+
+
+def _whole(text: str, room: int, rows: int, style: str) -> list[Line] | None:
+    told = team.wrapped(text, room, rows, style) if text else [Line("")]
+    return told if visible(text).split() == " ".join(line.text for line in told).split() else None
+
+
+def _choice(choice: Choice, room: int, rows: int) -> list[Line] | None:
+    first = f"[{choice.key}] " if choice.key else "- "
+    beside, lines = len(first), []
+    for text, style in ((choice.label, frames.strong(frames.WHITE)), (choice.about, frames.SOFT), (choice.advice, frames.PICK)):
+        if text and (told := _whole(text, room - beside, rows, style)) is None:
+            return None
+        lines += [replace(line, text=" " * beside + line.text, marks=()) for line in told] if text else []
+    lines[0] = replace(lines[0], text=first + lines[0].text[beside:], marks=((0, beside, frames.strong(frames.PICK)),))
+    return [replace(line, keys=((0, room, choice.key),)) for line in lines] if choice.key else lines
 
 
 def _over(page: Screen, over: Opened, view: View, columns: int, rows: int) -> Screen:
@@ -107,11 +140,13 @@ def _over(page: Screen, over: Opened, view: View, columns: int, rows: int) -> Sc
     canvas.title(top, left, right, head)
     for place, line in enumerate(lines, top + 1 + airy // 2):
         canvas.put(place, left + INSIDE // 2, line)
+        for _, _, key in line.keys:
+            canvas.key(place, left + 1, right, key)
     at = left + 2
     for key, words in popup.keys:
         canvas.put(bottom, at, " " * (width_of(key) + 4))
         end = canvas.cap(bottom, at + 1, key, words)
-        if popup.click:
+        if popup.click and not (popup.choices and " " in key):
             canvas.key(bottom, at + 1, end, key)
         at = canvas.put(bottom, end, " ")
     return Screen(canvas.lines(), [], page=page.page)
