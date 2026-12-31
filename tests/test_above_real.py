@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from unittest import mock
 
-from steer_it import above, consent, engine, entries, home, kept_tabs, person_page, watch
+from steer_it import above, consent, engine, entries, home, kept_tabs, person_answer, person_page, watch
 from tests import test_cockpit_state
 from tests.test_above import OPTIONS, WHY
 from tests.test_caller import STEER
@@ -149,7 +149,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.press("Enter")
         self.until(lambda: (self.root / "typed").read_text(), "the session read no line")
         self.assertEqual((self.root / "typed").read_text(), "hi\n")
-        self.answered(f"Answer: option 3, {OPTIONS[2]}")
+        self.answered(person_answer.CHOSEN, option=3)
 
     def shows(self, text):
         if SHOW:
@@ -175,10 +175,14 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         for end in "Mm" * times:
             self.press("-l", f"\x1b[<0;{shown[row - 1].index(words) + 1};{row}{end}")
 
-    def answered(self, words):
-        said = self.until(lambda: (text := self.ask(*STEER, "ask", "--list")).startswith("The person answered your task 1 in STEER-IT.") and text, "the session has no answer", 12)
+    def answered(self, how, task=1, **more):
+        [place] = self.until(lambda: [place for place in self.given() if place.name.startswith(f"{task}-")], "no answer is saved", 12)
+        saved = json.loads(place.read_text())
+        self.assertEqual({key: saved.get(key) for key in ("how", *more)}, {"how": how, **more})
+        said = self.ask(*STEER, "ask", "--list")
         self.shows(said)
-        self.assertIn(words, said)
+        self.assertIn(person_answer.COMES.format(number=task), said)
+        self.assertNotIn("Answer:", said)
 
     def test_a_click_on_an_option_answers_and_the_keyboard_stays_in_the_session(self):
         self.in_the_tab()
@@ -188,7 +192,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.press("o", "k", "Enter")
         self.until(lambda: (self.root / "typed").read_text(), "the session read no line")
         self.assertEqual((self.root / "typed").read_text(), "ok\n")
-        self.answered(f"Answer: option 1, {OPTIONS[0]}")
+        self.answered(person_answer.CHOSEN, option=1)
 
     def test_the_next_question_is_on_the_screen_before_a_key_answers_it(self):
         self.begins(100, 30)
@@ -209,8 +213,8 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         time.sleep(above.LET_GO_FOR + 0.2)
         self.press("M-3")
         self.sees("atlas is at work", without=("Delete the old backups?",))
-        self.answered(f"Answer: option 1, {OPTIONS[0]}")
-        self.until(lambda: "Answer: option 3, Ask me in May" in self.ask(*STEER, "ask", "--list"), "the second answer", 12)
+        self.answered(person_answer.CHOSEN, option=1)
+        self.answered(person_answer.CHOSEN, task=2, option=3)
 
     def test_f_on_the_front_page_opens_the_question_of_the_box_right_after_an_answer_above_the_tab(self):
         self.in_the_tab()
@@ -244,7 +248,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.press("-l", "both, but ask me in May")
         self.shows(self.sees("both, but ask me in May"))
         self.press("Enter")
-        self.answered("Answer: both, but ask me in May")
+        self.answered(person_answer.WORDS, text="both, but ask me in May")
 
     def test_f12_goes_back_and_an_open_question_outlives_a_restart_of_the_cockpit(self):
         self.in_the_tab()
@@ -259,7 +263,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.sees(*OPTIONS, "atlas is at work")
         time.sleep(person_page.SEEN_FOR + 0.2)
         self.press("M-2")
-        self.answered(f"Answer: option 2, {OPTIONS[1]}")
+        self.answered(person_answer.CHOSEN, option=2)
 
     def test_a_task_to_do_stands_above_nothing_and_one_key_marks_it_done(self):
         self.begins(100, 30)
@@ -275,7 +279,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.shows(self.sees("ATLAS ASKS YOU TO DO", "Start the export again", "make export", WHY))
         time.sleep(person_page.HELD_FOR + 0.2)
         self.press("Enter")
-        self.answered("Answer: done.")
+        self.answered(person_answer.DONE)
 
     def test_no_command_of_an_agent_answers_the_question_on_the_screen(self):
         self.in_the_tab()
@@ -294,7 +298,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.assertEqual((self.root / "typed").read_text(), "")
         time.sleep(person_page.SEEN_FOR + 0.2)
         self.press("M-2")
-        self.answered(f"Answer: option 2, {OPTIONS[1]}")
+        self.answered(person_answer.CHOSEN, option=2)
 
     def says(self, *records):
         place = self.root / "home/projects/orchard/id-atlas.jsonl"
