@@ -71,7 +71,7 @@ The last line names the keys that work now. `?` shows the keys of the list. See 
 
 With the mouse, a click selects a session, two clicks within 0.4 seconds open it, and the wheel moves the selection. A click on a key in the last line presses it, also on `Esc` and `Tab`. `m` gives the mouse back to the terminal to mark text, and `m` again takes it.
 
-`steer cockpit keys` prints each key and action of the cockpit, with the state in which it is true and the command that does the same. In place of a command it can say `missing` when no command does it yet, `only a person` when an agent must not do it, `the command of that key` when the entry points to the same key in another state, and `not needed` when the key only helps the person at the screen, for example in a form. `--json` prints the same table for another program. The command only reads, and it needs no open cockpit.
+`steer cockpit keys` prints each key and action of the cockpit, with the state in which it is true and the command that does the same. In place of a command it can say `only a person` when no command does it for an agent, and then `why` can name the reason; `the command of that key` when the entry points to the same key in another state, and `not needed` when the key only helps the person at the screen, for example in a form. `--json` prints the same table for another program. The command only reads, and it needs no open cockpit.
 
 `steer cockpit state` prints JSON: what `steer needs --json` prints, and `screen`, the last picture that the open cockpit drew, at most 5 seconds old. `screen` holds:
 
@@ -81,7 +81,7 @@ With the mouse, a click selects a session, two clicks within 0.4 seconds open it
 - `toggles`, `size` and `at`: what is switched on, the size of the window, and the time of the picture.
 - `part`: the visible part when a list or an opened goal is longer than the window: `first`, `last` and `of`. It counts the sessions of the list and the lines of the goal. It is `null` when everything shows, and in a window that is too small to scroll the list.
 - `for_you`: the number of open tasks for you. The texts of the tasks and your answers are not in the state.
-- `actions`: the last 20 actions of the commands below, each with its time. `who` says if the Orchestrator or a person did it. `choose`, `open`, `send` and `close` have the name of the session; a Codex or Copilot session has its tool and its number in place of a name. `show`, `set`, `scroll` and `back` have a `value`, for example `usage off`.
+- `actions`: the last 20 actions of the commands below, each with its time. `who` says if the Orchestrator or a person did it. `choose`, `open`, `send` and `close` have the name of the session; a Codex or Copilot session has its tool and its number in place of a name. `show`, `set`, `scroll`, `back` and `press` have a `value`, for example `usage off`.
 - `tabs`: the name of each background session of Claude Code that has a tab open, as `steer cockpit open` and `steer up` make them.
 
 It holds no text from the screen of a session and nothing that you typed. Only you and the session that leads get `screen`: the Orchestrator that STEER-IT knows, or the Overseer that STEER-IT started while it has the seat. Every other session gets `null`, and `screen_missing` says why. This keeps a session from a view that is not its own. It does not stop a program that hides that an agent started it. Codex and Copilot cannot run the command. With two open cockpits, the command shows the one that opened first. When that one closes, open the other again to see it. The command changes nothing. It also reads a cockpit that `steer cockpit open` started without a terminal.
@@ -127,12 +127,14 @@ An agent can use the tabs of STEER-IT with these commands, without keys and with
 | --- | --- |
 | `steer cockpit open` | Starts the cockpit with its tabs, without a terminal. When a cockpit runs already, nothing changes. |
 | `steer cockpit open NAME` | Opens a running background session of Claude Code in a tab, behind the page that shows. |
+| `steer cockpit read` | Gives the lines and the state of the page that the cockpit shows now. |
+| `steer cockpit press KEY` | Presses one key of the cockpit. |
 | `steer cockpit read NAME` | Gives the lines that the tab shows now. `input_free` says if the input is empty and no question stands there. |
 | `steer cockpit send NAME TEXT` | Types one line into the tab and presses Enter. |
 | `steer cockpit close NAME` | Closes the tab. The session runs on. |
 | `steer cockpit close` | Ends the cockpit. The Orchestrator can only end one that an agent opened. |
 
-Each prints one line of JSON: `version`, `action`, `name`, `done`, and after a refusal `code` and `reason`. `open` also gives `changed`, and `read` gives `lines`, `input_free` and `input_missing`. The exit code is 1 after a refusal.
+Each but `read` without a name and `press` prints one line of JSON: `version`, `action`, `name`, `done`, and after a refusal `code` and `reason`. `open` also gives `changed`, and `read NAME` gives `lines`, `input_free` and `input_missing`. The exit code is 1 after a refusal.
 
 You can run them in a terminal of your own, and so can the Orchestrator that STEER-IT knows. The Overseer that STEER-IT started can only `read`. Every other session is refused, and Codex and Copilot too.
 
@@ -144,9 +146,32 @@ You can run them in a terminal of your own, and so can the Orchestrator that STE
 - **You see who did it.** The page shows a line such as `Orchestrator closed the tab "plum", 12:40` until you press a key. It stays for at least 3 seconds.
 - **Your tabs wait for you.** After a restart of the computer, tabs of the last time do not open in a cockpit that an agent started. They open in the next one that you start.
 
-`read` shows what stands on the screen of the session, also a text in its input. Text that looks like a secret is hidden.
+`read NAME` shows what stands on the screen of the session, also a text in its input. Text that looks like a secret is hidden.
 
 A cockpit that an agent opened does not count as yours, so your approvals do not work in it. When you run `steer` and no tab is open in it, STEER-IT ends it and starts your own. When tabs are open, STEER-IT names them and says what to do.
+
+#### Read the page and press a key
+
+`steer cockpit read` and `steer cockpit press KEY` work only in a cockpit that an agent started, and only while no terminal shows it. In your own cockpit both are refused, for everyone. The Orchestrator can run both. The Overseer can only read.
+
+`read` gives `screen`, which is the same as in `steer cockpit state`, and `lines`, the text of the page from top to bottom. Text that looks like a secret is hidden. `lines` is `null`, and `lines_missing` says why, while a box or a question is open, on the page of your tasks, beside a session in a tab, and on the screen of a Codex or Copilot session. The page shows the number of your open tasks and, at the session that asked, the words `a task for the person`, but not their text. The text of a permission request of Claude Code does not show in the list or the cards either, the same as in `steer needs --json`. A call that STEER-IT itself holds shows, the same as in `steer prompts --json`.
+
+`press` knows these keys. `steer cockpit keys` is the full list, and it decides: a key works only when its entry for the page that shows names `steer cockpit press KEY`.
+
+| Page | Key | What it does |
+| --- | --- | --- |
+| Sessions | `l`, `Space` | Opens the live screen of the selected Claude Code session, to read. In a large window, `Space` changes between cards and board and belongs to `steer cockpit show`. |
+| Live screen | `Esc`, `l`, `Space` | Closes the live screen. |
+| Goals | `Enter` | Opens the selected goal. |
+| Goals | `Up`, `Down`, `Home`, `End`, `Left`, `Right` | Moves in the list, or to the next project. |
+
+`press` never sends a key to a session and never answers a question. While a session waits for you, only the keys that close the live screen work. STEER-IT knows this from its last look at the sessions, so `l` can still open a screen on which a question has just appeared. That screen is only to read. `steer cockpit back` also works then. The rules of `choose` hold too: who may run it, the limit of 5 tries, and the 2 seconds after a change.
+
+The list `actions` of the state also names a `press` whose screen did not open, because its tab can be open now.
+
+Both print one line of JSON after the page is drawn: `version`, `action`, `screen`, `code`, `wait` and `reason`, and `press` also gives `key` and `changed`. After a refusal, `refused` is one of the words in [the table of JSON answers](#control-steer-it-from-a-program), and `next` is the command that helps or `only a person`. The exit code is 1 after a refusal.
+
+An agent cannot read these parts with a command, because they belong to you: the texts of your tasks and answers, a question in the cockpit, a session that stands beside the list, and the live screen of a Codex or Copilot session.
 
 ### Open a session
 
@@ -361,7 +386,46 @@ CODE stands in the first line of each message. It is the number of the message a
 
 ## Check usage
 
-`steer pace` prints the used percent and the reset time of the 5-hour and 7-day usage windows of Claude Code. It reads usage snapshots that the status line of Claude Code must save. STEER-IT does not write them. They stand in `$BASICLY_USAGE_SNAPSHOT_DIR` or the basicly state folder. It refuses when no 5-hour reading is under 10 minutes old. It also prints the burn of the 5-hour window, the use of the 7-day window today against its daily budget, and one advice: start, hold or close idle. From 50% 7-day use the weekly guard binds. `pace.json` in the STEER-IT state folder can set another guard and a stop for a day, for example `{"weekly_guard_from_pct": 50, "stops": {"2026-12-10": {"percent": 97, "source": "owner 18:00 UTC"}}}`. `steer pace stop --percent 97 --source 'owner 18:00 UTC' [--day YYYY-MM-DD]` writes that stop of a day, today when `--day` is left out.
+`steer pace` shows how fast each usage window fills and gives one advice for each tool, so that the window is used up at its reset and not before. No model decides: the same readings, settings and time always give the same answer. The last line holds the advice:
+
+| Advice | When | What to do |
+| --- | --- | --- |
+| one more | The window will be under 95% of its target at the reset. | Start one more worker, at most one in 30 minutes. |
+| steady | It will be from 95% to 105% of the target, or it is too early to say. In its first 15 minutes a window has no projection. | Go on as before. |
+| one fewer | It will be over 105% of the target. | One worker stops when its item is saved. At least one always goes on. |
+| finish | 90% of the 5-hour window or 98% of the 7-day window is used, or the stop of the day is reached. | Save now, then finish in small steps. |
+| unknown | The last reading is too old: over 10 minutes for a window of at most one day, over 6 hours for a longer one. | Get a new reading. The line says how. |
+
+The target comes from this rule. A window of at most one day is short, a longer one is long.
+
+1. With only one kind of window, the target is 100% of it at its reset.
+2. With both, the target is 100% of the short window, as long as the long one was under 50% when the short one began.
+3. From 50%, the target is between two numbers. `full` is the short window filled up, or less when the long one has less left. `even` is the part of it that remains when the rest of the long window is shared equally between all short windows until its reset. The target is `full - (full - even) x weight`. The weight is 0 when 50% of the long window is used and 1 when all of it is used.
+
+An example: 57% of the 7-day window was used when the 5-hour window began, so 43 points are left. A full 5-hour window costs 14.3 points, and 23.9 of them fit until the reset. `full` is 100, because 43 points pay for more than one full window. `even` is 43 / 23.9 / 14.3 = 12.6%. The weight is (57 - 50) / 50 = 0.14. The target is 100 - (100 - 12.6) x 0.14 = 87.8%. `steer pace` prints these numbers. It measures the cost of a full 5-hour window in the running window, after it rose by 30 points and the 7-day window by 4. Until then it uses the last cost that it measured. When there is none, it says so, and the 7-day window does not count yet. Codex leaves only its last reading, so this cost is never measured for it: if your Codex has both windows, the 7-day window does not lower its target.
+
+These are the values that count when you set none. To change one, add it to `config.toml` in the STEER-IT settings folder:
+
+```toml
+[pace]
+leads = "both"
+long_from = 50
+target = 100
+hours_per_day = 24
+share = "slide"
+```
+
+- `leads` is the window that sets the advice: `"short"`, `"long"` or `"both"`.
+- `long_from` is the used percent from which the long window counts.
+- `target` is the percent that you want to reach at the reset.
+- `hours_per_day` is how many hours of a day work is done. With fewer hours, fewer short windows share the week, and each gets more.
+- `share` is how the long window is shared. `"slide"` is the rule above. `"even"` gives each short window the same part. `"full"` fills each short window until the long one is empty; you can then have no usage for days before the reset.
+
+`[pace.claude]`, `[pace.codex]` and `[pace.copilot]` take the same values for one tool. `steer pace` shows the rule in force and where each value comes from.
+
+The readings of Claude Code are usage snapshots that its status line must save. STEER-IT does not write them. They stand in `$BASICLY_USAGE_SNAPSHOT_DIR` or the basicly state folder. Codex and Copilot appear when you allowed STEER-IT to read session files (`steer activity on`). The Copilot count can only be too low, because it misses other machines and editors. When no tool has a reading that is new enough, `steer pace` refuses and names the last one.
+
+`pace.json` in the STEER-IT state folder can set a stop of the 7-day window for a day, for example `{"stops": {"2026-12-10": {"percent": 97, "source": "owner 18:00 UTC"}}}`. `steer pace stop --percent 97 --source 'owner 18:00 UTC' [--day YYYY-MM-DD]` writes it, for today when `--day` is left out. At the stop the advice is finish. In the last 2 points before it, one more becomes steady. An older `weekly_guard_from_pct` in this file still counts as `long_from` for Claude Code when `config.toml` sets none. `steer send --order` has a check of its own: it refuses new orders at the stop of the day, and without one, from 50% of the 7-day window, at its daily budget. From 95% it always refuses them. `steer pace` does not show that budget.
 
 When the vendor resets the 7-day window early, a program that missed the reset can keep saving the old percent, and the highest percent counts. STEER-IT does not guess such a reset from the numbers. Write it into `pace.json` as `"weekly_reset": {"at": "2026-12-24T14:53:46Z", "source": "owner 14:53 UTC"}`. A program with a reading from before that time that did not record the reset itself is then left out of the 7-day window, in `steer pace`, in the cockpit and in the stop of the day. The entry counts only when its time is in the past, inside the running weekly window, and within 10 minutes of a reset that at least one program recorded. `steer pace` prints one line that names the time, the source and the programs left out, or says why the entry has no effect. A snapshot keeps a limited number of readings, so a program that saves the old percent every minute counts again after about 6 hours.
 
@@ -380,6 +444,7 @@ An agent, a script or a local model can read the answer of a command without gue
 - `next`: the command that helps, or `only a person`. It is `null` when the command is done. A word in capital letters, such as `NAME` or `TEXT`, stands for your own value.
 - `said` and `errors`: the lines that the command prints without `--json`, for a person to read. Their words can change in each version, so do not compare them.
 - `name` and `id`, only for `start` and `restart`: the session that the command started. `id` is `null` when the tool gives the id only later, as for Codex and Copilot in a new Herdr tab. Both are `null` when nothing started.
+- `usage`, only for `pace` when it is done: one entry for each tool, with `tool`, `advice` and the numbers behind it. `advice` is one of the five words in "Check usage". `used` is the used percent of the window that decided, `window_minutes` its length, `burn` its speed in percent an hour and `projected` the percent at its reset. `target` holds the target as `percent`, with `full`, `even` and `weight`. `renewed` is `true` when the long window reset after the short one began. `rule` holds the values in force, `rule_from` where the set ones come from, and `windows` each window that was read. A number that is not known is `null`.
 
 `refused` is one of these words:
 

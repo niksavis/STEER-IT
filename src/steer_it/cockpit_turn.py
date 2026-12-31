@@ -1,11 +1,11 @@
 from collections.abc import Callable
 from typing import NamedTuple
 
-from steer_it import board, cockpit, cockpit_words as words, openings, scene, spotlight
+from steer_it import board, cockpit, cockpit_words as words, controls, openings, scene, spotlight
 
-SHOW, SET, SCROLL, BACK, LOAD = "show", "set", "scroll", "back", "load"
+SHOW, SET, SCROLL, BACK, LOAD, PRESS = "show", "set", "scroll", "back", "load", "press"
 CARDS, BOARD, GOALS, SESSIONS = "cards", "board", "goals", "sessions"
-ACTIONS = (SHOW, SET, SCROLL, BACK, LOAD)
+ACTIONS = (SHOW, SET, SCROLL, BACK, LOAD, PRESS)
 INSTALLED = "installed"
 PAGES = (CARDS, BOARD, GOALS)
 SETTINGS = {"usage": "usage", "details": "details", "changes": "changes", "ended": "ended", "helpers": "helpers", "idle": "idles"}
@@ -16,7 +16,12 @@ VALUES = {
     SCROLL: ("list up", "list down", "goals up", "goals down"),
     BACK: (GOALS, SESSIONS),
     LOAD: (INSTALLED,),
+    PRESS: tuple(key for key in controls.KEYS if any(key in action.keys for action in controls.ACTIONS if action.command == controls.PRESS)),
 }
+
+
+class NotDone(Exception):
+    pass
 
 
 class Turn(NamedTuple):
@@ -41,6 +46,8 @@ def known(found: dict) -> bool:
             return name in SETTINGS and not rest
         case {"op": "scroll", "by": int(by), **rest}:
             return type(by) is int and 0 < abs(by) <= FARTHEST and not rest
+        case {"op": "press", "key": str(name), **rest}:
+            return name in controls.KEYS and not rest
         case {"op": "back" | "load", **rest}:
             return not rest
     return False

@@ -13,6 +13,11 @@ Windows = dict[str, dict]
 
 
 def windows() -> Windows | None:
+    found = every()
+    return None if found is None else {NAMES[minutes]: window for minutes, window in found.items() if minutes in NAMES}
+
+
+def every() -> dict[int, dict] | None:
     if not consent.read_sessions():
         return None
     files = _newest(home() / "sessions")
@@ -39,7 +44,7 @@ def _newest(sessions: Path) -> list[Path]:
     return [path for _, path in sorted(found, reverse=True)[:NEWEST]]
 
 
-def _limits(path: Path) -> Windows | None:
+def _limits(path: Path) -> dict[int, dict] | None:
     try:
         with path.open("rb") as rollout:
             rollout.seek(max(rollout.seek(0, os.SEEK_END) - TAIL, 0))
@@ -60,13 +65,13 @@ def _limits(path: Path) -> Windows | None:
     return None
 
 
-def _window(window: object, read_at: float) -> tuple[str, dict] | None:
-    if not isinstance(window, dict) or not isinstance(minutes := window.get("window_minutes"), int) or (name := NAMES.get(minutes)) is None:
+def _window(window: object, read_at: float) -> tuple[int, dict] | None:
+    if not isinstance(window, dict) or type(minutes := window.get("window_minutes")) is not int:
         return None
     used, resets = window.get("used_percent"), window.get("resets_at")
     if not all(isinstance(value, int | float) and not isinstance(value, bool) for value in (used, resets)) or not used >= 0:
         return None
     try:
-        return name, {"used_percentage": float(used), "resets_at": float(resets), "read_at": read_at}
+        return minutes, {"used_percentage": float(used), "resets_at": float(resets), "read_at": read_at}
     except OverflowError:
         return None

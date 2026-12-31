@@ -180,11 +180,11 @@ class Load(Turns):
 
 class Known(unittest.TestCase):
     def test_only_the_fixed_forms_are_actions(self):
-        for found in (*({"op": "show", "page": page} for page in cockpit_turn.PAGES), {"op": "set", "name": "idle", "on": False}, {"op": "scroll", "by": -1000}, {"op": "back"}, {"op": "load"}):
+        for found in (*({"op": "show", "page": page} for page in cockpit_turn.PAGES), {"op": "set", "name": "idle", "on": False}, {"op": "scroll", "by": -1000}, {"op": "back"}, {"op": "load"}, {"op": "press", "key": "y"}):
             with self.subTest(found):
                 self.assertTrue(cockpit_turn.known(found))
         for found in (
-            {}, {"op": "press", "key": "y"}, {"op": "show"}, {"op": "show", "page": "screen"}, {"op": "show", "page": ["cards"]}, {"op": "back", "key": "y"}, {"op": "load", "version": "0.0.1"}, {"op": "set", "name": "mouse", "on": True}, {"op": "set", "name": "idles", "on": True},
+            {}, {"op": "press"}, {"op": "press", "key": "wheel"}, {"op": "press", "key": "\x1b"}, {"op": "press", "key": ["y"]}, {"op": "press", "key": "y", "on": True}, {"op": "show"}, {"op": "show", "page": "screen"}, {"op": "show", "page": ["cards"]}, {"op": "back", "key": "y"}, {"op": "load", "version": "0.0.1"}, {"op": "set", "name": "mouse", "on": True}, {"op": "set", "name": "idles", "on": True},
             {"op": "set", "name": "usage", "on": 1}, {"op": "set", "name": "usage", "on": True, "more": 1}, {"op": "scroll", "by": 0}, {"op": "scroll", "by": True}, {"op": "scroll", "by": 1001}, {"op": "scroll", "by": 1.0}, {"op": "scroll", "by": "1"},
         ):
             with self.subTest(found):

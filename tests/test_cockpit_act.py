@@ -293,7 +293,7 @@ class Choosing(unittest.TestCase):
 
     def test_the_line_of_each_action_fits_80_by_24_with_the_word_about_the_key(self):
         room = scene.note_room(self.view, 80, 24)
-        says = ["scrolled the goals", "scrolled the list", "went back", "closed the goals", *(f"opened the {page}" for page in cockpit_turn.PAGES), *(f"turned {value}" for value in cockpit_turn.VALUES["set"])]
+        says = ["scrolled the goals", "scrolled the list", "went back", "closed the goals", *(f"opened the {page}" for page in cockpit_turn.PAGES), *(f"turned {value}" for value in cockpit_turn.VALUES["set"]), *(f"pressed {key}" for key in cockpit_turn.VALUES["press"])]
         for did in says:
             self.acting.rules.changed(cockpit_act.Shown("Orchestrator", "", "12:40", did))
             self.acting.key("x")
