@@ -103,6 +103,21 @@ class OddReadings(unittest.TestCase):
         found = decide([Window(300, 30, NOW + 2 * HOUR, NOW, ((NOW - 2400, 60.0), (NOW - 1500, 10.0), (NOW, 30.0)))], Rule(), NOW)
         self.assertEqual((found.advice, round(found.burn, 1)), (FEWER, 48.0))
 
+    def test_a_fall_of_at_most_one_point_keeps_the_earlier_readings(self):
+        for before, recent, speed in ((31.0, True, 22.9), (31.1, False, 10.0)):
+            with self.subTest(before):
+                found = decide([Window(300, 30, NOW + 2 * HOUR, NOW, ((NOW - 2400, 10.0), (NOW - 1000, before), (NOW, 30.0)))], Rule(), NOW)
+                self.assertEqual((found.recent, round(found.burn, 1)), (recent, speed))
+
+    def test_a_reading_from_the_future_gives_a_young_window_no_projection(self):
+        found = decide([Window(300, 10, NOW + 290 * 60, NOW + 500, ((NOW - 600, 0.0), (NOW + 500, 10.0)))], Rule(), NOW)
+        self.assertEqual((found.advice, found.why), (STEADY, pace_rule.YOUNG))
+
+    def test_a_week_with_later_first_readings_is_measured_from_there(self):
+        five = Window(300, 80, NOW + HOUR, NOW, ((NOW - 4 * HOUR, 0.0), (NOW - 2 * HOUR, 40.0), (NOW, 80.0)))
+        seven = Window(10080, 66, NOW + 80 * HOUR, NOW, ((NOW - 2 * HOUR, 60.0), (NOW, 66.0)))
+        self.assertEqual(pace_rule.cost(five, seven), 15.0)
+
     def test_no_short_window_has_a_projection_in_its_first_15_minutes(self):
         for minutes in (30, 60, 120, 300):
             for age, used in ((420, 10.0), (840, 30.0)):
@@ -185,8 +200,22 @@ class Targets(unittest.TestCase):
 
 
 class Ends(unittest.TestCase):
+    def test_from_90_percent_of_the_week_one_more_needs_a_cost_from_this_window(self):
+        five = Window(300, 40, NOW + 2 * HOUR, NOW, ((NOW - 3 * HOUR, 2.0), (NOW - 1800, 35.0), (NOW, 40.0)))
+        for used, begun, known, rule, expected in (
+            (92.4, 88.0, None, Rule(), (MORE, pace_rule.SPEED)), (92.4, 88.5, None, Rule(), (STEADY, pace_rule.SCARCE)),
+            (92.4, 88.5, 5.0, Rule(), (STEADY, pace_rule.SCARCE)), (90.0, 89.0, 5.0, Rule(), (STEADY, pace_rule.SCARCE)),
+            (89.9, 89.0, 5.0, Rule(), (MORE, pace_rule.SPEED)), (92.4, 88.5, None, Rule(share="full"), (MORE, pace_rule.SPEED)),
+            (92.4, 88.5, None, Rule(leads="short"), (MORE, pace_rule.SPEED)), (92.4, 88.5, None, Rule(long_from=89), (STEADY, pace_rule.SCARCE)),
+        ):
+            with self.subTest((used, begun, known, rule)):
+                seven = Window(10080, used, NOW + 5 * HOUR, NOW, ((NOW - 3 * HOUR, begun), (NOW, used)))
+                found = decide([five, seven], rule, NOW, known=known)
+                self.assertEqual((found.advice, found.why), expected)
+                self.assertIs(found.by, seven if expected[0] == STEADY else five)
+
     def test_near_the_end_it_says_finish(self):
-        for windows, advice in (([short(89.9, 0, 2)], MORE), ([short(90, 0, 2)], FINISH), ([short(20, 5, 2), week(97.9, 80)], MORE), ([short(20, 5, 2), week(98, 80)], FINISH), ([week(98, 80, age_s=40 * HOUR)], FINISH)):
+        for windows, advice in (([short(89.9, 0, 2)], MORE), ([short(90, 0, 2)], FINISH), ([short(20, 5, 2), week(97.9, 80)], STEADY), ([short(20, 5, 2), week(98, 80)], FINISH), ([week(98, 80, age_s=40 * HOUR)], FINISH)):
             with self.subTest(windows):
                 self.assertEqual(decide(windows, Rule(), NOW).advice, advice)
 

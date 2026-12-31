@@ -304,12 +304,18 @@ class Pace(unittest.TestCase):
         pace.settings_path().write_text(json.dumps(settings))
 
     def test_a_used_up_week_does_not_hold_back_a_short_window_that_has_room(self):
-        self.weekly(96.0, 90.0)
+        self.weekly(89.0, 83.0)
         printed = self.run_pace()
         self.assertIn("\nseven_day today: used 6.0 since 00:00 UTC\n", printed)
         self.assertNotIn("hold", printed)
         self.assertNotIn("close idle", printed)
         self.assertIn("\nadvice: Claude Code: one more (", printed)
+
+    def test_from_90_percent_of_the_week_the_missing_cost_is_named_and_no_worker_is_added(self):
+        self.weekly(96.0, 90.0)
+        printed = self.run_pace()
+        self.assertIn("\ntarget: 100.0% (the 7-day window was at 90.0% when this 5-hour window began, and what a full 5-hour window costs is not measured yet, so it does not count yet)\n", printed)
+        self.assertTrue(printed.endswith("\nadvice: Claude Code: steady (96.0% of the 7-day window is used, and what a full short window costs is not measured in the running one yet, so no worker is added; go on as before)\n"), printed)
 
     def test_a_stop_of_the_day_finishes_at_it_and_adds_nobody_near_it(self):
         day = datetime.fromtimestamp(NOW, UTC).date().isoformat()

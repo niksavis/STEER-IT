@@ -13,11 +13,13 @@ YOUNG_SHORT, YOUNG_LONG = 10, 7
 LOW, HIGH = 0.95, 1.05
 SAVE_SHORT, SAVE_LONG = 90.0, 98.0
 STOP_MARGIN = 2.0
+SCARCE_LONG = 90.0
+ROUNDING = 1.0
 COST_SHORT, COST_LONG = 30.0, 4.0
 MORE, STEADY, FEWER, FINISH, UNKNOWN = "one more", "steady", "one fewer", "finish", "unknown"
 SHORT, LONG, BOTH = "short", "long", "both"
 SLIDE, EVEN, FULL = "slide", "even", "full"
-NO_READING, OLD, RESET, YOUNG, SPEED, NEAR, AT_STOP, NEAR_STOP = "no reading", "old", "reset", "young", "speed", "near", "stop", "near stop"
+NO_READING, OLD, RESET, YOUNG, SPEED, NEAR, AT_STOP, NEAR_STOP, SCARCE = "no reading", "old", "reset", "young", "speed", "near", "stop", "near stop", "scarce"
 
 Reading = tuple[float, float]
 
@@ -41,9 +43,9 @@ class Window:
     @property
     def rising(self) -> list[Reading]:
         mine = [reading for reading in self.readings if reading[0] >= self.start]
-        above = [place for place, (_, used) in enumerate(mine) if used > self.used]
+        above = [place for place, (_, used) in enumerate(mine) if used > self.used + ROUNDING]
         mine = mine[above[-1] + 1:] if above else mine
-        return list(zip([at for at, _ in mine], accumulate((used for _, used in mine), max), strict=True))
+        return list(zip([at for at, _ in mine], accumulate((min(used, self.used) for _, used in mine), max), strict=True))
 
 
 @dataclass(frozen=True)
@@ -93,7 +95,14 @@ def decide(windows: Sequence[Window], rule: Rule, now: float, known: float | Non
         found = _of_the_short(short, target(short, long, rule, now, known), now)
     if found.advice == MORE and long and long.resets_at > now and stop is not None and long.used >= stop - STOP_MARGIN:
         return Answer(STEADY, NEAR_STOP, found.by, found.target, found.burn, found.recent, found.projected)
+    if found.advice == MORE and _scarce(long, found.target, rule, now):
+        return Answer(STEADY, SCARCE, long, found.target)
     return found
+
+
+def _scarce(long: Window | None, goal: Target | None, rule: Rule, now: float) -> bool:
+    counts = rule.leads == BOTH and rule.share != FULL and long is not None and long.resets_at > now and long.used >= SCARCE_LONG
+    return counts and goal is not None and goal.begun is not None and not goal.measured
 
 
 def ended(long: Window | None, now: float, stop: float | None) -> str:
@@ -139,7 +148,7 @@ def _judged(window: Window, goal: Target, now: float) -> Answer:
 
 def burn(window: Window, now: float) -> tuple[float | None, bool]:
     if window.short:
-        edge, mine = now - RECENT_S, window.rising
+        edge, mine = now - RECENT_S, [reading for reading in window.rising if reading[0] <= now]
         late, early = [reading for reading in mine if reading[0] >= edge], [reading for reading in mine if reading[0] < edge]
         if late and early:
             (before, low), (after, high) = early[-1], late[0]
@@ -155,7 +164,8 @@ def cost(short: Window, long: Window) -> float | None:
     mine = short.rising
     if not mine or not long.rising or long.start > short.start:
         return None
-    rise, points = short.used - mine[0][1], long.used - _at(long, mine[0][0])
+    begun = max(mine[0][0], long.rising[0][0])
+    rise, points = short.used - _at(short, begun), long.used - _at(long, begun)
     return points * 100 / rise if rise >= COST_SHORT and points >= COST_LONG else None
 
 

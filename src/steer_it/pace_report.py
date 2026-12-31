@@ -142,7 +142,7 @@ def _block(found: Judged, moment: int) -> list[str]:
         lines.append(_today(usage.week, moment, usage.stop))
     lines += usage.notes
     if answer.target:
-        lines += _target(answer.target, answer.by, pace_rule.leading(usage.windows, False), found.force.rule)
+        lines += _target(answer.target, pace_rule.leading(usage.windows, True), pace_rule.leading(usage.windows, False), found.force.rule)
     if not usage.windows:
         lines.append(_no_snapshot())
     return lines
@@ -211,6 +211,8 @@ def _why(found: Judged, moment: int) -> str:
         return f"the {label} window is at {window.used:.1f}%, the stop of today is {found.usage.stop[0]:.1f}%, {found.usage.stop[1]}; {SAVE_FIRST}"
     if answer.why == pace_rule.NEAR_STOP and found.usage.stop:
         return f"at most {pace_rule.STOP_MARGIN:g} points are left to the stop of today, {found.usage.stop[0]:.1f}%, {found.usage.stop[1]}"
+    if answer.why == pace_rule.SCARCE:
+        return f"{window.used:.1f}% of the {label} window is used, and what a full short window costs is not measured in the running one yet, so no worker is added; {AS_BEFORE}"
     return _speed(answer)
 
 
