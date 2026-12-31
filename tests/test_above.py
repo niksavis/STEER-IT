@@ -328,7 +328,7 @@ class Stands(Tabs):
         with mock.patch.object(engine, "TOLD_FOR", 1):
             self.hosting.tell("You answered #{pid}#(id) 100%")
             self.assertEqual(self._engine(*bar).strip(), "You answered {pid}(id) 100%")
-            wait_until(lambda: "F12: cockpit" in self._engine(*bar), "the note to go away")
+            wait_until(lambda: "Alt+H: cockpit" in self._engine(*bar), "the note to go away")
 
     def test_f8_right_after_an_answer_stays_in_the_cockpit_when_the_question_goes_away(self):
         self.asks()
@@ -369,7 +369,7 @@ class Stands(Tabs):
         for waits, named in ((1, False), (2, True)):
             with self.subTest(waits=waits):
                 self._engine("set", "-g", engine.WAITS, str(waits))
-                self.assertEqual("F6: next waiting" in self._engine("display-message", "-p", "-t", self.cockpit, "#{T:status-right}"), named)
+                self.assertEqual("Alt+I: next waiting" in self._engine("display-message", "-p", "-t", self.cockpit, "#{T:status-right}"), named)
 
     def test_after_an_answer_f8_opens_it_and_says_how_the_session_hears_it(self):
         task = self.asks()

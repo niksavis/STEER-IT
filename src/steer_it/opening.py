@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import cells, codex, consent, copilot, dialog, engine, herdr, kept_tabs, outer_tmux, privacy, seat, tab_screen, terminal, tracker
+from steer_it import cells, codex, consent, copilot, dialog, engine, herdr, keys, kept_tabs, outer_tmux, privacy, seat, tab_screen, terminal, tracker
 from steer_it.session import DID_NOT_START, NAME, Group, Kind, Session, SourceError, visible
 
 READ_EVERY = 5.0
@@ -31,7 +31,6 @@ WHY_NOT = {
 START_WITHIN = 30.0
 ENDED_NOW = "It has ended, so there is no window to go to."
 HOSTED_WHERE = "a window of STEER-IT"
-HOSTED_BACK = "press F12"
 GONE_FOR = 60.0
 WIDE, HIGH = 200, 200
 ASKS = "a question or a permission prompt, in its tab"
@@ -506,13 +505,13 @@ class Opener:
 
     def way(self, session: Session) -> Way | None:
         if self.failed(session):
-            return Way(HOSTED_WHERE, HOSTED_BACK, hosted=True, failed=True)
+            return Way(HOSTED_WHERE, _hosted_back(), hosted=True, failed=True)
         command = _command(session)
         if self.hosting is not None:
             known = self._window(session)
             if (known is None or known.ended) and (there := self._herdr_way(session)):
                 return there
-            return Way(HOSTED_WHERE, HOSTED_BACK, command=command, hosted=True) if command or known is not None else None
+            return Way(HOSTED_WHERE, _hosted_back(), command=command, hosted=True) if command or known is not None else None
         if not herdr.inside():
             return Way("this window", "press Ctrl+Z", command=command) if command else None
         if there := self._herdr_way(session):
@@ -608,7 +607,7 @@ class Opener:
                         hosting.note(handle, codex.APPROVES_HERE)
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
             return f"{name} did not start: {error}"
-        return f"starting {name} in {HOSTED_WHERE}; to come back here, {HOSTED_BACK}"
+        return f"starting {name} in {HOSTED_WHERE}; to come back here, {_hosted_back()}"
 
     def _holds(self, handle: engine.Handle) -> bool:
         return self.kept is not None and self.kept.holds(handle)
@@ -625,7 +624,7 @@ class Opener:
                 return NoWay(_hidden(session), why_not(session))
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
             return f"{name} did not open: {error}"
-        return f"showing {name}; to come back here, {HOSTED_BACK}"
+        return f"showing {name}; to come back here, {_hosted_back()}"
 
     def _bring(self, hosting: engine.Engine, window: engine.Window | None, opened: Callable[[], engine.Handle] | None) -> bool:
         if window is not None and window.ended:
@@ -650,8 +649,8 @@ class Opener:
                 for key in (_key(session), started_key(session.tool, session.name)):
                     self.gone.pop(key, None)
                 continue
-            keys = [_key(session), *([key] if self.live_names[(session.tool, session.name)] == 1 and (key := started_key(session.tool, session.name)) else [])]
-            gone = [key for key in keys if self.gone.get(key, read_at) < read_at]
+            names = [_key(session), *([key] if self.live_names[(session.tool, session.name)] == 1 and (key := started_key(session.tool, session.name)) else [])]
+            gone = [key for key in names if self.gone.get(key, read_at) < read_at]
             for key in gone:
                 del self.gone[key]
             if gone:
@@ -683,6 +682,10 @@ class Opener:
         self.order = [window.handle for window in hosted]
         self.windows = now
         return self.order
+
+
+def _hosted_back() -> str:
+    return f"press {keys.now().short(keys.COCKPIT)}"
 
 
 def _hidden(session: Session) -> Session:

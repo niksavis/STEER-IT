@@ -1,6 +1,8 @@
 import json
 from dataclasses import asdict, dataclass
 
+from steer_it import keys
+
 JSON_VERSION = 1
 PERSON, NOT_NEEDED, SAME = "only a person", "not needed", "the command of that key"
 PRESS, OPEN, SEND = "steer cockpit press KEY", "steer cockpit open NAME", "steer cockpit send NAME TEXT"
@@ -8,6 +10,8 @@ ANSWERS = "the person answers on this page, and to open and read it is the first
 KEYBOARD = "the keyboard of the person is in the session or next to it"
 FRONT = "it changes what the person has in front"
 START = "steer start NAME"
+COCKPIT_KEYS, WAITING_KEYS = ((keys.ALWAYS[action], *keys.DEFAULTS[action]) for action in (keys.COCKPIT, keys.WAITING))
+TAB_KEYS = tuple(key for action in (keys.PREVIOUS, keys.NEXT) for key in (keys.ALWAYS[action], *keys.DEFAULTS[action]))
 STATES = {
     "sessions": "The sessions show, as cards, as a board or as a list. The screen of one session can be open below them",
     "number": "The first digit of a number is typed, for 1.5 seconds",
@@ -26,7 +30,7 @@ STATES = {
     "room": "The cockpit asks if the selected session gets room for more messages, or if its room ends",
     "keys": "The box with all keys is open",
     "note": "A box with a message is open",
-    "tab": "Any tab is in front",
+    "tab": "Any tab is in front, also the one of the cockpit. The keys with Alt do the same as F12, F9, F10 and F6 on each page, and the settings of STEER-IT can change them",
     "none": "No key does this",
 }
 
@@ -44,7 +48,7 @@ class Action:
 
 
 ACTIONS = (
-    Action("choose-near", "sessions", ("Up", "Down"), "select the session before or after", "steer cockpit choose NAME"),
+    Action("choose-near", "sessions", ("Up", "Down", "k", "j"), "select the session before or after", "steer cockpit choose NAME"),
     Action("choose-page", "sessions", ("PgUp", "PgDn"), "select a session one page up or down", "steer cockpit choose NAME"),
     Action("choose-end", "sessions", ("Home", "End"), "select the first or the last session", "steer cockpit choose NAME"),
     Action("choose-number", "sessions", tuple("0123456789"), "select the session with this number", "steer cockpit choose NAME"),
@@ -89,18 +93,18 @@ ACTIONS = (
     Action("number-unknown", "number", ("Enter", "Tab", "Space", "l", "x", "y", "r"), "drop the number and do nothing else", NOT_NEEDED, "no session has this number"),
     Action("screen-close", "screen", ("Esc",), "close the screen", PRESS),
     Action("screen-close-again", "screen", ("l", "Space"), "close the screen", PRESS, "it is the screen of the session that these keys would open"),
-    Action("docked-close", "docked", ("F12",), "close the session below the list; it runs on", PERSON, why=KEYBOARD),
-    Action("docked-next", "docked", ("F6",), "show the next session that waits in its place, and your keys go to it; when it has no tab, close what is open below the list", PERSON, "another session waits", why=KEYBOARD),
-    Action("docked-write", "docked", ("any other key",), "goes to the session, also Esc; F9 and F10 change the tab", PERSON),
+    Action("docked-close", "docked", COCKPIT_KEYS, "close the session below the list; it runs on", PERSON, why=KEYBOARD),
+    Action("docked-next", "docked", WAITING_KEYS, "show the next session that waits in its place, and your keys go to it; when it has no tab, close what is open below the list", PERSON, "another session waits", why=KEYBOARD),
+    Action("docked-write", "docked", ("any other key",), "goes to the session, also Esc; the keys for the tab before and after change the tab", PERSON),
     Action("above-answer", "docked", ("Alt+1", "Alt+2", "Alt+3", "Alt+4", "click on an option"), "answer the question of the session with this option; it only counts after the end of the question stood on the screen", PERSON, "a question of the session with options stands above it"),
     Action("above-hide", "docked", ("Alt+0",), "show the session in the whole window until the tab changes", PERSON, "a question of the session stands above it", why=KEYBOARD),
     Action("above-open", "docked", ("F8",), "open the question on the page of the tasks, to answer in your own words", PERSON, "a question of the session stands above it", why=ANSWERS),
     Action("above-read", "docked", ("wheel",), "scroll the question; the mouse is on it", PERSON, "a question of the session stands above it", why=KEYBOARD),
     Action("docked-scroll", "docked", ("F7", "wheel"), "show the earlier output of the session, as in its tab", PERSON, "the program in the session does not fill the whole screen; for the wheel also: it did not ask for the mouse", why=KEYBOARD),
-    Action("beside-close", "beside", ("F12", "Esc"), "close the session below the list; it runs on", PERSON, why=KEYBOARD),
+    Action("beside-close", "beside", (*COCKPIT_KEYS, "Esc"), "close the session below the list; it runs on", PERSON, why=KEYBOARD),
     Action("beside-write", "beside", ("Tab",), "write to the selected session", SEND),
     Action("beside-look", "beside", ("l", "Space"), "select the session that waits longest, or keep the selected one when it waits or when none waits, and show it below the list; when STEER-IT cannot show its screen, open it as Enter does", "steer cockpit read NAME"),
-    Action("beside-next", "beside", ("F6",), "select the next session that waits and show it below the list, and your keys then go to it; when it has no tab, close what is open below the list", PERSON, "another session waits", why=KEYBOARD),
+    Action("beside-next", "beside", WAITING_KEYS, "select the next session that waits and show it below the list, and your keys then go to it; when it has no tab, close what is open below the list", PERSON, "another session waits", why=KEYBOARD),
     Action("beside-others", "beside", ("any other key",), "the same as with the sessions; when another session is selected, it shows below the list, or nothing does when it has no tab", SAME),
     Action("goals-close", "goals", ("b", "Esc"), "go back to the sessions; from an opened goal, Esc goes back to the list of goals first", "steer cockpit back"),
     Action("goals-open-one", "goals", ("Enter",), "open the selected goal; when the goals cannot be read, read them again", PRESS),
@@ -174,10 +178,10 @@ ACTIONS = (
     Action("keys-pass", "keys", ("any other key",), "close the box and do what the key does with the sessions", SAME),
     Action("note-close", "note", ("any key",), "close the box", PERSON),
     Action("note-activity-off", "note", ("a",), "stop showing what each agent does", "steer activity off", "the box is about the screen of a Herdr tab"),
-    Action("tab-cockpit", "tab", ("F12",), "go to the cockpit, or from the cockpit to the last tab", PERSON, part=("steer cockpit read NAME",), why=FRONT),
-    Action("tab-near", "tab", ("F9", "F10"), "go to the tab before or after", PERSON, part=("steer cockpit read NAME",), why=FRONT),
+    Action("tab-cockpit", "tab", COCKPIT_KEYS, "go to the cockpit, or from the cockpit to the last tab", PERSON, part=("steer cockpit read NAME",), why=FRONT),
+    Action("tab-near", "tab", TAB_KEYS, "go to the tab before or after", PERSON, part=("steer cockpit read NAME",), why=FRONT),
     Action("tab-click", "tab", ("click on a tab",), "go to this tab", PERSON, part=("steer cockpit read NAME",), why=FRONT),
-    Action("tab-waiting", "tab", ("F6",), "from the tab of a session, go to the next session that waits for you, or to the cockpit when that one has no tab", PERSON, "another session waits", ("steer cockpit read NAME",), why=FRONT),
+    Action("tab-waiting", "tab", WAITING_KEYS, "from the tab of a session, go to the next session that waits for you, or to the cockpit when that one has no tab", PERSON, "another session waits", ("steer cockpit read NAME",), why=FRONT),
     Action("tab-tasks", "tab", ("F8",), "answer the questions and tasks for you: go to the cockpit and open the one that the front page shows, else their list", PERSON, why=ANSWERS),
     Action("tab-scroll", "tab", ("F7", "wheel"), "show the earlier output of the tab; there, the arrows, PgUp, PgDn, Home and End move, Space marks, Enter copies, and Esc goes back to the program", PERSON, "the program in the tab does not fill the whole screen; for the wheel also: it did not ask for the mouse", ("steer cockpit read NAME",), why=FRONT),
     Action("restart", "none", (), "end a session and open the same conversation again", "steer restart NAME"),
