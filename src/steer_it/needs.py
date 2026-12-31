@@ -12,7 +12,7 @@ from pathlib import Path
 from steer_it import brief, claude, codex, copilot, goal, half_way, present, privacy, question, resolver, state
 from steer_it.guess import ASKS_YOU, HAS_TASK, MAY_ASK, waits, word
 from steer_it.masking import masked_lines
-from steer_it.session import Group, Session, SourceError, newest_first, visible
+from steer_it.session import Group, Session, SourceError, is_trial, newest_first, visible
 
 TOOLS = (claude, codex, copilot)
 TIDIES = (claude, codex)
@@ -313,6 +313,8 @@ def _fields(session: Session, known: Context) -> dict:
         "pid": session.pid,
         **about(session, known),
         "asks": word(session, _told(session, known)),
+        "trial": is_trial(session),
+        **({"waits": False} if is_trial(session) else {}),
     }
 
 
@@ -414,6 +416,8 @@ def _busy_claude(session: Session) -> bool:
 
 def report(sessions: list[Session], now: float, width: int, known: Context | None = None) -> str:
     known = known or Context({}, {}, None, [])
+    trials = [visible(session.name) or "?" for session in sessions if is_trial(session) and waits(session, _told(session, known))]
+    sessions = [session for session in sessions if not (is_trial(session) and waits(session, _told(session, known)))]
     asks = [word(session, _told(session, known)) for session in sessions]
     rows = [
         (Group.WAITING.value if said == ASKS_YOU else GUESSES if said else session.group.value, age(session.since, now), *map(visible, (session.tool, session.name, session.folder, text_of(session))))
@@ -433,6 +437,8 @@ def report(sessions: list[Session], now: float, width: int, known: Context | Non
         ]
         if lines:
             blocks.append("\n".join([title, *lines]))
+    if trials:
+        blocks.append(f"{len(trials)} trial session{' waits' if len(trials) == 1 else 's wait'}: {', '.join(trials)}. A trial asks nothing of you.")
     return "\n\n".join(blocks)
 
 

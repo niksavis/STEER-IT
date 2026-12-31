@@ -285,7 +285,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         found = known.read(shown, goals.asks_again())
         listing = [*shown, *failed]
         if view.tabs:
-            opener.mark([one for one in listing if cockpit.waits(one, known.about(one, found))])
+            opener.mark(cockpit.calls_from_its_tab(listing, lambda one: known.about(one, found)))
         view.failed = unchecked([*problems, *other_problems])
         everything = sorted([*problems, *other_problems, *notes, *found.missed], key=lambda told: told.endswith("does not exist."))
         loud = [told for told in everything if told not in notes and not told.endswith("does not exist.")]

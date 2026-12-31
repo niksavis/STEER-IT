@@ -168,13 +168,14 @@ class OtherSteerIt(unittest.TestCase):
                     self.assertIn(said, first)
                     self.assertNotIn("nobody", first.lower())
 
+    @mock.patch.object(session, "terminal_of", new=lambda _: "pts/7")
     def page(self, view: View, columns: int, rows: int) -> str:
         return " ".join(" ".join(line.text.strip("│┃ ") for line in scene.draw(view, [], crowds.NOW, columns, rows, [cockpit.Line("")], crowds.feed_of(View())).lines).split())
 
     def test_a_wait_in_a_second_steer_it_says_who_waits_and_where_and_how_to_open_it(self):
         home = str(Path.home())
         for (tool, place, attach, folder, way), here, (columns, rows), as_board in product(
-            (("claude", f"{home}/orchard/far", "1a2b3c4d", "~/orchard/far", "Open it: claude attach 1a2b3c4d"), ("claude", "/far/orchard", "", "/far/orchard", "Answer it in its own window"), ("codex", "/far/orchard", "1a2b3c4d", "/far/orchard", "Answer it in its own window")),
+            (("claude", f"{home}/orchard/far", "1a2b3c4d", "~/orchard/far", "Open it: claude attach 1a2b3c4d"), ("claude", "/far/orchard", "", "/far/orchard", "STEER-IT cannot open it. It runs in the terminal pts/7"), ("codex", "/far/orchard", "1a2b3c4d", "/far/orchard", "STEER-IT cannot open it. It runs in the terminal pts/7")),
             (Group.WORKING, Group.WAITING),
             ((170, 55), (150, 46), (120, 40), (80, 24), (80, 18)),
             (False, True),
@@ -242,13 +243,13 @@ class OtherSteerIt(unittest.TestCase):
             with self.subTest(folder=folder):
                 self.assertEqual((view.waits_elsewhere, signs.words(view), signs.tone(view)), (1, "1 waiting in another STEER-IT", cockpit.ASKED))
                 said = self.page(view, 170, 55)
-                self.assertIn("worker-12 waits in another STEER-IT. Answer it in its own window. Folder: /far.", said)
+                self.assertIn("worker-12 waits in another STEER-IT. STEER-IT cannot open it. It runs in the terminal pts/7. Folder: /far.", said)
                 self.assertIn("2 trial sessions wait: worker-13, worker-14.", said)
 
     def test_many_waits_in_a_second_steer_it_are_counted_when_they_have_no_room(self):
         view = self.view({pid: "/run/scratch" for pid in range(12, 17)}, group=Group.WAITING, place="/far")
         self.assertEqual(view.waits_elsewhere, 5)
-        self.assertIn("worker-12 waits in another STEER-IT. Answer it in its own window. Folder: /far. Also there: worker-13, worker-14, worker-15 and 1 more.", self.page(view, 170, 55))
+        self.assertIn("worker-12 waits in another STEER-IT. STEER-IT cannot open it. It runs in the terminal pts/7. Folder: /far. Also there: worker-13, worker-14, worker-15 and 1 more.", self.page(view, 170, 55))
 
     def test_a_name_and_a_folder_of_another_steer_it_are_cleaned_before_they_show(self):
         for folder in ("/run/scratch", "/tmp/scratch"):
