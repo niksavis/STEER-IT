@@ -221,6 +221,8 @@ class Pace(unittest.TestCase):
             ("[pace]\nhours_per_day = 25", "hours_per_day in [pace] is 25. Write a number from 1 to 24, for example hours_per_day = 24"),
             ("[pace]\ngoal = 1", "[pace] has no setting 'goal'. It has leads, long_from, target, hours_per_day, share, and a table for each tool: [pace.claude], [pace.codex], [pace.copilot]"),
             ("[pace.claude]\ngoal = 1", "[pace.claude] has no setting 'goal'. It has leads, long_from, target, hours_per_day, share"),
+            ("[pace]\ntarget = 1" + "0" * 400, "0.... Write a number from 1 to 100"),
+            ("[pace]\ntarget = 0x1" + "0" * 5000, "target in [pace] is a number with too many digits. Write a number from 1 to 100"),
             ("[pace]\nclaude = 1", "claude in [pace] is 1. It must be a table"),
             ("pace = 1", "pace is 1. It must be a table"),
             ("[pace", "cannot read "),
@@ -249,6 +251,32 @@ class Pace(unittest.TestCase):
         self.assertIn("\nmonth: 10.0% used, resets 2027-02-01 00:00Z; burn 0.03%/h (window average), at reset 21.6%\nat least 190 of 1900 credits; STEER-IT sees only the Copilot sessions on this machine\ntarget: 20.0%\n", printed)
         advices = printed.rstrip().splitlines()[-1].split(" | ")
         self.assertEqual([each.split(" (")[0] for each in advices], ["advice: Claude Code: one more", "Codex: one more", "Copilot: one fewer"])
+
+    def codex(self, **primary):
+        self.config("read_sessions = true\n")
+        limits = {"primary": {"used_percent": 35.0, "window_minutes": 10080, "resets_at": NOW + 84 * 3600} | primary, "secondary": {"used_percent": 40.0, "window_minutes": 300, "resets_at": NOW + 7200}}
+        path = self.folder / "codex" / "sessions" / "2027" / "01" / "15" / "rollout-a.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"timestamp": datetime.fromtimestamp(NOW - 60, UTC).isoformat(), "payload": {"rate_limits": limits}}) + "\n")
+
+    def test_a_broken_codex_window_is_left_out_and_stops_nothing(self):
+        self.snapshot("statusline", {"five_hour": window(41.0, NOW + 3600, NOW)})
+        for broken in ({"window_minutes": 10**400}, {"window_minutes": 10**14, "resets_at": 10**15}, {"resets_at": 10**400}, {"used_percent": float("nan")}, {"window_minutes": 0}, {"window_minutes": -5}):
+            with self.subTest(str(broken)[:40]):
+                self.codex(**broken)
+                printed = self.run_pace()
+                self.assertIn("\n5-hour: 40.0% used", printed)
+                self.assertNotIn("7-day", printed)
+                self.assertIn("advice: Claude Code: one more (", printed)
+
+    def test_one_reading_of_codex_is_not_called_the_start_of_the_window(self):
+        self.snapshot("statusline", {"five_hour": window(41.0, NOW + 3600, NOW)})
+        self.codex(used_percent=70.0)
+        self.assertIn("the 7-day window was at 70.0% in its first reading, after this 5-hour window began, and what a full 5-hour window costs is not measured yet", self.run_pace())
+
+    def test_a_week_that_reset_is_named_and_does_not_count(self):
+        self.snapshot("statusline", {"five_hour": window(41.0, NOW + 3600, NOW - 300), "seven_day": window(96.0, NOW - 120, NOW - 300)})
+        self.assertIn("\ntarget: 100.0% (the 7-day window reset after this 5-hour window began, so it does not count)\n", self.run_pace())
 
     def test_the_json_answer_holds_the_numbers(self):
         self.over_the_limit()

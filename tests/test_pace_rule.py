@@ -80,6 +80,44 @@ class Examples(unittest.TestCase):
         self.assertEqual(decide([week(20, 80, age_s=6 * HOUR + 1)], Rule(), NOW).advice, UNKNOWN)
 
 
+class OddReadings(unittest.TestCase):
+    def test_a_program_that_still_saves_an_old_percent_changes_nothing(self):
+        true = ((NOW - 1740, 40.0), (NOW - 900, 50.0), (NOW - 60, 60.0))
+        alone = decide([Window(300, 60, NOW + 2 * HOUR, NOW, true)], Rule(), NOW)
+        self.assertEqual(alone.advice, FEWER)
+        for old in ((NOW, 40.0),), ((NOW - 1000, 40.0), (NOW, 40.0)), ((NOW - 30, 0.0), (NOW, 0.0)):
+            with self.subTest(old):
+                found = decide([Window(300, 60, NOW + 2 * HOUR, NOW, tuple(sorted(true + old)))], Rule(), NOW)
+                self.assertEqual(found.advice, FEWER)
+                self.assertAlmostEqual(found.burn, alone.burn, delta=1.5)
+
+    def test_an_old_percent_of_the_week_changes_neither_its_start_nor_the_cost(self):
+        five = Window(300, 49, NOW + 1.3 * HOUR, NOW, ((NOW - 3.7 * HOUR, 0.0), (NOW - 1800, 41.9), (NOW, 49.0)))
+        true = ((NOW - 10 * HOUR, 57.0), (NOW, 64.0))
+        clean = target(five, Window(10080, 64, NOW + 115.8 * HOUR, NOW, true), Rule(), NOW)
+        for at in (NOW - 4 * HOUR, NOW - 3 * HOUR):
+            with self.subTest(at):
+                self.assertEqual(target(five, Window(10080, 64, NOW + 115.8 * HOUR, NOW, tuple(sorted((*true, (at, 20.0))))), Rule(), NOW), clean)
+
+    def test_a_percent_that_really_fell_counts_from_the_fall(self):
+        found = decide([Window(300, 30, NOW + 2 * HOUR, NOW, ((NOW - 2400, 60.0), (NOW - 1500, 10.0), (NOW, 30.0)))], Rule(), NOW)
+        self.assertEqual((found.advice, round(found.burn, 1)), (FEWER, 48.0))
+
+    def test_no_short_window_has_a_projection_in_its_first_15_minutes(self):
+        for minutes in (30, 60, 120, 300):
+            for age, used in ((420, 10.0), (840, 30.0)):
+                with self.subTest((minutes, age)):
+                    found = decide([Window(minutes, used, NOW + minutes * 60 - age, NOW, ((NOW - age, 0.0), (NOW, used)))], Rule(), NOW)
+                    self.assertEqual((found.advice, found.why), (STEADY, pace_rule.YOUNG))
+
+    def test_a_week_that_reset_no_longer_counts(self):
+        five = short(60, 10, 2)
+        for left_h, begun in ((-2 / 60, 96.0), (167, 0.0)):
+            with self.subTest(left_h):
+                found = decide([five, week(97, left_h, begun=begun, age_s=300)], Rule(), NOW, known=14.3, stop=97.5)
+                self.assertEqual((found.advice, found.target.percent, found.target.renewed), (MORE, 100.0, True) if left_h < 0 else (STEADY, 100.0, True))
+
+
 class SharedReadings(unittest.TestCase):
     def test_each_case_of_the_kit_gives_its_advice_or_a_named_difference(self):
         kit = json.loads(KIT.read_text(encoding="utf-8"))
@@ -123,7 +161,7 @@ class TheLostWindow(unittest.TestCase):
 
 class Targets(unittest.TestCase):
     def test_a_cost_that_is_not_measured_and_not_known_does_not_count(self):
-        goal = target(short(20, 10, 2), week(61, 80, begun=60), Rule())
+        goal = target(short(20, 10, 2), week(61, 80, begun=60), Rule(), NOW)
         self.assertEqual((goal.percent, goal.begun, goal.price), (100.0, 60.0, None))
 
     def test_the_settings_change_the_target(self):
@@ -133,7 +171,7 @@ class Targets(unittest.TestCase):
             (Rule(share="even"), 40 / (83 / 5) / 10 * 100), (Rule(share="even", hours_per_day=12), 40 / (83 / 10) / 10 * 100),
         ):
             with self.subTest(rule):
-                self.assertAlmostEqual(target(five, seven, rule, known=10.0).percent, expected)
+                self.assertAlmostEqual(target(five, seven, rule, NOW, known=10.0).percent, expected)
 
     def test_a_long_window_that_leads_is_judged_alone(self):
         found = decide([short(80, 40, 2), Window(10080, 35, NOW + 84 * HOUR, NOW)], Rule(leads="long"), NOW)
@@ -143,7 +181,7 @@ class Targets(unittest.TestCase):
     def test_the_last_window_of_the_week_gets_all_that_is_left(self):
         for share in ("slide", "even", "full"):
             with self.subTest(share):
-                self.assertAlmostEqual(target(short(10, 5, 4), week(96, 4, begun=95), Rule(share=share), known=10.0).percent, 50.0)
+                self.assertAlmostEqual(target(short(10, 5, 4), week(96, 4, begun=95), Rule(share=share), NOW, known=10.0).percent, 50.0)
 
 
 class Ends(unittest.TestCase):

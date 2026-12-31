@@ -37,7 +37,7 @@ def line(moment: int | None = None) -> tuple[str, bool]:
     today = pace._today(seven, moment, stored)
     binds = used >= pace._guard(settings) or stored is not None
     over = pace._weekly_advice(used, today if binds else None) == "close idle"
-    return f"{pace._today_line(today)}; today's stop is {'reached' if over else 'not reached'} ({RUN_PACE})", over
+    return f"{pace._today_line(today)}; new orders are {'refused' if over else 'not refused'} ({RUN_PACE})", over
 
 
 def gate(workspace: Path, repo: str, purpose: str | None, purpose_record: str, moment: int | None = None, ledger: goal.Open = goal.Ledger, scan: goal.Scan | None = None) -> tuple[str, str]:

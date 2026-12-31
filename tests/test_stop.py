@@ -55,9 +55,16 @@ class Stop(unittest.TestCase):
         self.assertFalse(over)
         self.assertTrue(found.startswith("seven_day today: used 1.0 since "))
         self.assertIn("stop at 100.0% (owner 18:00 UTC; budget stop ", found)
-        self.assertTrue(found.endswith("; today's stop is not reached (run steer pace)"))
+        self.assertTrue(found.endswith("; new orders are not refused (run steer pace)"))
         self.assertEqual(stop.limits("one PR", found), f"one PR; {found}")
         self.assertEqual(stop.limits("one PR", found, "relayed"), f"one PR; {found}; relayed")
+
+    def test_the_line_says_what_happens_to_an_order_and_contradicts_nothing(self):
+        self.snapshot(seven=96.0)
+        self.owner_stop(100.0)
+        found, over = stop.line(NOW)
+        self.assertTrue(over)
+        self.assertTrue(found.endswith(", under today's stop; new orders are refused (run steer pace)"))
 
     def test_an_unknown_stop_is_named(self):
         self.assertEqual(stop.line(NOW), ("today's stop unknown (no fresh usage snapshot); run steer pace", False))
@@ -71,7 +78,7 @@ class Stop(unittest.TestCase):
         with self.assertRaisesRegex(SourceError, r"^steer send --order refuses a new order: seven_day is at or over today's stop \(seven_day today: .*\)\. Run steer pace; only the repair"):
             self.gate()
         found, exempt = self.gate("repair", "plum-4")
-        self.assertTrue(found.endswith("; today's stop is reached (run steer pace)"))
+        self.assertTrue(found.endswith("; new orders are refused (run steer pace)"))
         self.assertEqual(exempt.splitlines()[0], f"[exempt {DAY} orchard repair plum-4]")
 
     def test_under_the_stop_a_goal_of_today_passes_without_a_note(self):

@@ -1,5 +1,4 @@
 import json
-import math
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 
@@ -9,6 +8,7 @@ from steer_it.session import TOOLS, OnlyPerson, SourceError, state_folder
 
 COSTS = "pace-cost.json"
 DEAREST = 10_000
+LONGEST = 366 * 24 * 60
 MONTH = 28 * 24 * 60
 SAVE_FIRST = "save now, then finish in small steps"
 ONE_STAYS = "a worker stops when its item is saved, and at least one goes on; one that works alone goes on without helpers"
@@ -102,7 +102,7 @@ def _copilot(moment: int, settings: dict) -> Usage | None:
 
 def _sound(minutes: int, window: dict, moment: int) -> bool:
     values = [window["used_percentage"], window["resets_at"], window["read_at"]]
-    return minutes > 0 and all(math.isfinite(value) for value in values) and values[2] <= moment + pace.FRESH_S and values[2] < values[1] <= values[2] + minutes * 60 + pace.FRESH_S
+    return 0 < minutes <= LONGEST and all(pace._number(value) for value in values) and values[2] <= moment + pace.FRESH_S and values[2] < values[1] <= values[2] + minutes * 60 + pace.FRESH_S
 
 
 def _window(minutes: int, raw: dict) -> Window:
@@ -169,7 +169,10 @@ def _target(goal: Target, short: Window | None, long: Window | None, rule: pace_
     if short is None or long is None or goal.begun is None:
         return [shown]
     label, of = _label(long.minutes), _label(short.minutes)
-    begun = f"the {label} window was at {goal.begun:.1f}% when this {of} window began"
+    if goal.renewed:
+        return [f"{shown} (the {label} window reset after this {of} window began, so it does not count)"]
+    known = any(at <= short.start for at, _ in long.rising)
+    begun = f"the {label} window was at {goal.begun:.1f}% " + (f"when this {of} window began" if known else f"in its first reading, after this {of} window began")
     if goal.full is None or goal.even is None:
         under = goal.begun < rule.long_from
         return [f"{shown} ({begun}, " + (f"under {rule.long_from:g}%, so it does not count)" if under else f"and what a full {of} window costs is not measured yet, so it does not count yet)")]
