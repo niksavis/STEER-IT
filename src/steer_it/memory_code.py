@@ -115,11 +115,11 @@ def check(path: str, data: bytes, known: Known) -> Checked:
         left_out += less + (name != piece.name)
         if name or any(held):
             kept.append(Kept(piece.kind, name, piece.first, piece.last, title, "\n".join(held), piece.is_whole and not less))
-    return Checked(path, tuple(kept), left_out, tuple(sorted(_used_in(kept, judge.needs) if left_out else judge.needs)))
+    return Checked(path, tuple(kept), left_out, tuple(sorted(_used_in(path, kept, judge.needs) if left_out else judge.needs)))
 
 
-def _used_in(kept: list[Kept], needs: set[str]) -> set[str]:
-    text = unicodedata.normalize("NFKC", "\n".join(f"{one.title}\n{one.text}" for one in kept)).lower()
+def _used_in(path: str, kept: list[Kept], needs: set[str]) -> set[str]:
+    text = unicodedata.normalize("NFKC", "\n".join((path, *(f"{one.title}\n{one.text}" for one in kept)))).lower()
     return {need for need in needs if (word := need.partition(" ")[2].lower()) in text or need.startswith(memory_door.A_WORD) and word[:-1] in text}
 
 

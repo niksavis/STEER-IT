@@ -259,8 +259,47 @@ class Changes(Indexed):
             self.write("pick.py", PICK + "\n\nsteps = 9\n")
             return real(*given)
 
-        with mock.patch.object(memory_index, "_searched", side_effect=later):
-            self.assertIn("1 files changed during", self.code("ladder", "shed")["unreadable"][0]["why"])
+        for warm in (0, 50_000_000_000):
+            self.write("pick.py", PICK)
+            with self.subTest(warm), mock.patch.object(memory_index, "STILL_WARM", warm), mock.patch.object(memory_index, "_searched", side_effect=later):
+                self.assertIn("1 files changed during", self.code("ladder", "shed")["unreadable"][0]["why"])
+
+    def test_a_left_out_line_of_one_worktree_is_judged_again_after_its_commit_only(self):
+        lane = self.lane()
+        for top in (lane, self.top):
+            self.write("tests/shed.py", "acorns = 2\nladder = Zorbling\n", top)
+        self.write("press.py", "class Zorbling:\n    size = 3\n")
+        self.ids("ladder")
+        self.commit(lane)
+        self.at(lane, "ladder")
+        self.commit()
+        self.assertIn("tests/shed.py:1-2", self.ids("zorbling"))
+        self.assertNotIn("tests/shed.py:1-2", [hit["id"] for hit in self.at(lane, "zorbling")["hits"]])
+
+    def test_a_build_that_stopped_on_another_branch_leaves_no_verdict_without_its_word(self):
+        self.ids("ladder")
+        self.git("-C", str(self.top), "checkout", "-q", "-b", "side")
+        self.write("hosts.md", "The store is quince.orchard.se\n")
+        self.commit()
+        for number in range(3):
+            self.write(f"store{number}.py", f"def store{number}():\n    return 'quince.orchard.se'\n")
+        real, stops = memory_index._written, iter((False, False, True))
+
+        def stopped(base):
+            if next(stops, True):
+                raise KeyboardInterrupt
+            return real(base)
+
+        with mock.patch.object(memory_index, "BATCH", 2), mock.patch.object(memory_index, "_written", side_effect=stopped), self.assertRaises(KeyboardInterrupt):
+            self.code("ladder")
+        self.git("-C", str(self.top), "symbolic-ref", "HEAD", "refs/heads/" + self.main)
+        self.git("-C", str(self.top), "rm", "-q", "--cached", "hosts.md")
+        (self.top / "hosts.md").unlink()
+        self.assertNotIn("quince.orchard", json.dumps(self.code("quince", "store0", "store1", "store2")["hits"]))
+
+    @property
+    def main(self):
+        return next(name for name in ("main", "master") if (self.top / ".git" / "refs" / "heads" / name).exists())
 
 
 class MadeAgain(Indexed):
@@ -396,6 +435,18 @@ class Private(Indexed):
         with mock.patch.object(memory_code, "check_all", side_effect=AssertionError):
             self.ids("ladder")
 
+    def test_a_path_whose_known_word_is_gone_leaves_the_file(self):
+        self.write("notes.md", "The Zorblatt press\n")
+        self.git("-C", str(self.top), "commit", "-q", "-m", "press")
+        self.write("tests/Zorblatt/all.txt", f"{PRIVATE}\n")
+        self.git("-C", str(self.top), "commit", "-q", "-m", "all")
+        self.ids("ladder")
+        self.assertIn(b"Zorblatt/all.txt", self.index.read_bytes())
+        self.write("notes.md", "The old press\n")
+        self.git("-C", str(self.top), "commit", "-q", "-m", "press", "--", "notes.md")
+        self.ids("ladder")
+        self.nowhere("zorblatt")
+
     def test_only_tracked_plain_files_outside_private_folders_are_read(self):
         (self.top / "loose.py").write_text("ladder_loose = 1\n")
         for name in (".env.sample", ".basicly-local/note.md", ".orchestrator/note.md", ".ENV.yaml", ".basicly/ledger/day.json", "inner/.basicly/ledger/day.json", "photo.bin", "package-lock.json", "pnpm-lock.yaml"):
@@ -463,6 +514,18 @@ class CodexAndCopilot(Indexed):
                 self.assertEqual([hit["id"] for hit in answer["hits"]], ["pick.py:12-15"])
                 self.assertIn("1 files changed", answer["unreadable"][0]["why"])
         self.assertEqual(self.index.read_bytes(), before)
+
+    def test_a_line_that_was_left_out_before_the_commit_is_named_as_changed(self):
+        self.write("press.py", "class Zorbling:\n    size = 3\n")
+        self.ids("zorbling")
+        self.git("-C", str(self.top), "commit", "-q", "-m", "press")
+        for variable in facts.CODEX_OR_COPILOT:
+            with self.subTest(variable), mock.patch.dict(os.environ, {variable: "1"}):
+                self.assertIn("1 files changed", self.code("zorbling", "ladder")["unreadable"][0]["why"])
+        self.ids("ladder")
+        for variable in facts.CODEX_OR_COPILOT:
+            with self.subTest(variable), mock.patch.dict(os.environ, {variable: "1"}):
+                self.assertEqual([hit["id"] for hit in self.code("zorbling")["hits"]], ["press.py:1-2"])
 
 
 class ManyFiles(Indexed):

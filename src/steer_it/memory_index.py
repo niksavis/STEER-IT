@@ -164,7 +164,7 @@ def _searched(folder: Path, project: Project, files: list[_File], wanted: list[s
         if closed and base.execute("SELECT rules FROM made").fetchone() != (_rules(),):
             raise NotThere(OLD_INDEX)
         now = _now(project.top)
-        looked = _looked(base, now, files, _for_reading)
+        looked = _looked(base, now, _as_now(files), lambda held, is_here: held.again in ("", now.tree))
         if closed and looked.new and not looked.held and not looked.moved:
             raise NotThere(NO_INDEX)
         held = looked.held | {file.path: content for file, content in looked.moved}
@@ -386,8 +386,10 @@ def _fill(base: sqlite3.Connection, project: Project, files: list[_File]) -> Non
     is_moved = base.execute("SELECT tree FROM seen WHERE checkout = ?", (now.here,)).fetchone() != (now.tree,)
     looked = _looked(base, now, files, lambda held, is_here: now.takes(held) if not is_here else held.again in ("", now.tree) and not (is_moved and now.lacks(held.needs)))
     gone = _gone(base, now, files)
-    if looked.moved or gone:
+    if looked.moved or gone or is_moved:
         with _written(base):
+            if is_moved:
+                base.execute("DELETE FROM seen WHERE checkout = ?", (now.here,))
             base.executemany("DELETE FROM place WHERE rowid = ?", gone)
             for file, content in looked.moved:
                 _put(base, now.here, file, content)
@@ -425,11 +427,13 @@ def _checked(project: Project, now: _Now, new: list[tuple[_File, bytes]]) -> Ite
         yield file, data, one
 
 
-def _for_reading(held: _Verdict, is_here: bool) -> bool:
-    return True
+def _as_now(files: list[_File]) -> Iterator[_File]:
+    for file in files:
+        with contextlib.suppress(OSError):
+            yield _File(file.path, file.place, _mark(os.lstat(file.place)))
 
 
-def _looked(base: sqlite3.Connection, now: _Now, files: list[_File], takes: Callable[[_Verdict, bool], bool]) -> _Looked:
+def _looked(base: sqlite3.Connection, now: _Now, files: Iterable[_File], takes: Callable[[_Verdict, bool], bool]) -> _Looked:
     columns = "content.id, content.tree, content.again, content.left_out > 0, content.needs"
     rows = [(path, mark, _Verdict(*held)) for path, mark, *held in base.execute(f"SELECT place.path, place.mark, {columns} FROM place JOIN content ON content.id = place.content WHERE place.checkout = ?", (now.here,)).fetchall()]
     fresh = [(path, mark, held.content) for path, mark, held in rows if takes(held, True)]
@@ -475,9 +479,9 @@ def _named(path: str, data: bytes) -> bytes:
 def _content(base: sqlite3.Connection, name: bytes, one: Checked, tree: str, again: str) -> int:
     pieces = [(piece.kind, piece.name, piece.first, piece.last, piece.is_whole, piece.title, piece.text) for piece in one.pieces]
     verdict = (bool(one.path), one.left_out, "\n".join(one.needs))
-    for content, *held in base.execute("SELECT id, is_shown, left_out, needs FROM content WHERE name = ?", (name,)).fetchall():
+    for content, *held in base.execute("SELECT id, is_shown, left_out, needs FROM content WHERE name = ? AND again = ?", (name, again)).fetchall():
         if tuple(held) == verdict and pieces == base.execute("SELECT piece.kind, piece.name, first, last, is_whole, title, text FROM piece JOIN words ON words.rowid = piece.id WHERE content = ? ORDER BY piece.id", (content,)).fetchall():
-            base.execute("UPDATE content SET tree = ?, again = ? WHERE id = ?", (tree, again, content))
+            base.execute("UPDATE content SET tree = ? WHERE id = ?", (tree, content))
             return content
     content = base.execute("INSERT INTO content (name, is_shown, left_out, needs, tree, again) VALUES (?, ?, ?, ?, ?, ?)", (name, *verdict, tree, again)).lastrowid
     for *piece, title, text in pieces:
