@@ -138,7 +138,7 @@ Each but `read` without a name and `press` prints one line of JSON: `version`, `
 
 You can run them in a terminal of your own, and so can the Orchestrator that STEER-IT knows. The Overseer that STEER-IT started can only `read`. Every other session is refused, and Codex and Copilot too.
 
-- **You go first.** `send` and `close NAME` are refused while you have that tab in front.
+- **You go first.** `send` and `close NAME` are refused while you have that tab in front. This also holds when you open it at the last moment: then nothing presses Enter and nothing closes, even when you leave the tab again. The answer of `send` then says `typed` with the reason, and the text stands in the input with the words that you added. One case is left: when tmux takes all your keys at once after a standstill, for example of a slow connection, and these keys open the tab, type and leave it again, the Enter can still come. STEER-IT counts the openings with two hooks in its own tmux server. It sets nothing in a tmux of yours.
 - **Questions stay with you.** `send` is refused at a question, a permission prompt or a menu, while the input holds text or a stashed draft, and while the session works or waits. Nothing presses Enter when the session stops being idle after the text was typed. The answer then says `typed`, and the text stands in the input.
 - **The text says who wrote it.** A text of the Orchestrator begins with the words that it is not from you. A text is one line of at most 2000 characters. It cannot begin with `/`, `!`, `#`, `@` or `&`, so it starts no command of the session.
 - **No text is lost.** `close NAME` is refused while the input holds text or a stashed draft.
