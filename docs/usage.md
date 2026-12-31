@@ -128,13 +128,14 @@ An agent can use the tabs of STEER-IT with these commands, without keys and with
 | `steer cockpit open` | Starts the cockpit with its tabs, without a terminal. When a cockpit runs already, nothing changes. |
 | `steer cockpit open NAME` | Opens a running background session of Claude Code in a tab, behind the page that shows. |
 | `steer cockpit read` | Gives the lines and the state of the page that the cockpit shows now. |
+| `steer cockpit read --page PAGE --size COLUMNSxROWS` | Prints the cards, the board or the goals at this size. The open cockpit does not change. See [print a page at a size](#print-a-page-at-a-size). |
 | `steer cockpit press KEY` | Presses one key of the cockpit. |
 | `steer cockpit read NAME` | Gives the lines that the tab shows now. `input_free` says if the input is empty and no question stands there. |
 | `steer cockpit send NAME TEXT` | Types one line into the tab and presses Enter. |
 | `steer cockpit close NAME` | Closes the tab. The session runs on. |
 | `steer cockpit close` | Ends the cockpit. The Orchestrator can only end one that an agent opened. |
 
-Each but `read` without a name and `press` prints one line of JSON: `version`, `action`, `name`, `done`, and after a refusal `code` and `reason`. `open` also gives `changed`, and `read NAME` gives `lines`, `input_free` and `input_missing`. The exit code is 1 after a refusal.
+Each but `press` and `read` without a name prints one line of JSON: `version`, `action`, `name`, `done`, and after a refusal `code` and `reason`. `open` also gives `changed`, and `read NAME` gives `lines`, `input_free` and `input_missing`. The exit code is 1 after a refusal.
 
 You can run them in a terminal of your own, and so can the Orchestrator that STEER-IT knows. The Overseer that STEER-IT started can only `read`. Every other session is refused, and Codex and Copilot too.
 
@@ -152,7 +153,7 @@ A cockpit that an agent opened does not count as yours, so your approvals do not
 
 #### Read the page and press a key
 
-`steer cockpit read` and `steer cockpit press KEY` work only in a cockpit that an agent started, and only while no terminal shows it. In your own cockpit both are refused, for everyone. The Orchestrator can run both. The Overseer can only read.
+`steer cockpit read` without `--page` and `steer cockpit press KEY` work only in a cockpit that an agent started, and only while no terminal shows it. In your own cockpit both are refused, for everyone. The Orchestrator can run both. The Overseer can only read.
 
 `read` gives `screen`, which is the same as in `steer cockpit state`, and `lines`, the text of the page from top to bottom. Text that looks like a secret is hidden. `lines` is `null`, and `lines_missing` says why, while a box or a question is open, on the page of your tasks, beside a session in a tab, and on the screen of a Codex or Copilot session. The page shows the number of your open tasks and, at the session that asked, the words `a task for the person`, but not their text. The text of a permission request of Claude Code does not show in the list or the cards either, the same as in `steer needs --json`. A call that STEER-IT itself holds shows, the same as in `steer prompts --json`.
 
@@ -172,6 +173,30 @@ The list `actions` of the state also names a `press` whose screen did not open, 
 Both print one line of JSON after the page is drawn: `version`, `action`, `screen`, `code`, `wait` and `reason`, and `press` also gives `key` and `changed`. After a refusal, `refused` is one of the words in [the table of JSON answers](#control-steer-it-from-a-program), and `next` is the command that helps or `only a person`. The exit code is 1 after a refusal.
 
 An agent cannot read these parts with a command, because they belong to you: the texts of your tasks and answers, a question in the cockpit, a session that stands beside the list, and the live screen of a Codex or Copilot session.
+
+#### Print a page at a size
+
+`steer cockpit read --page board --size 200x50` draws a page new, from the same sources as the cockpit, and prints its lines. It does not ask the open cockpit. So your cockpit keeps its page, its selected session and the text that you type, and the command also works while you are in the tab of a session or while no cockpit runs. It needs both options and no name.
+
+| Page | What it shows | Smallest size |
+| --- | --- | --- |
+| `cards` | The front page | 150x46 |
+| `board` | The board of the sessions | 150x34 |
+| `goals` | The goals and tasks of the workspace of this folder | 72x18 |
+
+The largest size is 500x300. With another page or size, the command names the pages and sizes that it takes and draws nothing.
+
+You can run it in a terminal, and so can the Orchestrator and the Overseer that STEER-IT started. Every other session is refused, and Codex and Copilot too.
+
+It prints one line of JSON: `version`, `action`, `page`, `size` with `columns` and `rows`, `lines`, `notes`, `code`, `wait`, `reason`, `refused` and `next`. `notes` says what STEER-IT could not read or left out. `lines` is `null` after a refusal, and the exit code is then 1.
+
+The page can differ from the one on your screen:
+
+- It shows the page as it opens, without your selection, an open box or a scrolled list.
+- It leaves out the list of changes, because with that list on, the cockpit shows the list in place of the page.
+- It leaves out the line with the number of your open tasks.
+- Text that looks like a secret is hidden, and the text of a permission request does not show, the same as in `read` without `--page`.
+- It does not name the tab of a Codex session.
 
 ### Open a session
 

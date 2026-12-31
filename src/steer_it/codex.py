@@ -32,9 +32,10 @@ THREAD = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 PROFILES = {SANDBOX: ":workspace", READ: ":read-only"}
 
 
-def read() -> list[Session]:
+def read(only_reads: bool = False) -> list[Session]:
     running = _running()
-    _note_boxes(running)
+    if not only_reads:
+        _note_boxes(running)
     threads = Counter(running.values())
     reads = consent.read_sessions()
     sessions = [

@@ -59,6 +59,10 @@ def _asked() -> tuple[dict | None, str | None]:
     return None, cockpit_words.WORDS[code]
 
 
+def without_secrets(lines: list[str]) -> list[str]:
+    return [delivery.COLOR.sub("", each).rstrip() for each in tab_screen.safe("\n".join(lines))]
+
+
 def picture(view: cockpit.View, page: str, box: str | None, mouse: bool, columns: int, rows: int, part: dict | None = None, for_you: int = 0) -> dict:
     row = view.selected()
     return {
@@ -208,7 +212,7 @@ class Listener:
             return {"screen": latest.screen}
         if code := self.shut():
             return {"code": code}
-        return {"screen": latest.screen, "lines": None if latest.lines is None else [delivery.COLOR.sub("", each).rstrip() for each in tab_screen.safe("\n".join(latest.lines))]}
+        return {"screen": latest.screen, "lines": None if latest.lines is None else without_secrets(latest.lines)}
 
     def _act(self, asked: Asked, process: tuple[int, int] | None) -> dict:
         answer = self.limits.refuses(process, time.monotonic()) or self.actions.ask(asked)

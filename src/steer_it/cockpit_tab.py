@@ -56,7 +56,7 @@ def _told(action: str, name: str | None, act: Callable[[], dict], may: Callable[
     code = reason = None
     found: dict = {}
     try:
-        _allowed(may)
+        allowed(may)
         found = act()
     except Refused as refusal:
         code, reason = refusal.code, str(refusal)
@@ -71,7 +71,7 @@ def _told(action: str, name: str | None, act: Callable[[], dict], may: Callable[
     return 1 if code else 0
 
 
-def _allowed(may: Callable[..., bool]) -> None:
+def allowed(may: Callable[..., bool]) -> None:
     who = caller.find()
     if who.codex_or_copilot:
         raise Refused(words.CODEX)

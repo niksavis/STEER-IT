@@ -295,7 +295,6 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         for one in opener.detached(shown, collected_at):
             if (one.name or one.id) not in starter.stopped:
                 starter.told = f"{visible(one.name or one.id or 'a session')} still runs in the background; x stops it"
-        view.titles = {str(entry["id"]): str(entry.get("title") or "").removeprefix(RECORD_PREFIX).strip() for entry in known.claims.records or []}
         if sought and (known_again := cockpit_load.find(sought, keys)):
             view.wanted, sought = known_again, ""
         if seen_before:
@@ -305,17 +304,16 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             for viewed in looked_at | looks_at:
                 view.look(viewed)
             looked_at = looks_at
-        view.update(
+        fill(
+            view,
+            known,
+            found,
             listing,
             keys + cockpit.identities(listing[len(listed) :]),
+            starter.workspace,
             lambda one: one.tab_name if view.tabs and one.tool == "codex" and not one.folder and engine.WINDOW_ID.fullmatch(one.tab) else needs.project_of(one, found),
-            lambda one: known.about(one, found),
             lambda one: calls.get(one.id or "", []) + [history[prompt_id] for prompt_id in open_prompts.get(one.id or "", []) if prompt_id in history],
-            goal_page.aims(found.aims, known.standing.result.history, starter.workspace.name if starter.workspace else ""),
         )
-        view.no_goal = known.standing.result.words
-        view.unread = known.claims.unread() or known.claims.failed()
-        view.progress, view.tracked = known.progress.result, known.tracked
         if not view.unread and (titled := {row.key: title for row in view.rows if (title := team.task(view, row)[1]) and not team.MANY.fullmatch(title)}) != view.known:
             view.known = titled
             kept.keep_titles(titled)
@@ -1065,18 +1063,31 @@ def _opened(
     if goals.open:
         if not (root := starter.workspace):
             return openings.without_goals(f"The goals need a workspace, a folder that holds {resolver.FILE}. Run steer there.", team.back(view)), [("Esc", team.back(view)), cockpit.for_you(view), ("s", "new session")]
-        places = needs.blocks(root, found.aims, known.claims.records or [], known.claims.silent or ())
-        unread = TRACKER_NOT_READ if known.claims.silent is None else openings.READING if known.claims.records is None else ""
-        standing = known.standing.result
-        page = goal_page.Page(standing, goal_page.rows(standing.history, root.name, [name for name, *_ in places]), known.progress.result, found.aims, known.goals.agreed)
         entered = goals.entered
-        return goals.opened(page, places, view, time.time(), unread), _goal_bar("list of goals" if entered else team.back(view), bool(entered), goal_form.keys(goals.chosen), cockpit.for_you(view), columns)
+        return open_goals(goals, view, known, found, root), _goal_bar("list of goals" if entered else team.back(view), bool(entered), goal_form.keys(goals.chosen), cockpit.for_you(view), columns)
     if docking:
         return openings.docked(row, typing, team.back(view)), TYPING_BAR if typing else team.keys(view, True)
     if reading and row is not None:
         way = view.way_of(row.session)
         return openings.screen_of(row, bool(way and way.hosted), partial(opener.screen_of, row.session), team.back(view)), team.keys(view, True)
     return None, team.front_keys(view)
+
+
+def fill(view: cockpit.View, known: "Known", found: needs.Context, sessions: list[Session], keys: list[cockpit.Key], root: Path | None, project_of: Callable[[Session], str], prompts_of: Callable[[Session], list[dict]]) -> None:
+    standing = known.standing.result
+    view.titles = {str(entry["id"]): str(entry.get("title") or "").removeprefix(RECORD_PREFIX).strip() for entry in known.claims.records or []}
+    view.update(sessions, keys, project_of, lambda one: known.about(one, found), prompts_of, goal_page.aims(found.aims, standing.history, root.name if root else ""))
+    view.no_goal = standing.words
+    view.unread = known.claims.unread() or known.claims.failed()
+    view.progress, view.tracked = known.progress.result, known.tracked
+
+
+def open_goals(goals: openings.Goals, view: cockpit.View, known: "Known", found: needs.Context, root: Path) -> scene.Opened:
+    places = needs.blocks(root, found.aims, known.claims.records or [], known.claims.silent or ())
+    unread = TRACKER_NOT_READ if known.claims.silent is None else openings.READING if known.claims.records is None else ""
+    standing = known.standing.result
+    page = goal_page.Page(standing, goal_page.rows(standing.history, root.name, [name for name, *_ in places]), known.progress.result, found.aims, known.goals.agreed)
+    return goals.opened(page, places, view, time.time(), unread)
 
 
 def _paint(lines: list[cockpit.Line], columns: int, rows: int, colour: bool, drawn: list[str]) -> list[str]:
@@ -1643,12 +1654,13 @@ class Starter:
 
 
 class Known:
-    def __init__(self) -> None:
+    def __init__(self, only_reads: bool = False) -> None:
+        self.only_reads = only_reads
         self.read_at = 0.0
         self.result: needs.Context | None = None
         self.claims = Claims()
         self.goals = Goals()
-        self.standing = Standing()
+        self.standing = Standing(only_reads)
         self.progress = Progresses()
         self.goals_unread = False
         self.tracked = True
@@ -1672,7 +1684,7 @@ class Known:
             self.stamps, self.saved = now, as_saved()
         self.told = still_open(self.saved)
         if (changed := stamp()) != self.asked_stamp:
-            self.asked_stamp, self.asked, self.with_a_task = changed, open_by(), with_a_task()
+            self.asked_stamp, self.asked, self.with_a_task = changed, open_by(moves=not self.only_reads), with_a_task()
         self.claims.live = {name for one in sessions if one.group is not Group.STOPPED for name in (one.name, one.id) if name}
         self.claims.refresh()
         if self.claims.records is not None and led is not None:
@@ -1683,6 +1695,15 @@ class Known:
         self.goals_unread = led is None and self.result.projects is not None
         reading = [GOALS_NOT_READ] if self.goals_unread else []
         return replace(self.result, told=self.told, record=record, aims=aims, held=held, worked=self.claims.worked, missed=[*self.result.missed, *reading, *unled, *missed])
+
+    def whole(self, sessions: list[Session], within: float) -> needs.Context:
+        until = time.monotonic() + within
+        for _ in range(2):
+            self.read(sessions)
+            for each in (self.goals, self.standing, self.claims, self.progress):
+                if each.reading is not None:
+                    each.reading.join(max(until - time.monotonic(), 0))
+        return self.read(sessions)
 
     def about(self, session: Session, found: needs.Context) -> dict:
         told = needs.about(session, found)
@@ -1745,8 +1766,9 @@ class Goals(Beside):
 class Standing(Beside):
     every = CONTEXT_EVERY
 
-    def __init__(self) -> None:
+    def __init__(self, only_reads: bool = False) -> None:
         super().__init__()
+        self.only_reads = only_reads
         self.result = goal_page.Found()
         self.notes: list[dict] | None = None
         self.again = False
@@ -1760,7 +1782,7 @@ class Standing(Beside):
     def _read(self) -> None:
         workspace = needs.workspace_of(Path.cwd())
         root = needs.tracked(workspace, below=False)
-        kept = goal_yes.finish(root) if root else goal_yes.waiting(workspace) if workspace else []
+        kept = goal_yes.finish(root) if root and not self.only_reads else goal_yes.waiting(root or workspace) if workspace else []
         if root is None and not kept and not self.notes:
             self.result = goal_page.Found(goal_records.History())
             return
