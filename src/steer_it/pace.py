@@ -14,10 +14,8 @@ WINDOWS = {"five_hour": "5-hour", "seven_day": "7-day"}
 FRESH_S = 600
 HOUR_S = 3600
 FIVE_HOURS_S = 5 * HOUR_S
-CLOSE_USED = 95.0
 DAY_S = 24 * HOUR_S
 GUARD_FROM = 50.0
-HOLD_MARGIN = 2.0
 SEVEN_DAYS_S = weekly_reset.WEEK_S
 LENGTHS = {"five_hour": FIVE_HOURS_S, "seven_day": SEVEN_DAYS_S}
 ACTIVE_SPAN_S = 3 * HOUR_S
@@ -153,39 +151,14 @@ def _span(seconds: float) -> str:
     return f"{hours}h{minutes:02d}m"
 
 
-def _today(window: dict, moment: int, stored: tuple[float, str] | None) -> dict | None:
+def _today(window: dict, moment: int) -> tuple[float, str] | None:
     used, resets, readings = float(window["used_percentage"]), float(window["resets_at"]), window["readings"]
     if resets <= moment or not readings:
         return None
     midnight = moment - moment % DAY_S
     before = [reading for reading in readings if reading[0] <= midnight]
     at, start = before[-1] if before else readings[0]
-    since = "00:00 UTC" if at <= midnight else f"{datetime.fromtimestamp(at, UTC):%H:%M} UTC, the first reading"
-    budget = (100.0 - used) * DAY_S / (resets - moment)
-    stop, source = stored or (start + budget, "budget")
-    return {"start": start, "since": since, "used": used - start, "budget": budget, "computed": start + budget, "stop": stop, "source": source}
-
-
-def _weekly_advice(used: float, today: dict | None) -> str:
-    if used >= CLOSE_USED or (today is not None and used >= today["stop"]):
-        return "close idle"
-    if today is not None and used >= today["stop"] - HOLD_MARGIN:
-        return "hold"
-    return "start"
-
-
-def _today_line(today: dict | None) -> str:
-    if today is None:
-        return "seven_day today: unknown (the window reset and has no reading yet)"
-    if today["source"] == "budget":
-        source, noun, over = "budget stop", "daily budget", today["used"] > today["budget"]
-    else:
-        source, noun = f"{today['source']}; budget stop {today['computed']:.1f}%", "today's stop"
-        over = today["start"] + today["used"] > today["stop"]
-    return (
-        f"seven_day today: used {today['used']:.1f} since {today['since']}, budget {today['budget']:.1f}/day "
-        f"((100 - used) / days to reset), stop at {today['stop']:.1f}% ({source}), {'over' if over else 'under'} {noun}"
-    )
+    return used - start, "00:00 UTC" if at <= midnight else f"{datetime.fromtimestamp(at, UTC):%H:%M} UTC, the first reading"
 
 
 def _found(moment: int, ended: int | None = None) -> tuple[dict[str, dict], str]:
