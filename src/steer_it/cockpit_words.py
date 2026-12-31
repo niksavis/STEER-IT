@@ -8,6 +8,7 @@ NO_LIST, NO_TABS, NO_TMUX, CRASHED, NOT_OPEN, OTHER_FOLDERS = "no-list", "no-tab
 NO_SESSION, NO_TAB, TWO_TABS, OTHER_TAB, OPENS, IN_FRONT, NOT_FREE = "no-session", "no-tab", "two-tabs", "other-tab", "opens", "in-front", "not-free"
 BUSY, TYPED, TEXT = "busy-session", "typed", "text"
 SEEN, OF_A_PERSON, HAS_TABS, STILL_RUNS = "seen", "of-a-person", "has-tabs", "still-runs"
+NO_PAGE, NO_WORKSPACE = "no-page", "no-workspace"
 NO_TABS_HERE, STARTS, LOOKS, OLD_AGAIN = "no-tabs-here", "starts", "looks", "old-again"
 PERSONS, NO_KEY, NO_MEANING, NOT_BY_PRESS, ONLY_PERSON, NONE_CHOSEN, PRIVATE, NOT_SHOWN = "persons", "no-key", "no-meaning", "not-by-press", "only-person", "none-chosen", "private", "not-shown"
 UNSURE = rules.UNSURE
@@ -73,7 +74,9 @@ WORDS = {
     NO_TABS_HERE: "this cockpit runs without the tabs of STEER-IT, so it cannot load another version. A person closes it with q and runs steer again",
     STARTS: "busy: the cockpit starts a session now",
     LOOKS: "the cockpit still reads the version that is installed. Ask again in some seconds",
-    PERSONS: "a person opened this cockpit. steer cockpit press and steer cockpit read without a name work only in a cockpit that steer cockpit open started for an agent",
+    PERSONS: "a person opened this cockpit. steer cockpit press and steer cockpit read without a name work only in a cockpit that steer cockpit open started for an agent. This works beside every cockpit: steer cockpit read --page board --size 200x50",
+    NO_PAGE: "steer cockpit read prints a page at a size only with both --page and --size, and without a name",
+    NO_WORKSPACE: "the goals need a workspace, and this folder is in none",
     NO_KEY: "the cockpit has no key with this name",
     NO_MEANING: "the list of steer cockpit keys names no action for this key on the page that shows",
     NOT_BY_PRESS: "steer cockpit press does not do this key on the page that shows",

@@ -14,6 +14,7 @@ from steer_it.session import Group
 CALL, CALL_EDGE, FAINT, STRONG = "1;38;5;209", "38;5;209", "38;5;238", "1;39"
 LEAST, LOWEST, BOXES = 4, 8, 6
 LEAST_WORDS = 30
+LEAST_ROWS = 18
 
 
 
@@ -52,7 +53,7 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
 
 
 def fits(columns: int, rows: int) -> bool:
-    return columns >= team.SIDE_BY_SIDE and rows >= 18
+    return columns >= team.SIDE_BY_SIDE and rows >= LEAST_ROWS
 
 
 def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: Opened | None) -> Screen:
