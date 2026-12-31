@@ -263,6 +263,17 @@ def back(view: View) -> str:
     return "front page" if presses == 1 else f"{presses} times to front page"
 
 
+def stops(view: View) -> bool:
+    chosen = view.selected()
+    way = view.way_of(chosen.session) if chosen else None
+    return chosen is not None and chosen.session.group is not Group.STOPPED and not (way and way.failed)
+
+
+def front_keys(view: View) -> Bar:
+    *others, last = keys(view)
+    return [*front(view), *others, *([cockpit.STOP] if stops(view) else []), last]
+
+
 def keys(view: View, reading: bool = False) -> Bar:
     chosen = view.selected()
     way = view.way_of(chosen.session) if chosen else None

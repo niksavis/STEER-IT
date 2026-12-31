@@ -4,7 +4,7 @@ from dataclasses import replace
 from steer_it import live, team
 from steer_it.attention import NEXT, acted, enters
 from steer_it.cells import width_of
-from steer_it.cockpit import GOALS, PRESSED, TOOL_COLOURS, Row, asked, clip, for_you, kept_keys, middle
+from steer_it.cockpit import GOALS, PRESSED, STOP, TOOL_COLOURS, Bar, Row, asked, clip, for_you, kept_keys, middle
 from steer_it.frames import DIM, NAME, NEED, NOW, PICK, RULE, SOFT, TEXT, USED, WARM, WHITE, Canvas, strong
 from steer_it.lanes import Event
 from steer_it.live import Meter
@@ -486,9 +486,20 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
         if at > ends - 15:
             canvas.cap(row, min(at, ends - 3), "?", pressed="?")
             return
-    for key, text in kept_keys(keys, ends - 15 - at, 5):
+    for key, text in _with_stop(keys, ends - 15 - at) if stage.mode != READ and team.stops(view) else kept_keys(keys, ends - 15 - at, 5):
         at = canvas.put(row, _cap(canvas, row, at, key) + 1, text, TEXT) + 2
     canvas.cap(row, min(at, ends - 15), "?", "all keys", pressed="?")
+
+
+def _with_stop(keys: Bar, room: int) -> Bar:
+    kept = kept_keys(keys, room, 5)
+    for gone in ((), ("d",), ("d", "o"), ("d", "o", "t")):
+        wanted = [one for one in kept if one[0] not in gone]
+        after = next((at for at, (key, _) in enumerate(wanted) if key in ("o", "t")), len(wanted))
+        wanted.insert(after, STOP)
+        if len(kept_keys(wanted, room, 5)) == len(wanted):
+            return wanted
+    return kept
 
 
 def _entry(canvas: Canvas, row: int, stage: Stage) -> None:
