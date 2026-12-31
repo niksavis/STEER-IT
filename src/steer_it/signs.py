@@ -22,8 +22,8 @@ def words(view: View, room: int | None = None) -> str:
     return _shorter(view, room) or next((said for said in ways if width_of(said) <= room), ways[-1])
 
 
-def large(view: View, room: int, most: int = 1, beside: int = 0) -> tuple[str, int, bool]:
-    ways = _ways(view)
+def large(view: View, room: int, most: int = 1, beside: int = 0, sums: bool = True) -> tuple[str, int, bool]:
+    ways = _ways(view, sums)
     named = bool(one(view))
     for place, said in enumerate(ways):
         for size in range(most, 0, -1):
@@ -72,7 +72,7 @@ def _unread(view: View) -> list[str]:
     return ["sessions not checked"] if view.failed else [f"{len(view.unchecked())} not checked"] if view.unseen() else []
 
 
-def _ways(view: View) -> list[str]:
+def _ways(view: View, sums: bool = True) -> list[str]:
     here = len(waiting(view)) + bool(view.asks)
     if calm(view):
         return [NOTHING] if any(row.session.group is not Group.STOPPED for row in view.rows) else []
@@ -82,7 +82,7 @@ def _ways(view: View) -> list[str]:
     total = [f"{known(view)} waiting"] if known(view) else []
     tasks = [f"{view.for_you} task{'' if view.for_you == 1 else 's'} for you"] if view.for_you else []
     ways = [[*first, *there, *tasks, *_unread(view)], [*total, *tasks, *_unread(view)]]
-    ways += [[f"{known(view) + view.for_you} waiting", *_unread(view)]] if tasks else []
+    ways += [] if not tasks else [[f"{known(view) + view.for_you} waiting", *_unread(view)]] if sums else [total] if total else []
     return [", ".join(parts) for parts in ways]
 
 

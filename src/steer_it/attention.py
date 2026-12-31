@@ -162,7 +162,7 @@ def _task(canvas: Canvas, top: int, height: int, right: int, found: Focus, stage
     lines = front_task.content(found.task, _wide(stage), inner - 1)
     who = whose(found, stage)
     beside = right - 7 - max(_size(who[:2]), *map(_size_of, lines))
-    large = signs.large(stage.view, beside)[0] if not others and stage.rows >= TALL_FROM and inner >= letters.height() else ""
+    large = signs.large(stage.view, beside, sums=False)[0] if not others and stage.rows >= TALL_FROM and inner >= letters.height() else ""
     at = letters.draw(canvas, top + 1, 3, large, NEED) + 3 if large else 3
     _place(canvas, top + 1, at, right - 2, _fitting(who, right - 1 - at, 2))
     for line, pieces in enumerate(lines, top + 2):

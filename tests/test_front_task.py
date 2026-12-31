@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from unittest import mock
 
-from steer_it import front_task, person_page, team
+from steer_it import front_task, letters, person_page, team
 from steer_it.cockpit import Given, View
 from steer_it.person_box import ANSWER, DECIDE, DO, Task
 from steer_it.session import Group, Session
@@ -63,6 +63,22 @@ class TheRedBox(unittest.TestCase):
                             self.assertIn(f"1 {OPTIONS[0]} 2 {OPTIONS[1]} recommended", text)
                             self.assertIn("asks you 3 minutes", text)
                             self.assertNotIn("more line", text)
+
+    def test_the_large_words_do_not_count_a_session_and_its_question_as_two(self):
+        drawn = []
+        for columns, rows in SIZES:
+            for board in (False, True):
+                for unread in (0, 1):
+                    view, made = front([(QUESTION, "herb-garden")], 1)
+                    view.board = board
+                    others = [row for row in view.rows if row is not made["herb-garden"]][:unread]
+                    with mock.patch.object(letters, "draw", wraps=letters.draw) as draw, mock.patch.object(View, "unchecked", return_value=others):
+                        box(view, columns, rows)
+                    words = [call.args[3] for call in draw.call_args_list]
+                    drawn += words
+                    with self.subTest(columns=columns, rows=rows, board=board, unread=unread):
+                        self.assertFalse([said for said in words if said.startswith("2 WAITING")])
+        self.assertIn("1 WAITING", drawn)
 
     def test_the_first_hint_answers_here_and_the_last_one_opens_the_session(self):
         for columns, rows in SIZES:
