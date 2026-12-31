@@ -400,11 +400,20 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.on_the_outer("detach-client", "-s", "outer")
         self.until(lambda: not self.on_the_outer("list-clients").stdout.strip(), "somebody looks at the tmux of the person")
 
+    def suspends(self):
+        self.on_the_outer("suspend-client", "-t", self.on_the_outer("list-clients", "-F", "#{client_tty}").stdout.strip())
+        self.until(lambda: "suspended" in self.on_the_outer("list-clients", "-F", "#{client_flags}").stdout, "the tmux of the person is not suspended")
+
+    def continues(self):
+        os.kill(int(self.on_the_outer("list-clients", "-F", "#{client_pid}").stdout), signal.SIGCONT)
+        self.until(lambda: "suspended" not in self.on_the_outer("list-clients", "-F", "#{client_flags}").stdout, "the tmux of the person is still suspended")
+
     def ways(self):
         return {
             "another tab of Herdr": (lambda: self.press("-l", LEFT), lambda: self.press("-l", CAME)),
             "the terminal closed": (self.closes_the_terminal, self.opens_a_terminal),
             "the tmux of the person detached": (self.detaches, self.looks_on),
+            "the tmux of the person suspended": (self.suspends, self.continues),
             "another window in the tmux of the person": (lambda: self.on_the_outer("new-window", "-t", "outer", f"echo {AT_WORK}; sleep 60"), lambda: self.on_the_outer("last-window", "-t", "outer")),
         }
 
@@ -512,6 +521,9 @@ exec {shutil.which("tmux", path=os.defpath)} "$@"
 
     def test_a_yes_after_the_tmux_of_the_person_was_detached_waits_for_the_time_of_reading(self):
         self.nobody_reads_before_the_yes("the tmux of the person detached")
+
+    def test_a_yes_after_the_tmux_of_the_person_was_suspended_waits_for_the_time_of_reading(self):
+        self.nobody_reads_before_the_yes("the tmux of the person suspended")
 
     def test_a_yes_after_another_window_in_the_tmux_of_the_person_waits_for_the_time_of_reading(self):
         self.nobody_reads_before_the_yes("another window in the tmux of the person")

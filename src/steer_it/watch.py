@@ -694,15 +694,17 @@ class Aim:
 class Sight:
     def __init__(self, opener: opening.Opener) -> None:
         self.opener = opener
-        self.away = self.looked = False
+        self.away = self.looked = self.missed = False
         self.last = opener.sight()
 
     def differs(self) -> bool:
-        return self.opener.sight() != self.last
+        self.missed = self.missed or self.opener.sight() != self.last
+        return self.missed
 
     def changed(self) -> bool:
         before, self.last = self.last, self.opener.sight()
-        return self.last != before
+        missed, self.missed = self.missed, False
+        return missed or self.last != before
 
     def pressed(self, key: str, needs_yes: bool) -> tuple[bool, bool]:
         reports = key in (LEFT, CAME)
@@ -1339,6 +1341,7 @@ class Starter:
 
     def _too_soon(self) -> bool:
         if self.opener is not None and not self.opener.cockpit_shown():
+            self.covered()
             return False
         return self.seen_at is None or self.pressed_at() - self.seen_at < SEEN_FOR
 

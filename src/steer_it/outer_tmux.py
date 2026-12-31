@@ -9,7 +9,8 @@ from steer_it import engine, lifecycle
 QUICK = 1.0
 PANE_ID = re.compile(r"%\d+")
 HERE = "#{pane_tty} #{window_id} #{&&:#{window_zoomed_flag},#{!=:#{pane_active},1}}"
-CLIENTS = "#{client_pid} #{client_control_mode} #{window_id}"
+CLIENTS = "#{client_pid} #{client_control_mode} #{window_id} #{client_flags}"
+SUSPENDED = "suspended"
 
 
 def tmux_of(pid: int) -> tuple[str, str]:
@@ -42,5 +43,5 @@ def _eyes(pid: int, asked: tuple[str, ...]) -> frozenset[int]:
     here, *clients = [line.split(" ") for line in said.stdout.splitlines()] or [[""]]
     if said.returncode != 0 or len(here) != 3 or here[0] != str(Path(f"/proc/{pid}/fd/0").readlink()):
         return frozenset({pid})
-    shows = [int(client) for client, control, window in clients if control == "1" or (window == here[1] and here[2] != "1")]
+    shows = [int(client) for client, control, window, flags in clients if SUSPENDED not in flags.split(",") and (control == "1" or (window == here[1] and here[2] != "1"))]
     return frozenset[int]().union(*(eyes(client, (*asked, socket)) for client in shows))

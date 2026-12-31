@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from steer_it import engine, opening, outer_tmux, start_panel, watch
+from steer_it.session import Group, Session
 
 
 class WhoSeesATerminal(unittest.TestCase):
@@ -105,6 +106,28 @@ class WhoSeesATerminal(unittest.TestCase):
         opener.sight.assert_called_once()
         sight.looked, seen[0] = False, frozenset()
         self.assertEqual(sight.pressed("y", True), (True, False))
+
+    def test_an_absence_that_one_look_saw_is_not_forgotten_when_the_person_is_back(self):
+        opener = mock.create_autospec(opening.Opener, instance=True)
+        here = frozenset({(1, "", frozenset({1}))})
+        opener.sight.side_effect = [here, frozenset(), here, here]
+        sight = watch.Sight(opener)
+        self.assertEqual([sight.differs(), sight.changed(), sight.changed()], [True, True, False])
+
+    def test_a_yes_stops_nothing_when_the_first_question_for_the_tab_in_front_gets_no_answer(self):
+        fig = Session(Group.IDLE, "claude", "fig", "", "", 0.0, id="fig")
+        for answers, stops in ((True, True), 1), ((False, True), 0):
+            with self.subTest(answers):
+                opener = mock.create_autospec(opening.Opener, instance=True)
+                opener.cockpit_shown.side_effect = answers
+                starter = watch.Starter(self.root, opener)
+                starter.sessions = [fig]
+                starter.stopping, starter.stopping_as, starter.stopping_id = fig, "fig", "fig"
+                starter.asked_at = time.monotonic()
+                starter.seen_at = starter.asked_at - watch.SEEN_FOR - 1
+                with mock.patch.object(starter, "_stop") as stop:
+                    starter.press("y", [fig])
+                self.assertEqual(stop.call_count, stops)
 
     def test_a_report_of_the_terminal_in_a_paste_is_no_part_of_the_text(self):
         for report in (watch.LEFT, watch.CAME):
