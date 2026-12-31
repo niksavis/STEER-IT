@@ -350,12 +350,13 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             opener.fit(share_of)
             fitted = size
         typing = docking and opener.typing()
-        opened, bar = _opened(starter, view, chosen_row, tasks, goals, known, found, everything, columns, docking, typing, reading, opener, mice)
         asks = "" if docking or starter.popup or tasks.open else question(asking, view.call(), starter)
         if sizing.text and (asks or docking or goals.open or tasks.open or starter.popup or starter.mode or view.call()):
             sizing.close()
             starter.closed(room_notice.NOTHING)
         gives = sizing.text
+        over = _popup(starter, sizing, view, columns, rows)
+        opened, bar = _opened(starter, view, chosen_row, tasks, goals, known, found, everything, columns, docking, typing, reading, opener, mice, over is not None)
         asks = asks or gives
         waits = any(row.waits for row in view.rows)
         digits.left(time.monotonic())
@@ -366,14 +367,15 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             front = _picture(view, loud, columns, rows, [], feed, "", None).page
         fronted = size
         for_you = tasks.above_the_keys(view, time.time(), columns, rows) if opened is None else []
-        for said in (asks, later(asking, docking, view.call(), opened is None)):
+        written = "" if gives and over else asks
+        for said in (written, later(asking, docking, view.call(), opened is None and over is None)):
             view.asks = "" if waits or gives else said or hidden
             bottom = [*_bottom([], columns, noticed)[:-1], *_bottom([], columns, held_back, said if waits or gives else "", HELD_LINES)[:-1], *_bottom([], columns, installed)[:-1], *(cockpit.key_lines(confirms, columns, 1) if confirms else []), *for_you, *_bottom(bar, columns)]
-            picture = partial(_picture, view, loud, columns, rows, bottom, feed, acting.text(note_room) or visible(starter.told), opened)
+            picture = partial(_picture, view, loud, columns, rows, bottom, feed, acting.text(note_room) or visible(starter.told), opened, over)
             screen = picture()
-            if not asks or readable(asks, screen.lines):
+            if not written or readable(written, screen.lines):
                 break
-            asks, hidden = "", later(asking, docking, view.call(), opened is None)
+            asks, hidden = "", later(asking, docking, view.call(), opened is None and over is None)
         if gives and not asks:
             sizing.close()
             starter.told, gives = "Make the window larger to give a session room for more messages.", ""
@@ -399,8 +401,11 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             sizing.covered()
         if gives and not hides:
             sizing.drawn()
-        if not hides and (starter.stopping is None or any(starter.asked(columns - 4)[:12] in line.text for line in lines)):
-            starter.seen()
+        if not hides:
+            if starter.stopping is None or any(_begins(starter, over, columns) in line.text for line in lines):
+                starter.seen()
+            else:
+                starter.covered()
         prompts.shown_now(seen, marked)
         watching = reading and not (starter.mode or starter.popup or tasks.open or goals.open)
         wait = min(collected_at + CHECK_EVERY - time.monotonic(), digits.left(time.monotonic()))
@@ -997,8 +1002,32 @@ def _bottom(keys: cockpit.Bar, columns: int, notice: str = "", question: str = "
     return [*warned, *cockpit.key_lines(keys, columns, 1)]
 
 
-def _picture(view: cockpit.View, notes: list[str], columns: int, rows: int, bottom: list[cockpit.Line], feed: live.Feed, told: str, opened: scene.Opened | None) -> cockpit.Screen:
-    return scene.draw(view, notes, time.time(), columns, rows, bottom, feed, told, opened)
+def _picture(view: cockpit.View, notes: list[str], columns: int, rows: int, bottom: list[cockpit.Line], feed: live.Feed, told: str, opened: scene.Opened | None, over: scene.Opened | None = None) -> cockpit.Screen:
+    return scene.draw(view, notes, time.time(), columns, rows, bottom, feed, told, opened, over)
+
+
+def _popup(starter: Starter, sizing: room_notice.Asking | None, view: cockpit.View, columns: int, rows: int) -> scene.Opened | None:
+    if starter.panel is not None or starter.form is not None:
+        return None
+    if starter.stopping is not None:
+        asked = _stop(starter, view, columns)
+    elif starter.popup and starter.popup[:1] != (openings.HELP,):
+        asked = openings.note(starter.popup[0], starter.popup[1:], columns)
+    elif sizing is not None and sizing.text:
+        asked = openings.room(sizing.name, sizing.asked, sizing.keys)
+    else:
+        return None
+    return asked if scene.pops(asked, columns, rows, _begins(starter, asked, columns)) else None
+
+
+def _begins(starter: Starter, over: scene.Opened | None, columns: int) -> str:
+    return (starter.asked(columns - 4) if over is None else starter.sentence())[:12]
+
+
+def _stop(starter: Starter, view: cockpit.View, columns: int) -> scene.Opened:
+    stopping = starter.stopping
+    row = next((one for one in view.rows if stopping is not None and (one.session is stopping or starter._same(stopping, one.session))), None)
+    return openings.stop(row, starter.asked(columns - 4), starter.sentence(), STOP_BAR, starter._name(stopping) if stopping else "")
 
 
 def _opened(
@@ -1016,19 +1045,20 @@ def _opened(
     reading: bool,
     opener: opening.Opener,
     mice: mouse.Mouse,
+    popped: bool = False,
 ) -> tuple[scene.Opened | None, cockpit.Bar]:
     view.over = _over(starter, tasks.open, goals.open, docking, reading)
+    tasks.behind = popped and tasks.open
     if (panel := starter.panel) is not None:
         return scene.Opened("New session", "", "[Esc] close, nothing starts", starter.fill, panel.wants()), panel.keys(starter.taken())
     if (form := starter.form) is not None:
         form.sees(known.standing.result.history)
         return form.opened(), form.bar()
-    if starter.stopping is not None:
-        stopping = starter.stopping
-        return openings.stop(next((one for one in view.rows if one.session is stopping or (one.session.id and one.session.id == stopping.id)), None), starter.asked(columns - 4)), STOP_BAR
+    if starter.stopping is not None and not popped:
+        return _stop(starter, view, columns), STOP_BAR
     if starter.popup[:1] == (openings.HELP,):
         return openings.keys(view, "turn off" if consent.read_sessions() else "turn on", "let the mouse mark text" if mice.on else "use the mouse here", notes, columns), [("Esc", team.back(view)), *team.keys(view)]
-    if starter.popup:
+    if starter.popup and not popped:
         return openings.note(starter.popup[0], starter.popup[1:], columns), []
     if tasks.open:
         return tasks.opened(view, time.time()), tasks.bar(view)
@@ -1447,6 +1477,10 @@ class Starter:
         texts = [f"{lead} {name}{job}{ASK}", f"{lead} {name}{ASK}"]
         texts += [f"{lead} {cockpit.middle(name, room)}{ASK}" for room in range(cockpit.width_of(name) - 1, 0, -1)]
         return next((text for text in texts if not columns or cockpit.one_line(text, columns)), texts[-1])
+
+    def sentence(self) -> str:
+        words = self.asked().removesuffix(ASK)
+        return f"{words[:1].upper()}{words[1:]}{'.' if self.again else '?'}" if words else ""
 
     def _answer(self, session: Session) -> None:
         name = self._name(session)

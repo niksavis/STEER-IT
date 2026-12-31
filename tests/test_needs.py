@@ -815,12 +815,12 @@ class NeedsCommand(unittest.TestCase):
         path.write_text(f"#!/bin/sh\n{log}{then}\n")
         path.chmod(0o755)
 
-    def press(self, reader, began, *steps, limit=15):
+    def press(self, reader, began, *steps, limit=15, ends=""):
         output = ""
         for keys, shown in steps:
             if keys:
                 os.write(reader, keys)
-            while shown not in output:
+            while shown not in output or ends not in output[output.rindex(shown):]:
                 left = began + limit - time.monotonic()
                 self.assertGreater(left, 0, output[-3000:])
                 if select.select([reader], [], [], left)[0]:
@@ -863,7 +863,7 @@ class NeedsCommand(unittest.TestCase):
 
     def home_shows(self, cwd, *texts, **options):
         process, reader, _, _ = self.home(cwd, **options)
-        shown = self.screen_until(reader, *(texts or ["[?] all keys"]))
+        shown = self.screen_until(reader, *(texts or ["[?] all keys"]), "\x1b[?2026l")
         if "[any key] close" in shown:
             os.write(reader, b" ")
             self.screen_until(reader, "[?] all keys")
@@ -1070,10 +1070,10 @@ class NeedsCommand(unittest.TestCase):
         workspace = self.cockpit(steer_it="echo stopped lime", listed=[session(self.stand_in.pid, "lime", status="idle")])
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "[?] all keys"), (b"\x1b[3~", "stop lime? y/n"))
+        self.press(reader, began, (b"", "[?] all keys"), (b"\x1b[3~", "Stop lime?"), ends="\x1b[?2026l")
         self.press(reader, began, (b"n", "[?] all keys"))
         self.assertFalse((self.root / "started").exists())
-        self.press(reader, began, (b"x", "stop lime? y/n"))
+        self.press(reader, began, (b"x", "Stop lime?"), ends="\x1b[?2026l")
         time.sleep(watch.SEEN_FOR + 0.1)
         self.press(reader, began, (b"y", "stopped lime"))
         self.quit(process, reader)
@@ -1089,7 +1089,7 @@ class NeedsCommand(unittest.TestCase):
         process, reader, _, _ = self.watch(program=("-c", person.DETACH, sys.executable, "-B", "-m", "steer_it", "watch"), columns=200, cwd=workspace, DETACHED=str(self.root / "pid"))
         self.addCleanup(self.end_detached)
         began = time.monotonic()
-        self.press(reader, began, (b"", "[?] all keys"), (b"x", "stop lime? y/n"))
+        self.press(reader, began, (b"", "[?] all keys"), (b"x", "Stop lime?"), ends="\x1b[?2026l")
         time.sleep(watch.SEEN_FOR + 0.1)
         os.write(reader, b"y")
         while not [line for line in self.started(1) if line.startswith("claude stop 0a1b ")]:
@@ -1121,7 +1121,7 @@ class NeedsCommand(unittest.TestCase):
         workspace = self.cockpit(steer_it="echo stopped lime", listed=[session(self.stand_in.pid, "lime", status="idle")])
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "[?] all keys"), (b"xy", "press y again to stop lime? y/n"))
+        self.press(reader, began, (b"", "[?] all keys"), (b"xy", "Press y again to stop lime."), ends="\x1b[?2026l")
         self.press(reader, began, (b"n", "[?] all keys"))
         self.quit(process, reader)
         self.assertFalse((self.root / "started").exists())
@@ -1141,16 +1141,37 @@ class NeedsCommand(unittest.TestCase):
                 self.assertFalse((self.root / "started").exists())
                 os.write(reader, b"n")
                 output += self.screen_until(reader, "lime")
-                self.assertNotIn("lime? y/n", output)
+                self.assertNotIn("top lime?", output)
                 termios.tcsetwinsize(terminal, (24, 80))
                 self.screen_until(reader, "[?] all keys")
                 os.write(reader, b"x")
-                self.screen_until(reader, "stop lime? y/n")
+                self.screen_until(reader, "Stop lime?")
                 time.sleep(watch.SEEN_FOR + 0.3)
                 os.write(reader, b"y")
                 self.assertEqual(self.started(1), [f"steer-it stop lime --tool claude in {workspace} notty"])
                 self.quit(process, reader)
                 (self.root / "started").unlink()
+
+    def test_a_stop_question_that_a_smaller_window_hid_is_read_again_before_a_yes(self):
+        workspace = self.cockpit(steer_it="echo stopped lime", listed=[session(self.stand_in.pid, "lime", status="idle")])
+        process, reader, terminal, _ = self.watch(rows=24, columns=80, cwd=workspace)
+        self.screen_until(reader, "[?] all keys")
+        os.write(reader, b"x")
+        self.screen_until(reader, "Stop lime?")
+        time.sleep(watch.SEEN_FOR + 0.3)
+        termios.tcsetwinsize(terminal, (3, 80))
+        self.screen_until(reader, "STOP A SESSION", "\x1b[?2026l")
+        time.sleep(watch.SEEN_FOR + 0.3)
+        os.write(reader, b"y")
+        time.sleep(watch.SEEN_FOR + 0.3)
+        self.assertFalse((self.root / "started").exists())
+        termios.tcsetwinsize(terminal, (24, 80))
+        self.screen_until(reader, "Press y again to stop lime.")
+        time.sleep(watch.SEEN_FOR + 0.3)
+        os.write(reader, b"y")
+        self.screen_until(reader, "stopped lime")
+        self.assertEqual(self.started(1), [f"steer-it stop lime --tool claude in {workspace} notty"])
+        self.quit(process, reader)
 
     def test_watch_takes_no_y_50_ms_after_the_stop_question(self):
         workspace = self.cockpit(steer_it="echo stopped lime", listed=[session(self.stand_in.pid, "lime", status="idle")])
@@ -1159,7 +1180,7 @@ class NeedsCommand(unittest.TestCase):
         self.press(reader, began, (b"", "[?] all keys"))
         os.write(reader, b"x")
         time.sleep(0.05)
-        self.press(reader, began, (b"y", "press y again to stop lime? y/n"))
+        self.press(reader, began, (b"y", "Press y again to stop lime."), ends="\x1b[?2026l")
         self.press(reader, began, (b"n", "[?] all keys"))
         self.quit(process, reader)
         self.assertFalse((self.root / "started").exists())
@@ -1172,11 +1193,11 @@ class NeedsCommand(unittest.TestCase):
         short = f"import runpy, sys; from steer_it import watch; watch.STOP_QUESTION_FOR, watch.SWALLOW_FOR = 1.0, {swallow}; sys.argv = ['steer-it', 'watch']; runpy.run_module('steer_it', run_name='__main__')"
         process, reader, _, _ = self.watch(program=("-c", short), columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "Show what each agent is doing?"), (b"x", "stop lime? y/n"), (b"", "the stop question expired"))
+        self.press(reader, began, (b"", "Show what each agent is doing?"), (b"x", "Stop lime?"), (b"", "the stop question expired"), ends="\x1b[?2026l")
         os.write(reader, b"y")
         time.sleep(swallow + 1)
         os.write(reader, b"y")
-        self.press(reader, began, (b"x", "stop lime? y/n"), (b"n", "[?] all keys"))
+        self.press(reader, began, (b"x", "Stop lime?"), (b"n", "[?] all keys"), ends="\x1b[?2026l")
         time.sleep(swallow + 0.5)
         os.write(reader, b"y")
         self.press(reader, began, (b"m", "the mouse marks text now"))
@@ -2867,11 +2888,11 @@ esac""",
             time.sleep(1)
             self.assertFalse((self.root / "started").exists())
         os.write(reader, b"yyy")
-        self.screen_until(reader, "nothing is allowed", "until you use your passkey there")
+        self.screen_until(reader, "nothing is allowed until you use your passkey", "there:")
         name = next(entry["id"] for entry in book.listed() if entry["request"]["session_id"] == "plum")
         termios.tcsetwinsize(terminal, (25, 120))
         shown = self.screen_until(reader, "\x1b[25;1H", "\x1b[?2026l")
-        self.assertRegex(shown, rf"\x1b\[\d+;1H[│ ]+http://localhost:8799/#call-{name}[│ ]*(?=\x1b|$)")
+        self.assertRegex(shown, rf"│ +http://localhost:8799/#call-{name} +│")
         self.assertFalse((self.root / "started").exists())
         self.assertEqual((decided, [entry["decision"] for entry in book.open.values()]), ([], [None, None]))
         over.set()

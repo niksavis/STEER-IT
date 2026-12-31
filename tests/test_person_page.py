@@ -197,6 +197,43 @@ class TakesAnswers(Page):
         self.page.press("1")
         self.assertEqual(self.given(PLUM), [(CHOSEN, 1, "The small one")])
 
+    def test_a_task_behind_a_note_does_not_count_as_read(self):
+        starter = watch.Starter(self.root)
+        for size in ((80, 24), (110, 40)):
+            with self.subTest(size):
+                self.page, key = person_page.Tasks(), f"claude-{size[0]}"
+                self.add(key, replace(RELEASE, text=f"Which release at {size[0]}?"))
+                self.page.turn(self.view)
+                self.page.press(ENTER)
+                self.assertIn("[any key] close", self.under(starter, ("Note", *["A line of the note that covers the page behind it."] * 14), size))
+                self.clock += 60
+                self.page.press("1")
+                self.page.press(ENTER)
+                self.assertEqual((self.given(key), self.page.told), ([], person_page.READ_FIRST))
+                self.assertIn("Which release at", self.under(starter, (), size))
+                self.clock += 0.1
+                self.page.press("1")
+                self.assertEqual((self.given(key), self.page.told), ([], person_page.AGAIN))
+                self.clock += 1
+                self.page.press("1")
+                self.assertEqual(self.given(key), [(CHOSEN, 1, "The small one")])
+
+    def test_a_task_that_was_read_before_a_note_came_stays_read(self):
+        starter = watch.Starter(self.root)
+        self.one(PLUM, RELEASE)
+        self.under(starter, ("Note", "Short."), (110, 40))
+        self.under(starter, (), (110, 40))
+        self.page.press("1")
+        self.assertEqual(self.given(PLUM), [(CHOSEN, 1, "The small one")])
+
+    def under(self, starter, note, size):
+        starter.popup = note
+        self.page.refresh()
+        over = watch._popup(starter, None, self.view, *size)
+        self.assertEqual(over is not None, bool(note))
+        opened, bar = watch._opened(starter, self.view, self.view.selected(), self.page, mock.Mock(open=False), mock.Mock(), mock.Mock(), [], size[0], False, False, False, mock.Mock(), mock.Mock(on=False), over is not None)
+        return "\n".join(line.text for line in watch._picture(self.view, [], *size, watch._bottom(bar, size[0]), live.Feed(self.wall), "", opened, over).lines)
+
     def test_a_long_task_takes_an_answer_only_after_its_end_was_shown(self):
         size = (80, 24)
         self.one(PLUM, Task(DO, "Run these", commands=tuple(f"tool {number} {'word ' * 60}" for number in range(8))), size)

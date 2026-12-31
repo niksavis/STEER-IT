@@ -58,7 +58,8 @@ class Asking:
 
     def close(self) -> None:
         self.name, self.size, self.ends = "", 0, False
-        self.text = ""
+        self.text = self.asked = ""
+        self.keys: list[tuple[str, str]] = []
         self.seen_at: float | None = None
 
     def open(self, name: str) -> str:
@@ -76,9 +77,11 @@ class Asking:
     def _ask(self) -> None:
         self.seen_at = None
         if self.ends:
-            self.text = f"End the room of {self.name} now? [{YES}] yes  [n] no"
+            self.asked, self.keys = f"End the room of {self.name} now?", [(YES, "yes"), ("n", "no")]
         else:
-            self.text = f"{asks(self.name, room.HOURS[self.size], room.MESSAGES[self.size])} [{YES}] yes  [{KEY}] another size  [n] no"
+            self.asked = asks(self.name, room.HOURS[self.size], room.MESSAGES[self.size])
+            self.keys = [(YES, "yes"), (KEY, "another size"), ("n", "no")]
+        self.text = f"{self.asked} {'  '.join(f'[{key}] {words}' for key, words in self.keys)}"
 
     def drawn(self) -> None:
         if self.seen_at is None:
