@@ -1120,6 +1120,10 @@ class TmuxEngine:
         across, down = cursor.split()
         return text, int(across), int(down)
 
+    def measured(self, pane: str) -> tuple[int, int]:
+        columns, rows = self._must("display-message", "-p", "-t", pane, "#{pane_width} #{pane_height}").split()
+        return int(columns), int(rows)
+
     def lock(self, pane: str, seconds: int) -> None:
         turn = secrets.token_hex(8)
         opens = f"if-shell -F -t {pane} '##{{==:##{{{LOCKS}}},{turn}}}' 'select-pane -e -t {pane}'"

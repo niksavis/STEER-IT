@@ -13,11 +13,12 @@ from steer_it.session import SourceError
 
 JSON_VERSION = 1
 LONGEST = 2000
-ROWS, EDGE = 6, 4
+ROWS, TALL, EDGE = 6, 24, 4
 COMMANDS = ("/", "!", "#", "@", "&")
 FROM = "Message of the Orchestrator through STEER-IT, not of the person: {text}"
 SAW = "the person opened the tab, so STEER-IT pressed no Enter"
-CAME = "something else came into its input line, or the person opened the tab. STEER-IT typed nothing"
+CAME = "its input line changed, or the tab was opened or scrolled. STEER-IT typed nothing"
+GONE = "the tab does not answer any more after the text was typed, so STEER-IT does not know what became of it"
 NOT_ALONE = "its input line does not show this text whole and alone, so STEER-IT pressed no Enter"
 DRAWN_WITHIN, TAKEN_WITHIN, LOOK_EVERY = 2.0, 5.0, 0.1
 FORGOTTEN_WITHIN = kept_tabs.GONE_AFTER + 3
@@ -133,14 +134,22 @@ def _send(name: str, text: str) -> dict:
     host_tab.unlock(shown.tab)
     if not _is_idle(name):
         raise Refused(words.BUSY)
-    screen, across, down = hosting.drawn(shown.pane)
+    _, across, down = hosting.drawn(shown.pane)
     if why := _not_empty(shown.tab, name):
         raise Refused(words.NOT_FREE, why)
-    if not _fits(line, host_tab.line_of(screen, name)[1]):
+    if not _fits(line, *hosting.measured(shown.pane)):
         raise Refused(words.LONG)
     _log("send", name)
     if not _unseen(words.NOT_FREE, "typed nothing", lambda: hosting.type_text(shown.pane, opened, across, down, line)):
         raise Refused(words.NOT_FREE, CAME)
+    try:
+        _enter(hosting, shown, name, line, opened)
+    except engine.EngineError:
+        raise Refused(words.TYPED, GONE) from None
+    return {}
+
+
+def _enter(hosting: engine.TmuxEngine, shown: Shown, name: str, line: str, opened: str) -> None:
     if not _within(DRAWN_WITHIN, lambda: _alone(hosting, shown.pane, name, line) is not None):
         raise Refused(words.TYPED, NOT_ALONE if hosting.opened(shown.pane) == opened else SAW)
     if not _is_idle(name) or _in_front(hosting, shown.window.handle):
@@ -151,7 +160,6 @@ def _send(name: str, text: str) -> dict:
         raise Refused(words.TYPED, NOT_ALONE if hosting.opened(shown.pane) == opened else SAW)
     if not _within(TAKEN_WITHIN, lambda: not host_tab.read(shown.tab, name).typed):
         raise Refused(words.TYPED)
-    return {}
 
 
 def _not_empty(tab: host_tab.Tab, name: str) -> str:
@@ -161,13 +169,13 @@ def _not_empty(tab: host_tab.Tab, name: str) -> str:
 
 def _alone(hosting: engine.TmuxEngine, pane: str, name: str, line: str) -> tuple[int, int] | None:
     text, across, down = hosting.drawn(pane)
-    there = host_tab.line_of(text, name)[0]
+    there = host_tab.line_of(text, name)
     return (across, down) if there is not None and "".join(there.split()) == "".join(line.split()) else None
 
 
-def _fits(line: str, columns: int) -> bool:
+def _fits(line: str, columns: int, high: int) -> bool:
     drawn = "".join(sign * 2 if unicodedata.east_asian_width(sign) in "WF" else sign for sign in line)
-    return columns > EDGE and len(textwrap.wrap(drawn, columns - EDGE, break_on_hyphens=False)) <= ROWS
+    return columns > EDGE and len(textwrap.wrap(drawn, columns - EDGE, break_on_hyphens=False, drop_whitespace=False)) <= (ROWS if high >= TALL else 1)
 
 
 def _close_tab(name: str) -> dict:

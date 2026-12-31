@@ -198,8 +198,9 @@ class TabOfASession(test_host_tab.InATab):
                 answer = self.told(cockpit_tab.send, NAME, text)
                 self.assertEqual((answer["code"], self.taken()), (cockpit_words.TYPED, ""))
                 self.assertIn(cockpit_tab.NOT_ALONE, answer["reason"])
-            self.draws()
             self.hosting.tmux("send-keys", "-t", self.handle, "C-u")
+            wait_until(lambda: "❯" not in self.text(self.handle), "the taken line")
+            self.draws()
             wait_until(lambda: "\u2191" not in self.text(self.handle) and self.told(cockpit_tab.read, NAME)["input_free"], "the empty input")
         press = engine.TmuxEngine.press_enter
 
@@ -226,10 +227,30 @@ class TabOfASession(test_host_tab.InATab):
 
     def test_a_text_that_the_input_line_cannot_show_whole_is_refused_before_it_is_typed(self):
         self.opens()
-        for text in ("pear " * 200, "\u68a8" * 200, "x" * 400):
+        for text in ("pear " * 200, "\u68a8" * 300, "x" * 500, f"pear{' ' * 600}plum"):
             with self.subTest(text[:5]):
                 self.refused(cockpit_words.LONG, cockpit_tab.send, NAME, text)
                 self.assertNotIn(text[:4], self.text(self.handle))
+
+    def test_a_low_tab_takes_a_text_of_one_row_only(self):
+        self.opens()
+        self.hosting.tmux("resize-window", "-t", self.handle, "-x", "80", "-y", "13")
+        self.refused(cockpit_words.LONG, cockpit_tab.send, NAME, "pear " * 30)
+        self.assertNotIn("pear", self.text(self.handle))
+        self.assertIsNone(self.told(cockpit_tab.send, NAME, "pear")["code"])
+
+    def test_a_tab_that_ends_after_the_text_was_typed_is_told_as_typed(self):
+        self.opens()
+        real = engine.TmuxEngine.type_text
+
+        def then_gone(hosting, *words):
+            done = real(hosting, *words)
+            hosting.tmux("kill-window", "-t", self.handle)
+            return done
+
+        with mock.patch.object(engine.TmuxEngine, "type_text", then_gone):
+            answer = self.told(cockpit_tab.send, NAME, "pear")
+        self.assertEqual((answer["code"], answer["reason"].endswith(cockpit_tab.GONE)), (cockpit_words.TYPED, True))
 
     def test_a_tab_that_a_person_has_in_front_is_left_alone(self):
         self.opens()

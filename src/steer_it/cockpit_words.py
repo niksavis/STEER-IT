@@ -60,7 +60,7 @@ WORDS = {
     BUSY: "the session does not rest. It takes a text when it is idle",
     TYPED: "not known: the text was typed, and STEER-IT did not see that the session took it. Look at the tab before you try again: steer cockpit read NAME",
     TEXT: "the text must be one line of 1 to 2000 characters and must not start with / ! # @ or &",
-    LONG: "the text is too long: the input line of this tab cannot show it whole, so STEER-IT could not check it before the Enter. Nothing was typed. Send it with steer mail send NAME TEXT, or write it into a file and name the file here",
+    LONG: "the text is too long for this tab: it may not stand whole in the input line, and then STEER-IT could not check it before the Enter. Nothing was typed. Send it with steer mail send NAME TEXT, or write it into a file and name the file here",
     SEEN: "busy: a terminal shows the cockpit",
     OF_A_PERSON: "a person opened this cockpit, so only a person closes it",
     HAS_TABS: "the cockpit still has open tabs. Close them first",

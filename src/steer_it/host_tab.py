@@ -455,10 +455,10 @@ def _frame(text: str, name: str) -> tuple[list[str], int, re.Match[str] | None, 
     return plain, top, frame, lines[top + 1].partition("❯")[2]
 
 
-def line_of(text: str, name: str) -> tuple[str | None, int]:
+def line_of(text: str, name: str) -> str | None:
     plain, top, frame, _ = _frame(text, name)
     whole = frame is not None and not frame["mark"] and "↓" not in plain[-1] and _shown(text, name) == name
-    return "\n".join(plain[top + 1 : -1]).partition("❯")[2] if whole else None, len(plain[top])
+    return "\n".join(plain[top + 1 : -1]).partition("❯")[2] if whole else None
 
 
 def _shown(text: str, name: str) -> str:
