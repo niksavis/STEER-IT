@@ -65,7 +65,7 @@ class Tabs:
         return any(window.key in wanted and not window.ended for window in self.hosting.windows())
 
 
-def of_steer_it() -> tuple[Tabs | None, str]:
+def of_steer_it(without_herdr: bool = False) -> tuple[Tabs | None, str]:
     try:
         hosting = engine.TmuxEngine(engine.folder())
     except FAILED as error:
@@ -73,7 +73,7 @@ def of_steer_it() -> tuple[Tabs | None, str]:
     try:
         if not hosting.socket.exists() or not hosting.running():
             return None, ""
-        if herdr.inside() and os.getsid(0) not in {window.pane_pid for window in hosting.windows()}:
+        if not without_herdr and herdr.inside() and os.getsid(0) not in {window.pane_pid for window in hosting.windows()}:
             return None, ""
         others = other_folders(hosting)
     except FAILED as error:
