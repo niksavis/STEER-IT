@@ -383,11 +383,12 @@ def start() -> int:
         if _alive():
             print("STEER-IT server started")
             return 0
-        if process.poll() == PORT_TAKEN:
+        code = process.poll()
+        if code == PORT_TAKEN:
             port = _port()
             print(f"a STEER-IT server runs already on port {port}" if _own_server(port) else f"STEER-IT server: port {port} is taken. Stop that program, then run steer server start", file=sys.stderr)
             return 1
-        if process.poll() is not None:
+        if code is not None:
             print(f"STEER-IT server stopped at start; see {place / 'server.log'}", file=sys.stderr)
             return 1
         time.sleep(0.05)
