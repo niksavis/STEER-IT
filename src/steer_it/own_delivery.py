@@ -7,8 +7,9 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import partial
 
-from steer_it import bring_wait, claude, engine, host_tab, own_prompt, person_answer, person_box, person_give, processes, up_tab
+from steer_it import claude, engine, host_tab, own_prompt, person_answer, person_box, person_give, processes, up_tab
 from steer_it.person_answer import OWN_GIVEN, OWN_SENDS, OWN_WORKS, Answer
 from steer_it.person_box import Task
 from steer_it.session import Kind, Session, SourceError
@@ -27,7 +28,7 @@ OPENS = "the tab of the session opens"
 SEVERAL = "more than one tab shows this session. Close all but one"
 IN_FRONT = "the tab of the session is in front of you"
 ELSEWHERE = "another terminal shows this session too. Close it there"
-NOT_FREE = "its input line is not free: {why}"
+IN_A_LIST = "{why}, or an open list of claude agents shows it in another size"
 NO_TABS = "the tabs of STEER-IT do not answer now"
 FAULT = "STEER-IT met a fault of its own ({kind})"
 CHANGES = "its tab changes now"
@@ -58,6 +59,13 @@ class Bringing:
     @property
     def id(self) -> tuple[str, int]:
         return self.task.key, self.task.number
+
+
+@dataclass(frozen=True)
+class Steps:
+    begins: Callable[[], object]
+    not_begun: Callable[[], object]
+    given: Callable[[float], object]
 
 
 def of(by_agent: bool, hosting: engine.Engine | None, wake: Callable[[], None]) -> "Bringer | None":
@@ -181,7 +189,7 @@ class Bringer:
         if not one.answer.is_ready() or time.monotonic() < one.looks_at:
             return
         try:
-            one.why = self._bring(one)
+            one.why = self.carry(one, self._steps(one))
         except host_tab.SeveralTabs:
             one.why = SEVERAL
         except FAILED:
@@ -218,7 +226,10 @@ class Bringer:
         status = about.get("status")
         return "" if status in claude.RESTS else {claude.BUSY: WORKS, claude.OPEN_BOX: ASKS}.get(status, NOT_KNOWN)
 
-    def _bring(self, one: Bringing) -> str:
+    def _steps(self, one: Bringing) -> Steps:
+        return Steps(partial(person_give.begin_own, one.task, one.answer), partial(person_give.not_begun, one.task), partial(person_give.own_step, one.task, one.answer, OWN_GIVEN))
+
+    def carry(self, one: Bringing, steps: Steps) -> str:
         about = self._about(one)
         name, attached = about.get("name"), about.get("jobId")
         if why := self._rests(one):
@@ -229,30 +240,31 @@ class Bringer:
         if tab is None:
             return OPENS if up_tab.Tabs(self.hosting).show(name) else NO_TABS
         if tab.waits or tab.unclear:
-            return OPENS if tab.waits else NOT_FREE.format(why=tab.unclear)
-        if bring_wait._is_seen_elsewhere(tab.program, name, one.session.id):
+            return OPENS if tab.waits else _first(tab.unclear)
+        windows = _others(tab.program)
+        if any(host_tab._attached(words) and host_tab._can_show(words, name, one.session.id) for words in windows):
             return ELSEWHERE
         if self._is_in_front(tab):
             return IN_FRONT
         if why := host_tab.quiet(tab, name):
-            return NOT_FREE.format(why=why)
+            return (IN_A_LIST if any(words[1:2] == ["agents"] for words in windows) else "{why}").format(why=_first(why))
         host_tab.unlock(tab)
-        return self._types(one, tab, name)
+        return self._types(one, steps, tab, name)
 
-    def _types(self, one: Bringing, tab: host_tab.Tab, name: str) -> str:
+    def _types(self, one: Bringing, steps: Steps, tab: host_tab.Tab, name: str) -> str:
         at = self._empty(tab, name)
         if at is None or self._is_in_front(tab):
             return CHANGES
         one.on_its_way = True
         if why := self._rests(one):
             return why
-        person_give.begin_own(one.task, one.answer)
+        steps.begins()
         done = seen = ""
         rest = one.prompt.removeprefix(one.mark)
         for piece in (one.mark, *(rest[start : start + PIECE] for start in range(0, len(rest), PIECE))):
             typed = self.hosting.type_at(tab.pane, piece, *at, seen)
             if not typed and not done:
-                person_give.not_begun(one.task)
+                steps.not_begun()
                 return CHANGES
             done += piece
             if not typed or (found := self._written(tab, name, done)) is None or self._rests(one) or self._is_in_front(tab):
@@ -264,7 +276,7 @@ class Bringer:
         pressed = time.time()
         if _within(TAKEN_WITHIN, lambda: self._is_taken(one, tab, name, pressed)):
             one.given = time.time()
-            person_give.own_step(one.task, one.answer, OWN_GIVEN, one.given)
+            steps.given(one.given)
         return ""
 
     def _is_in_front(self, tab: host_tab.Tab) -> bool:
@@ -290,6 +302,14 @@ class Bringer:
             return found if holds(found[0], name, done) else None
 
         return _within(DRAWN_WITHIN, look)
+
+
+def _others(own: int) -> list[list[str]]:
+    return [words for pid in processes.every() if pid != own and (words := host_tab._of_claude(host_tab._words(pid))) and "--json" not in words]
+
+
+def _first(why: str) -> str:
+    return why.partition(". ")[0]
 
 
 def holds(text: str, name: str, done: str) -> bool:

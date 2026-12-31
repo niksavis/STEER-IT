@@ -4,7 +4,7 @@ import time
 from dataclasses import replace
 from unittest import mock
 
-from steer_it import bring_wait, claude, engine, host_tab, own_delivery, own_prompt, person_answer, person_box, person_give, processes, up_tab
+from steer_it import claude, engine, goal_yes, host_tab, own_delivery, own_prompt, person_answer, person_box, person_give, processes, up_tab
 from steer_it.person_answer import CHOSEN, REMOVED, WORDS
 from steer_it.person_box import DECIDE, Task
 from steer_it.session import Group, Kind, Session, SourceError
@@ -99,11 +99,12 @@ class Bringing(Answers):
             (host_tab, "of", self.tabs),
             (host_tab, "_shared", lambda _: ""),
             (host_tab, "unlock", lambda _: setattr(self.room, "unlocked", self.room.unlocked + 1)),
-            (bring_wait, "_is_seen_elsewhere", lambda *_: False),
+            (own_delivery, "_others", lambda _: self.others),
             (claude, "of_process", self.room.about),
             (claude, "in_background_as", lambda _: []),
         ):
             self.enterContext(mock.patch.object(where, name, new))
+        self.others = []
         self.session = Session(Group.IDLE, "claude", NAME, "/tmp", "", 0, id=NAME, pid=os.getpid(), kind=Kind.BACKGROUND, attach_id="abcd1234")
         self.bringer = own_delivery.Bringer(self.room, self.woken.set)
         self.addCleanup(self.bringer.end)
@@ -163,7 +164,7 @@ class Goes(Bringing):
 
     def test_it_waits_for_each_reason_and_goes_out_when_it_ends(self):
         room = self.room
-        for name, value, normal, words in (("status", "waiting", "idle", own_delivery.ASKS), ("status", "", "idle", own_delivery.ENDED), ("status", "strange", "idle", own_delivery.NOT_KNOWN), ("line", "half a text", "", "input line is not free"), ("dialog", True, False, "input line is not free"), ("front", True, False, own_delivery.IN_FRONT)):
+        for name, value, normal, words in (("status", "waiting", "idle", own_delivery.ASKS), ("status", "", "idle", own_delivery.ENDED), ("status", "strange", "idle", own_delivery.NOT_KNOWN), ("line", "half a text", "", "holds text"), ("dialog", True, False, "its tab of STEER-IT"), ("front", True, False, own_delivery.IN_FRONT)):
             with self.subTest(name=name, value=value):
                 setattr(room, name, value)
                 room.entered, room.pieces = [], []
@@ -273,7 +274,7 @@ class StaysSafe(Bringing):
         self.room.before_type = lambda: setattr(self.room, "dialog", True)
         task = self.asks()
         self.answers(task)
-        self.stays_out(task, "input line is not free")
+        self.stays_out(task, "its tab of STEER-IT")
         self.room.before_type, self.room.dialog = lambda: None, False
         self.is_sent(task)
 
@@ -374,6 +375,43 @@ class Once(Bringing):
         self.room.status = "busy"
         self.answers(self.asks())
         self.assertEqual((self.bringer.warns(False), self.bringer.warns(True)), (True, False))
+
+    def test_an_open_list_of_sessions_holds_no_answer_back_and_a_second_window_does(self):
+        self.others = [["claude", "attach", NAME]]
+        task = self.asks()
+        self.answers(task)
+        self.until("another terminal", task)
+        self.assertEqual(self.room.pieces, [])
+        self.others = [["claude", "agents"], ["claude", "attach", "zz99"]]
+        self.is_sent(task)
+        self.assertEqual(len(self.room.entered), 1)
+
+    def test_a_line_that_is_not_free_beside_an_open_list_names_the_list(self):
+        self.others = [["claude", "agents"]]
+        self.room.line = "a text of the person"
+        task = self.asks()
+        self.answers(task)
+        self.until("open list of claude agents", task)
+        self.assertEqual((self.room.pieces, self.room.line), ([], "a text of the person"))
+
+    def test_when_the_store_refuses_the_begin_no_key_goes_out(self):
+        for refusal in (SourceError("only a person"), OSError("no room")):
+            with self.subTest(refusal=refusal), mock.patch.object(person_give, "begin_own", side_effect=refusal) as begins:
+                task = self.asks()
+                self.answers(task)
+                wait_until(lambda begins=begins: begins.call_count > 1, "a second look")
+                self.bringer.forget(task)
+                self.assertEqual((self.room.entered, self.room.pieces, self.room.line), ([], [], ""))
+
+    def test_an_agent_that_gets_to_the_typing_part_types_nothing(self):
+        self.room.status = "busy"
+        task = self.asks()
+        self.answers(task)
+        self.until("waits", task)
+        with mock.patch.dict(os.environ, {goal_yes.MARKERS[0]: "1"}):
+            self.room.becomes("idle")
+            time.sleep(0.2)
+            self.assertEqual((self.room.entered, self.room.pieces, self.room.line), ([], [], ""))
 
     def test_a_text_that_is_too_long_takes_the_old_way(self):
         task = self.asks(replace(DELETE, commands=("echo " + "x" * 390,) * 8))
