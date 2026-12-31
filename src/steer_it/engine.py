@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import NewType, Protocol
 
-from steer_it import beside, cells, keys, privacy, terminal
+from steer_it import beside, cells, keys, own_scope, privacy, terminal
 from steer_it.session import environment
 
 Handle = NewType("Handle", str)
@@ -415,7 +415,7 @@ def _launched(argv: list[str], place: Path | None) -> list[str]:
     folder = _moved_to(place) if place is not None else []
     known = environment() if argv[0] == "claude" else None
     first = ["-u", beside.VARIABLE, f"PATH={known['PATH']}"] if known else []
-    return [*folder, *LAUNCHER, *first, *argv]
+    return own_scope.start([*folder, *LAUNCHER, *first, *argv])
 
 
 def _kind(guess: bool) -> str:
