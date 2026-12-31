@@ -227,7 +227,7 @@ class TabOfASession(test_host_tab.InATab):
 
     def test_a_text_that_the_input_line_cannot_show_whole_is_refused_before_it_is_typed(self):
         self.opens()
-        for text in ("pear " * 200, "\u68a8" * 300, "x" * 500, f"pear{' ' * 600}plum"):
+        for text in ("pear " * 200, "\u68a8" * 300, "x" * 500, f"pear{' ' * 600}plum", " ".join("pear"[each] * long for each, long in enumerate((20, 140, 100, 140)))):
             with self.subTest(text[:5]):
                 self.refused(cockpit_words.LONG, cockpit_tab.send, NAME, text)
                 self.assertNotIn(text[:4], self.text(self.handle))

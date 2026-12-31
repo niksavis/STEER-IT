@@ -1,8 +1,8 @@
 import json
 import os
+import re
 import subprocess
 import sys
-import textwrap
 import time
 import unicodedata
 from collections.abc import Callable
@@ -174,8 +174,16 @@ def _alone(hosting: engine.TmuxEngine, pane: str, name: str, line: str) -> tuple
 
 
 def _fits(line: str, columns: int, high: int) -> bool:
-    drawn = "".join(sign * 2 if unicodedata.east_asian_width(sign) in "WF" else sign for sign in line)
-    return columns > EDGE and len(textwrap.wrap(drawn, columns - EDGE, break_on_hyphens=False, drop_whitespace=False)) <= (ROWS if high >= TALL else 1)
+    wide, rows, used = columns - EDGE - 1, 1, 0
+    if wide < 1:
+        return False
+    for part in re.findall(r"\s+|\S+", line):
+        cells = sum(2 if unicodedata.east_asian_width(sign) in "WF" else 1 for sign in part)
+        if used and used + cells > wide:
+            rows, used = rows + 1, 0
+        more, used = divmod(used + cells - 1, wide)
+        rows, used = rows + more, used + 1
+    return rows <= (ROWS if high >= TALL else 1)
 
 
 def _close_tab(name: str) -> dict:
