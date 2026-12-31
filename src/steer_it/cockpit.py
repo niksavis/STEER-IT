@@ -12,6 +12,7 @@ from steer_it.claude import BUSY, UNSAID
 from steer_it.guess import can_ask, waits
 from steer_it.needs import role_of, visible
 from steer_it.opening import Way
+from steer_it.person_box import Task
 from steer_it.privacy import CODEX_OR_COPILOT_TOOLS
 from steer_it.progress import Progress
 from steer_it.scrolling import Scroll
@@ -106,6 +107,13 @@ class Row:
         return _since(self.session, self.told)
 
 
+@dataclass(frozen=True)
+class Given:
+    task: Task
+    key: Key | None = None
+    name: str = ""
+
+
 def waited_longest(row: Row) -> float:
     since = row.session.since if row.session.wait_began_unseen else row.since
     return float("inf") if since is None else since
@@ -176,6 +184,7 @@ class View:
         self.waits_elsewhere = 0
         self.for_you = 0
         self.questions = 0
+        self.tasks: tuple[Given, ...] = ()
         self.looked: dict[Key, tuple[str, float | None]] = {}
         self.idles = False
         self.folds = False
@@ -498,10 +507,13 @@ def state_of(row: Row) -> tuple[str, str, str]:
     return STATES[Group.WAITING if row.waits else row.session.group]
 
 
+def tells_itself(row: Row) -> bool:
+    return row.session.group is Group.WAITING and bool(row.prompts or row.session.open_call or row.session.asked or row.session.text not in ("", "input needed", UNSAID))
+
+
 def question(row: Row) -> str:
     saved = row.told.get("question")
-    waiting = row.session.group is Group.WAITING
-    now = waiting and (row.prompts or row.session.open_call or row.session.asked or row.session.text not in ("", "input needed", UNSAID))
+    waiting, now = row.session.group is Group.WAITING, tells_itself(row)
     told = visible(saved) if isinstance(saved, str) and saved and not now else ""
     stands = visible(row.session.question) if waiting and not now else ""
     said = "; ".join(dict.fromkeys(part for part in (told, stands) if part)) or _doing(row)

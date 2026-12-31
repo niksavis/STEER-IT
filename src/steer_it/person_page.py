@@ -3,7 +3,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from steer_it import bring_kept, cockpit, person_answer, person_box, person_give, team
+from steer_it import bring_kept, cockpit, front_task, person_answer, person_box, person_give, team
 from steer_it.cockpit import BOLD, GREY, NEEDS_YOU, RUNS, SELECTED_LINE, Bar, Line, Row, View, clip, width_of
 from steer_it.goal_form import Field
 from steer_it.needs import age, visible
@@ -157,6 +157,10 @@ class Tasks:
         unseen = row is None and (view.failed or not all(one.session.id for one in same))
         name = "earlier question" if task.key == NO_SESSION else team.called(row) if row else f"{TOOLS.get(tool, tool)}{'' if unseen else ' (closed)'}"
         return Asker(visible(name), tool, row, unseen)
+
+    def given(self, view: View) -> tuple[cockpit.Given, ...]:
+        askers = [(task, self.asker(task, view)) for task in self.asked]
+        return tuple(cockpit.Given(task, asker.row.key if asker.row else None, asker.name) for task, asker in askers)
 
     def typed(self) -> dict[str, object]:
         drafts = [[*one, field.text, field.at, self._meant.get(one, "")] for one, field in self.drafts.items()]
@@ -721,15 +725,7 @@ def _quoted(text: str, width: int, style: str = "") -> list[Line]:
 
 
 def _command(command: str, width: int) -> list[Line]:
-    room, words = max(width - 4, 1), visible(command)
-    parts = []
-    while words:
-        part = words[:room]
-        while width_of(part) > room and len(part) > 1:
-            part = part[:-1]
-        parts.append(part)
-        words = words[len(part) :]
-    return [Line(f"  {'$' if number == 0 else ' '} {part}", BOLD) for number, part in enumerate(parts)]
+    return [Line(f"  {'$' if number == 0 else ' '} {part}", BOLD) for number, part in enumerate(front_task.parts_of(command, max(width - 4, 1)))]
 
 
 def _choice(number: int, option: str, good: bool, marked: bool, width: int) -> list[Line]:

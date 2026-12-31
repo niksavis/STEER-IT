@@ -1,10 +1,10 @@
 import time
 from dataclasses import replace
 
-from steer_it import guess, guess_page, live, team
+from steer_it import front_task, guess, guess_page, live, team
 from steer_it.attention import NEXT, acted, enters
 from steer_it.cells import width_of
-from steer_it.cockpit import GOALS, PRESSED, STOP, TOOL_COLOURS, Bar, Row, asked, clip, for_you, kept_keys, middle
+from steer_it.cockpit import GOALS, PRESSED, STOP, TOOL_COLOURS, Bar, Row, asked, clip, kept_keys, middle
 from steer_it.frames import DIM, NAME, NEED, NOW, PICK, RULE, SOFT, TEXT, USED, WARM, WHITE, Canvas, strong
 from steer_it.lanes import Event
 from steer_it.live import Meter
@@ -493,7 +493,8 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
     works = {key for key, _ in team.keys(view, stage.mode == READ)}
     wide, following = canvas.columns >= 110, view.next_wait()
     way = view.way_of(chosen.session) if chosen else None
-    answers = chosen is not None and (chosen.waits or bool(guess.stands(chosen.session, chosen.told)))
+    found = front_task.key(view)
+    answers = found[1] != front_task.HERE and chosen is not None and (chosen.waits or bool(guess.stands(chosen.session, chosen.told)))
     keys = [("y", "approval page")] if "y" in works else []
     if stage.mode == READ:
         keys += [*([("Tab", "answer" if answers else "write")] if way and "Tab" in works else []), ("Esc", team.back(view))]
@@ -509,7 +510,7 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
         keys += [("Space", "board")] if view.big and view.rows and not view.board else []
         keys += [("l", "look")] if "l" in works else []
         keys += [("d", "details")] if not stage.small else []
-    keys += [("b", GOALS), for_you(view), ("s", "new session" if wide else "new")]
+    keys += [("b", GOALS), found, ("s", "new session" if wide else "new")]
     if chosen is None or chosen.told.get("role") != "orchestrator":
         keys.append(("o", "Orchestrator" if wide else "lead"))
     keys.append(("t", "changes"))

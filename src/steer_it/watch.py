@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import above as above_page, asked, cells, claude, cockpit, cockpit_act, cockpit_load, cockpit_state, cockpit_turn, codex, consent, copilot, engine, exchange_notice, goal, goal_form, goal_page, goal_propose, goal_yes, goals as goal_records, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, person_box, person_page, privacy, progress, prompts, resolver, room_notice, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, version, version_notice, visibility
+from steer_it import above as above_page, asked, cells, claude, cockpit, cockpit_act, cockpit_load, cockpit_state, cockpit_turn, codex, consent, copilot, engine, exchange_notice, front_task, goal, goal_form, goal_page, goal_propose, goal_yes, goals as goal_records, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, person_box, person_page, privacy, progress, prompts, resolver, room_notice, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, version, version_notice, visibility
 from steer_it.cockpit_rules import Place
 from steer_it.guess import HAS_TASK
 from steer_it.needs import collect, visible
@@ -325,7 +325,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             kept.keep_tints(coloured)
         _first_look(starter, opener, view.selected() if reading else None)
         tasks.refresh()
-        view.for_you, view.questions = len(tasks.asked), sum(task.asks for task in tasks.asked)
+        view.for_you, view.questions, view.tasks = len(tasks.asked), sum(task.asks for task in tasks.asked), tasks.given(view)
         if not carried and above.look(view, columns):
             docking, fitted, drawn = opener.docked(), None, []
         if docking and not above.on:
@@ -583,8 +583,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     if docking:
                         opener.undock()
                         size, collected_at = None, None
+                    asked_now = above.to_the_page() or front_task.meant(view)
                     goals.open = docking = False
-                    tasks.turn(view, above.to_the_page())
+                    tasks.turn(view, asked_now)
                     break
                 if key == ESCAPE and level == "goals" and goals.leave():
                     continue

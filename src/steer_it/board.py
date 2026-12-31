@@ -53,7 +53,7 @@ def fits(columns: int, rows: int) -> bool:
 
 def draw(canvas: Canvas, bottom: int, stage: Stage) -> list[str]:
     tall = stage.rows >= PANEL_FROM
-    asks = bool(stage.view.asks) and not stage.waiting
+    asks = bool(stage.view.asks) and not stage.waiting or attention.focus(stage) is not None
     high = attention.height(stage) + 1 if tall and asks else PANEL + 1 if tall else attention.height(stage)
     if tall:
         head(canvas, stage, _today(stage).total())
