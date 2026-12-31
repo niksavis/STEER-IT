@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import pace
+from steer_it import json_answer, pace, pace_report
 
 NOW = 1_800_000_000
 
@@ -22,7 +22,7 @@ class Pace(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
-        environment = mock.patch.dict(os.environ, {"BASICLY_USAGE_SNAPSHOT_DIR": folder.name, "XDG_STATE_HOME": str(Path(folder.name) / "state")})
+        environment = mock.patch.dict(os.environ, {"BASICLY_USAGE_SNAPSHOT_DIR": folder.name, "XDG_STATE_HOME": str(Path(folder.name) / "state"), "XDG_CONFIG_HOME": str(Path(folder.name) / "config"), "CODEX_HOME": str(Path(folder.name) / "codex"), "COPILOT_HOME": str(Path(folder.name) / "copilot")})
         environment.start()
         self.addCleanup(environment.stop)
 
@@ -33,7 +33,7 @@ class Pace(unittest.TestCase):
     def run_pace(self, code=0):
         output, errors = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors), mock.patch.object(pace, "now", return_value=NOW):
-            self.assertEqual(pace.show(), code, errors.getvalue())
+            self.assertEqual(pace_report.show(), code, errors.getvalue())
         return output.getvalue() + errors.getvalue()
 
     def test_the_newest_fresh_reading_of_each_window_is_printed(self):
@@ -60,7 +60,7 @@ class Pace(unittest.TestCase):
             self.assertEqual(pace.set_stop(90.0, "owner", "2027-01-16"), 0)
         self.assertIn("the stop of 2027-01-15 is 100.0% (owner 18:00 UTC)", output.getvalue())
         self.assertEqual(os.stat(pace.settings_path()).st_mode & 0o777, 0o600)
-        self.assertIn("stop at 100.0% (owner 18:00 UTC; budget stop ", self.run_pace())
+        self.assertIn("stop at 100.0% (owner 18:00 UTC)", self.run_pace())
         self.assertEqual(json.loads(pace.settings_path().read_text())["stops"]["2027-01-16"], {"percent": 90.0, "source": "owner"})
 
     def test_a_wrong_stop_is_refused_and_writes_nothing(self):
@@ -126,23 +126,140 @@ class Pace(unittest.TestCase):
     def test_an_empty_folder_is_refused(self):
         self.assertIn("no usage snapshot", self.run_pace(code=1))
 
-    def test_the_burn_of_the_last_hour_and_half_hour_gives_the_projection_and_advice(self):
-        readings = [[NOW - 3000, 40.0], [NOW - 1500, 45.0], [NOW - 300, 50.0]]
-        five = {"used_percentage": 50.0, "resets_at": NOW + 7200, "read_at": NOW - 300, "readings": readings}
-        self.snapshot("statusline", {"five_hour": five})
-        printed = self.run_pace()
-        self.assertIn("burn 13.3%/h (last 60 min), 15.0%/h (last 30 min), at reset 76.7%; advice: start", printed)
+    def last(self, code=0):
+        return self.run_pace(code).rstrip().splitlines()[-1]
 
-    def test_a_high_use_window_over_the_limit_advises_closing_idle_sessions(self):
+    def config(self, text):
+        path = self.folder / "config" / "steer-it" / "config.toml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def test_the_burn_of_the_last_half_hour_gives_the_projection_and_one_advice(self):
+        readings = [[NOW - 3000, 40.0], [NOW - 1500, 45.0], [NOW - 300, 50.0]]
+        self.snapshot("statusline", {"five_hour": {"used_percentage": 50.0, "resets_at": NOW + 7200, "read_at": NOW - 300, "readings": readings}})
+        printed = self.run_pace()
+        self.assertIn("; burn 14.4%/h (last 30 min), at reset 78.8%", printed)
+        self.assertEqual([line for line in printed.splitlines() if "advice" in line], ["advice: Claude Code: one more (78.8% at the reset is under 95.0%, 95% of the target 100.0%)"])
+
+    def test_from_90_percent_it_says_save_and_finish(self):
         readings = [[NOW - 1800, 80.0], [NOW - 60, 91.0]]
-        five = {"used_percentage": 91.0, "resets_at": NOW + 3600, "read_at": NOW - 60, "readings": readings}
-        self.snapshot("statusline", {"five_hour": five})
-        self.assertIn("advice: close idle", self.run_pace())
+        self.snapshot("statusline", {"five_hour": {"used_percentage": 91.0, "resets_at": NOW + 3600, "read_at": NOW - 60, "readings": readings}})
+        self.assertEqual(self.last(), "advice: Claude Code: finish (91.0% of the 5-hour window is used; save now, then finish in small steps)")
+
+    def test_too_fast_leaves_one_worker_and_says_when_a_worker_stops(self):
+        readings = [[NOW - 1800, 50.0], [NOW, 70.0]]
+        self.snapshot("statusline", {"five_hour": {"used_percentage": 70.0, "resets_at": NOW + 3600, "read_at": NOW, "readings": readings}})
+        self.assertEqual(
+            self.last(),
+            "advice: Claude Code: one fewer (110.0% at the reset is over 105.0%, 105% of the target 100.0%; a worker stops when its item is saved, and at least one goes on; one that works alone goes on without helpers)",
+        )
 
     def test_without_recent_readings_the_window_average_is_the_burn(self):
         five = {"used_percentage": 30.0, "resets_at": NOW + 3 * 3600, "read_at": NOW - 60, "readings": [[NOW - 60, 30.0]]}
         self.snapshot("statusline", {"five_hour": five})
-        self.assertIn("burn 15.0%/h (window average), at reset 75.0%; advice: start", self.run_pace())
+        self.assertIn("burn 15.0%/h (window average), at reset 75.0%", self.run_pace())
+
+    def over_the_limit(self, first=0.0):
+        self.snapshot("statusline", {
+            "five_hour": {"used_percentage": 49.0, "resets_at": NOW + 4680, "read_at": NOW, "readings": [[NOW - 13320, first], [NOW - 1800, 41.9], [NOW, 49.0]]},
+            "seven_day": {"used_percentage": 64.0, "resets_at": NOW + 416880, "read_at": NOW, "readings": [[NOW - 36000, 57.0], [NOW, 64.0]]},
+        })
+
+    def test_the_target_stands_in_one_line_with_its_three_numbers(self):
+        self.over_the_limit()
+        printed = self.run_pace()
+        self.assertIn("\ntarget: 87.8% = full - (full - even) x weight, with full 100.0, even 12.6, weight 0.14\n", printed)
+        self.assertIn("\ntarget from: the 7-day window was at 57.0% when this 5-hour window began, 43.0 points left; a full 5-hour window costs 14.3 points (measured in this window); 23.9 such windows until ", printed)
+        self.assertTrue(printed.rstrip().endswith("\nadvice: Claude Code: one more (67.5% at the reset is under 83.4%, 95% of the target 87.8%)"))
+
+    def test_the_last_known_cost_counts_while_a_new_window_has_none(self):
+        self.over_the_limit(first=30.0)
+        self.assertIn("what a full 5-hour window costs is not measured yet, so it does not count yet)", self.run_pace())
+        self.over_the_limit()
+        self.run_pace()
+        kept = self.folder / "state" / "steer-it" / "pace-cost.json"
+        self.assertEqual((json.loads(kept.read_text()), kept.stat().st_mode & 0o777), ({"claude 300/10080": 14.3}, 0o600))
+        self.over_the_limit(first=30.0)
+        self.assertIn("a full 5-hour window costs 14.3 points (last known)", self.run_pace())
+        for text in ("{", "[]", '{"claude 300/10080": "14"}', '{"claude 300/10080": 0}', '{"claude 300/10080": NaN}', "[" * 100_000):
+            with self.subTest(text[:30]):
+                kept.write_text(text)
+                self.assertIn("is not measured yet", self.run_pace())
+
+    def test_a_cost_that_cannot_be_kept_changes_no_answer(self):
+        self.over_the_limit()
+        (self.folder / "state" / "steer-it" / "pace-cost.json").mkdir(parents=True)
+        self.assertIn("(measured in this window)", self.run_pace())
+
+    def test_old_readings_say_their_age_and_how_to_get_a_new_one(self):
+        self.snapshot("statusline", {"five_hour": window(60.0, NOW + 3600, NOW - 660)})
+        self.assertIn("Claude Code: the last 5-hour reading is 60.0% from 2027-01-15 07:49Z, 11 minutes old, and the limit is 10; the next answer in a Claude Code session gives a new reading.", self.run_pace(code=1))
+
+    def test_an_old_reading_of_a_week_that_is_used_up_still_says_finish(self):
+        self.snapshot("statusline", {"five_hour": window(60.0, NOW + 3600, NOW - 660), "seven_day": window(99.0, NOW + 86400, NOW - 660)})
+        self.assertTrue(self.last().startswith("advice: Claude Code: finish (99.0% of the 7-day window is used; save now"))
+
+    def test_the_rule_in_force_says_where_each_value_comes_from(self):
+        self.snapshot("statusline", {"five_hour": window(41.0, NOW + 3600, NOW)})
+        self.assertIn('Claude Code: rule: leads = "both", long_from = 50, target = 100, hours_per_day = 24, share = "slide" (the defaults; to change them: [pace] in ', self.run_pace())
+        self.settings({"weekly_guard_from_pct": 60})
+        self.assertIn(f"long_from = 60, target = 100, hours_per_day = 24, share = \"slide\" (long_from: weekly_guard_from_pct in {pace.settings_path()}; the rest: defaults)", self.run_pace())
+        path = self.config('[pace]\nlong_from = 70\ntarget = 90\n[pace.claude]\nshare = "full"\ntarget = 95\n[pace.codex]\ntarget = 5\n')
+        self.assertIn(f'long_from = 70, target = 95, hours_per_day = 24, share = "full" (long_from: [pace] in {path}; target, share: [pace.claude] in {path}; the rest: defaults)', self.run_pace())
+
+    def test_a_wrong_setting_names_the_value_and_the_correct_form(self):
+        self.snapshot("statusline", {"five_hour": window(41.0, NOW + 3600, NOW)})
+        for text, told in (
+            ('[pace]\nleads = "week"', "leads in [pace] is 'week'. Write one of these: leads = \"short\", leads = \"long\", leads = \"both\""),
+            ("[pace]\nleads = [1]", "leads in [pace] is [1]. Write one of these"),
+            ('[pace.codex]\nshare = "half"', "share in [pace.codex] is 'half'. Write one of these: share = \"slide\", share = \"even\", share = \"full\""),
+            ('[pace]\ntarget = "all"', "target in [pace] is 'all'. Write a number from 1 to 100, for example target = 100"),
+            ("[pace]\ntarget = 0", "target in [pace] is 0. Write a number from 1 to 100"),
+            ("[pace]\ntarget = true", "target in [pace] is True. Write a number"),
+            ("[pace]\nlong_from = nan", "long_from in [pace] is nan. Write a number from 0 to 100, for example long_from = 50"),
+            ("[pace]\nhours_per_day = 25", "hours_per_day in [pace] is 25. Write a number from 1 to 24, for example hours_per_day = 24"),
+            ("[pace]\ngoal = 1", "[pace] has no setting 'goal'. It has leads, long_from, target, hours_per_day, share, and a table for each tool: [pace.claude], [pace.codex], [pace.copilot]"),
+            ("[pace.claude]\ngoal = 1", "[pace.claude] has no setting 'goal'. It has leads, long_from, target, hours_per_day, share"),
+            ("[pace]\nclaude = 1", "claude in [pace] is 1. It must be a table"),
+            ("pace = 1", "pace is 1. It must be a table"),
+            ("[pace", "cannot read "),
+        ):
+            with self.subTest(text):
+                path = self.config(text)
+                printed = self.run_pace(code=1)
+                self.assertIn(told, printed)
+                self.assertIn(str(path), printed)
+
+    def test_codex_and_copilot_have_an_advice_of_their_own_with_consent(self):
+        self.snapshot("statusline", {"five_hour": window(41.0, NOW + 3600, NOW)})
+        at = datetime.fromtimestamp(NOW - 60, UTC).isoformat()
+        limits = {"primary": {"used_percent": 35.0, "window_minutes": 10080, "resets_at": NOW + 84 * 3600}, "secondary": {"used_percent": 5.0, "window_minutes": 60, "resets_at": float("inf")}}
+        rollout = self.folder / "codex" / "sessions" / "2027" / "01" / "15" / "rollout-a.jsonl"
+        rollout.parent.mkdir(parents=True)
+        rollout.write_text(json.dumps({"timestamp": at, "payload": {"rate_limits": limits}}) + "\n")
+        events = self.folder / "copilot" / "session-state" / "one" / "events.jsonl"
+        events.parent.mkdir(parents=True)
+        events.write_text(json.dumps({"type": "session.shutdown", "timestamp": at, "data": {"totalNanoAiu": 190 * 10**9}}) + "\n")
+        os.utime(events, (NOW, NOW))
+        self.assertNotIn("Codex", self.run_pace())
+        self.config("read_sessions = true\n[pace.copilot]\ntarget = 20\n")
+        printed = self.run_pace()
+        self.assertIn("\n7-day: 35.0% used, resets 2027-01-18 20:00Z; burn 0.42%/h (window average), at reset 70.", printed)
+        self.assertIn("\nmonth: 10.0% used, resets 2027-02-01 00:00Z; burn 0.03%/h (window average), at reset 21.6%\nat least 190 of 1900 credits; STEER-IT sees only the Copilot sessions on this machine\ntarget: 20.0%\n", printed)
+        advices = printed.rstrip().splitlines()[-1].split(" | ")
+        self.assertEqual([each.split(" (")[0] for each in advices], ["advice: Claude Code: one more", "Codex: one more", "Copilot: one fewer"])
+
+    def test_the_json_answer_holds_the_numbers(self):
+        self.over_the_limit()
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), mock.patch.object(pace, "now", return_value=NOW):
+            self.assertEqual(json_answer.give("pace", pace_report.show), 0)
+        found = json.loads(output.getvalue())["usage"]
+        self.assertEqual([(each["tool"], each["advice"], each["why"], each["window_minutes"], each["used"]) for each in found], [("claude", "one more", "speed", 300, 49.0)])
+        self.assertAlmostEqual(found[0]["projected"], 67.5, delta=0.05)
+        self.assertEqual((round(found[0]["target"]["percent"], 1), round(found[0]["target"]["even"], 1), found[0]["rule"]["share"]), (87.8, 12.6, "slide"))
+        self.assertEqual([each["minutes"] for each in found[0]["windows"]], [300, 10080])
 
     def test_a_file_whose_writer_is_not_its_name_is_left_out(self):
         document = {"format": "basicly.usage-snapshot", "version": 1, "writer": "someone", "windows": {"five_hour": window(10.0, NOW + 3600, NOW)}}
@@ -158,29 +275,22 @@ class Pace(unittest.TestCase):
         pace.settings_path().parent.mkdir(parents=True, exist_ok=True)
         pace.settings_path().write_text(json.dumps(settings))
 
-    def test_above_the_guard_the_daily_budget_and_the_close_advice_rule(self):
+    def test_a_used_up_week_does_not_hold_back_a_short_window_that_has_room(self):
         self.weekly(96.0, 90.0)
         printed = self.run_pace()
-        self.assertIn("7-day: 96.0% used, resets 2027-01-17 08:00Z; burn ", printed)
-        self.assertIn("; advice: close idle\nseven_day today", printed)
-        self.assertIn("seven_day today: used 6.0 since 00:00 UTC, budget 2.0/day ((100 - used) / days to reset), stop at 92.0% (budget stop), over daily budget", printed)
-        self.assertIn("weekly guard: binds from 50% 7-day used; at 96.0% the stop rules", printed)
-        self.assertTrue(printed.rstrip().endswith("advice: close idle"))
+        self.assertIn("\nseven_day today: used 6.0 since 00:00 UTC\n", printed)
+        self.assertNotIn("hold", printed)
+        self.assertNotIn("close idle", printed)
+        self.assertIn("\nadvice: Claude Code: one more (", printed)
 
-    def test_under_the_guard_the_five_hour_window_rules(self):
-        self.weekly(40.0, 39.0)
-        printed = self.run_pace()
-        self.assertIn("weekly guard: not binding under 50% 7-day used (at 40.0%); the 5-hour window rules", printed)
-        self.assertTrue(printed.rstrip().endswith("advice: start"))
-
-    def test_a_stop_of_the_day_binds_under_the_guard_and_holds_near_it(self):
-        self.weekly(40.0, 39.0)
+    def test_a_stop_of_the_day_finishes_at_it_and_adds_nobody_near_it(self):
         day = datetime.fromtimestamp(NOW, UTC).date().isoformat()
         self.settings({"stops": {day: {"percent": 41, "source": "owner 08:00 UTC"}}})
-        printed = self.run_pace()
-        self.assertIn("stop at 41.0% (owner 08:00 UTC; budget stop 69.0%), under today's stop", printed)
-        self.assertIn("weekly guard: binds by the stop of the day (at 40.0%, guard 50%)", printed)
-        self.assertTrue(printed.rstrip().endswith("advice: hold"))
+        self.weekly(40.0, 39.0)
+        self.assertIn("seven_day today: used 1.0 since 00:00 UTC, stop at 41.0% (owner 08:00 UTC)", self.run_pace())
+        self.assertEqual(self.last(), "advice: Claude Code: steady (at most 2 points are left to the stop of today, 41.0%, owner 08:00 UTC)")
+        self.weekly(41.0, 39.0)
+        self.assertEqual(self.last(), "advice: Claude Code: finish (the 7-day window is at 41.0%, the stop of today is 41.0%, owner 08:00 UTC; save now, then finish in small steps)")
 
     def test_a_broken_settings_file_is_refused_by_name(self):
         self.weekly(40.0, 39.0)

@@ -8,7 +8,7 @@ import sys
 import tempfile
 import traceback
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TextIO
 
 from steer_it.session import LOOK, OnlyPerson, SourceError, WrongUse
@@ -46,6 +46,7 @@ class _Kept:
     name: str | None = None
     id: str | None = None
     after: Callable[[], None] | None = None
+    also: dict[str, object] = field(default_factory=dict)
 
 
 _kept: _Kept | None = None
@@ -117,6 +118,11 @@ def found(name: str | None, session: str | None) -> None:
         _kept.name, _kept.id = name, session
 
 
+def also(name: str, value: object) -> None:
+    if _kept is not None:
+        _kept.also[name] = value
+
+
 def asked() -> bool:
     return _kept is not None
 
@@ -179,6 +185,7 @@ def _print(command: str, code: int, said: list[str], errors: list[str], kept: _K
         "version": JSON_VERSION, "command": command, "done": code == 0, "exit": code,
         "refused": why.reason if why else None, "next": _next(command, why) if why else None,
         **({"name": kept.name, "id": kept.id} if command in OF_A_SESSION else {}),
+        **kept.also,
         "said": said, "errors": errors,
     }
     print(json.dumps(answer), flush=True)

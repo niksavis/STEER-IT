@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from steer_it import json_answer, weekly_reset
-from steer_it.session import OnlyPerson, SourceError, private, state_folder
+from steer_it.session import SourceError, private, state_folder
 
 FORMAT = "basicly.usage-snapshot"
 VERSION = 1
@@ -14,14 +14,6 @@ WINDOWS = {"five_hour": "5-hour", "seven_day": "7-day"}
 FRESH_S = 600
 HOUR_S = 3600
 FIVE_HOURS_S = 5 * HOUR_S
-RECENT_S = HOUR_S
-RECENT_SPAN_S = 900
-SHORT_S = 1800
-SHORT_SPAN_S = 600
-AVERAGE_FROM_S = 1800
-WORK_UNTIL = 90.0
-HOLD_FROM = 90.0
-CLOSE_FROM = 100.0
 CLOSE_USED = 95.0
 DAY_S = 24 * HOUR_S
 GUARD_FROM = 50.0
@@ -32,7 +24,6 @@ ACTIVE_SPAN_S = 3 * HOUR_S
 ACTIVE_MIN_S = 15 * 60
 IDLE_GAP_S = 15 * 60
 MIN_RISE = 2.0
-ADVICE = ("start", "hold", "close idle")
 EXAMPLE = 'for example {"weekly_guard_from_pct": 50, "stops": {"2026-12-10": {"percent": 97, "source": "owner 18:00 UTC"}}}'
 
 
@@ -60,36 +51,6 @@ def five_hour(now: float) -> tuple[float | None, bool]:
         return None, False
     read_at = max(one["five_hour"]["read_at"] for one in kept.values() if _same_cycle(one["five_hour"], window))
     return float(window["used_percentage"]), now - read_at <= FRESH_S
-
-
-def show() -> int:
-    try:
-        print(report(now()))
-    except SourceError as error:
-        return json_answer.tell(error)
-    return 0
-
-
-def report(moment: int) -> str:
-    where = folder()
-    found, reset = _found(moment)
-    if "five_hour" not in found:
-        raise SourceError(
-            f"no usage snapshot in {where} has a 5-hour reading under {FRESH_S // 60} minutes old. "
-            "STEER-IT does not write these snapshots: the status line of Claude Code must save them there. "
-            "Without them, the cockpit shows this usage as unknown and everything else works.",
-            next_step=OnlyPerson.next_step,
-        )
-    burn, advice = _burn(found["five_hour"], moment)
-    lines, advices = [_line("5-hour", found["five_hour"]) + burn], [advice]
-    if "seven_day" in found:
-        seven, advice = _seven(found["seven_day"], found["five_hour"], moment, _settings())
-        lines += seven
-        advices.append(advice)
-    if reset:
-        lines.append(reset)
-    lines.append(f"advice: {max(advices, key=ADVICE.index)}")
-    return "\n".join(lines)
 
 
 def set_stop(percent: float, source: str, day: str | None) -> int:
@@ -157,23 +118,6 @@ def _stop(settings: dict, day: str) -> tuple[float, str] | None:
     if not _number(percent) or not 0 < percent <= 100 or not isinstance(source, str) or not source.strip():
         raise SourceError(f"{settings_path()}: the stop of {day} needs a percent and a source; {EXAMPLE}")
     return float(percent), source.strip()
-
-
-def _seven(window: dict, five: dict, moment: int, settings: dict) -> tuple[list[str], str]:
-    used = float(window["used_percentage"])
-    guard = _guard(settings)
-    stored = _stop(settings, datetime.fromtimestamp(moment, UTC).date().isoformat())
-    binds = used >= guard or stored is not None
-    today = _today(window, moment, stored)
-    advice = _weekly_advice(used, today if binds else None)
-    if stored is not None and used < guard:
-        rule = f"weekly guard: binds by the stop of the day (at {used:.1f}%, guard {guard:g}%)"
-    elif binds:
-        rule = f"weekly guard: binds from {guard:g}% 7-day used; at {used:.1f}% the stop rules"
-    else:
-        rule = f"weekly guard: not binding under {guard:g}% 7-day used (at {used:.1f}%); the 5-hour window rules"
-    line = _line("7-day", window) + f"; burn {_weekly_burn(window, five, moment)}; advice: {advice}"
-    return [line, _today_line(today), rule], advice
 
 
 def _pairs(found: object) -> list[tuple[float, float]]:
@@ -244,8 +188,12 @@ def _today_line(today: dict | None) -> str:
     )
 
 
-def _found(moment: int) -> tuple[dict[str, dict], str]:
-    kept = {writer: windows for writer, windows in _documents(folder(), moment).items() if moment - windows.get("five_hour", {}).get("read_at", -FRESH_S - moment) <= FRESH_S}
+def _found(moment: int, ended: int | None = None) -> tuple[dict[str, dict], str]:
+    kept = _documents(folder(), moment)
+    if ended is None:
+        kept = {writer: windows for writer, windows in kept.items() if moment - windows.get("five_hour", {}).get("read_at", -FRESH_S - moment) <= FRESH_S}
+    else:
+        kept = {writer: {name: window for name, window in windows.items() if window["resets_at"] > moment - ended} for writer, windows in kept.items()}
     try:
         settings = _settings()
     except SourceError:
@@ -336,36 +284,3 @@ def _joined(best: dict, candidates: list[dict]) -> list[tuple[float, float]]:
 def _line(label: str, window: dict) -> str:
     resets = datetime.fromtimestamp(window["resets_at"], UTC)
     return f"{label}: {float(window['used_percentage']):.1f}% used, resets {resets:%Y-%m-%d %H:%M}Z"
-
-
-def _rate(readings: list[tuple[float, float]], moment: int, within: int, span: int) -> float | None:
-    recent = [reading for reading in readings if moment - reading[0] <= within]
-    if len(recent) < 2 or recent[-1][0] - recent[0][0] < span:
-        return None
-    return (recent[-1][1] - recent[0][1]) * HOUR_S / (recent[-1][0] - recent[0][0])
-
-
-def _burn(window: dict, moment: int) -> tuple[str, str]:
-    used, resets = float(window["used_percentage"]), float(window["resets_at"])
-    if resets <= moment:
-        return "; the window reset and has no reading yet; advice: start", "start"
-    rate, basis = _rate(window["readings"], moment, RECENT_S, RECENT_SPAN_S), "last 60 min"
-    if rate is None and (elapsed := moment - (resets - FIVE_HOURS_S)) >= AVERAGE_FROM_S:
-        rate, basis = used * HOUR_S / elapsed, "window average"
-    if rate is None:
-        return "; burn unknown (window too young); advice: start", "start"
-    shown = f"{rate:.1f}%/h ({basis})"
-    if basis == "last 60 min":
-        short = _rate(window["readings"], moment, SHORT_S, SHORT_SPAN_S)
-        shown += f", {short:.1f}%/h (last 30 min)" if short is not None else ", unknown (last 30 min)"
-    projected = used + rate * (resets - moment) / HOUR_S
-    advice = _advice(used, projected)
-    return f"; burn {shown}, at reset {projected:.1f}%; advice: {advice}", advice
-
-
-def _advice(used: float, projected: float) -> str:
-    if used < WORK_UNTIL:
-        return "start"
-    if projected >= CLOSE_FROM or used >= CLOSE_USED:
-        return "close idle"
-    return "hold" if projected >= HOLD_FROM else "start"

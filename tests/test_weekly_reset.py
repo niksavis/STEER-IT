@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import consent, live, pace, stop
+from steer_it import consent, live, pace, pace_report, stop
 from steer_it.session import SourceError
 
 NOW = 1_800_000_000
@@ -36,7 +36,7 @@ class WeeklyReset(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
-        environment = mock.patch.dict(os.environ, {"BASICLY_USAGE_SNAPSHOT_DIR": folder.name, "XDG_STATE_HOME": str(self.folder / "state")})
+        environment = mock.patch.dict(os.environ, {"BASICLY_USAGE_SNAPSHOT_DIR": folder.name, "XDG_STATE_HOME": str(self.folder / "state"), "XDG_CONFIG_HOME": str(self.folder / "config")})
         environment.start()
         self.addCleanup(environment.stop)
 
@@ -54,7 +54,7 @@ class WeeklyReset(unittest.TestCase):
         self.settings(json.dumps({} if entry is None else {"weekly_reset": entry}))
         output, errors = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors), mock.patch.object(pace, "now", return_value=NOW):
-            self.assertEqual(pace.show(), 0, errors.getvalue())
+            self.assertEqual(pace_report.show(), 0, errors.getvalue())
         return output.getvalue()
 
     def in_the_cockpit(self):
@@ -67,13 +67,13 @@ class WeeklyReset(unittest.TestCase):
         for missed, last, seen_at in ((None, RESET + 16, RESET), (RESET - 601, NOW - 20, RESET + 600)):
             with self.subTest(missed=missed, last=last):
                 self.writers(statusline=saw_the_reset(), other=saw_the_reset(seen_at), board=kept_the_old_percent(missed, last))
-                self.assertIn("7-day: 100.0% used", self.printed())
+                self.assertIn("\nadvice: Claude Code: finish (100.0% of the 7-day window is used; ", self.printed())
                 self.assertEqual((self.in_the_cockpit(), stop.line(NOW)[1]), (100.0, True))
                 printed = self.printed(ENTRY)
                 self.assertIn("7-day: 16.0% used", printed)
                 self.assertIn("seven_day today: used 16.0 since 03:", printed)
                 self.assertEqual([line for line in printed.splitlines() if line.startswith("weekly reset")], [LEFT_OUT])
-                self.assertTrue(printed.rstrip().endswith("\nadvice: start"))
+                self.assertIn("\nadvice: Claude Code: one more (", printed)
                 self.assertEqual((self.in_the_cockpit(), stop.line(NOW)[1]), (16.0, False))
                 chosen = pace.windows(NOW)["seven_day"]
                 (self.folder / "board.json").unlink()
