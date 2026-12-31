@@ -793,6 +793,21 @@ class Openings(unittest.TestCase):
                     self.assertEqual([key for key in named if key != "x"], [key for key in before if key in named])
                     self.assertTrue("x" in named or columns < 140, named)
 
+    def test_a_low_window_names_x_for_stop_and_loses_no_other_key(self):
+        def low(view, columns, keys):
+            screen = scene.draw(view, [], NOW, columns, 17, watch._bottom(keys, columns), feed_of(view))
+            return re.findall(r"\[([^]]+)\]", [line for line in texts(screen) if line.strip()][-1])
+
+        for count, waiting in ((5, None), (5, 1), (12, 3)):
+            for columns in (60, 80, 120, 160, 200, 240):
+                view = view_of(crowd(count, waiting))
+                with self.subTest(count=count, waiting=waiting, columns=columns):
+                    named, before = low(view, columns, team.front_keys(view)), low(view, columns, team.keys(view))
+                    self.assertEqual([key for key in named if key != "x"], before)
+                    self.assertTrue("x" in named or columns < 200, named)
+        view.rows = [replace(row, session=replace(row.session, group=Group.STOPPED)) for row in view.rows]
+        self.assertNotIn("x", low(view, 200, team.front_keys(view)))
+
     def test_the_line_of_keys_names_no_stop_for_a_session_that_has_ended(self):
         view = view_of(crowd(4, 0))
         self.assertIn("[x] stop", texts(drawn(view, 160, 45))[-1])
