@@ -26,8 +26,10 @@ class Tabs:
         with _told():
             return self._has(opening.codex_key(folder))
 
-    def start(self, name: str, tool: str, argv: list[str], approves: bool = False) -> bool:
-        return self._open(name, key(name, tool, Path.cwd()), argv, {engine.HOSTED: "1"}, codex.APPROVES_HERE if approves else "")
+    def start(self, name: str, tool: str, argv: list[str], approves: bool = False, by_hand: bool = False) -> bool:
+        several = by_hand and tool == "codex"
+        wanted = opening.codex_key(Path.cwd()) if several else key(name, tool, Path.cwd())
+        return self._open(name, wanted, argv, {engine.HOSTED: "1"}, codex.APPROVES_HERE if approves else "", several)
 
     def attach(self, name: str, tool: str, argv: list[str]) -> bool:
         return self._open(name, key(name, tool, Path.cwd()), argv, {})
@@ -46,9 +48,12 @@ class Tabs:
             return False
         return self._open(name, f"claude:{attached}", ["claude", "attach", attached], {})
 
-    def _open(self, name: str, wanted: str, argv: list[str], env: dict[str, str], note: str = "") -> bool:
+    def _open(self, name: str, wanted: str, argv: list[str], env: dict[str, str], note: str = "", several: bool = False) -> bool:
         with _told(), self.hosting.turn():
-            if self._has(wanted):
+            if several:
+                taken = {window.key for window in self.hosting.windows() if not window.ended}
+                wanted = next(key for number in range(1, len(taken) + 2) if (key := f"{wanted[:-1]}.{number}:" if number > 1 else wanted) not in taken)
+            elif self._has(wanted):
                 return False
             handle = self.hosting.open(name, argv, env, wanted, Path.cwd())
             if note:

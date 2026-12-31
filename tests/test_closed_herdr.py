@@ -6,7 +6,7 @@ import shlex
 import sys
 from unittest import mock
 
-from steer_it import codex, control, copilot, herdr, tracker, wall
+from steer_it import codex, control, copilot, herdr, json_answer, opening, tracker, up, wall
 from tests.test_engine import wait_until
 from tests.test_host_start import Started
 
@@ -40,14 +40,17 @@ class ClosedHerdr(Started):
     def _herdr(self, answer: str, code: int) -> None:
         self._program("herdr", f'echo "$*" >> {shlex.quote(str(self.root / "herdr-calls"))}\necho {shlex.quote(answer)} >&{2 if code else 1}\nexit {code}')
 
-    def _start(self, name: str | None, tool: str, code: int = 0, **task: str | None) -> str:
+    def _start(self, name: str | None, tool: str, code: int = 0, sandbox: str | None = None, **task: str | None) -> str:
         with contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(said), mock.patch.object(sys, "stdin", io.StringIO()):
-            self.assertEqual(control.start(name, tool, None, **task), code, said.getvalue())
+            self.assertEqual(control.start(name, tool, sandbox, **task), code, said.getvalue())
         return said.getvalue()
 
-    def _opened(self) -> list[str]:
-        wait_until(lambda: self.log.exists() and self.log.read_text().endswith("\n"), "the start in the tab")
+    def _opened(self, count: int = 1) -> list[str]:
+        wait_until(lambda: self.log.exists() and self.log.read_text().count("\n") >= count, "the start in the tab")
         return self.log.read_text().splitlines()
+
+    def _command(self, *words: str) -> str:
+        return f"Ask the person to run in a terminal: cd {shlex.quote(os.getcwd())} && {shlex.join(words)}"
 
     def test_claude_starts_without_a_tab_and_no_herdr_tab_is_named(self):
         said = self._start("plum", "claude")
@@ -75,12 +78,66 @@ class ClosedHerdr(Started):
 
     def test_an_agent_without_a_tab_and_without_a_terminal_reads_the_command_for_the_person(self):
         os.environ["CLAUDECODE"] = "1"
-        for name, tool, command in ((None, "codex", "steer start --tool codex"), ("fig", "copilot", "steer start fig --tool copilot")):
+        message = self.root / "first message.txt"
+        message.write_text("water the trees")
+        for name, tool, words in ((None, "codex", ("steer", "start")), ("fig", "copilot", ("steer", "start", "fig"))):
             with self.subTest(tool):
                 said = self._start(name, tool, 1)
-                self.assertIn(f"Ask the person to run in a terminal: {command}", said)
+                self.assertTrue(said.endswith(f"{self._command(*words, '--tool', tool)}\n"), said)
                 self.assertNotIn("Herdr", said)
+                said = self._start(name, tool, 1, sandbox="read-only", prompt=str(message), model="m1")
+                self.assertTrue(said.endswith(f"{self._command(*words, '--tool', tool, f'--prompt={message}', '--model=m1', '--sandbox=read-only')}\n"), said)
         self.assertEqual(self.here, [])
+
+    def test_the_command_for_the_person_names_no_copy_of_a_saved_first_message(self):
+        os.environ["CLAUDECODE"] = "1"
+        with mock.patch.object(control, "filled", side_effect=lambda tool, given: (tool, {**given, "prompt": control._keep("water the trees")})):
+            said = self._start("fig", "copilot", 1)
+        self.assertTrue(said.endswith(f"{self._command('steer', 'start', 'fig', '--tool', 'copilot')}\n"), said)
+
+    def test_each_codex_start_of_an_agent_in_one_folder_gets_a_tab_of_its_own(self):
+        self.hosting.start(["/bin/sleep", "600"])
+        os.environ["CLAUDECODE"] = "1"
+        message = self.root / "message.txt"
+        for number in (1, 2, 3):
+            message.write_text(f"tree {number}")
+            self.assertIn("codex opens in a tab of STEER-IT.", self._start(None, "codex", prompt=str(message)))
+            self._opened(number)
+        key = opening.codex_key(self.workspace)
+        self.assertEqual([window.key for window in self.hosting.windows() if window.key], [key, f"{key[:-1]}.2:", f"{key[:-1]}.3:"])
+        kept = (self.state_home / "steer-it" / control.FIRST_MESSAGES).glob("*")
+        self.assertEqual(sorted(one.read_text() for one in kept), ["tree 1", "tree 2", "tree 3"])
+
+    def test_a_second_start_with_the_same_name_fails_and_says_that_nothing_started(self):
+        self.hosting.start(["/bin/sleep", "600"])
+        os.environ["CLAUDECODE"] = "1"
+        self._start("fig", "copilot")
+        self._opened()
+        self.assertIn("fig has a tab of STEER-IT already. Nothing was started. Give the new session another name", self._start("fig", "copilot", 1))
+        self.assertEqual(len(self._opened()), 1)
+
+    def test_the_json_answer_holds_the_name_of_the_session_in_the_tab(self):
+        self.hosting.start(["/bin/sleep", "600"])
+        os.environ["CLAUDECODE"] = "1"
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            self.assertEqual(json_answer.give("start", lambda: control.start("fig", "copilot", None)), 0)
+        answer = json.loads(said.getvalue())
+        self.assertEqual((answer["done"], answer["name"], answer["id"]), (True, "fig", None))
+
+    def test_steer_up_still_needs_the_open_herdr(self):
+        self.hosting.start(["/bin/sleep", "600"])
+        file = self.workspace / "steer-it.toml"
+        file.write_text("".join(f'[[session]]\nname = "{name}"\ntool = "{tool}"\n' for name, tool in (("fig", "copilot"), ("pear", "codex"))))
+        for variable in ("", "CLAUDECODE"):
+            with self.subTest(variable or "a person"), contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(said):
+                if variable:
+                    os.environ[variable] = "1"
+                self.assertEqual(up.run(str(file)), 1)
+                for name in ("fig", "pear"):
+                    self.assertIn(f"{name} was not started.", said.getvalue())
+        self.assertEqual(self.here, [])
+        self.assertFalse(self.log.exists())
+        self.assertEqual(len(self.hosting.windows()), 0)
 
     def test_a_person_gets_the_tool_in_the_window_of_the_command(self):
         self.hosting.start(["/bin/sleep", "600"])
@@ -103,6 +160,9 @@ class ClosedHerdr(Started):
         said = self._start("plum", "claude")
         self.assertIn("plum runs, but its Herdr tab did not open: no space for a tab. Open it: steer attach plum", said)
         self.assertIn("no space for a tab. To open it in this window, run the same command again with --here", self._start("fig", "copilot", 1))
+        os.environ["CLAUDECODE"] = "1"
+        said = self._start("fig", "copilot", 1)
+        self.assertTrue(said.endswith(f"no space for a tab. {self._command('steer', 'start', 'fig', '--tool', 'copilot')}\n"), said)
         self.assertEqual(self.here, [])
 
     def test_the_first_message_leaves_no_copy(self):
