@@ -102,6 +102,10 @@ def _check_here(file: tuple[str, bytes]) -> Checked:
     return check(*file, _shared[0])
 
 
+def denied_in(text: str, known: Known) -> bool:
+    return bool(known.denied) and memory_door.denied_in(f"{text}\n{_apart(text)}", known)
+
+
 def passes(text: str, known: Known) -> bool:
     return _Judge(memory_door.noted(known), False).passes(text)
 
@@ -114,6 +118,7 @@ def check(path: str, data: bytes, known: Known) -> Checked:
     found, uses = _parsed(path, text)
     titles = [judge.title(path, piece.name) for piece in found]
     lines = judge.apart([judge.fitting(title, piece.lines if title != path or not piece.name else _without(piece)) for title, piece in zip(titles, found)], titles, [piece.first for piece in found])
+    empty = {number for piece in found for number, line in enumerate(piece.lines, piece.first) if not line.strip()}
     kept, places, left_out = [], {}, sum(1 for line in LINE_END.split(text) if NO_UTF8.search(line))
     for piece, title, held in zip(found, titles, lines):
         name = piece.name if title != path else ""
@@ -122,16 +127,16 @@ def check(path: str, data: bytes, known: Known) -> Checked:
         if name or any(held):
             places |= {line: len(kept) for line, still in enumerate(held, piece.first) if still}
             kept.append(Kept(piece.kind, name, piece.first, piece.last, title, "\n".join(held), piece.is_whole and not less))
-    return Checked(path, tuple(kept), left_out, tuple(sorted(_used_in(path, kept, judge.needs) if left_out else judge.needs)), tuple(_calls(uses, places, {piece.name for piece in kept})))
+    return Checked(path, tuple(kept), left_out, tuple(sorted(_used_in(path, kept, judge.needs) if left_out else judge.needs)), tuple(_calls([use for use in uses if not denied_in(use.target, known)], places, empty, {piece.name for piece in kept})))
 
 
-def _calls(uses: list[Use], places: dict[int, int], names: set[str]) -> Iterator[tuple[int, Use]]:
+def _calls(uses: list[Use], places: dict[int, int], empty: set[int], names: set[str]) -> Iterator[tuple[int, Use]]:
     first = {}
     for use in sorted(uses, key=lambda use: (not use.is_call, use.line)):
         is_told = use.how != memory_calls.HERE or use.target in names
         if not is_told:
             use = replace(use, how=memory_calls.BY_NAME, target=use.name)
-        if (is_told or use.is_call) and all(line in places for line in use.lines):
+        if (is_told or use.is_call) and use.line in places and all(line in places or line in empty for line in use.lines):
             first.setdefault((places[use.line], use.how, use.target), use)
     yield from ((piece, use) for (piece, _, _), use in first.items())
 

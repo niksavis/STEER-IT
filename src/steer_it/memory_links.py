@@ -1,11 +1,14 @@
+import ast
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from pathlib import Path
 
-from steer_it.memory_calls import BY_NAME, HERE, OF_THE_FILE
+from steer_it.memory_calls import BY_NAME, DEFINED, HERE, OF_THE_FILE
 from steer_it.memory_code import FILE
 from steer_it.memory_index import Opened, sign
 
 ROOT, INSIDE_A_PACKAGE = "src", "__init__"
+INIT = f"{INSIDE_A_PACKAGE}.py"
 
 
 @dataclass(frozen=True)
@@ -47,8 +50,9 @@ class _Row:
 
 
 class Links:
-    def __init__(self, opened: Opened) -> None:
-        self.base = opened.base
+    def __init__(self, opened: Opened, top: Path) -> None:
+        self.base, self.top = opened.base, top
+        self.given: dict[str, tuple[set[str], set[str]] | None] = {}
         self.paths: dict[int, list[str]] = {}
         for path, content in sorted(opened.held.items()):
             self.paths.setdefault(content, []).append(path)
@@ -61,10 +65,10 @@ class Links:
                 if place.name:
                     self.named.setdefault(sign(place.last_name), []).append(place)
         self.held = opened.held
-        self.modules: dict[int, list[tuple[Place, str]]] = {}
+        self.modules: dict[int, list[tuple[Place, str, str]]] = {}
         for path in opened.held:
             for before, module in _modules(path):
-                self.modules.setdefault(sign(module), []).append((self.file(path), before))
+                self.modules.setdefault(sign(module), []).append((self.file(path), before, module))
         self.roots = {sign(part) for path in opened.held for part in path.removesuffix(".py").split("/")}
 
     def file(self, path: str) -> Place:
@@ -89,7 +93,7 @@ class Links:
 
     def _resolved(self, row: _Row) -> tuple[list[Place], bool]:
         if row.how == OF_THE_FILE:
-            return self._only_one([(place, before) for place, before in self.modules.get(row.target, []) if place.path != row.path])
+            return self._only_one([one for one in self.modules.get(row.target, []) if one[0].path != row.path], row.path)
         named = self.named.get(row.name, [])
         if row.how == HERE:
             exact = [place for place in named if place.path == row.path and sign(place.name) == row.target]
@@ -97,18 +101,60 @@ class Links:
         if row.how == BY_NAME:
             return named, False
         named = [place for place in named if place.path != row.path]
-        exact = [(place, before) for place in named for before, module in _modules(place.path) if sign(f"{module}.{place.name}") == row.target]
+        exact = [(place, before, module) for place in named for before, module in _modules(place.path) if sign(f"{module}.{place.name}") == row.target]
         if exact:
-            return self._only_one(exact)
+            return self._only_one(exact, row.path)
         return (named, False) if row.is_call and row.root in self.roots else ([], False)
 
-    def _only_one(self, exact: list[tuple[Place, str]]) -> tuple[list[Place], bool]:
-        places = [place for place, _ in exact]
-        return places, _different(places) == 1 and any(self._is_a_root(before) for _, before in exact)
+    def _only_one(self, exact: list[tuple[Place, str, str]], caller: str) -> tuple[list[Place], bool]:
+        places = [place for place, _, _ in exact]
+        return places, _different(places) == 1 and any(self._is_the_one(*one, caller) for one in exact)
 
-    def _is_a_root(self, folder: str) -> bool:
+    def _is_the_one(self, place: Place, before: str, module: str, caller: str) -> bool:
+        if len({other.path for other, _, _ in self.modules.get(sign(module), [])}) != 1 or not self._is_a_root(before, caller):
+            return False
+        is_alone = "." not in module and place.path.rpartition("/")[2] != INIT
+        if is_alone and (caller.rpartition("/")[0] != before or _under(before, INIT) in self.held):
+            return False
+        parts = module.split(".")
+        packages = ((_under(before, *parts[:cut], INIT), parts[cut]) for cut in range(1, len(parts)))
+        return not any(path in self.held and self._can_differ(path, name, False) for path, name in packages) and not (place.name and self._can_differ(place.path, place.name.partition(".")[0], True))
+
+    def _is_a_root(self, folder: str, caller: str) -> bool:
         parts = folder.split("/")
-        return not folder or parts[-1] == ROOT and ROOT not in parts[:-1] and not any(f"{'/'.join(parts[:cut])}/{INSIDE_A_PACKAGE}.py" in self.held for cut in range(1, len(parts) + 1))
+        return not folder or parts[-1] == ROOT and ROOT not in parts[:-1] and caller.startswith("".join(f"{part}/" for part in parts[:-1])) and not any(_under(*parts[:cut], INIT) in self.held for cut in range(len(parts) + 1))
+
+    def _can_differ(self, path: str, name: str, is_defined: bool) -> bool:
+        if path not in self.given:
+            self.given[path] = _given(self.top / path)
+        given = self.given[path]
+        return given is None or name in given[0] or not is_defined and name in given[1]
+
+
+def _under(*parts: str) -> str:
+    return "/".join(filter(None, parts))
+
+
+def _given(file: Path) -> tuple[set[str], set[str]] | None:
+    try:
+        waiting: list[ast.AST] = [ast.parse(file.read_bytes())]
+    except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+    given, defined = set(), set()
+    while waiting:
+        node = waiting.pop()
+        if isinstance(node, DEFINED):
+            defined.add(node.name)
+            continue
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            given.add(node.id)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            is_own = isinstance(node, ast.ImportFrom) and node.level == 1 and not node.module
+            given.update((one.asname or one.name).partition(".")[0] for one in node.names if not is_own or one.asname not in (None, one.name))
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            given.add(node.name)
+        waiting += ast.iter_child_nodes(node)
+    return None if "*" in given or "__getattr__" in defined else (given, defined)
 
 
 def _different(places: Iterable[Place]) -> int:

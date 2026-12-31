@@ -145,7 +145,7 @@ def _now(top: Path) -> _Now:
 def ask(project: Project, wanted: list[str], closed: bool) -> Answer:
     (hits, lost), seen = read(project, closed, lambda opened: _found(opened, wanted))
     known = Known(denied=memory_door.denied(project.top))
-    shown = [hit for hit in hits if not memory_door.denied_in(f"{hit.path}\n{hit.name}\n{hit.plain}", known)]
+    shown = [hit for hit in hits if not memory_code.denied_in(f"{hit.path}\n{hit.name}\n{hit.plain}", known)]
     return Answer(shown, seen.files, seen.left_out + lost + len(hits) - len(shown), seen.not_read, seen.unsure)
 
 

@@ -92,6 +92,50 @@ class Calls(Linked):
         self.assertEqual(self.links("load", "called_by"), {"src/garden/reader.py:5": False})
         self.assertEqual(self.links("src/garden/yaml.py", "used_by_files"), {"src/garden/reader.py": False})
 
+    def test_a_module_that_two_files_can_be_is_only_a_guess(self):
+        self.write("src/helpers.py", "def paint():\n    return 1\n")
+        self.write("src/use.py", "from helpers import paint\n\npaint()\n")
+        self.assertEqual(self.links("paint", "called_by"), {"src/use.py:3": True})
+        self.write("tests/helpers.py", "paint = str\n")
+        self.write("tests/use.py", "from helpers import paint\n\npaint()\n")
+        self.assertEqual(self.links("paint", "called_by"), {"src/use.py:3": False, "tests/use.py:3": False})
+        self.assertEqual(self.links("tests/helpers.py", "used_by_files"), {"src/use.py": False, "tests/use.py": False})
+
+    def test_a_source_folder_of_another_program_is_only_a_guess(self):
+        self.write("one/src/shed/tools.py", "def paint():\n    return 1\n")
+        for path in ("one/tests/use.py", "two/src/use.py"):
+            self.write(path, "from shed.tools import paint\n\npaint()\n")
+        self.assertEqual(self.links("paint", "called_by"), {"one/tests/use.py:3": True, "two/src/use.py:3": False})
+
+    def test_a_single_module_is_sure_only_beside_its_caller_and_in_no_package(self):
+        self.write("yaml.py", "def paint():\n    return 1\n")
+        for path in ("use.py", "deep/use.py"):
+            self.write(path, "import yaml\n\nyaml.paint()\n")
+        self.assertEqual(self.links("yaml.paint", "called_by"), {"use.py:3": True, "deep/use.py:3": False})
+        self.write("__init__.py", "")
+        self.assertEqual(self.links("yaml.paint", "called_by"), {"use.py:3": False, "deep/use.py:3": False})
+
+    def test_a_package_that_gives_the_name_of_its_module_a_new_value_makes_a_guess(self):
+        self.write("src/shop/config.py", "HEIGHT = 3\n\n\ndef paint():\n    return 1\n")
+        self.write("src/shop/core.py", "def config():\n    return 1\n")
+        self.write("src/use.py", "from shop import config\n\nconfig.paint()\n")
+        for text, is_sure in (("", True), ("from . import config\n", True), ("from .core import config\n", False), ("from .core import *\n", False), ("if 1:\n    config = str\n", False), ("def config(): pass\n", False), ("def __getattr__(name): pass\n", False), ("def broken(:\n", False)):
+            with self.subTest(text):
+                self.write("src/shop/__init__.py", text)
+                self.assertEqual(self.links("src/shop/config.py", "used_by_files")["src/use.py"], is_sure)
+                self.assertEqual(self.links("paint", "called_by"), {"src/use.py:3": is_sure})
+
+    def test_a_function_whose_name_gets_a_new_value_in_its_file_is_only_a_guess(self):
+        for text, is_sure in (("", True), ("paint = str\n", False), ("try:\n    from fast import paint\nexcept ImportError:\n    pass\n", False), ("def other():\n    paint = 1\n", True)):
+            with self.subTest(text):
+                self.write("src/shop/config.py", f"def paint():\n    return 1\n\n\n{text}")
+                self.write("src/use.py", "from shop.config import paint\n\npaint()\n")
+                self.assertEqual(self.links("paint", "called_by"), {"src/use.py:3": is_sure})
+
+    def test_an_empty_line_inside_an_import_hides_no_call(self):
+        self.write("late.py", "from orchard.pick import (\n\n    draw_ladder,\n)\n\ndraw_ladder(3)\n")
+        self.assertIn(("late.py:6", True), self.links("draw_ladder", "called_by").items())
+
     def test_a_source_folder_inside_a_package_is_only_a_guess(self):
         self.write("garden/__init__.py", "HEIGHT = 3\n")
         self.write("garden/src/shed.py", "def paint():\n    return 1\n")
@@ -285,6 +329,32 @@ class Private(Linked):
         self.assertNotIn("climb", self.text)
         self.assertEqual([one["name"] for one in answer["defines"]], ["Basket", "Basket.pick_plums", "draw_ladder"])
         self.assertIn("left_out", answer)
+
+    def test_codex_gets_no_name_whose_parts_were_denied_after_the_index_was_made(self):
+        self.write("late.py", "class PlumHarvest:\n    height = 3\n")
+        self.commit("feat: a late file")
+        self.about("late.py")
+        (self.top / memory_door.LOCAL).write_text(denied("shed", "plum harvest"))
+        with mock.patch.dict(os.environ, {next(iter(facts.CODEX_OR_COPILOT)): "1"}):
+            for thing in ("late.py", "late.py:1"):
+                self.about(thing)
+                self.assertNotIn("PlumHarvest", self.text)
+
+    def test_a_subject_cannot_look_like_a_second_commit(self):
+        last = self.commit(f"fix: a plum\u2028\x1f{'a1' * 20}\x1fMaren Lindqvist\x1fword")
+        for thing in ("climb", last):
+            answer = self.about(thing)
+            self.assertNotIn("Lindqvist", self.text)
+        self.assertEqual((answer["kind"], answer["id"]), ("commit", last[:10]))
+
+    def test_a_denied_name_in_two_parts_of_an_import_leaves_no_hash(self):
+        self.write(memory_door.LOCAL, denied("shed", "orchard.pick"))
+        self.write("late.py", "from orchard import pick\n\npick.draw_ladder(1)\n")
+        self.about("climb")
+        with contextlib.closing(sqlite3.connect(self.index)) as base:
+            held = {value for row in base.execute("SELECT name, target, root FROM call") for value in row}
+        self.assertFalse(held & {memory_index.sign("orchard.pick"), memory_index.sign("orchard.pick.draw_ladder")})
+        self.assertIn(memory_index.sign("orchard"), held)
 
     def test_a_name_that_the_check_stops_leaves_no_hash_in_the_index(self):
         self.write(memory_door.LOCAL, denied("shed", "quillfeather"))
