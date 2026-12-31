@@ -643,7 +643,7 @@ class Tasks:
     def above_the_keys(self, view: View, now: float, columns: int, rows: int) -> list[Line]:
         if not self.asked:
             return []
-        way, count = f"[{KEY}] open", f" FOR YOU {len(self.asked)}"
+        way, count = f"[{KEY}] {front_task.HERE if front_task.answers_here(view) else 'open'}", f" FOR YOU {len(self.asked)}"
         if columns < LEAST_FRAME[0] or rows < LEAST_FRAME[1]:
             first = self.asked[0]
             words = f"{self.asker(first, view).name} {_verb(first)}: {visible(first.text)}"

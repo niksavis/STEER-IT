@@ -301,8 +301,8 @@ def _shape(canvas: Canvas, high: int) -> tuple[int, int, int]:
     return side, room, 2 if high >= 12 else 1
 
 
-def _sign(canvas: Canvas, room: int, most: int, stage: Stage, sums: bool = True) -> tuple[int, int, bool]:
-    said, size, named = signs.large(stage.view, room, most, LEAST_BESIDE_SIGN, sums)
+def _sign(canvas: Canvas, room: int, most: int, stage: Stage) -> tuple[int, int, bool]:
+    said, size, named = signs.large(stage.view, room, most, LEAST_BESIDE_SIGN)
     if not said:
         return canvas.put(3, SIGN, signs.words(stage.view, room), strong(signs.tone(stage.view)), room) + 4, size, named
     return letters.draw(canvas, 2, SIGN, said, signs.tone(stage.view), size) + 4, size, named
@@ -534,7 +534,7 @@ def _task(canvas: Canvas, high: int, found: front_task.Focus, stage: Stage) -> N
     if row is not None:
         for line in range(2, high):
             canvas.places[line].append((1, side - 3, row.number))
-    beside, _, named = _sign(canvas, room, 1, stage, False)
+    beside, _, named = _sign(canvas, room, 1, stage)
     facts = ["   ".join(text for text, _ in who[1 : 2 + bool(found.one_of)]), *([attention.place_of(row)] if row is not None else [])]
     top = FACTS
     if row is None or not _beside(canvas, beside, side - 4, row, 1, facts, named, True):

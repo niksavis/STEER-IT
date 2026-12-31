@@ -4,8 +4,9 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from unittest import mock
 
-from steer_it import front_task, letters, person_page, team
+from steer_it import front_task, letters, person_page, scene, signs, team, watch
 from steer_it.cockpit import Given, View
+from steer_it.opening import Way
 from steer_it.person_box import ANSWER, DECIDE, DO, Task
 from steer_it.session import Group, Session
 from tests import test_team as crowds
@@ -44,6 +45,12 @@ def box(view, columns, rows):
     return split, shown
 
 
+def listed(view, columns, rows):
+    tasks = person_page.Tasks()
+    tasks.asked = [given.task for given in view.tasks]
+    return tasks.above_the_keys(view, crowds.NOW, columns, rows)
+
+
 def said(lines):
     return " ".join(re.sub("[━┃┏┓┗┛]", " ", " ".join(lines)).split())
 
@@ -64,21 +71,17 @@ class TheRedBox(unittest.TestCase):
                             self.assertIn("asks you 3 minutes", text)
                             self.assertNotIn("more line", text)
 
-    def test_the_large_words_do_not_count_a_session_and_its_question_as_two(self):
-        drawn = []
-        for columns, rows in SIZES:
-            for board in (False, True):
-                for unread in (0, 1):
-                    view, made = front([(QUESTION, "herb-garden")], 1)
-                    view.board = board
-                    others = [row for row in view.rows if row is not made["herb-garden"]][:unread]
-                    with mock.patch.object(letters, "draw", wraps=letters.draw) as draw, mock.patch.object(View, "unchecked", return_value=others):
-                        box(view, columns, rows)
-                    words = [call.args[3] for call in draw.call_args_list]
-                    drawn += words
-                    with self.subTest(columns=columns, rows=rows, board=board, unread=unread):
-                        self.assertFalse([said for said in words if said.startswith("2 WAITING")])
-        self.assertIn("1 WAITING", drawn)
+    def test_the_words_count_a_session_and_its_question_once(self):
+        other = replace(QUESTION, text="Which pond?", number=2)
+        for given, words, large in (([QUESTION], "herb-garden asks you", "1 WAITING"), ([QUESTION, other], "herb-garden asks you, 1 task for you", "2 WAITING"), ([QUESTION, TO_DO], "herb-garden asks you, 1 task for you", "2 WAITING")):
+            view, _ = front([(task, "herb-garden") for task in given], 0)
+            with self.subTest(given=len(given), words=words):
+                self.assertEqual(signs.words(view), words)
+                self.assertEqual(signs.large(view, letters.width(large, 1))[0], large)
+        view, _ = front([(QUESTION, "herb-garden")], 0, group=Group.WAITING, text="Shall I dig the pond now?")
+        self.assertEqual(signs.words(view), "herb-garden asks you, 1 task for you")
+        view, _ = front([(TO_DO, "herb-garden")], 0)
+        self.assertTrue(signs.words(view).startswith("1 task for you"), signs.words(view))
 
     def test_the_first_hint_answers_here_and_the_last_one_opens_the_session(self):
         for columns, rows in SIZES:
@@ -141,6 +144,11 @@ class TheRedBox(unittest.TestCase):
                 self.assertIsNone(front_task.focus(view))
                 self.assertNotIn(OPTIONS[0], said(box(view, 80, 24)[0]))
                 self.assertIn("[f] answer 1 question", crowds.texts(crowds.drawn(view, 100, 24))[-1])
+                for columns, rows in SIZES:
+                    for board in (False, True):
+                        view.board = board
+                        self.assertNotIn(f"[f] {front_task.HERE}", " ".join(crowds.texts(crowds.drawn(view, columns, rows))))
+                        self.assertNotIn(f"[f] {front_task.HERE}", " ".join(line.text for line in listed(view, columns, rows)))
 
     def test_a_task_to_do_never_hides_a_session_that_waits(self):
         view, _ = front([(TO_DO, "herb-garden")], 3, 1)
@@ -219,6 +227,37 @@ class TheKeyOfTheAnswer(unittest.TestCase):
 
 
 class OneSource(unittest.TestCase):
+    def test_the_line_for_you_names_the_key_as_the_box_does(self):
+        for task in (QUESTION, TO_DO):
+            view, _ = front([(task, "herb-garden")])
+            for columns, rows in ((40, 12), *SIZES):
+                with self.subTest(kind=task.kind, columns=columns, rows=rows):
+                    head = listed(view, columns, rows)[0]
+                    self.assertTrue(head.text.rstrip().endswith("[f] answer here"), head.text)
+                    start, stop, pressed = head.keys[0]
+                    self.assertEqual((head.text[start:stop], pressed), ("[f] answer here", "f"))
+
+    def test_the_answer_page_never_gives_a_key_two_meanings(self):
+        for count, waiting, chosen in ((1, 0, None), (1, 0, "herb-garden"), (3, 2, None), (3, 2, "herb-garden"), (9, 6, "herb-garden")):
+            for columns, rows in ((60, 20), *SIZES):
+                view, rows_of = front([(QUESTION, "herb-garden")], count, waiting, chosen=chosen)
+                hosted = Way("a tab", "press F12", hosted=True)
+                tasks = person_page.Tasks()
+                tasks.asked = [QUESTION]
+                with mock.patch.object(tasks, "refresh"), mock.patch.object(view, "way_of", return_value=hosted):
+                    before = " ".join(crowds.texts(crowds.drawn(view, columns, rows)))
+                    tasks.turn(view, QUESTION)
+                    view.over = ("tasks",)
+                    crowds.drawn(view, columns, rows, opened=tasks.opened(view, crowds.NOW))
+                    drawn = crowds.texts(scene.draw(view, [], crowds.NOW, columns, rows, watch._bottom(tasks.bar(view), columns), opened=tasks.opened(view, crowds.NOW)))
+                with self.subTest(count=count, waiting=waiting, chosen=chosen, columns=columns, rows=rows):
+                    if columns >= 80:
+                        self.assertIn("[Enter] open", before)
+                    text = "\n".join(drawn)
+                    self.assertIn(WORDS.split(",")[0], text)
+                    self.assertLessEqual(text.count("[Enter]"), 1, text)
+                    self.assertNotIn("[Enter] open", text)
+                    self.assertNotRegex(text, r"\[(\d+|w|number)\] (choose|next)")
     def test_the_last_line_says_the_same_words_and_a_page_of_goals_its_own(self):
         view = View()
         self.assertNotIn(("f", front_task.HERE), team.keys(view))

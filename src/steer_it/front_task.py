@@ -31,14 +31,14 @@ class Focus:
         return f"{'question' if self.task.asks else 'task'} {self.place} of {self.count}" if self.count > 1 else ""
 
 
-def _asks_itself(row: Row) -> bool:
+def asks_itself(row: Row) -> bool:
     return bool(row.prompts) or (row.session.group is Group.WAITING and (cockpit.tells_itself(row) or bool(row.session.question)))
 
 
 def focus(view: View) -> Focus | None:
     waiting = sorted((row for row in view.rows if row.waits), key=cockpit.waited_longest)
     if waiting:
-        rows = sorted((row for row in waiting if not _asks_itself(row)), key=lambda row: row.key != view.chosen)
+        rows = sorted((row for row in waiting if not asks_itself(row)), key=lambda row: row.key != view.chosen)
         found = next(((given, row) for row in rows for given in view.tasks if given.task.asks and given.key == row.key), None)
     elif view.asks or not view.tasks:
         return None
@@ -60,8 +60,12 @@ def meant(view: View) -> Task | None:
     return next((given.task for given in view.tasks if given.key is not None and given.key == view.chosen), None)
 
 
+def answers_here(view: View) -> bool:
+    return not view.over and focus(view) is not None
+
+
 def key(view: View) -> tuple[str, str]:
-    return (KEY, HERE) if not (view.over or view.covered) and focus(view) else cockpit.for_you(view)
+    return (KEY, HERE) if answers_here(view) else cockpit.for_you(view)
 
 
 def parts_of(command: str, room: int) -> list[str]:

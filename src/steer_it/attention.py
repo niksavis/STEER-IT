@@ -162,7 +162,7 @@ def _task(canvas: Canvas, top: int, height: int, right: int, found: Focus, stage
     lines = front_task.content(found.task, _wide(stage), inner - 1)
     who = whose(found, stage)
     beside = right - 7 - max(_size(who[:2]), *map(_size_of, lines))
-    large = signs.large(stage.view, beside, sums=False)[0] if not others and stage.rows >= TALL_FROM and inner >= letters.height() else ""
+    large = signs.large(stage.view, beside)[0] if not others and stage.rows >= TALL_FROM and inner >= letters.height() else ""
     at = letters.draw(canvas, top + 1, 3, large, NEED) + 3 if large else 3
     _place(canvas, top + 1, at, right - 2, _fitting(who, right - 1 - at, 2))
     for line, pieces in enumerate(lines, top + 2):
@@ -266,7 +266,8 @@ def _some(canvas: Canvas, top: int, right: int, height: int, waiting: list[Row],
     if stage.mode == TYPE:
         parts += ["type your answer below" if chosen else "[F12] list"]
     else:
-        parts += [f"[{NEXT}] next", *(ways(chosen, stage) if chosen else ["[number] choose"]), *([] if whole else [FULL_TEXT])]
+        parts += [] if under_a_page(stage) else [f"[{NEXT}] next", *(ways(chosen, stage) if chosen else ["[number] choose"])]
+        parts += [] if whole else [FULL_TEXT]
     _keys(canvas, top + height - 1, right, parts, stage)
     return shown
 
@@ -294,11 +295,17 @@ def _names(canvas: Canvas, top: int, right: int, listed: list[Row], stage: Stage
     return shown, whole
 
 
+def under_a_page(stage: Stage) -> bool:
+    return stage.view.covered and stage.mode == LIST
+
+
 def ways(row: Row, stage: Stage) -> list[str]:
     own = f"[{number(row)}] choose"
     chosen = stage.chosen is not None and stage.chosen.key == row.key
     if stage.mode == TYPE:
         return ["type your answer below"] if chosen else ["[F12] list", own]
+    if under_a_page(stage):
+        return []
     way, first = stage.view.way_of(row.session), [] if chosen else [own]
     if way and way.failed:
         return [*first, "[Enter] see why", "[x] close its tab"]
