@@ -27,7 +27,7 @@ class Room:
         self.status, self.line, self.entered, self.pieces = "idle", "", [], []
         self.dialog = self.front = self.beside = self.in_keys = False
         self.before_type = self.before_enter = self.after_type = lambda: None
-        self.shift, self.height = 0, 99
+        self.shift, self.height, self.key = 0, 99, "claude:abcd1234"
         self.takes, self.since, self.keys, self.unlocked = True, time.time() - 60, [], 0
 
     def about(self, *_):
@@ -85,6 +85,9 @@ class Room:
     def docked(self):
         return WINDOW if self.beside else None
 
+    def windows(self):
+        return [engine.Window(WINDOW, NAME, False, None, None, self.key)]
+
     def typing(self):
         return self.in_keys
 
@@ -106,11 +109,12 @@ class Bringing(Answers):
             (host_tab, "_shared", lambda _: ""),
             (host_tab, "unlock", lambda _: setattr(self.room, "unlocked", self.room.unlocked + 1)),
             (own_delivery, "_others", lambda _: self.others),
+            (host_tab, "_words", lambda _: self.program),
             (claude, "of_process", self.room.about),
             (claude, "in_background_as", lambda _: []),
         ):
             self.enterContext(mock.patch.object(where, name, new))
-        self.others = []
+        self.others, self.program = [], ["claude", "attach", "abcd1234"]
         self.sessions = Path(self.enterContext(tempfile.TemporaryDirectory())) / "sessions"
         self.sessions.mkdir()
         self.enterContext(mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.sessions.parent)}))
@@ -251,13 +255,13 @@ class Goes(Bringing):
         (self.sessions / f"{pid or os.getpid()}.json").write_text(json.dumps({"sessionId": "other", "name": name}))
 
     def test_with_another_living_session_of_the_same_name_it_waits(self):
-        for name in (NAME, f"{NAME} "):
+        for name in (NAME, f"{NAME} ", f"{NAME}\u3164", "f\u3164ig", "f\u200big"):
             with self.subTest(name=name):
                 self.room.entered.clear()
                 self.room.pieces.clear()
                 self.room.becomes("idle")
                 self.another_session(name)
-                task = self.asks(replace(DELETE, text=f"May I, {len(name)}?"))
+                task = self.asks(replace(DELETE, text=f"May I, {ascii(name)}?"))
                 self.answers(task)
                 self.stays_out(task, own_delivery.SAME_NAME)
                 self.another_session("pear")
@@ -398,56 +402,79 @@ class StaysSafe(Bringing):
                 self.assertEqual((room.entered, len(room.pieces), room.line), ([], 2, left))
                 self.assertIn("It is not certain that it arrived", self.ask("--list"))
 
-    def pauses_with_a_hidden_start(self):
-        room = self.room
-        room.__init__()
-        self.others, room.height = [], 3
-        room.after_type = lambda: room.becomes("busy") if len(room.pieces) == 3 else None
-        task = self.asks(replace(DELETE, commands=tuple(f"rm -r /tmp/{'plum' * 19}/{number}" for number in range(4))))
-        self.answers(task)
-        self.until(own_delivery.STANDS_THERE.format(why=own_delivery.WORKS), task)
-        self.assertIn("↑", room.drawn("")[0])
-        return task
-
-    def test_a_turn_alone_holds_a_long_answer_back_and_it_goes_on(self):
-        task = self.pauses_with_a_hidden_start()
-        self.room.becomes("idle")
-        self.is_sent(task)
-        self.assertEqual((len(self.room.entered), self.room.entered[0].count("my own answer to your task")), (1, 1))
-
-    def test_words_that_the_person_put_before_a_hidden_start_are_never_sent(self):
-        room = self.room
-
-        def opens_the_tab():
-            room.front = True
-            time.sleep(0.05)
-            room.front = False
-
-        def opens_another_terminal():
-            self.others = [["claude", "attach", NAME]]
-            time.sleep(0.05)
-            self.others = []
-
-        def opens_it_in_a_list():
-            self.others = [["claude", "agents"]]
-            time.sleep(0.05)
-            self.others = []
-
-        def is_not_looked_at():
-            with mock.patch.object(own_delivery, "UNSEEN_FOR", -1.0):
+    def test_a_tab_that_was_not_opened_for_exactly_this_session_gets_nothing(self):
+        ours, other = "claude:abcd1234", "claude:abcd1235"
+        for program, self.room.key in (
+            (["claude", "attach", "abcd1235"], ours),
+            (["claude", "attach", NAME], ours),
+            (["claude", "agents"], other),
+            (["claude", "agents"], ""),
+            (["bash", "-c", "x", "claude", "attach", "abcd1234"], ours),
+            ([], ours),
+        ):
+            with self.subTest(program=program, key=self.room.key):
+                self.program = program
+                task = self.asks()
+                self.answers(task)
+                self.until(own_delivery.NOT_BY_ID, task)
                 time.sleep(0.05)
+                self.assertEqual((self.room.entered, self.room.pieces), ([], []))
+                self.bringer.forget(task)
 
-        for way in (opens_the_tab, opens_another_terminal, opens_it_in_a_list, is_not_looked_at):
-            with self.subTest(way.__name__):
-                task = self.pauses_with_a_hidden_start()
-                shown = room.drawn("")
-                way()
-                room.line = left = "x" * (WIDE - 2) + room.line
-                self.assertEqual(shown[0].partition("more")[2], room.drawn("")[0].partition("more")[2])
-                room.becomes("idle")
-                self.until(own_delivery.NOT_SURE, task)
-                time.sleep(0.1)
-                self.assertEqual((room.entered, len(room.pieces), room.line), ([], 3, left))
+    def test_a_tab_of_this_session_that_became_a_list_of_sessions_gets_it(self):
+        self.program = ["claude", "agents"]
+        task = self.asks()
+        self.answers(task)
+        self.is_sent(task)
+        self.assertEqual(len(self.room.entered), 1)
+
+    def test_a_tab_of_this_session_that_shows_the_list_or_another_session_says_so(self):
+        for shows in (None, replace(self.tab, unclear="claude agents")):
+            with self.subTest(shows=shows), mock.patch.object(up_tab.Tabs, "show", return_value=False):
+                own, self.tab = self.tab, shows
+                task = self.asks()
+                self.answers(task)
+                self.stays_out(task, own_delivery.SHOWS_OTHER)
+                self.bringer.forget(task)
+                self.tab = own
+
+    def test_a_text_whose_start_is_out_of_sight_never_gets_an_enter(self):
+        room = self.room
+        for name, typed in (("nobody typed", ""), ("words before it", "x" * (WIDE - 2))):
+            for with_a_turn in (False, True):
+                with self.subTest(name, with_a_turn=with_a_turn):
+                    room.__init__()
+                    room.height = 3
+
+                    def puts(typed=typed, with_a_turn=with_a_turn):
+                        if len(room.pieces) == 2:
+                            room.line = typed + room.line
+                            if with_a_turn:
+                                room.becomes("busy")
+
+                    room.after_type = puts
+                    task = self.asks()
+                    self.answers(task)
+                    if with_a_turn:
+                        self.until(own_delivery.WORKS, task)
+                        room.becomes("idle")
+                    self.until(own_delivery.NOT_SURE, task)
+                    time.sleep(0.05)
+                    self.assertIn("↑", room.drawn("")[0])
+                    self.assertEqual((room.entered, len(room.pieces)), ([], 2))
+
+    def test_a_text_that_does_not_fit_in_the_window_takes_the_old_way(self):
+        task = self.asks()
+        with mock.patch.dict(os.environ, {"COLUMNS": "40"}):
+            self.assertFalse(self.bringer.give(task, CHOSEN, 1, "", self.session))
+        self.assertIsNone(person_answer.of(task))
+
+    def test_a_tab_that_is_too_narrow_for_the_text_gets_nothing(self):
+        with mock.patch.object(own_delivery, "_columns", return_value=40):
+            task = self.asks()
+            self.answers(task)
+            self.stays_out(task, own_delivery.NARROW)
+        self.is_sent(task)
 
     def test_another_terminal_that_opens_during_the_pause_holds_a_whole_text_back(self):
         room = self.room
@@ -492,6 +519,8 @@ class StaysSafe(Bringing):
         self.assertEqual(self.room.entered[0].split()[-1], self.room.pieces[0])
 
     def test_no_sign_of_a_hostile_task_is_a_key_and_the_words_stay_apart(self):
+        self.enterContext(mock.patch.dict(os.environ, {"COLUMNS": "160"}))
+        self.enterContext(mock.patch(f"{__name__}.WIDE", 160))
         with mock.patch.object(person_box.seen, "clean", lambda text, _: text), mock.patch.object(person_box, "is_plain", lambda _: True):
             task = self.asks(HOSTILE)
             self.answers(task)
@@ -585,11 +614,16 @@ class Once(Bringing):
         self.assertEqual((self.bringer.warns(False), self.bringer.warns(True)), (True, False))
 
     def test_an_open_list_of_sessions_holds_no_answer_back_and_a_second_window_does(self):
-        self.others = [["claude", "attach", NAME]]
+        for shows in (NAME, "abcd1234"):
+            with self.subTest(shows=shows):
+                self.others = [["claude", "attach", shows]]
+                task = self.asks()
+                self.answers(task)
+                self.until("another terminal", task)
+                self.assertEqual(self.room.pieces, [])
+                self.bringer.forget(task)
         task = self.asks()
         self.answers(task)
-        self.until("another terminal", task)
-        self.assertEqual(self.room.pieces, [])
         self.others = [["claude", "agents"], ["claude", "attach", "zz99"]]
         self.is_sent(task)
         self.assertEqual(len(self.room.entered), 1)

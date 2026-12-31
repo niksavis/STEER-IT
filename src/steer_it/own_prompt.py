@@ -1,11 +1,14 @@
 import re
 import secrets
+import textwrap
 
 from steer_it import seen
+from steer_it.cells import width_of
 from steer_it.person_answer import CHOSEN, DONE, REMOVED, WORDS, Answer
 from steer_it.person_box import Task
 
 LONGEST = 4_000
+ROWS, EDGE = 6, 4
 FRAME = "─"
 MARK_SIGNS = "".join(map(chr, range(0x2801, 0x2900)))
 MARK_LONG = 4
@@ -47,6 +50,11 @@ def _one_line(text: str) -> str:
 
 def _is_shown(sign: str) -> bool:
     return seen.shows(sign) and sign != FRAME
+
+
+def fits(prompt: str, columns: int) -> bool:
+    drawn = "".join(sign * width_of(sign) for sign in prompt)
+    return columns > EDGE and len(textwrap.wrap(drawn, columns - EDGE, break_on_hyphens=False)) <= ROWS
 
 
 def shown(text: str) -> str:
