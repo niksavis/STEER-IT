@@ -31,6 +31,7 @@ IRREGULAR = {
     "gone": "go", "held": "hold", "hidden": "hide", "kept": "keep", "known": "know", "left": "leave", "lost": "lose", "made": "make", "ran": "run", "sent": "send", "shown": "show", "spent": "spend", "spoken": "speak",
     "stood": "stand", "taken": "take", "took": "take", "thrown": "throw", "told": "tell", "typed": "type", "went": "go", "woken": "wake", "written": "write", "wrote": "write",
 }
+TOO_MANY = "{count} files, because the index takes at most {most} files of one project"
 IN_USE = "another session reads the files of this project for the code index now, so files that changed can be missing. Ask again in a minute"
 NO_INDEX = "the code of this project is not in the index yet. Codex and Copilot only read the index: ask once from Claude Code or from a terminal"
 OLD_INDEX = "the code index was made by another version of STEER-IT. Codex and Copilot only read it: ask once from Claude Code or from a terminal"

@@ -1,11 +1,11 @@
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
-from steer_it.memory_calls import BY_NAME, HERE
+from steer_it.memory_calls import BY_NAME, HERE, OF_THE_FILE
+from steer_it.memory_code import FILE
 from steer_it.memory_index import Opened, sign
 
-ROOTS = frozenset(("lib", "python", "src"))
-INSIDE_A_PACKAGE = "__init__"
+ROOT, INSIDE_A_PACKAGE = "src", "__init__"
 
 
 @dataclass(frozen=True)
@@ -60,10 +60,18 @@ class Links:
                 self.places.setdefault(place.id, []).append(place)
                 if place.name:
                     self.named.setdefault(sign(place.last_name), []).append(place)
+        self.held = opened.held
+        self.modules: dict[int, list[tuple[Place, str]]] = {}
+        for path in opened.held:
+            for before, module in _modules(path):
+                self.modules.setdefault(sign(module), []).append((self.file(path), before))
         self.roots = {sign(part) for path in opened.held for part in path.removesuffix(".py").split("/")}
 
+    def file(self, path: str) -> Place:
+        return Place(0, self.held[path], path, FILE, "", 1, 1)
+
     def callers(self, wanted: Iterable[Place]) -> list[Link]:
-        return list(self._callers({(place.path, place.name) for place in wanted}, {sign(place.last_name) for place in wanted}))
+        return list(self._callers({(place.path, place.name) for place in wanted}, {sign(place.last_name or next((module.rpartition(".")[2] for _, module in _modules(place.path)), "")) for place in wanted}))
 
     def _callers(self, wanted: set[tuple[str, str]], names: set[int]) -> Iterator[Link]:
         for name in names:
@@ -80,27 +88,36 @@ class Links:
         return [_Row(piece, place.path, line, how, name, target, root, bool(is_call)) for piece, line, how, name, target, root, is_call in rows for place in self.places.get(piece, ())]
 
     def _resolved(self, row: _Row) -> tuple[list[Place], bool]:
+        if row.how == OF_THE_FILE:
+            return self._only_one([(place, before) for place, before in self.modules.get(row.target, []) if place.path != row.path])
         named = self.named.get(row.name, [])
         if row.how == HERE:
             exact = [place for place in named if place.path == row.path and sign(place.name) == row.target]
             return exact, bool(exact)
         if row.how == BY_NAME:
             return named, False
+        named = [place for place in named if place.path != row.path]
         exact = [(place, before) for place in named for before, module in _modules(place.path) if sign(f"{module}.{place.name}") == row.target]
         if exact:
-            return [place for place, _ in exact], _different(place for place, _ in exact) == 1 and _is_a_root(exact[0][1], row.path)
+            return self._only_one(exact)
         return (named, False) if row.is_call and row.root in self.roots else ([], False)
+
+    def _only_one(self, exact: list[tuple[Place, str]]) -> tuple[list[Place], bool]:
+        places = [place for place, _ in exact]
+        return places, _different(places) == 1 and any(self._is_a_root(before) for _, before in exact)
+
+    def _is_a_root(self, folder: str) -> bool:
+        parts = folder.split("/")
+        return not folder or parts[-1] == ROOT and ROOT not in parts[:-1] and not any(f"{'/'.join(parts[:cut])}/{INSIDE_A_PACKAGE}.py" in self.held for cut in range(1, len(parts) + 1))
 
 
 def _different(places: Iterable[Place]) -> int:
     return len({(place.path, place.name) for place in places})
 
 
-def _is_a_root(folder: str, path: str) -> bool:
-    return not folder or path.startswith(f"{folder}/") or folder.rpartition("/")[2] in ROOTS
-
-
 def _modules(path: str) -> Iterator[tuple[str, str]]:
+    if not path.endswith(".py"):
+        return
     parts = path.removesuffix(".py").split("/")
     ends = parts[:-1] if parts[-1] == INSIDE_A_PACKAGE else parts
     yield from (("/".join(ends[:cut]), ".".join(ends[cut:])) for cut in range(len(ends)))

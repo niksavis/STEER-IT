@@ -10,7 +10,7 @@ from unittest import mock
 
 from steer_it import facts, memory_about, memory_calls, memory_door, memory_index, memory_place
 from steer_it.memory import LONGEST
-from steer_it.memory_calls import BY_NAME, HERE, IMPORTED
+from steer_it.memory_calls import BY_NAME, HERE, IMPORTED, OF_THE_FILE
 from steer_it.session import SourceError
 from tests.test_memory_entries import OWN_GIT, denied
 from tests.test_memory_index import Indexed
@@ -86,6 +86,22 @@ class Calls(Linked):
         self.write("use.py", "import shed\n\n\ndef work():\n    return shed.paint()\n")
         self.assertEqual(self.links("paint", "called_by"), {"use.py:5": False})
 
+    def test_a_module_beside_the_caller_is_only_a_guess(self):
+        self.write("src/garden/yaml.py", "import yaml\n\n\ndef load(text):\n    return yaml.load(text)\n")
+        self.write("src/garden/reader.py", "import yaml\n\n\ndef read(text):\n    return yaml.load(text)\n")
+        self.assertEqual(self.links("load", "called_by"), {"src/garden/reader.py:5": False})
+        self.assertEqual(self.links("src/garden/yaml.py", "used_by_files"), {"src/garden/reader.py": False})
+
+    def test_a_source_folder_inside_a_package_is_only_a_guess(self):
+        self.write("garden/__init__.py", "HEIGHT = 3\n")
+        self.write("garden/src/shed.py", "def paint():\n    return 1\n")
+        self.write("use.py", "import shed\n\nshed.paint()\n")
+        self.assertEqual(self.links("paint", "called_by"), {"use.py:3": False})
+
+    def test_a_class_names_what_its_methods_call(self):
+        self.write("late.py", "from orchard.pick import draw_ladder\n\n\nclass shed:\n    def climb_up(self):\n        return draw_ladder(1)\n")
+        self.assertEqual(self.links("shed", "calls"), {"pick.py:6-7": True})
+
     def test_a_changed_file_is_in_the_next_answer(self):
         self.about("draw_ladder")
         self.write("src/orchard/press.py", PRESS.replace("    draw_ladder(3)\n", "    tree = 3\n"))
@@ -131,11 +147,40 @@ class Things(Linked):
             with self.subTest(thing):
                 answer = self.about(thing)
                 self.assertEqual([found["name"] for found in answer["defines"]], ["Basket", "Basket.pick_plums", "draw_ladder", "climb"])
-                self.assertEqual(answer["used_by_files"], [{"id": "src/orchard/press.py", "links": 2, "sure": True}])
-        self.assertEqual(self.about("press.py")["uses_files"], [{"id": "src/orchard/pick.py", "links": 2, "sure": True}])
+                self.assertEqual(answer["used_by_files"], [{"id": "src/orchard/press.py", "links": 3, "sure": True}])
+        self.assertEqual(self.about("press.py")["uses_files"], [{"id": "src/orchard/pick.py", "links": 3, "sure": True}])
+
+    def test_a_file_with_constants_names_the_files_that_import_it(self):
+        self.write("src/orchard/words.py", "HEIGHT = 3\n")
+        for text in ("from orchard.words import HEIGHT\n", "from orchard import words\n", "from . import words\n", "from .words import (\n    HEIGHT,\n)\n", "import orchard.words as told\n"):
+            with self.subTest(text):
+                self.write("src/orchard/late.py", text)
+                self.assertEqual(self.links("words.py", "used_by_files"), {"late.py": True})
+                self.assertEqual(self.links("late.py", "uses_files"), {"words.py": True})
+        self.assertIn("not_in_the_links", self.about("words.py"))
+
+    def test_a_file_shows_a_guess_as_a_guess(self):
+        self.write("late.py", "def late(tree):\n    return tree.pick_plums()\n")
+        self.assertEqual(self.links("pick.py", "used_by_files"), {"press.py": True, "late.py": False})
+
+    def test_a_function_in_the_file_of_a_package_and_in_the_deeper_of_two_files(self):
+        self.write("src/orchard/__init__.py", "def greet():\n    return 1\n")
+        self.write("pick.py", "def reach():\n    return 1\n")
+        self.assertEqual(self.about("orchard.greet")["id"], "src/orchard/__init__.py:1-2")
+        self.assertEqual(self.about("pick.climb")["id"], "src/orchard/pick.py:10-11")
+
+    def test_nothing_found_says_what_the_index_does_not_have(self):
+        self.write("late.py", "class Trellisward:\n    height = 3\n")
+        answer = self.about("Trellisward")
+        self.assertEqual(answer["answer"], memory_about.NOTHING)
+        self.assertIn("a word that no commit has yet", answer["not_in_the_index"])
+        self.commit("feat: a late file")
+        self.assertEqual(self.about("Trellisward")["id"], "late.py:1-2")
+        with mock.patch.object(memory_index, "MOST_FILES", 1):
+            self.assertIn("at most 1 files", self.about("no_such_thing")["unreadable"][0])
 
     def test_an_unknown_thing_and_a_wrong_form_give_an_answer(self):
-        for thing in ("no_such_thing", "orchard-zz9", "abcdef1234", "pick.py:999", "--all", "", ":", "HEAD", "../secret"):
+        for thing in ("no_such_thing", "orchard-zz9", "abcdef1234", "pick.py:999", "--all", "", ":", "HEAD", "../secret", f"pick.py:{'9' * 5000}"):
             with self.subTest(thing):
                 self.assertEqual(self.about(thing)["answer"], memory_about.NOTHING)
 
@@ -167,6 +212,14 @@ class Commits(Linked):
         self.assertEqual(self.links("orchard-a1.7", "commits"), {self.second[:10]: True})
         self.assertEqual(self.links("orchard-b2", "commits"), {self.second[:10]: False})
         self.assertNotIn("files", self.about("orchard-b2"))
+
+    def test_a_record_that_only_a_merge_names_is_found(self):
+        self.git("-C", str(self.top), "checkout", "-q", "-b", "side", "HEAD~1")
+        self.commit("feat: a side path")
+        self.git("-C", str(self.top), "checkout", "-q", "-")
+        self.git("-C", str(self.top), "merge", "-q", "--no-ff", "-m", "fix: take the side path in (orchard-c3)", "side")
+        [link] = self.about("orchard-c3")["commits"]
+        self.assertEqual(link["subject"], "fix: take the side path in (orchard-c3)")
 
     def test_a_file_name_that_several_files_have_lists_them(self):
         self.write("tools/pick.py", "def reach():\n    return 1\n")
@@ -224,6 +277,37 @@ class Private(Linked):
             self.about("draw_ladder")
         self.assertNotIn("climb", self.text)
 
+    def test_codex_gets_no_name_that_was_denied_after_the_index_was_made(self):
+        self.about("climb")
+        (self.top / memory_door.LOCAL).write_text(denied("shed", "climb"))
+        with mock.patch.dict(os.environ, {next(iter(facts.CODEX_OR_COPILOT)): "1"}):
+            answer = self.about("pick.py")
+        self.assertNotIn("climb", self.text)
+        self.assertEqual([one["name"] for one in answer["defines"]], ["Basket", "Basket.pick_plums", "draw_ladder"])
+        self.assertIn("left_out", answer)
+
+    def test_a_name_that_the_check_stops_leaves_no_hash_in_the_index(self):
+        self.write(memory_door.LOCAL, denied("shed", "quillfeather"))
+        for number, text in enumerate(("from \\\n    quillfeather import (\n    shake,\n)\n\nshake(3)\n", "import orchard.\\\nquillfeather.\\\npick as shake\n\nshake.it(3)\n", "from orchard import (\n    pick,\n    quillfeather as shake,\n)\n\nshake(3)\n")):
+            self.write(f"late{number}.py", text)
+        self.about("climb")
+        with contextlib.closing(sqlite3.connect(self.index)) as base:
+            held = {value for row in base.execute("SELECT name, target, root FROM call") for value in row}
+        stopped = {memory_index.sign(name) for name in ("quillfeather", "quillfeather.shake", "orchard.quillfeather.pick", "orchard.quillfeather", "orchard.quillfeather.pick.it")}
+        self.assertFalse(held & stopped)
+        self.assertIn(memory_index.sign("orchard.pick"), held)
+
+    def test_a_record_of_a_stopped_subject_is_shown_only_with_the_prefix_of_the_project(self):
+        last = self.commit("fix: as Torvik Quillfeather said (atlas-7)")
+        self.assertNotIn("records", self.about(last))
+        with mock.patch("steer_it.memory_sources._vault", return_value=("", "atlas")):
+            self.assertEqual(self.links(last, "records"), {"atlas-7": True})
+
+    def test_a_record_id_that_the_check_stops_finds_nothing(self):
+        (self.top / memory_door.LOCAL).write_text(denied("shed", "quillfeather"))
+        self.commit("fix: the late quillfeather-tree")
+        self.assertEqual(self.about("quillfeather-tree")["answer"], memory_about.NOTHING)
+
     def test_the_answer_names_no_checkout(self):
         for thing in ("climb", "pick.py", "orchard-a1", self.first):
             self.about(thing)
@@ -249,7 +333,7 @@ class CodexAndCopilot(Linked):
 
 class Uses(unittest.TestCase):
     def uses(self, text, path="farm/barn/door.py"):
-        return {(use.how, use.target, use.is_call) for use in memory_calls.uses(ast.parse(text), path)}
+        return {(use.how, use.target, use.is_call) for use in memory_calls.uses(ast.parse(text), path) if use.how != OF_THE_FILE}
 
     def test_each_form_of_an_import(self):
         for text, target in (
@@ -273,6 +357,13 @@ class Uses(unittest.TestCase):
 
     def test_the_standard_library_self_and_built_in_methods_give_nothing(self):
         self.assertEqual(self.uses("import os\ndef go(self, hay):\n    os.walk('.')\n    self.cut()\n    hay.append(1)\n    print(hay)"), set())
+
+    def test_two_modules_of_one_package_and_a_package_named_like_the_standard_library_are_no_guess(self):
+        self.assertEqual(self.uses("import farm.hay\nimport farm.corn\nfarm.corn.cut()"), {(IMPORTED, "farm.corn.cut", True)})
+        self.assertEqual(self.uses("from .calc import total\ntotal()", "platform/use.py"), {(IMPORTED, "platform.calc.total", True)})
+
+    def test_an_import_of_every_name_makes_each_call_a_guess(self):
+        self.assertEqual(self.uses("def cut(): pass\nfrom farm import *\ncut()"), {(BY_NAME, "cut", True)})
 
     def test_the_call_inside_a_chain_is_kept(self):
         self.assertEqual(self.uses("def hay(): pass\nhay().cut()"), {(HERE, "hay", True), (BY_NAME, "cut", True)})

@@ -547,17 +547,17 @@ steer memory about 3f9c2d1e
 
 | THING | What the answer shows |
 | --- | --- |
-| a function or a class, alone or after its file or module | who calls it (`called_by`), what it calls (`calls`), the commits that its lines come from, and their tasks |
-| a file | its functions and classes, the files that use it, the files that it uses, its commits and their tasks |
+| a function or a class, alone or after its file or module | who calls it (`called_by`), what it calls (`calls`, for a class also what its methods call), the commits that its lines come from, and their tasks |
+| a file | its functions and classes, the files that import it or call something in it, the files that it uses in the same way, its commits and their tasks |
 | a file with a line | the smallest function or class around this line |
 | the id of a task | the commits that name it, and the files that they changed |
 | the id of a commit, at least 7 characters | its files and its task |
 
 When several things have the name, the answer lists them, and you ask again with one of the ids.
 
-**Each link has the field `sure`.** `true` means that the code or Git says so: the name is imported from this file or defined in it, the line comes from this commit, or the subject of the commit ends with the id of the task. `false` is a guess: only the name is the same, the commit changed the file but not the lines of today, or the id stands somewhere else in the subject. `how` gives the reason. A guess is a place to look, not a fact.
+**Each link has the field `sure`.** `true` means that the code or Git says so: the name is imported from this file or defined in it, the line comes from this commit, or the subject of the commit ends with the id of the task. `false` is a guess: only the name is the same, the commit changed the file but not the lines of today, or the id stands somewhere else in the subject. `how` gives the reason. An imported name is sure only when its file is found from the top of the project or from a `src` folder at the start of a package. A file with the same module name in another folder is a guess. In a copy of the project without its full history, the oldest commit can stand for older ones. A guess is a place to look, not a fact.
 
-Calls come from Python files only. A call through `getattr`, a call of a method through a variable that holds an object, and a call in a line that was left out of the index can be missing or be a guess. So an empty list does not prove that nothing calls a function. The answer says this in `not_in_the_links`. A long answer shows the first links, and `not_shown` counts the rest.
+Calls come from Python files without a syntax error only. A call through `getattr`, a call of a method through a variable that holds an object, and a call in a line that was left out of the index can be missing or be a guess. So an empty list does not prove that nothing calls a function. The answer says this in `not_in_the_links`. When the answer finds nothing, `not_in_the_index` says how many lines were left out, and `unreadable` says how many files were too many. A long answer shows the first links, and `not_shown` counts the rest.
 
 The links between functions are part of the index of the code. Commits are read from Git at each question and are not saved. A subject, a file name or a task id that can hold something private stays out, and `left_out` counts it. The answer never shows the author of a commit. When Git gives an error or no answer in time, `unreadable` says so. Codex and Copilot sessions can use the command for their own project. They get no text of a task from it, only the ids in the commits.
 

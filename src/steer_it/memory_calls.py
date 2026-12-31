@@ -4,7 +4,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-HERE, IMPORTED, BY_NAME = "defined in this file", "import", "same name"
+HERE, IMPORTED, BY_NAME, OF_THE_FILE = "defined in this file", "import", "same name", "import of the file"
+OUTSIDE = "standard library"
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 DEFINED = (*FUNCTIONS, ast.ClassDef)
 SCOPES = (*DEFINED, ast.Lambda)
@@ -44,7 +45,8 @@ class _Scope:
     moved: set[str] = field(default_factory=set)
 
     def bind(self, name: str, bound: _Bound | None) -> None:
-        self.names[name] = bound if self.names.get(name, bound) == bound else None
+        held = self.names.get(name, bound)
+        self.names[name] = held if held and bound and (held.how, held.target) == (bound.how, bound.target) else None
 
     def find(self, name: str) -> tuple[bool, _Bound | None]:
         scope: _Scope | None = self
@@ -60,6 +62,7 @@ def uses(tree: ast.Module, path: str) -> list[Use]:
     called: set[int] = set()
     moved: set[str] = set()
     has_star = False
+    modules: list[Use] = []
     waiting: list[tuple[ast.AST, _Scope]] = [(tree, _Scope(None))]
     while waiting:
         node, scope = waiting.pop()
@@ -80,8 +83,9 @@ def uses(tree: ast.Module, path: str) -> list[Use]:
             continue
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             has_star = has_star or node.names[0].name == "*"
-            for name, bound in _imported(node, path):
+            for name, bound, of_modules in _imported(node, path):
                 scope.bind(name, bound)
+                modules += of_modules
             continue
         elif isinstance(node, (ast.Global, ast.Nonlocal)):
             moved.update(node.names)
@@ -91,7 +95,7 @@ def uses(tree: ast.Module, path: str) -> list[Use]:
         elif isinstance(node, ast.MatchMapping) and node.rest:
             scope.bind(node.rest, None)
         waiting += ((child, scope) for child in _children(node))
-    return list(dict.fromkeys(use for one in found for use in _use(*one, moved, has_star)))
+    return list(dict.fromkeys((*modules, *(use for one in found for use in _use(*one, moved, has_star)))))
 
 
 def _opened(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda, scope: _Scope) -> Iterator[tuple[ast.AST, _Scope]]:
@@ -127,8 +131,8 @@ def _use(node: ast.Name | ast.Attribute, is_call: bool, scope: _Scope, moved: se
         return
     lines = tuple(range(node.lineno, (node.end_lineno or node.lineno) + 1))
     is_bound, bound = scope.find(root)
-    if bound and root not in moved:
-        if bound.how == HERE or bound.target.partition(".")[0] not in sys.stdlib_module_names:
+    if bound and root not in moved and (bound.how == OUTSIDE or not has_star):
+        if bound.how != OUTSIDE:
             yield Use(bound.how, ".".join((bound.target, *rest)), tuple(dict.fromkeys((*lines, *bound.lines))), is_call)
     elif is_call and rest and rest[-1] not in BUILT_IN:
         yield Use(BY_NAME, rest[-1], lines, True)
@@ -144,17 +148,16 @@ def _chain(node: ast.expr) -> tuple[str, list[str]]:
     return node.id if isinstance(node, ast.Name) else "", parts[::-1]
 
 
-def _imported(node: ast.Import | ast.ImportFrom, path: str) -> Iterator[tuple[str, _Bound]]:
-    base = "" if isinstance(node, ast.Import) else ".".join(filter(None, (_package(path, node.level), node.module)))
+def _imported(node: ast.Import | ast.ImportFrom, path: str) -> Iterator[tuple[str, _Bound, list[Use]]]:
+    is_from = isinstance(node, ast.ImportFrom)
+    base = ".".join(filter(None, (_package(path, node.level), node.module))) if is_from else ""
     for one in node.names:
-        lines = tuple(dict.fromkeys((node.lineno, one.lineno, one.end_lineno or one.lineno)))
-        if isinstance(node, ast.ImportFrom):
-            yield one.asname or one.name, _Bound(IMPORTED, f"{base}.{one.name}" if base else one.name, lines)
-        elif one.asname:
-            yield one.asname, _Bound(IMPORTED, one.name, lines)
-        else:
-            first = one.name.partition(".")[0]
-            yield first, _Bound(IMPORTED, first, lines)
+        whole = ".".join(filter(None, (base, one.name)))
+        first = whole.partition(".")[0]
+        lines = tuple(dict.fromkeys((*range(node.lineno, node.names[0].lineno + 1), *range(one.lineno, (one.end_lineno or one.lineno) + 1))))
+        is_outside = first in sys.stdlib_module_names and not (is_from and node.level)
+        target = whole if is_from or one.asname else first
+        yield one.asname or (one.name if is_from else first), _Bound(OUTSIDE if is_outside else IMPORTED, target, lines), [] if is_outside else [Use(OF_THE_FILE, name, lines, False) for name in (base, whole) if name and not name.endswith("*")]
 
 
 def _package(path: str, level: int) -> str:
