@@ -54,7 +54,7 @@ Changing the tool clears both choices. Changing the model resets effort. A tool 
 
 ## Cockpit keys
 
-The table is for the newest state of the repository. The keys with `Alt` and a letter, `Home`, `End`, `PgUp` or `PgDn` are not in version 0.0.29 or older. Version 0.0.3 has no `F6`: there, `w` selects the first session that needs you, and `1` to `9` also switch tabs.
+The table is for the newest state of the repository. The keys with `Alt` and a letter, `Home`, `End`, `PgUp` or `PgDn` are not in version 0.0.29 or older. The key `z` for the usage is not in version 0.0.30 or older: there, it is `u`. Version 0.0.3 has no `F6`: there, `w` selects the first session that needs you, and `1` to `9` also switch tabs.
 
 | Key | What it does |
 | --- | --- |
