@@ -79,6 +79,27 @@ class Places(Indexed):
         self.write("copies/pick.py", PICK)
         self.assertEqual(self.ids("ladder"), ["pick.py:12-15"])
 
+    def test_two_texts_that_differ_only_in_a_left_out_line_are_no_copies(self):
+        for name, helper in (("east", "Torvik Quillfeather"), ("west", "Osgar Pennywhistle")):
+            self.write(f"{name}.py", f"def shake(tree):\n    helper = '{helper}'\n    return tree\n")
+        self.assertEqual(sorted(self.ids("shake")), ["east.py:1-3", "west.py:1-3"])
+
+    def test_many_copies_do_not_push_another_hit_out(self):
+        for number in range(8):
+            self.write(f"copies/shed{number}.py", "def shake():\n    shake = shake_tree\n    return shake\n")
+        self.write("far.md", f"{'plain words about plums ' * 20}\nshake\n")
+        with mock.patch.object(memory_index, "MOST_HITS", 2):
+            self.assertEqual({name.partition(":")[0].rstrip("0123456789.py") for name in self.ids("shake")}, {"copies/shed", "far.md"})
+
+    def test_the_last_line_is_the_last_line_of_the_file(self):
+        for name in ("end.md", "end.toml", "end.py"):
+            self.write(name, f"acorns = 1\nmore = '{name}'\n")
+        self.assertEqual(sorted(self.ids("acorns")), ["end.md:1-2", "end.py:1-2", "end.toml:1-2"])
+
+    def test_a_file_name_that_git_quotes_is_counted(self):
+        self.write('od"d.py', "acorns = 4\n")
+        self.assertTrue(self.code("acorns")["left_out"][CODE].startswith("1 lines"))
+
     def test_a_file_that_python_cannot_parse_is_read_as_text(self):
         self.write("broken.py", "def shake(:\n    acorns = 4\n")
         self.assertEqual(self.ids("acorns"), ["broken.py:1-2"])
@@ -161,6 +182,85 @@ class Changes(Indexed):
             self.ids("count")
             self.ids("count")
         self.assertEqual([sorted(paths) for paths in judged], [["crew.py", "guide.md", "pick.py"], ["crew.py"]])
+
+
+    def lane(self):
+        lane = self.base / "lane"
+        self.git("-C", str(self.top), "worktree", "add", "-q", "-b", "side", str(lane))
+        return lane
+
+    def at(self, place, *words):
+        before = os.getcwd()
+        os.chdir(place)
+        try:
+            return self.code(*words)
+        finally:
+            os.chdir(before)
+
+    def commit(self, top=None):
+        self.git("-C", str(top or self.top), "commit", "-q", "-a", "-m", "next")
+
+    def a_host_that_was_known(self):
+        self.write("hosts.md", "The store is quince.orchard.se\n")
+        self.write("store.py", "def store():\n    return 'quince.orchard.se'\n")
+        self.commit()
+        self.assertIn("quince.orchard", json.dumps(self.code("quince", "store")["hits"]))
+
+    def the_host_goes(self, top=None):
+        self.write("hosts.md", "The store is closed\n", top)
+        self.write("store.py", "def store():\n    return 'none'\n", top)
+        self.commit(top)
+        self.write("store.py", "def store():\n    return 'quince.orchard.se'\n", top)
+
+    def test_a_passed_file_is_checked_again_when_its_known_word_is_gone(self):
+        self.a_host_that_was_known()
+        self.the_host_goes()
+        self.assertNotIn("quince.orchard", json.dumps(self.code("quince", "store")["hits"]))
+        self.assertNotIn(b"quince", self.index.read_bytes())
+
+    def test_a_verdict_of_another_worktree_is_not_taken_without_its_known_word(self):
+        lane = self.lane()
+        self.a_host_that_was_known()
+        self.write("store.py", "def store():\n    return 'quince.orchard.se'\n", lane)
+        self.assertNotIn("quince.orchard", json.dumps(self.at(lane, "quince", "store")["hits"]))
+        self.assertIn("quince.orchard", json.dumps(self.code("quince", "store")["hits"]))
+        self.assertNotIn("quince.orchard", json.dumps(self.at(lane, "quince", "store")["hits"]))
+
+    def test_codex_and_copilot_do_not_see_a_text_whose_known_word_is_gone(self):
+        self.a_host_that_was_known()
+        self.the_host_goes()
+        for variable in facts.CODEX_OR_COPILOT:
+            with self.subTest(variable), mock.patch.dict(os.environ, {variable: "1"}):
+                answer = self.code("quince", "store", "ladder")
+                self.assertEqual([hit["id"] for hit in answer["hits"]], ["pick.py:12-15"])
+
+    def test_the_check_takes_a_text_whose_known_word_is_gone_out(self):
+        self.a_host_that_was_known()
+        self.the_host_goes()
+        self.assertIn("code: ", self.run_it(memory_entries.check))
+        self.assertNotIn(b"quince", self.index.read_bytes())
+        self.assertNotIn("code: ", self.run_it(memory_entries.check))
+        self.assertIn("pick.py:12-15", self.ids("ladder"))
+
+    def test_a_new_class_of_a_worktree_is_found_at_the_first_question_after_the_merge(self):
+        lane = self.lane()
+        self.write("press.py", "class Zorbling:\n    ladder = 3\n", lane)
+        self.at(lane, "zorbling")
+        self.commit(lane)
+        self.git("-C", str(self.top), "merge", "-q", "side")
+        self.assertEqual(self.ids("zorbling"), ["press.py:1-2"])
+
+    def test_a_file_that_changes_during_the_question_is_named(self):
+        self.write("shed.py", "def paint_shed():\n    return 2\n")
+        self.ids("ladder")
+        real = memory_index._searched
+
+        def later(*given):
+            self.write("pick.py", PICK + "\n\nsteps = 9\n")
+            return real(*given)
+
+        with mock.patch.object(memory_index, "_searched", side_effect=later):
+            self.assertIn("1 files changed during", self.code("ladder", "shed")["unreadable"][0]["why"])
 
 
 class MadeAgain(Indexed):
@@ -250,6 +350,43 @@ class Private(Indexed):
         self.assertTrue(self.ids("water"))
         self.nowhere("lindqvist", "Lindqvist")
 
+    def test_text_with_bytes_of_another_encoding_stays_out(self):
+        self.write("old.md", "acorns\nThe owner is J\u00fcrgen M\u00fchlhausen\n".encode("latin-1"))
+        self.write("old.py", "acorns = 2\nowner = 'J\u00fcrgen M\u00fchlhausen'\n".encode("latin-1"))
+        answer = self.code("acorns", "owner")
+        self.assertEqual(sorted(hit["text"] for hit in answer["hits"]), ["1: acorns", "1: acorns = 2"])
+        self.assertTrue(answer["left_out"][CODE].startswith("2 lines"))
+        self.nowhere("hausen", "rgen")
+
+    def test_a_private_text_across_two_passages_stays_out(self):
+        (self.top / memory_door.LOCAL).write_text(denied("client", "grey heron"))
+        full = "we pick the plums from the tree and take the ladder. " * 11
+        for number, (first, second) in enumerate((("return pear_password; password", "hunter2plum = 4"), ("return grey", "heron = 4"))):
+            self.write(f"note{number}.md", f"{full}\n{first}\n{second}\n{full}\n")
+            self.write(f"code{number}.py", f"def ladder(password, grey):\n    {first}\n{second}\ndef plums():\n    return 2\n")
+        for number in (0, 1):
+            self.assertTrue(self.ids("plums", "ladder", f"code{number}"))
+        with contextlib.closing(sqlite3.connect(self.index)) as base:
+            for path, whole in base.execute("SELECT path, group_concat(text, char(10)) FROM (SELECT path, text FROM place JOIN piece ON piece.content = place.content JOIN words ON words.rowid = piece.id ORDER BY path, first) GROUP BY path"):
+                with self.subTest(path):
+                    self.assertNotRegex(whole, r"password\s+hunter2plum")
+                    self.assertNotRegex(whole, r"(?i)grey\s+heron")
+
+    def test_the_line_that_defines_a_refused_name_stays_out(self):
+        self.write("crew.py", "acorns = 1\n\n\ndef visitZorblatt():\n    return acorns\n")
+        self.assertIn("crew.py:4-5", self.ids("acorns"))
+        self.nowhere("zorblatt")
+
+    def test_the_files_are_only_for_this_user(self):
+        self.ids("ladder")
+        for place in (self.index.parent.parent, self.index.parent):
+            place.chmod(0o755)
+        for place in self.index.parent.glob("code.*"):
+            place.chmod(0o644)
+        self.write("more.py", "acorns = 3\n")
+        self.ids("acorns")
+        self.assertEqual({place.stat().st_mode & 0o077 for place in (self.index.parent.parent, self.index.parent, *self.index.parent.glob("code.*"))}, {0})
+
     def test_a_private_path_is_not_stored_and_not_named(self):
         self.write("Torvik Quillfeather/ladder.py", "def ladder_rest():\n    return 1\n")
         answer = self.code("ladder")
@@ -261,7 +398,7 @@ class Private(Indexed):
 
     def test_only_tracked_plain_files_outside_private_folders_are_read(self):
         (self.top / "loose.py").write_text("ladder_loose = 1\n")
-        for name in (".env.sample", ".basicly-local/note.md", ".orchestrator/note.md", ".basicly/ledger/day.json", "photo.bin", "package-lock.json"):
+        for name in (".env.sample", ".basicly-local/note.md", ".orchestrator/note.md", ".ENV.yaml", ".basicly/ledger/day.json", "inner/.basicly/ledger/day.json", "photo.bin", "package-lock.json", "pnpm-lock.yaml"):
             self.write(name, "ladder_hidden = 1\n")
         outside = self.base / "outside"
         outside.mkdir()
