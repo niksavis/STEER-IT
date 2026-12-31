@@ -43,11 +43,12 @@ KEY_OPTION = "@steer_key"
 RESTARTS = "@steer_restarts"
 LOCKS = "@steer_locks"
 DOCKED = "@docked"
-UNSEEN, OPENINGS = "@unseen", "@openings"
+OPENINGS, DOCKINGS = "@openings", "@dockings"
 VIEWERS = "#{window_active_clients}"
 COUNTS_AN_OPENING = f'set -wF {OPENINGS} "#{{e|+:#{{{OPENINGS}}},1}}"'
 OPENS_A_TAB = ("session-window-changed[8264]", "client-session-changed[8264]")
-AS_OPENED = f"#{{window_id}}:#{{{OPENINGS}}}"
+COUNTS_A_DOCKING = f"#{{e|+:#{{{DOCKINGS}}},1}}"
+AS_OPENED = f"#{{window_id}}:#{{{OPENINGS}}}:#{{{DOCKINGS}}}"
 ABOVE = "@above"
 GUESS = "@guess"
 ANSWERED = "@answered"
@@ -227,6 +228,7 @@ TRIES = 30
 WINDOW_ID = re.compile(r"@[0-9]+")
 PANE_ID = re.compile(r"%[0-9]+")
 LEFT_ALONE = re.compile(r"left [0-9]+")
+OPENED_SO_FAR = re.compile(r"@[0-9]+:[0-9]*:[0-9]*")
 KEY = re.compile(r"[A-Za-z0-9._:-]{1,120}")
 ROW = re.compile(r"(@[0-9]+)\t([01])\t([0-9]*)\t([0-9]*)\t([A-Za-z0-9._:-]*)\t([0-9]*)\t(.*)")
 
@@ -236,7 +238,8 @@ class EngineError(Exception):
 
 
 class NotJudged(EngineError):
-    pass
+    def __init__(self) -> None:
+        super().__init__("tmux does not say who sees a tab")
 
 
 class Crashed(EngineError):
@@ -779,29 +782,33 @@ class TmuxEngine:
             self.undock()
         self._must("kill-window", "-t", handle)
 
-    def close_unseen(self, handle: Handle, pane: str) -> bool:
+    def close_unseen(self, handle: Handle, pane: str, opened: str) -> bool:
         if not WINDOW_ID.fullmatch(handle):
             raise EngineError(f"{handle!r} is not a window id")
-        return self._if_unseen(pane, f"kill-window -t {handle}", f"#{{==:#{{window_id}},{handle}}}")
+        if self._option(DOCKED).split()[:2] != [handle, pane]:
+            return self._if_unseen(pane, opened, f"kill-window -t {handle}", f"#{{==:#{{window_id}},{handle}}}")
+        closed = self._if_unseen(pane, opened, f"set -gu {DOCKED} ; kill-pane -t {pane} ; kill-window -t {handle}")
+        if closed and self._option(ABOVE):
+            self.tmux(*self._no_question())
+        return closed
 
-    def nobody_sees(self, pane: str) -> None:
+    def opened(self, pane: str) -> str:
         counted = [word for event in OPENS_A_TAB for word in ("set-hook", "-g", event, COUNTS_AN_OPENING, ";")]
-        self._must(*counted, "set", "-pF", "-t", pane, UNSEEN, AS_OPENED)
+        said = self._must(*counted, "display-message", "-p", "-t", pane, AS_OPENED)
+        if not OPENED_SO_FAR.fullmatch(said):
+            raise NotJudged
+        return said
 
-    def _comes_to_view(self, handle: Handle) -> None:
-        self.tmux("set", "-pu", "-t", self._pane_of(handle), UNSEEN)
-
-    def _if_unseen(self, pane: str, act: str, also: str = "1") -> bool:
-        if not PANE_ID.fullmatch(pane):
-            raise EngineError(f"{pane!r} is not a pane id")
-        unseen = f"#{{&&:#{{==:#{{pane_id}} {VIEWERS} #{{{UNSEEN}}},{pane} 0 {AS_OPENED}}},{also}}}"
+    def _if_unseen(self, pane: str, opened: str, act: str, also: str = "1") -> bool:
+        if not PANE_ID.fullmatch(pane) or not OPENED_SO_FAR.fullmatch(opened):
+            raise EngineError(f"{pane!r} is not a pane id, or {opened!r} counts no openings")
+        unseen = f"#{{&&:#{{==:#{{pane_id}} {VIEWERS} {AS_OPENED},{pane} 0 {opened}}},{also}}}"
         answer = self._must("if-shell", "-F", "-t", pane, unseen, f"{act} ; display-message -p did", f"display-message -p -t {pane} 'left {VIEWERS}'")
         if answer != "did" and not LEFT_ALONE.fullmatch(answer):
-            raise NotJudged("tmux does not say who sees a tab")
+            raise NotJudged
         return answer == "did"
 
     def show(self, handle: Handle) -> None:
-        self._comes_to_view(handle)
         self.undock()
         self._hold_keys()
         self._leave_scrolling(self._pane_of(handle))
@@ -855,7 +862,6 @@ class TmuxEngine:
     def dock(self, handle: Handle, typing: bool = True, share: int = 0) -> None:
         if not WINDOW_ID.fullmatch(handle):
             raise EngineError(f"{handle!r} is not a window id")
-        self._comes_to_view(handle)
         if typing:
             self._hold_keys()
         if self.docked() == handle:
@@ -865,7 +871,7 @@ class TmuxEngine:
             return
         self.undock()
         pane, holder = self._with_holder(handle, share)
-        swapped = self.tmux("swap-pane", "-d", "-s", pane, "-t", holder, ";", "set", "-g", DOCKED, self._docking(handle, pane, holder))
+        swapped = self.tmux("set", "-pF", "-t", pane, DOCKINGS, COUNTS_A_DOCKING, ";", "swap-pane", "-d", "-s", pane, "-t", holder, ";", "set", "-g", DOCKED, self._docking(handle, pane, holder))
         if swapped.returncode != 0:
             self.tmux("kill-pane", "-t", holder)
             raise EngineError(f"tmux swap-pane failed: {swapped.stderr.strip() or swapped.stdout.strip()}")
@@ -1106,8 +1112,8 @@ class TmuxEngine:
     def type_text(self, pane: str, text: str) -> None:
         self._must("send-keys", "-l", "-t", pane, "--", _one_word(text))
 
-    def press_enter(self, pane: str) -> bool:
-        return self._if_unseen(pane, f"send-keys -t {pane} Enter")
+    def press_enter(self, pane: str, opened: str) -> bool:
+        return self._if_unseen(pane, opened, f"send-keys -t {pane} Enter")
 
     def _own_folder(self) -> None:
         for place in beside.steps(self.folder.parent):

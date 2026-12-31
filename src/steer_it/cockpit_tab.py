@@ -124,7 +124,7 @@ def _read(name: str) -> dict:
 def _send(name: str, text: str) -> dict:
     line = _line(text)
     hosting = _hosting()
-    shown = _free(hosting, name)
+    shown, opened = _free(hosting, name)
     host_tab.unlock(shown.tab)
     if not _is_idle(name):
         raise Refused(words.BUSY)
@@ -132,7 +132,7 @@ def _send(name: str, text: str) -> dict:
     hosting.type_text(shown.pane, line)
     if not _within(DRAWN_WITHIN, lambda: bool(host_tab.read(shown.tab, name).typed)) or not _is_idle(name) or _in_front(hosting, shown.window.handle):
         raise Refused(words.TYPED)
-    if not _unseen(words.TYPED, lambda: hosting.press_enter(shown.pane)):
+    if not _unseen(words.TYPED, "pressed no Enter", lambda: hosting.press_enter(shown.pane, opened)):
         raise Refused(words.TYPED, SAW)
     if not _within(TAKEN_WITHIN, lambda: not host_tab.read(shown.tab, name).typed):
         raise Refused(words.TYPED)
@@ -141,10 +141,10 @@ def _send(name: str, text: str) -> dict:
 
 def _close_tab(name: str) -> dict:
     hosting = _hosting()
-    shown = _free(hosting, name)
+    shown, opened = _free(hosting, name)
     try:
         _log("close", name)
-        if not _unseen(words.NO_TABS, lambda: hosting.close_unseen(shown.window.handle, shown.pane)):
+        if not _unseen(words.NO_TABS, "closed nothing", lambda: hosting.close_unseen(shown.window.handle, shown.pane, opened)):
             raise Refused(words.IN_FRONT)
     except BaseException:
         host_tab.unlock(shown.tab)
@@ -210,11 +210,11 @@ def _shown(hosting: engine.TmuxEngine, name: str) -> Shown:
     return Shown(window, pane, tab if tab and tab.pane == pane else None)
 
 
-def _free(hosting: engine.TmuxEngine, name: str) -> Shown:
+def _free(hosting: engine.TmuxEngine, name: str) -> tuple[Shown, str]:
     shown = _shown(hosting, name)
     if shown.tab is None or shown.tab.waits:
         raise Refused(words.OPENS)
-    hosting.nobody_sees(shown.pane)
+    opened = hosting.opened(shown.pane)
     if _in_front(hosting, shown.window.handle):
         raise Refused(words.IN_FRONT)
     if why := host_tab.quiet(shown.tab, name):
@@ -222,18 +222,18 @@ def _free(hosting: engine.TmuxEngine, name: str) -> Shown:
     if _in_front(hosting, shown.window.handle):
         host_tab.unlock(shown.tab)
         raise Refused(words.IN_FRONT)
-    return shown
+    return shown, opened
 
 
 def _in_front(hosting: engine.TmuxEngine, handle: engine.Handle) -> bool:
     return hosting.attached() and handle in (hosting.shown(), hosting.docked())
 
 
-def _unseen(code: str, act: Callable[[], bool]) -> bool:
+def _unseen(code: str, kept: str, act: Callable[[], bool]) -> bool:
     try:
         return act()
     except engine.NotJudged as error:
-        raise Refused(code, f"{error}, so nothing was done") from None
+        raise Refused(code, f"{error}, so STEER-IT {kept}") from None
 
 
 def _is_idle(name: str) -> bool:

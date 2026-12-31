@@ -39,6 +39,10 @@ class UnseenTab(test_cockpit_tab.TabOfASession):
         self.addCleanup(lambda: (client.terminate(), client.wait(5), os.close(near)))
         wait_until(self.hosting.attached, "the person")
 
+    def leaves(self):
+        self.hosting.tmux("detach-client", "-s", "=steer-it")
+        wait_until(lambda: not self.hosting.attached(), "nobody")
+
     def goes(self, place):
         {"away": self.away, "own": lambda: self.hosting.show(self.handle), "docked": lambda: self.hosting.dock(self.handle)}[place]()
 
@@ -76,6 +80,54 @@ class UnseenTab(test_cockpit_tab.TabOfASession):
             self.assertEqual(self.told(cockpit_tab.send, NAME, "pear")["code"], cockpit_words.TYPED)
         self.assertEqual(self.taken(), "")
 
+    def test_a_second_command_does_not_take_away_what_the_first_one_saw(self):
+        for first, code in (((cockpit_tab.send, NAME, "pear"), cockpit_words.TYPED), ((cockpit_tab.close, NAME), cockpit_words.IN_FRONT)):
+            for place in ("own", "docked"):
+                def between(place=place):
+                    self.goes(place)
+                    self.away()
+                    if first[0] is cockpit_tab.send:
+                        self.assertFalse(self.told(cockpit_tab.send, NAME, "plum")["done"])
+                    self.hosting.opened(self.pane)
+
+                with self.subTest(code, place=place), self.before("press_enter", between), self.before("close_unseen", between):
+                    self.assertEqual((self.told(*first)["code"], self.taken()), (code, ""))
+                    self.hosting.tmux("send-keys", "-t", self.pane, "C-u")
+                    wait_until(lambda: "pear" not in self.text(self.handle), "the empty input")
+
+    def test_a_docked_tab_takes_the_text_and_closes_when_the_person_closed_the_terminal(self):
+        self.goes("docked")
+        self.leaves()
+        self.assertIsNone(self.told(cockpit_tab.send, NAME, "pear")["code"])
+        wait_until(lambda: self.taken().count("\n") == 1, "the text")
+        self.assertIsNone(self.told(cockpit_tab.close, NAME)["code"])
+        cockpit = self.hosting.tmux("show-options", "-gqv", "@cockpit").stdout.strip()
+        self.assertEqual((self.keys(), self.hosting.docked(), [pane.window for pane in self.hosting.panes()]), ([], None, [cockpit]))
+
+    def test_a_docked_tab_stays_when_the_person_comes_back_before_it_closes(self):
+        self.goes("docked")
+        for back in (self.joins, lambda: (self.joins(), self.leaves()), lambda: (self.joins(), self.away(), self.leaves())):
+            self.leaves()
+            with self.before("close_unseen", back):
+                self.refused(cockpit_words.IN_FRONT, cockpit_tab.close, NAME)
+            self.goes("docked")
+            if not self.hosting.attached():
+                self.joins()
+        self.assertEqual(self.hosting.windows()[0].pane_pid, self.pid)
+
+    def test_a_dock_that_began_before_the_first_look_counts_when_the_tab_comes_to_the_person(self):
+        opened, holder = [], engine.TmuxEngine._with_holder
+
+        def slow(hosting, *words):
+            made = holder(hosting, *words)
+            opened.append(hosting.opened(self.pane))
+            return made
+
+        with mock.patch.object(engine.TmuxEngine, "_with_holder", slow):
+            self.goes("docked")
+        self.away()
+        self.assertEqual((self.hosting.press_enter(self.pane, opened[0]), self.hosting.close_unseen(self.handle, self.pane, opened[0]), self.taken()), (False, False, ""))
+
     def presses(self, keys, seen):
         os.write(self.person, keys)
         wait_until(lambda: self.hosting.tmux("display-message", "-p", "-t", self.handle, "#{window_active_clients}").stdout.strip() == seen, f"{keys!r} to give {seen}")
@@ -112,14 +164,11 @@ class UnseenTab(test_cockpit_tab.TabOfASession):
     def test_no_enter_goes_into_a_tab_that_a_new_terminal_showed_after_the_text(self):
         def typed(hosting, pane, text):
             REAL["type_text"](hosting, pane, text)
-            self.hosting.tmux("detach-client", "-s", "=steer-it")
-            self.hosting.tmux("select-window", "-t", self.handle)
-            self.hosting.tmux("set", "-wu", "-t", self.handle, engine.OPENINGS)
-            self.hosting.tmux("set", "-p", "-t", self.pane, "-F", engine.UNSEEN, engine.AS_OPENED)
             self.joins()
-            self.hosting.tmux("detach-client", "-s", "=steer-it")
-            wait_until(lambda: not self.hosting.attached(), "nobody")
+            self.leaves()
 
+        self.leaves()
+        self.hosting.tmux("select-window", "-t", self.handle)
         with mock.patch.object(engine.TmuxEngine, "type_text", typed):
             self.assertEqual(self.told(cockpit_tab.send, NAME, "pear")["code"], cockpit_words.TYPED)
         self.assertEqual(self.taken(), "")
@@ -128,7 +177,7 @@ class UnseenTab(test_cockpit_tab.TabOfASession):
         for event in ("session-window-changed", "client-session-changed"):
             self.hosting.tmux("set-hook", "-g", event, f"set -ag @before ' {event}'")
         for _ in range(2):
-            self.hosting.nobody_sees(self.pane)
+            self.hosting.opened(self.pane)
         self.hosting.tmux("select-window", "-t", self.handle)
         self.assertEqual(self.hosting.tmux("show-options", "-wqv", "-t", self.handle, engine.OPENINGS).stdout.strip(), "1")
         self.joins()
@@ -153,19 +202,19 @@ class UnseenTab(test_cockpit_tab.TabOfASession):
         pressing = engine.TmuxEngine(self.hosting.folder)
         for start, end in (("docked", "own"), ("own", "docked")):
             self.goes(start)
-            self.hosting.nobody_sees(self.pane)
+            opened = self.hosting.opened(self.pane)
             steps = []
 
             def step(hosting, *words):
                 said = REAL["tmux"](hosting, *words)
                 if hosting is self.hosting:
-                    steps.append((REAL["press_enter"](pressing, self.pane), REAL["close_unseen"](pressing, self.handle, self.pane)))
+                    steps.append((REAL["press_enter"](pressing, self.pane, opened), REAL["close_unseen"](pressing, self.handle, self.pane, opened)))
                 return said
 
             with self.subTest(end), mock.patch.object(engine.TmuxEngine, "tmux", step):
                 self.goes(end)
             self.assertGreater(len(steps), 4)
-            self.assertEqual({word for each in steps[2:] for word in each}, {False})
+            self.assertEqual({word for each in steps for word in each}, {False})
             self.assertEqual(self.taken(), "")
 
     def test_nothing_happens_when_tmux_does_not_say_who_sees_the_tab(self):
