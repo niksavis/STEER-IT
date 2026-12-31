@@ -15,6 +15,7 @@ from steer_it.masking import masked_lines
 from steer_it.session import Group, Session, SourceError, newest_first, visible
 
 TOOLS = (claude, codex, copilot)
+TIDIES = (claude, codex)
 WIDTH_WITHOUT_TERMINAL = 160
 TEXT_AT_LEAST = 20
 JSON_VERSION = 1
@@ -396,15 +397,15 @@ def _text(value: object) -> str | None:
     return visible(value) if isinstance(value, str) and value.strip() else None
 
 
-def collect(tools: tuple, every: bool = False) -> tuple[list[Session], list[str]]:
+def collect(tools: tuple, every: bool = False, only_reads: bool = False) -> tuple[list[Session], list[str]]:
     sessions = []
     problems = []
     for tool in tools:
         try:
-            sessions += [session for session in tool.read() if every or not _busy_claude(session)]
+            sessions += [session for session in (tool.read(only_reads=True) if only_reads and tool in TIDIES else tool.read()) if every or not _busy_claude(session)]
         except SourceError as error:
             problems.append(str(error))
-    return half_way.with_waiting(sessions) if claude in tools else sessions, problems
+    return half_way.with_waiting(sessions, only_reads) if claude in tools else sessions, problems
 
 
 def _busy_claude(session: Session) -> bool:

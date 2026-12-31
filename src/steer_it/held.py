@@ -87,6 +87,17 @@ class Held:
             self.over.wait(READ_EVERY)
 
 
+def looked() -> dict[str, list[dict]] | None:
+    entries = verifier.open_calls(READ_WITHIN)
+    if entries is None:
+        return None
+    by_session: dict[str, list[dict]] = {}
+    for entry in entries:
+        if call := _call(entry, f"{ID}{entry.get('id')}" if isinstance(entry, dict) else ""):
+            by_session.setdefault(call["session"], []).append(call)
+    return by_session
+
+
 def joined(sessions: list[Session], calls: dict[str, list[dict]]) -> list[Session]:
     text = "the gate holds a call"
     listed = {session.id for session in sessions if session.tool == "claude"}

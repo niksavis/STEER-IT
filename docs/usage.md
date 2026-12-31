@@ -193,6 +193,7 @@ It prints one line of JSON: `version`, `action`, `page`, `size` with `columns` a
 The page can differ from the one on your screen:
 
 - It shows the page as it opens, without your selection, an open box or a scrolled list.
+- It leaves out the list of changes, because with that list on, the cockpit shows the list in place of the page.
 - It leaves out the line with the number of your open tasks.
 - Text that looks like a secret is hidden, and the text of a permission request does not show, the same as in `read` without `--page`.
 - It does not name the tab of a Codex session.

@@ -4,14 +4,17 @@ import json
 import os
 import pty
 import re
+import socket
 import subprocess
+import tempfile
 import termios
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit_page, cockpit_print, cockpit_turn, cockpit_words as words, controls, goal_yes, needs, watch
-from tests import test_cockpit_change, test_cockpit_state, test_cockpit_tab
+from steer_it import asked, claude, cockpit_page, cockpit_print, cockpit_turn, cockpit_words as words, codex, controls, copilot, goal_yes, half_way, held, needs, person_box, session, state, watch
+from tests import test_cockpit_change, test_cockpit_state, test_cockpit_tab, test_held, test_person_box
 from tests.test_caller import STEER
 from tests.test_engine import wait_until
 from tests.test_move import NAME
@@ -63,6 +66,35 @@ class APrintedPage(test_cockpit_state.InAWorkspace):
                 self.assertNotIn("\x1b", "".join(told["lines"]))
         self.assertEqual(self.files(), before)
         self.assertFalse(self.folder.exists())
+
+    def test_a_session_whose_call_the_gate_holds_waits_and_the_command_does_not_show(self):
+        self.leads()
+        self.crowd(2)
+        self.assertNotIn("asks you", "\n".join(self.prints(self.lead, "board", "200x50")["lines"]))
+        self.gate({"pending": [test_held.entry("1", "water password=hunter2", "id-tree-1")]})
+        for page, size in (("cards", "150x46"), ("board", "200x50")):
+            with self.subTest(page):
+                told = self.prints(self.lead, page, size)
+                self.assertIn("tree-1 asks you", "\n".join(told["lines"]))
+                self.assertNotRegex(json.dumps(told), "water|hunter2")
+
+    def gate(self, answer):
+        folder = self.root / "run/steer-it-verifier"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        listener = socket.socket(socket.AF_UNIX)
+        self.addCleanup(listener.close)
+        listener.bind(str(folder / "socket"))
+        listener.listen()
+
+        def answers():
+            with contextlib.suppress(OSError):
+                while True:
+                    caller, _ = listener.accept()
+                    with caller, caller.makefile("rb") as asked_for:
+                        asked_for.readline()
+                        caller.sendall(json.dumps(answer).encode() + b"\n")
+
+        threading.Thread(target=answers, daemon=True).start()
 
     def files(self):
         return {str(path): path.read_bytes() for name in ("state", "config", "run") for path in (self.root / name).rglob("*") if path.is_file()}
@@ -122,6 +154,63 @@ class InFrontOfATab(test_cockpit_tab.TabOfASession):
 
     def stands(self):
         return self.hosting.shown(), self.hosting.viewers(), self.keys(), self.taken(), self.text(self.handle), self.asks_tmux("#{window_width}x#{window_height}")
+
+
+class ALookAtTheSessions(test_person_box.Store):
+    def setUp(self):
+        super().setUp()
+        memory = self.enterContext(tempfile.TemporaryDirectory(dir="/dev/shm"))
+        self.enterContext(mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": memory}))
+        self.request = asked.folder() / "1.json"
+        self.request.write_text(json.dumps({"session": "c-1", "tool": "Bash", "text": "water trees"}))
+        self.note = state.state_folder() / half_way.FOLDER / "plum.json"
+        self.note.parent.mkdir(parents=True)
+        self.note.write_text(json.dumps(half_way.note("c-1", "plum", "/work", [1, "1"]) | {"by": None}))
+        self.box = person_box.begin("codex", "") / person_box.ABOUT
+        self.thread = session.Session(session.Group.IDLE, "codex", "fig", "/work", "", None, id=test_person_box.THREAD, kind=session.Kind.WINDOW)
+
+    def stands(self):
+        return {str(path): path.read_bytes() for top in (state.state_folder(), asked.folder()) for path in top.rglob("*") if path.is_file()}
+
+    def looks(self, **how):
+        with (
+            mock.patch.object(claude, "_entries", return_value=[]), mock.patch.object(claude, "running", return_value=None), mock.patch.object(half_way, "worked_after", return_value=True),
+            mock.patch.object(codex, "_running", return_value={self.thread: 999_999}), mock.patch.object(codex.lifecycle, "ancestors", return_value=[os.getpid()]),
+            mock.patch.object(copilot, "read", return_value=[]),
+        ):
+            return needs.collect(needs.TOOLS, every=True, **how)
+
+    def test_a_look_that_only_reads_lists_the_same_sessions_and_leaves_each_file(self):
+        before = self.stands()
+        listed = self.looks(only_reads=True)
+        self.assertEqual([each.name for each in listed[0]], ["fig"])
+        self.assertEqual(self.stands(), before)
+        self.assertEqual(self.looks(), listed)
+        self.assertFalse(self.request.exists() or self.note.exists())
+        self.assertEqual(person_box.conversations(self.box.parent.name), [test_person_box.THREAD])
+
+    def test_a_printed_page_only_reads_the_sessions(self):
+        with mock.patch.object(needs, "collect", side_effect=session.SourceError("no list")) as collect, mock.patch.object(cockpit_print.cockpit_tab, "allowed"):
+            self.assertEqual(cockpit_print.drawn("board", 200, 50), {"code": words.NO_LIST})
+        collect.assert_called_once_with(needs.TOOLS, every=True, only_reads=True)
+
+    def test_a_gate_that_gives_no_answer_is_not_a_gate_without_a_call(self):
+        for entries, found in ((None, None), ([], {}), (["damaged", {"id": "2"}], {})):
+            with self.subTest(entries), mock.patch.object(held.verifier, "open_calls", return_value=entries):
+                self.assertEqual(held.looked(), found)
+
+    def test_a_note_shows_no_secret_and_the_kept_choices_count(self):
+        views = []
+        draw = cockpit_print.scene.draw
+        with (
+            mock.patch.object(needs, "collect", return_value=([self.thread], ["Codex: password=hunter2 \x1b[31mred"])), mock.patch.object(cockpit_print.cockpit_tab, "allowed"),
+            mock.patch.object(cockpit_print.live, "details_shown", return_value=True), mock.patch.object(cockpit_print.live, "changes_shown", return_value=True),
+            mock.patch.object(cockpit_print.scene, "draw", side_effect=lambda view, *given: views.append(view) or draw(view, *given)),
+        ):
+            told = cockpit_print.drawn("board", 200, 50)
+        self.assertNotRegex(json.dumps(told), r"hunter2|\\u001b")
+        self.assertIn("Codex: password=", told["notes"][0])
+        self.assertEqual((views[0].details, views[0].changes), (True, False))
 
 
 class WhatACallTakes(unittest.TestCase):

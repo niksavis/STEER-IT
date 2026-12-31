@@ -52,7 +52,7 @@ def background(held: dict) -> Background | None:
     return Background(attach_id, opens_in, pid, began, tuple(beside), role, given, tuple((number, start, program) for number, start, program in below))
 
 
-def waiting(sessions: list[Session]) -> list[Session]:
+def waiting(sessions: list[Session], only_reads: bool = False) -> list[Session]:
     listed = {session.id: session.pid for session in sessions if session.tool == "claude" and session.pid}
     found = []
     for place, held in notes():
@@ -61,8 +61,9 @@ def waiting(sessions: list[Session]) -> list[Session]:
         pid = listed.get(held["id"]) or saved_pid(held["id"])
         began = seat.started(pid) if pid else None
         if (began is not None and held.get("process") != [pid, str(began)]) or worked_after(held):
-            with contextlib.suppress(OSError):
-                place.unlink(missing_ok=True)
+            if not only_reads:
+                with contextlib.suppress(OSError):
+                    place.unlink(missing_ok=True)
         elif began is None:
             found.append(_entry(held))
     return found
@@ -99,8 +100,8 @@ def is_entry(session: Session) -> bool:
     return session.group is Group.WAITING and session.resume_with.startswith(AGAIN)
 
 
-def with_waiting(sessions: list[Session]) -> list[Session]:
-    found = waiting(sessions)
+def with_waiting(sessions: list[Session], only_reads: bool = False) -> list[Session]:
+    found = waiting(sessions, only_reads)
     ids = {session.id for session in found}
     return [session for session in sessions if session.tool != "claude" or session.id not in ids] + found
 

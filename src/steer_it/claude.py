@@ -45,8 +45,8 @@ def live_identities() -> list[Session]:
     return [_build(entry, Group.UNKNOWN, "", None, {}) for entry in _entries(every=True) if entry.get("pid")]
 
 
-def read() -> list[Session]:
-    questions = asked.read()
+def read(only_reads: bool = False) -> list[Session]:
+    questions = asked.read(only_reads)
     tasks = {identity for (tool, identity), told in saved_state.as_saved().items() if tool == "claude" and told.get("item")}
     return [session for entry in _entries(every=True) if (session := _session(entry, questions, tasks))]
 

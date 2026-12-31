@@ -29,7 +29,7 @@ def _in_memory(path: Path) -> bool:
     return max((place, kind) for place, kind in mounts if path.is_relative_to(place))[1] == "tmpfs"
 
 
-def read() -> dict[str, str]:
+def read(only_reads: bool = False) -> dict[str, str]:
     asked = {}
     try:
         records = sorted(folder().glob("*.json"), key=lambda path: path.stat().st_mtime)
@@ -39,7 +39,8 @@ def read() -> dict[str, str]:
         try:
             with path.open() as record:
                 if os.fstat(record.fileno()).st_size and _abandoned(record):
-                    path.unlink()
+                    if not only_reads:
+                        path.unlink()
                     continue
                 saved = json.load(record)
                 text = f"{saved['tool']}: {saved['text']}"
