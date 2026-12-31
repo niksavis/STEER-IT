@@ -361,7 +361,46 @@ CODE stands in the first line of each message. It is the number of the message a
 
 ## Check usage
 
-`steer pace` prints the used percent and the reset time of the 5-hour and 7-day usage windows of Claude Code. It reads usage snapshots that the status line of Claude Code must save. STEER-IT does not write them. They stand in `$BASICLY_USAGE_SNAPSHOT_DIR` or the basicly state folder. It refuses when no 5-hour reading is under 10 minutes old. It also prints the burn of the 5-hour window, the use of the 7-day window today against its daily budget, and one advice: start, hold or close idle. From 50% 7-day use the weekly guard binds. `pace.json` in the STEER-IT state folder can set another guard and a stop for a day, for example `{"weekly_guard_from_pct": 50, "stops": {"2026-12-10": {"percent": 97, "source": "owner 18:00 UTC"}}}`. `steer pace stop --percent 97 --source 'owner 18:00 UTC' [--day YYYY-MM-DD]` writes that stop of a day, today when `--day` is left out.
+`steer pace` shows how fast each usage window fills and gives one advice for each tool, so that the window is used up at its reset and not before. No model decides: the same readings, settings and time always give the same answer. The last line holds the advice:
+
+| Advice | When | What to do |
+| --- | --- | --- |
+| one more | The window will be under 95% of its target at the reset. | Start one more worker, at most one in 30 minutes. |
+| steady | It will be from 95% to 105% of the target, or it is too early to say. In its first 15 minutes a window has no projection. | Go on as before. |
+| one fewer | It will be over 105% of the target. | One worker stops when its item is saved. At least one always goes on. |
+| finish | 90% of the 5-hour window or 98% of the 7-day window is used, or the stop of the day is reached. | Save now, then finish in small steps. |
+| unknown | The last reading is too old: over 10 minutes for a window of at most one day, over 6 hours for a longer one. | Get a new reading. The line says how. |
+
+The target comes from this rule. A window of at most one day is short, a longer one is long.
+
+1. With only one kind of window, the target is 100% of it at its reset.
+2. With both, the target is 100% of the short window, as long as the long one was under 50% when the short one began.
+3. From 50%, the target is between two numbers. `full` is the short window filled up, or less when the long one has less left. `even` is the part of it that remains when the rest of the long window is shared equally between all short windows until its reset. The target is `full - (full - even) x weight`. The weight is 0 when 50% of the long window is used and 1 when all of it is used.
+
+An example: 57% of the 7-day window was used when the 5-hour window began, so 43 points are left. A full 5-hour window costs 14.3 points, and 23.9 of them fit until the reset. `full` is 100, because 43 points pay for more than one full window. `even` is 43 / 23.9 / 14.3 = 12.6%. The weight is (57 - 50) / 50 = 0.14. The target is 100 - (100 - 12.6) x 0.14 = 87.8%. `steer pace` prints these numbers. It measures the cost of a full 5-hour window in the running window, after it rose by 30 points and the 7-day window by 4. Until then it uses the last cost that it measured. When there is none, it says so, and the 7-day window does not count yet. Codex leaves only its last reading, so this cost is never measured for it: if your Codex has both windows, the 7-day window does not lower its target.
+
+These are the values that count when you set none. To change one, add it to `config.toml` in the STEER-IT settings folder:
+
+```toml
+[pace]
+leads = "both"
+long_from = 50
+target = 100
+hours_per_day = 24
+share = "slide"
+```
+
+- `leads` is the window that sets the advice: `"short"`, `"long"` or `"both"`.
+- `long_from` is the used percent from which the long window counts.
+- `target` is the percent that you want to reach at the reset.
+- `hours_per_day` is how many hours of a day work is done. With fewer hours, fewer short windows share the week, and each gets more.
+- `share` is how the long window is shared. `"slide"` is the rule above. `"even"` gives each short window the same part. `"full"` fills each short window until the long one is empty; you can then have no usage for days before the reset.
+
+`[pace.claude]`, `[pace.codex]` and `[pace.copilot]` take the same values for one tool. `steer pace` shows the rule in force and where each value comes from.
+
+The readings of Claude Code are usage snapshots that its status line must save. STEER-IT does not write them. They stand in `$BASICLY_USAGE_SNAPSHOT_DIR` or the basicly state folder. Codex and Copilot appear when you allowed STEER-IT to read session files (`steer activity on`). The Copilot count can only be too low, because it misses other machines and editors. When no tool has a reading that is new enough, `steer pace` refuses and names the last one.
+
+`pace.json` in the STEER-IT state folder can set a stop of the 7-day window for a day, for example `{"stops": {"2026-12-10": {"percent": 97, "source": "owner 18:00 UTC"}}}`. `steer pace stop --percent 97 --source 'owner 18:00 UTC' [--day YYYY-MM-DD]` writes it, for today when `--day` is left out. At the stop the advice is finish. In the last 2 points before it, one more becomes steady. An older `weekly_guard_from_pct` in this file still counts as `long_from` for Claude Code when `config.toml` sets none. `steer send --order` has a check of its own: it refuses new orders at the stop of the day, and without one, from 50% of the 7-day window, at its daily budget. From 95% it always refuses them. `steer pace` does not show that budget.
 
 When the vendor resets the 7-day window early, a program that missed the reset can keep saving the old percent, and the highest percent counts. STEER-IT does not guess such a reset from the numbers. Write it into `pace.json` as `"weekly_reset": {"at": "2026-12-24T14:53:46Z", "source": "owner 14:53 UTC"}`. A program with a reading from before that time that did not record the reset itself is then left out of the 7-day window, in `steer pace`, in the cockpit and in the stop of the day. The entry counts only when its time is in the past, inside the running weekly window, and within 10 minutes of a reset that at least one program recorded. `steer pace` prints one line that names the time, the source and the programs left out, or says why the entry has no effect. A snapshot keeps a limited number of readings, so a program that saves the old percent every minute counts again after about 6 hours.
 
@@ -380,6 +419,7 @@ An agent, a script or a local model can read the answer of a command without gue
 - `next`: the command that helps, or `only a person`. It is `null` when the command is done. A word in capital letters, such as `NAME` or `TEXT`, stands for your own value.
 - `said` and `errors`: the lines that the command prints without `--json`, for a person to read. Their words can change in each version, so do not compare them.
 - `name` and `id`, only for `start` and `restart`: the session that the command started. `id` is `null` when the tool gives the id only later, as for Codex and Copilot in a new Herdr tab. Both are `null` when nothing started.
+- `usage`, only for `pace` when it is done: one entry for each tool, with `tool`, `advice` and the numbers behind it. `advice` is one of the five words in "Check usage". `used` is the used percent of the window that decided, `window_minutes` its length, `burn` its speed in percent an hour and `projected` the percent at its reset. `target` holds the target as `percent`, with `full`, `even` and `weight`. `renewed` is `true` when the long window reset after the short one began. `rule` holds the values in force, `rule_from` where the set ones come from, and `windows` each window that was read. A number that is not known is `null`.
 
 `refused` is one of these words:
 
