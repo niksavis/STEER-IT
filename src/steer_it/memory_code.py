@@ -6,11 +6,12 @@ import unicodedata
 import warnings
 from collections.abc import Iterable, Iterator
 from concurrent.futures import BrokenExecutor, ProcessPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from multiprocessing import get_context
 from pathlib import Path
 
-from steer_it import memory_door
+from steer_it import memory_calls, memory_door
+from steer_it.memory_calls import Use
 from steer_it.memory_door import Known, Noted
 
 PYTHON = ".py"
@@ -61,6 +62,7 @@ class Checked:
     pieces: tuple[Kept, ...]
     left_out: int
     needs: tuple[str, ...] = ()
+    calls: tuple[tuple[int, Use], ...] = ()
 
 
 def is_read(path: str, size: int) -> bool:
@@ -100,22 +102,43 @@ def _check_here(file: tuple[str, bytes]) -> Checked:
     return check(*file, _shared[0])
 
 
+def denied_in(text: str, known: Known) -> bool:
+    return bool(known.denied) and memory_door.denied_in(f"{text}\n{_apart(text)}", known)
+
+
+def passes(text: str, known: Known) -> bool:
+    return _Judge(memory_door.noted(known), False).passes(text)
+
+
 def check(path: str, data: bytes, known: Known) -> Checked:
     judge = _Judge(memory_door.noted(known), os.path.splitext(path)[1].lower() not in PROSE)
     if not judge.passes(path):
         return Checked("", (), 1)
     text = data.decode("utf-8-sig", errors="surrogateescape")
-    found = pieces(path, text)
+    found, uses = _parsed(path, text)
     titles = [judge.title(path, piece.name) for piece in found]
     lines = judge.apart([judge.fitting(title, piece.lines if title != path or not piece.name else _without(piece)) for title, piece in zip(titles, found)], titles, [piece.first for piece in found])
-    kept, left_out = [], sum(1 for line in LINE_END.split(text) if NO_UTF8.search(line))
+    empty = {number for piece in found for number, line in enumerate(piece.lines, piece.first) if not line.strip()}
+    kept, places, left_out = [], {}, sum(1 for line in LINE_END.split(text) if NO_UTF8.search(line))
     for piece, title, held in zip(found, titles, lines):
         name = piece.name if title != path else ""
         less = sum(1 for line, still in zip(piece.lines, held) if line != still)
         left_out += less + (name != piece.name)
         if name or any(held):
+            places |= {line: len(kept) for line, still in enumerate(held, piece.first) if still}
             kept.append(Kept(piece.kind, name, piece.first, piece.last, title, "\n".join(held), piece.is_whole and not less))
-    return Checked(path, tuple(kept), left_out, tuple(sorted(_used_in(path, kept, judge.needs) if left_out else judge.needs)))
+    return Checked(path, tuple(kept), left_out, tuple(sorted(_used_in(path, kept, judge.needs) if left_out else judge.needs)), tuple(_calls([use for use in uses if not denied_in(use.target, known)], places, empty, {piece.name for piece in kept})))
+
+
+def _calls(uses: list[Use], places: dict[int, int], empty: set[int], names: set[str]) -> Iterator[tuple[int, Use]]:
+    first = {}
+    for use in sorted(uses, key=lambda use: (not use.is_call, use.line)):
+        is_told = use.how != memory_calls.HERE or use.target in names
+        if not is_told:
+            use = replace(use, how=memory_calls.BY_NAME, target=use.name)
+        if (is_told or use.is_call) and use.line in places and all(line in places or line in empty for line in use.lines):
+            first.setdefault((places[use.line], use.how, use.target), use)
+    yield from ((piece, use) for (piece, _, _), use in first.items())
 
 
 def _used_in(path: str, kept: list[Kept], needs: set[str]) -> set[str]:
@@ -208,6 +231,10 @@ def _apart(text: str) -> str:
 
 
 def pieces(path: str, text: str) -> list[Piece]:
+    return _parsed(path, text)[0]
+
+
+def _parsed(path: str, text: str) -> tuple[list[Piece], list[Use]]:
     lines = ["" if len(line) > LONGEST_LINE or NO_UTF8.search(line) else line.rstrip() for line in LINE_END.split(text)]
     if text.endswith(("\r", "\n")) or not text:
         lines.pop()
@@ -216,10 +243,10 @@ def pieces(path: str, text: str) -> list[Piece]:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 tree = ast.parse(NO_UTF8.sub("?", text))
-            return list(_of_python(tree, lines))
+            return list(_of_python(tree, lines)), memory_calls.uses(tree, path)
         except SyntaxError, ValueError, RecursionError, MemoryError:
             pass
-    return list(_of_text(lines))
+    return list(_of_text(lines)), []
 
 
 def _of_python(tree: ast.Module, lines: list[str]) -> Iterator[Piece]:
@@ -260,4 +287,4 @@ def _passage(first: int, lines: list[str]) -> Iterable[Piece]:
 
 
 def sources() -> tuple[Path, ...]:
-    return (Path(__file__), *memory_door.sources())
+    return (Path(__file__), Path(memory_calls.__file__), *memory_door.sources())

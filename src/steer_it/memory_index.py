@@ -20,7 +20,7 @@ from steer_it.session import SourceError, state_folder
 
 CODE = "code"
 NAME, LOCK = "code.sqlite", "code.lock"
-LAYOUT = 1
+LAYOUT = 2
 MOST_FILES, MOST_HITS, MORE_HITS, BATCH = 5000, 60, 5, 100
 WAIT_SECONDS, BUSY_SECONDS, STILL_WARM = 60, 5, 50_000_000
 OUT_OF_ORDER = frozenset((sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED, sqlite3.SQLITE_READONLY, sqlite3.SQLITE_IOERR, sqlite3.SQLITE_FULL, sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_PERM))
@@ -31,6 +31,7 @@ IRREGULAR = {
     "gone": "go", "held": "hold", "hidden": "hide", "kept": "keep", "known": "know", "left": "leave", "lost": "lose", "made": "make", "ran": "run", "sent": "send", "shown": "show", "spent": "spend", "spoken": "speak",
     "stood": "stand", "taken": "take", "took": "take", "thrown": "throw", "told": "tell", "typed": "type", "went": "go", "woken": "wake", "written": "write", "wrote": "write",
 }
+TOO_MANY = "{count} files, because the index takes at most {most} files of one project"
 IN_USE = "another session reads the files of this project for the code index now, so files that changed can be missing. Ask again in a minute"
 NO_INDEX = "the code of this project is not in the index yet. Codex and Copilot only read the index: ask once from Claude Code or from a terminal"
 OLD_INDEX = "the code index was made by another version of STEER-IT. Codex and Copilot only read it: ask once from Claude Code or from a terminal"
@@ -44,6 +45,9 @@ TABLES = (
     "CREATE INDEX place_content ON place (content)",
     "CREATE TABLE piece (id INTEGER PRIMARY KEY, content INTEGER NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL, is_whole INTEGER NOT NULL)",
     "CREATE INDEX piece_content ON piece (content)",
+    "CREATE TABLE call (piece INTEGER NOT NULL, line INTEGER NOT NULL, how TEXT NOT NULL, name INTEGER NOT NULL, target INTEGER NOT NULL, root INTEGER NOT NULL, is_call INTEGER NOT NULL)",
+    "CREATE INDEX call_piece ON call (piece)",
+    "CREATE INDEX call_name ON call (name)",
     "CREATE VIRTUAL TABLE words USING fts5(title, text, tokenize = 'porter unicode61')",
     "INSERT INTO words (words, rank) VALUES ('secure-delete', 1)",
 )
@@ -68,12 +72,27 @@ class Found:
 
 
 @dataclass(frozen=True)
+class Seen:
+    files: int
+    left_out: int
+    not_read: int
+    unsure: str
+
+
+@dataclass(frozen=True)
 class Answer:
     hits: list[Found]
     files: int
     left_out: int
     not_read: int
     unsure: str
+
+
+@dataclass(frozen=True)
+class Opened:
+    base: sqlite3.Connection
+    held: dict[str, int]
+    old: Callable[[set[int]], set[int]]
 
 
 @dataclass(frozen=True)
@@ -124,17 +143,31 @@ def _now(top: Path) -> _Now:
 
 
 def ask(project: Project, wanted: list[str], closed: bool) -> Answer:
+    (hits, lost), seen = read(project, closed, lambda opened: _found(opened, wanted))
+    known = Known(denied=memory_door.denied(project.top))
+    shown = [hit for hit in hits if not memory_code.denied_in(f"{hit.path}\n{hit.name}\n{hit.plain}", known)]
+    return Answer(shown, seen.files, seen.left_out + lost + len(hits) - len(shown), seen.not_read, seen.unsure)
+
+
+def _found(opened: Opened, wanted: list[str]) -> tuple[list[Found], int]:
+    hits = _hits(opened.base, opened.held, wanted)
+    old = opened.old({hit.content for hit in hits})
+    shown = [hit for hit in hits if hit.content not in old]
+    return shown, len(hits) - len(shown)
+
+
+def read[T](project: Project, closed: bool, question: Callable[[Opened], T]) -> tuple[T, Seen]:
     folder = facts.path(project.entries).parent
     files, not_read, unnamed = _tracked(project.top)
     unsure = "" if closed else _renewed(folder, project, files)
     try:
         try:
-            hits, looked = _searched(folder, project, files, wanted, closed)
+            found, looked = _searched(folder, project, files, closed, question)
         except sqlite3.Error as error:
             if closed or unsure or _is_only_now(error):
                 raise
             unsure = _renewed(folder, project, files, damaged=True)
-            hits, looked = _searched(folder, project, files, wanted, closed)
+            found, looked = _searched(folder, project, files, closed, question)
     except sqlite3.Error as error:
         raise SourceError(unsure or _why(error)) from None
     except NotThere:
@@ -145,10 +178,7 @@ def ask(project: Project, wanted: list[str], closed: bool) -> Answer:
         unsure = f"{len(looked.new)} files changed after the index was made, and Codex and Copilot only read it. Search these files another way"
     elif looked.new and not unsure:
         unsure = f"{len(looked.new)} files changed during this question. Ask again"
-    known = Known(denied=memory_door.denied(project.top))
-    shown = [hit for hit in hits if not memory_door.denied_in(f"{hit.path}\n{hit.name}\n{hit.plain}", known)]
-    left_out = looked.left_out + unnamed + len(hits) - len(shown)
-    return Answer(shown, len(looked.held) + len(looked.moved), left_out, not_read, unsure)
+    return found, Seen(len(looked.held) + len(looked.moved), looked.left_out + unnamed, not_read, unsure)
 
 
 def _without_copies(hits: list[Found]) -> list[Found]:
@@ -158,7 +188,7 @@ def _without_copies(hits: list[Found]) -> list[Found]:
     return list(first.values())
 
 
-def _searched(folder: Path, project: Project, files: list[_File], wanted: list[str], closed: bool) -> tuple[list[Found], _Looked]:
+def _searched[T](folder: Path, project: Project, files: list[_File], closed: bool, question: Callable[[Opened], T]) -> tuple[T, _Looked]:
     with closing(_opened(folder, reads=True)) as base:
         base.execute("BEGIN")
         if closed and base.execute("SELECT rules FROM made").fetchone() != (_rules(),):
@@ -169,15 +199,10 @@ def _searched(folder: Path, project: Project, files: list[_File], wanted: list[s
             raise NotThere(NO_INDEX)
         held = looked.held | {file.path: content for file, content in looked.moved}
         looked.left_out = _left_out(base, {*held.values(), *looked.hidden})
-        hits = _hits(base, held, wanted)
         is_seen = base.execute("SELECT tree FROM seen WHERE checkout = ?", (now.here,)).fetchone() == (now.tree,)
         own = {content for (content,) in base.execute("SELECT content FROM place WHERE checkout = ?", (now.here,))} if is_seen else set()
-        if unsure := {hit.content for hit in hits} - own:
-            needs = dict(base.execute("SELECT id, needs FROM content"))
-            old = {content for content in unsure if now.lacks(needs[content])}
-            looked.left_out += sum(1 for hit in hits if hit.content in old)
-            hits = [hit for hit in hits if hit.content not in old]
-        return hits, looked
+        needs = dict(base.execute("SELECT id, needs FROM content")) if {*held.values()} - own else {}
+        return question(Opened(base, held, lambda contents: {content for content in contents - own if now.lacks(needs[content])})), looked
 
 
 def phrase(words: Iterable[str], joint: str = " OR ") -> str:
@@ -412,6 +437,7 @@ def _swept(base: sqlite3.Connection) -> None:
     if unused:
         with _written(base):
             for (content,) in unused:
+                base.execute("DELETE FROM call WHERE piece IN (SELECT id FROM piece WHERE content = ?)", (content,))
                 base.execute("DELETE FROM words WHERE rowid IN (SELECT id FROM piece WHERE content = ?)", (content,))
                 base.execute("DELETE FROM piece WHERE content = ?", (content,))
                 base.execute("DELETE FROM content WHERE id = ?", (content,))
@@ -484,10 +510,17 @@ def _content(base: sqlite3.Connection, name: bytes, one: Checked, tree: str, aga
             base.execute("UPDATE content SET tree = ? WHERE id = ?", (tree, content))
             return content
     content = base.execute("INSERT INTO content (name, is_shown, left_out, needs, tree, again) VALUES (?, ?, ?, ?, ?, ?)", (name, *verdict, tree, again)).lastrowid
+    numbers = []
     for *piece, title, text in pieces:
         number = base.execute("INSERT INTO piece (content, kind, name, first, last, is_whole) VALUES (?, ?, ?, ?, ?, ?)", (content, *piece)).lastrowid
         base.execute("INSERT INTO words (rowid, title, text) VALUES (?, ?, ?)", (number, title, text))
+        numbers.append(number)
+    base.executemany("INSERT INTO call VALUES (?, ?, ?, ?, ?, ?, ?)", ((numbers[piece], use.line, use.how, sign(use.name), sign(use.target), sign(use.target.partition(".")[0]), use.is_call) for piece, use in one.calls))
     return content
+
+
+def sign(name: str) -> int:
+    return int.from_bytes(hashlib.blake2b(name.encode(errors="replace"), digest_size=8).digest(), signed=True)
 
 
 def _put(base: sqlite3.Connection, here: str, file: _File, content: int) -> None:
@@ -533,7 +566,10 @@ def _best(base: sqlite3.Connection, wanted: list[str], most: int) -> list[tuple]
     ).fetchall()
 
 
-def _weight(path: str) -> float:
+def is_test(path: str) -> bool:
     folders, _, name = path.lower().rpartition("/")
-    is_test = bool({*folders.split("/")} & {"test", "tests"}) or name.startswith("test_") or "_test." in name or ".test." in name
-    return (TESTS if is_test else 1.0) * (IN_A_DOT_FOLDER if path.startswith(".") else 1.0) * (PROSE if os.path.splitext(name)[1] in memory_code.PROSE else 1.0)
+    return bool({*folders.split("/")} & {"test", "tests"}) or name.startswith("test_") or "_test." in name or ".test." in name
+
+
+def _weight(path: str) -> float:
+    return (TESTS if is_test(path) else 1.0) * (IN_A_DOT_FOLDER if path.startswith(".") else 1.0) * (PROSE if os.path.splitext(path.lower())[1] in memory_code.PROSE else 1.0)

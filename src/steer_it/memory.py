@@ -169,7 +169,7 @@ def _code(read: _Read, wanted: list[str], refused: bool, every: bool) -> list[_H
     if left_out:
         read.left_out[CODE] = f"{left_out} lines and passages that can hold something private. Open the file to see them"
     if not_read:
-        read.fail(CODE, f"{not_read} files, because the index takes at most {memory_index.MOST_FILES} files of one project")
+        read.fail(CODE, memory_index.TOO_MANY.format(count=not_read, most=memory_index.MOST_FILES))
     return [_code_hit(one, project) for one, project in sorted(hits, key=lambda hit: hit[0].rank)]
 
 
@@ -288,5 +288,8 @@ def _fitted(head: dict[str, object], hits: list[_Hit]) -> str:
 
 
 def _printed(answer: dict[str, object]) -> str:
-    text = json.dumps(answer, ensure_ascii=False, indent=1)
+    return printable(json.dumps(answer, ensure_ascii=False, indent=1))
+
+
+def printable(text: str) -> str:
     return "".join(sign if sign == "\n" or sign.isprintable() else json.dumps(sign)[1:-1] for sign in text)

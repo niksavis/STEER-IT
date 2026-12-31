@@ -429,6 +429,10 @@ def known(top: Path) -> Known:
     )
 
 
+def without_words(top: Path) -> Known:
+    return Known(computer=_computer(), authors=_authors(top), denied=denied(top))
+
+
 def git(top: Path, *words: str, empty: bool = False) -> list[str]:
     clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     try:
