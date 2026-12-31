@@ -2,6 +2,7 @@ import importlib
 import json
 import os
 import re
+import resource
 import subprocess
 import sys
 import tempfile
@@ -49,6 +50,7 @@ class Result:
     skipped: int
     seconds: float
     output: str
+    peak: int = 0
 
 
 class OneShare(unittest.TestLoader):
@@ -126,7 +128,7 @@ def run(folder: Path, part: Part, longest: float = LONGEST) -> Result:
         return Result(part, False, [], 0, seconds, f"{output}\n{why}\n")
     if code != 0 and report["passed"]:
         output += f"\nthe tests passed, and then the process {f'did not end in {longest:.0f} seconds' if code is None else f'ended with code {code}'}\n"
-    return Result(part, code == 0 and report["passed"], report["ran"], report["skipped"], seconds, output)
+    return Result(part, code == 0 and report["passed"], report["ran"], report["skipped"], seconds, output, report["peak"])
 
 
 def _some(tests: Counter[str]) -> str:
@@ -155,7 +157,7 @@ def main(folder: Path, only: Sequence[str] = (), mine: Job = Job()) -> int:
         for result in pool.map(lambda part: run(folder, part), todo):
             results.append(result)
             ran.update(result.ran)
-            print(f"{'ok' if result.passed else 'FAILED'} {result.part}: {len(result.ran)} tests in {result.seconds:.1f} s{f', {result.skipped} skipped' if result.skipped else ''}", flush=True)
+            print(f"{'ok' if result.passed else 'FAILED'} {result.part}: {len(result.ran)} tests in {result.seconds:.1f} s, {result.peak} MB{f', {result.skipped} skipped' if result.skipped else ''}", flush=True)
             if not result.passed or result.seconds > LONG:
                 print(result.output if not result.passed else result.output[result.output.rfind("Slowest test durations") :], flush=True)
     failed = [str(result.part) for result in results if not result.passed]
@@ -173,8 +175,12 @@ def main(folder: Path, only: Sequence[str] = (), mine: Job = Job()) -> int:
         print(fault, file=sys.stderr)
     if mine.total > 1:
         print("::group::names of the tests that ran", *sorted(ran.elements()), "::endgroup::", sep="\n")
-    print(f"{ran.total()} of {known.total()} tests ran, {sum(result.skipped for result in results)} of them skipped")
+    print(f"{ran.total()} of {known.total()} tests ran, {sum(result.skipped for result in results)} of them skipped, the largest process took {max((result.peak for result in results), default=0)} MB")
     return 1 if any(faults) else 0
+
+
+def _peak() -> int:
+    return max(resource.getrusage(who).ru_maxrss for who in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)) >> 10
 
 
 def guard(folder: str) -> None:
@@ -207,7 +213,7 @@ def start(words: list[str]) -> int:
         name, share, shares = named
         done = unittest.main(module=None, argv=["unittest", "discover", folder, "-p", name, "--durations", "10"], testLoader=OneShare(share, shares), testRunner=Runner, exit=False).result
         passed = done.wasSuccessful()
-        told = {"passed": passed, "ran": done.ran, "skipped": len(done.skipped)}
+        told = {"passed": passed, "ran": done.ran, "skipped": len(done.skipped), "peak": _peak()}
     Path(report).write_text(json.dumps(told))
     return 0 if passed else 1
 
