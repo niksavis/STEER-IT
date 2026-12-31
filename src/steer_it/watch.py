@@ -20,7 +20,7 @@ from typing import Protocol
 from steer_it import above as above_page, asked, cells, claude, cockpit, cockpit_act, cockpit_load, cockpit_press, cockpit_state, cockpit_turn, codex, consent, copilot, engine, exchange_notice, front_task, goal, goal_form, goal_page, goal_propose, goal_yes, goals as goal_records, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, person_box, person_page, privacy, progress, prompts, resolver, room_notice, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, version, version_notice, visibility
 from steer_it.cockpit_rules import Place
 from steer_it.guess import HAS_TASK
-from steer_it.keys import COCKPIT, WAITING, Keys, now as bound_keys
+from steer_it.keys import ALWAYS, COCKPIT, WAITING, Keys, now as bound_keys
 from steer_it.needs import collect, visible
 from steer_it.question import with_a_task, open_by, stamp
 from steer_it.session import COULD_NOT_START, NAME, NOT_ON_PATH, Group, Session, SourceError, installed_program, not_started
@@ -380,7 +380,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             sizing.close()
             starter.told, gives = "Make the window larger to give a session room for more messages.", ""
             continue
-        opener.say(signs.words(view, TAB_ROOM))
+        opener.say(signs.words(view, tab_room()))
         screen = above.screen(view, time.time(), columns, rows) if above.on else screen
         lines, seen, named = screen.lines, screen.shown, view.call()
         drawn = _paint(lines, columns, rows, colour, drawn)
@@ -949,6 +949,11 @@ def _laid(opener: opening.Opener, starter: Starter, before: Keys) -> Keys:
         return before
     starter.told = bound.told() or starter.told
     return bound
+
+
+def tab_room() -> int:
+    bound = bound_keys()
+    return TAB_ROOM - sum(len(bound.short(action)) - len(ALWAYS[action]) for action in (WAITING, COCKPIT))
 
 
 def typing_bar() -> cockpit.Bar:
