@@ -82,6 +82,9 @@ class Asking:
         if self.seen_at is None:
             self.seen_at = time.monotonic()
 
+    def covered(self) -> None:
+        self.seen_at = None
+
     def press(self, key: str) -> str:
         if key == KEY and not self.ends:
             self.size = (self.size + 1) % len(room.HOURS)

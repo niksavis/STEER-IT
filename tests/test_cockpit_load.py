@@ -11,8 +11,8 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, cockpit_load, cockpit_log, cockpit_words as words, engine, home, mouse, person_box, person_page, version, version_notice
-from steer_it.person_box import ANSWER, Task
+from steer_it import cockpit, cockpit_load, cockpit_log, cockpit_words as words, engine, goal_yes, home, mouse, person_answer, person_box, person_page, version, version_notice
+from steer_it.person_box import ANSWER, DECIDE, Task
 from steer_it.session import Group, Session
 from tests import test_cockpit_state
 from tests.test_caller import CLAUDE, STEER
@@ -463,6 +463,34 @@ class InTheCockpit(Started):
         self._press("fig")
         wait_until(lambda: re.search(r"grapes*fig", typed()), "the keyboard in the same tab")
         self.stays("lime")
+
+    def test_a_question_above_a_tab_stops_the_command_and_the_new_cockpit_takes_its_answer(self):
+        self.enterContext(mock.patch.dict(os.environ, {name: value for name, value in os.environ.items() if name not in goal_yes.MARKERS}, clear=True))
+        old = self.begins()
+        self.leads()
+        (other,) = person_box.every()
+        person_box.close(other, person_box.CLOSED)
+        self.install("0.0.25")
+        self.sees("STEER-IT 0.0.25 is installed")
+        task = person_box.add("claude-id-lime", Task(DECIDE, "Which tree goes?", options=("The pear", "The plum"), recommended=2, opened_at=person_box.stamp_now()))
+        person_box.write(person_box.root() / "claude-id-lime" / person_box.ABOUT, {"conversations": ["id-lime"]})
+        self.hosting.show(self.tabs[1])
+        self.sees("Which tree goes?", "The plum recommended")
+        found = self.loads()
+        self.assertEqual((found["code"], found["changed"], self.hosting.cockpit()), ("docked", False, old))
+        self.sees("Which tree goes?", "The plum recommended")
+        self._press("F12")
+        self.sees("[c] load it", "[?] all keys")
+        self._press("c")
+        wait_until(lambda: (found := self.hosting.cockpit()) is not None and found.pid != old.pid, "the new cockpit")
+        self.sees("STEER-IT 0.0.25 runs now")
+        self.hosting.show(self.tabs[1])
+        self.sees("Which tree goes?", "The plum recommended")
+        self._released()
+        time.sleep(person_page.SEEN_FOR + 0.2)
+        self._press("M-1")
+        wait_until(lambda: person_answer.of(task) is not None, "the answer")
+        self.assertEqual(person_answer.of(task).option, 1)
 
     def test_the_command_does_what_the_key_does_and_a_question_or_a_box_stops_it(self):
         old = self.begins()

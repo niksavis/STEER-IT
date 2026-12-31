@@ -43,6 +43,9 @@ KEY_OPTION = "@steer_key"
 RESTARTS = "@steer_restarts"
 LOCKS = "@steer_locks"
 DOCKED = "@docked"
+ABOVE = "@above"
+ANSWERED = "@answered"
+LET_GO = "@let_go"
 RUNS = "@steer_runs"
 LOADS = "@steer_loads"
 PROVES = "@steer_proves"
@@ -94,22 +97,24 @@ set -g pane-active-border-style fg=colour238
 set -g status-left ""
 set -g @lives "#{W:#{?#{&&:#{==:#{window_id},#{@cockpit}},#{!=:#{pane_dead},1}},1,}}"
 set -g @told "#{?#{==:#{window_id},#{@cockpit}},,#{?#{E:@lives},#{@says},}}"
-set -g @next "#{e|>:#{@waits},#{?#{@waits_here},1,0}}"
+set -g @next "#{e|>:#{@waits},#{?#{||:#{@waits_here},#{@above}},1,0}}"
 set -g @tight "#{&&:#{&&:#{!=:#{E:@told},},#{E:@next}},#{e|<:#{client_width},110}}"
 set -g @scroll "#{?#{&&:#{&&:#{!=:#{window_id},#{@cockpit}},#{!=:#{alternate_on},1}},#{&&:#{&&:#{==:#{E:@told},},#{!=:#{E:@next},1}},#{e|>=:#{client_width},110}}}, F7: scroll back ,}"
 set -g @back "#{?#{E:@tight}, Esc: back , Space: mark  Enter: copy  Esc: back }"
-set -g status-right "#{?#{!=:#{E:@told},}, #{E:@told} ,}#{?#{E:@next}, F6: next waiting ,}#{?#{pane_in_mode},#{E:@back},#{?#{E:@tight}, F12: cockpit ,#{@steer}#{E:@scroll}}}"
+set -g @bar "#{?#{!=:#{E:@told},}, #{E:@told} ,}#{?#{E:@next}, F6: next waiting ,}#{?#{pane_in_mode},#{E:@back},#{?#{E:@tight}, F12: cockpit ,#{@steer}#{E:@scroll}}}"
+set -g status-right "#{?#{!=:#{@answered},}, #{@answered} ,#{E:@bar}}"
 set -g status-right-style default
 set -g @steer " F9 F10: tabs  F12: cockpit "
 set -g status-right-length 110
 set -g window-status-separator ""
-set -g window-status-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#{?#{@waits_here},! ,}#W} "
-set -g window-status-current-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#{?#{@waits_here},! ,}#W} "
+set -g window-status-format "#{?#{==:#{@above},#{window_id}},#[fg=colour221#,bold],} #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#{?#{@waits_here},! ,}#W} "
+set -g window-status-current-format "#{?#{@above},#[default],} #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#{?#{@waits_here},! ,}#W} "
 set -g window-status-current-style fg=colour221,bold
 set -g window-status-bell-style underscore
 set -g message-style fg=colour221,bold
 set -g assume-paste-time 0
 set -g @again 0
+set -g @now "%s"
 set -g mode-keys vi
 set -g mode-style fg=colour221,bold,underscore
 set -g history-limit 10000
@@ -122,13 +127,22 @@ set -g status-format[1] "#[align=left range=left]#{E:status-left}#[norange defau
 set -gq message-line 1
 set -g status 2
 """
+TOLD_FOR = 6
+TELLS = f"set -g {ANSWERED} \"{{words}}\" ; run-shell -b -d {TOLD_FOR} -C 'set -gu {ANSWERED}'"
+FILLS = TELLS.format(words="This program shows its earlier output itself. To copy, hold Shift and drag")
+NOTHING_EARLIER = TELLS.format(words="This tab has no earlier output")
+COPIED = TELLS.format(words="Sent to the clipboard of your terminal")
+LET_GO_FOR = 3
+RELEASED_AT = f"#{{e|+:#{{T:@now}},{LET_GO_FOR}}}"
+WAITS_FOR_THE_RELEASE = f'set -gF {LET_GO} "{RELEASED_AT}"'
+GONE = f"set -gu {ABOVE} ; {WAITS_FOR_THE_RELEASE}"
 KEY_TABLES = """\
-bind {table} F10 {{ if -F '#{{!=:#{{session_windows}},1}}' next-window {stay} }}
-bind {table} F9 {{ if -F '#{{!=:#{{session_windows}},1}}' previous-window {stay} }}
-bind {table} MouseDown1Status {{ select-window -t = {stay} }}
-bind {table} DoubleClick1Status {{ select-window -t = {stay} }}
-bind {table} TripleClick1Status {{ select-window -t = {stay} }}
-bind {table} F7 {{ if -F '{own}' {{ send-keys F7 }} {{ if -F '#{{pane_in_mode}}' {{ copy-mode -eu }} {{ if -F '#{{alternate_on}}' {{ display-message "This program shows its earlier output itself. To copy, hold Shift and drag" }} {{ if -F '#{{history_size}}' {{ copy-mode -eu }} {{ display-message "This tab has no earlier output" }} }} }} }} {stay} }}
+bind {table} F10 {{ if -F '#{{@above}}' {{ run-shell -C '{gone} ; select-window -t #{{@above}} ; next-window' }} {{ if -F '#{{!=:#{{session_windows}},1}}' next-window }} {stay} }}
+bind {table} F9 {{ if -F '#{{@above}}' {{ run-shell -C '{gone} ; select-window -t #{{@above}} ; previous-window' }} {{ if -F '#{{!=:#{{session_windows}},1}}' previous-window }} {stay} }}
+bind {table} MouseDown1Status {{ if -F '#{{@above}}' {{ {gone} }} ; select-window -t = {stay} }}
+bind {table} DoubleClick1Status {{ if -F '#{{@above}}' {{ {gone} }} ; select-window -t = {stay} }}
+bind {table} TripleClick1Status {{ if -F '#{{@above}}' {{ {gone} }} ; select-window -t = {stay} }}
+bind {table} F7 {{ if -F '{own}' {{ send-keys F7 }} {{ if -F '#{{pane_in_mode}}' {{ copy-mode -eu }} {{ if -F '#{{alternate_on}}' {{ {fills} }} {{ if -F '#{{history_size}}' {{ copy-mode -eu }} {{ {nothing} }} }} }} }} {stay} }}
 """
 OWN = "#{&&:#{==:#{window_id},#{@cockpit}},#{==:#{pane_index},0}}"
 PASSES = f"#{{||:#{{||:#{{alternate_on}},#{{mouse_any_flag}}}},{OWN}}}"
@@ -149,7 +163,7 @@ bind -T copy-mode-vi End send-keys -X history-bottom
 bind -T copy-mode-vi Escape send-keys -X cancel
 bind -T copy-mode-vi C-c send-keys -X cancel
 bind -T copy-mode-vi Space send-keys -X begin-selection
-bind -T copy-mode-vi Enter { if -F '#{selection_active}' { send-keys -X copy-selection-and-cancel ; display-message "Sent to the clipboard of your terminal" } { send-keys -X cancel } }
+bind -T copy-mode-vi Enter { if -F '#{selection_active}' { send-keys -X copy-selection-and-cancel ; COPIED } { send-keys -X cancel } }
 """
 LINE = """\
 set -g pane-border-status top
@@ -186,7 +200,16 @@ bind {table} F6 {{ send-keys -t {cockpit}.0 F6 {stay} }}
 bind {table} F8 {{ select-window -t {cockpit} ; select-pane -t {cockpit}.0 ; send-keys -t {cockpit}.0 F8 }}
 bind {table} F12 {{ set -g {left} 1 ; if -F '#{{==:#{{window_id}},{cockpit}}}' {{ if -F '#{{!=:#{{@docked}},}}' {{ select-pane -t {cockpit}.0 ; send-keys -t {cockpit}.0 F12 }} {{ if -F '#{{W:#{{?window_last_flag,1,}}}}' {{ last-window }} }} }} {{ select-window -t {cockpit} }} }}
 """
+PRESSED = "@pressed"
+IS_HELD = f"#{{e|<:#{{T:@now}},#{{{LET_GO}}}}}"
+ALT_NUMBER = """\
+bind {table} M-{number} {{ set -gF {pressed} '#{{T:@now}}' ; if -F '#{{@above}}' {{ send-keys -t {cockpit}.0 -H {sent} {stay} }} {{ if -F '{is_held}' {{ {waits} {stay} }} {{ {other} }} }} }}
+"""
+JUST_PRESSED = f"#{{e|<:#{{T:@now}},#{{e|+:0#{{{PRESSED}}},{LET_GO_FOR}}}}}"
+JUST_WENT = f"#{{&&:#{{e|<:#{{e|+:#{{T:@now}},1}},#{{{LET_GO}}}}},#{{!=:{OWN},1}}}}"
+CLICKS = "".join(f"bind -n {click}Pane {{ if -F '{JUST_WENT}' {{ }} {{ send-keys -M }} }}\n" for click in ("MouseDown1", "MouseUp1", "SecondClick1", "DoubleClick1", "TripleClick1"))
 OPENED, SAME, ROOT = "opened", "same", "root"
+PASSED = {"-n": "send-keys", "-T opened": "switch-client -T opened", "-T same": f"if -F '#{{{LEFT}}}' {{ switch-client -T root ; send-keys }} {{ set -gF @again '#{{e|+:#{{@again}},1}}' ; switch-client -T same }}"}
 ALL_KEYS_FOR = 0.3
 RELEASED_AFTER = 1.1
 TRIES = 30
@@ -230,6 +253,14 @@ class Ended:
     handle: Handle
     exit_code: int | None
     signal: int | None
+
+
+@dataclass(frozen=True)
+class Place:
+    shown: Handle | None
+    docked: Handle | None
+    above: bool
+    typing: bool
 
 
 @dataclass(frozen=True)
@@ -297,6 +328,13 @@ class Engine(Protocol):
     def fit(self, share: int) -> None: ...
     def height(self) -> int: ...
     def undock(self) -> None: ...
+    def place(self) -> Place: ...
+    def stand_above(self, handle: Handle, share: int, coming: bool = True) -> bool: ...
+    def not_above(self) -> None: ...
+    def lower(self) -> None: ...
+    def free_keys(self) -> None: ...
+    def just_pressed(self) -> bool: ...
+    def tell(self, words: str) -> None: ...
     def docked(self) -> Handle | None: ...
     def typing(self) -> bool: ...
     def focus_cockpit(self) -> None: ...
@@ -309,6 +347,10 @@ def folder() -> Path:
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     base = Path(runtime) if runtime else _private(Path(tempfile.gettempdir()) / f"steer-it-{os.getuid()}")
     return beside.own(base / "steer-it") / "host"
+
+
+def alt(number: int) -> str:
+    return f"\x1b[{ord(str(number))};3u"
 
 
 def leave_hosted() -> bool:
@@ -401,6 +443,7 @@ class TmuxEngine:
         self._run = run
         self._seen = 0
         self.holds = 0
+        self.turning = threading.Lock()
         self.shows = False
 
     def tmux(self, *args: str, attached: bool = False, outside: bool = False) -> subprocess.CompletedProcess[str]:
@@ -713,6 +756,14 @@ class TmuxEngine:
     def _leave_scrolling(self, pane: str) -> None:
         self.tmux("if-shell", "-F", "-t", pane, "#{pane_in_mode}", f"send-keys -X -t {pane} cancel")
 
+    def free_keys(self) -> None:
+        self.holds += 1
+        for table in (OPENED, SAME):
+            self._turn_keys(table, ROOT)
+
+    def just_pressed(self) -> bool:
+        return self._must("display-message", "-p", "-t", f"={SESSION}:", JUST_PRESSED) == "1"
+
     def _hold_keys(self) -> None:
         self.holds += 1
         self._turn_keys(ROOT, OPENED)
@@ -720,7 +771,7 @@ class TmuxEngine:
 
     def _release_keys(self, hold: int) -> None:
         time.sleep(ALL_KEYS_FOR)
-        steps = iter((lambda: self._turn_keys(OPENED, SAME), self._wait_for_the_release, lambda: self._turn_keys(SAME, ROOT), lambda: self._turn_keys(OPENED, ROOT)))
+        steps = iter((lambda: self._turn_keys(OPENED, SAME, hold), self._wait_for_the_release, lambda: self._turn_keys(SAME, ROOT, hold), lambda: self._turn_keys(OPENED, ROOT, hold)))
         step, tries = next(steps), 0
         while hold == self.holds and tries < TRIES:
             try:
@@ -738,11 +789,14 @@ class TmuxEngine:
             pressed = now
             time.sleep(RELEASED_AFTER)
 
-    def _turn_keys(self, before: str, after: str) -> None:
-        for line in self._must("list-clients", "-F", "#{client_key_table}\t#{client_name}").splitlines():
-            table, _, client = line.partition("\t")
-            if table == before or after == OPENED:
-                self.tmux(*(("set", "-gu", LEFT, ";") if after == OPENED else ()), "switch-client", "-c", client, "-T", after)
+    def _turn_keys(self, before: str, after: str, hold: int = 0) -> None:
+        with self.turning:
+            if hold not in (0, self.holds):
+                return
+            for line in self._must("list-clients", "-F", "#{client_key_table}\t#{client_name}").splitlines():
+                table, _, client = line.partition("\t")
+                if table == before or after == OPENED:
+                    self.tmux(*(("set", "-gu", LEFT, ";") if after == OPENED else ()), "switch-client", "-c", client, "-T", after)
 
     def dock(self, handle: Handle, typing: bool = True, share: int = 0) -> None:
         if not WINDOW_ID.fullmatch(handle):
@@ -755,34 +809,89 @@ class TmuxEngine:
                 self._must("select-pane", "-t", self._docked_pane())
             return
         self.undock()
+        pane, holder = self._with_holder(handle, share)
+        swapped = self.tmux("swap-pane", "-d", "-s", pane, "-t", holder)
+        if swapped.returncode != 0:
+            self.tmux("kill-pane", "-t", holder)
+            raise EngineError(f"tmux swap-pane failed: {swapped.stderr.strip() or swapped.stdout.strip()}")
+        self._must("set", "-g", DOCKED, self._docking(handle, pane, holder))
+        self._must("select-window", "-t", self._cockpit())
+        self._leave_scrolling(pane)
+        if typing:
+            self._must("select-pane", "-t", pane)
+
+    def _with_holder(self, handle: Handle, share: int) -> tuple[str, str]:
         pane = self._must("display-message", "-p", "-t", handle, "#{pane_id}")
         if not PANE_ID.fullmatch(pane):
             raise EngineError(f"tmux gave no pane id: {pane}")
         holder = self._must("split-window", "-v", "-d", "-l", str(share) if share > 0 else DOCK_SHARE, "-P", "-F", "#{pane_id}", "-t", f"{self._cockpit()}.0", "--", *HOLDER)
         if not PANE_ID.fullmatch(holder):
             raise EngineError(f"tmux gave no pane id: {holder}")
-        swapped = self.tmux("swap-pane", "-d", "-s", pane, "-t", holder)
-        if swapped.returncode != 0:
-            self.tmux("kill-pane", "-t", holder)
-            raise EngineError(f"tmux swap-pane failed: {swapped.stderr.strip() or swapped.stdout.strip()}")
+        return pane, holder
+
+    def _docking(self, handle: Handle, pane: str, holder: str) -> str:
         key = self._must("show-options", "-wqv", "-t", handle, KEY_OPTION)
-        self._must("set", "-g", DOCKED, f"{handle} {pane} {holder} {key if KEY.fullmatch(key) else '-'}")
-        self._must("select-window", "-t", self._cockpit())
-        self._leave_scrolling(pane)
-        if typing:
-            self._must("select-pane", "-t", pane)
+        return f"{handle} {pane} {holder} {key if KEY.fullmatch(key) else '-'}"
+
+    def place(self) -> Place:
+        window, pane, cockpit, docked, above = (self._must("display-message", "-p", "-t", f"={SESSION}:", "#{window_id} #{pane_id} #{@cockpit} #{s/ /,/:@docked} #{@above} .").split(" ") + [""] * 5)[:5]
+        parts = docked.split(",")
+        known = len(parts) == 4 and WINDOW_ID.fullmatch(parts[0]) is not None
+        here = window == cockpit
+        return Place(None if here else self._window_id(window), Handle(parts[0]) if known else None, WINDOW_ID.fullmatch(above) is not None, here and known and pane == parts[1])
+
+    def stand_above(self, handle: Handle, share: int, coming: bool = True) -> bool:
+        if not WINDOW_ID.fullmatch(handle):
+            raise EngineError(f"{handle!r} is not a window id")
+        cockpit = self._cockpit()
+        here = f"#{{==:#{{window_id}},{handle if coming else cockpit}}}"
+        if self.docked() == handle:
+            pane = self._docked_pane()
+            self._must("if-shell", "-F", "-t", f"={SESSION}:", here, f"set -g {ABOVE} {handle} ; select-pane -t {pane} ; select-window -t {cockpit}")
+            return self._option(ABOVE) == handle
+        self.undock()
+        pane, holder = self._with_holder(handle, share)
+        done = self.tmux("if-shell", "-F", "-t", f"={SESSION}:", here, f"swap-pane -d -s {pane} -t {holder} ; set -g {DOCKED} '{self._docking(handle, pane, holder)}' ; set -g {ABOVE} {handle} ; select-pane -t {pane} ; select-window -t {cockpit}")
+        if done.returncode == 0 and self.docked() == handle:
+            return True
+        self.tmux("kill-pane", "-t", holder)
+        return False
+
+    def not_above(self) -> None:
+        self._must(*self._no_question())
+
+    def lower(self) -> None:
+        parts = self._option(DOCKED).split()
+        if len(parts) == 4:
+            handle, pane, holder, _ = parts
+            if self.tmux("display-message", "-p", "-t", pane, "#{pane_dead}").stdout.strip() != "0":
+                self._hold_keys()
+            here = f"#{{&&:#{{==:#{{window_id}},{self._cockpit()}}},#{{==:#{{pane_id}},{holder}}}}}"
+            self.tmux("swap-pane", "-d", "-s", holder, "-t", pane, ";", "set", "-gu", DOCKED, ";", *self._no_question(), ";", "if-shell", "-F", "-t", f"={SESSION}:", here, f"select-window -t {handle}", ";", "kill-pane", "-t", holder)
+            if self.docked() is None:
+                self._bury(pane)
+        self.undock()
+
+    def _no_question(self) -> tuple[str, ...]:
+        return ("set", "-gu", ABOVE, ";", "set", "-gF", LET_GO, RELEASED_AT)
+
+    def tell(self, words: str) -> None:
+        self._must("set", "-g", ANSWERED, "".join(letter for letter in words if letter.isprintable() and letter != "#"))
+        self._must("run-shell", "-b", "-d", str(TOLD_FOR), "-C", f"set -gu {ANSWERED}")
 
     def fit(self, share: int) -> None:
         if pane := self._docked_pane():
             self._must("resize-pane", "-t", pane, "-y", str(share))
 
     def height(self) -> int:
-        return int(self._must("display-message", "-p", "-t", self._cockpit(), "#{window_height}")) - bool(beside.name())
+        return int(self._must("display-message", "-p", "-t", f"={SESSION}:", "#{window_height}")) - bool(beside.name())
 
     def undock(self) -> None:
         parts = self._option(DOCKED).split()
         if len(parts) != 4:
             return
+        if self._option(ABOVE):
+            self._must(*self._no_question())
         _, pane, holder, key = parts
         if self.tmux("swap-pane", "-d", "-s", holder, "-t", pane).returncode == 0:
             self.tmux("kill-pane", "-t", holder)
@@ -792,6 +901,9 @@ class TmuxEngine:
             if KEY.fullmatch(key):
                 self._must("set", "-w", "-t", moved, KEY_OPTION, key)
         self._must("set", "-gu", DOCKED)
+        self._bury(pane)
+
+    def _bury(self, pane: str) -> None:
         dead = self.tmux("display-message", "-p", "-t", pane, PANE_FIELDS).stdout.strip().split("\t")
         if dead[:2] == ["1", "0"]:
             self.tmux("kill-pane", "-t", pane)
@@ -979,10 +1091,10 @@ class TmuxEngine:
 
     def _toggle(self, cockpit: Handle) -> None:
         tabs = self.folder / "tabs.conf"
-        self._write(tabs, TABS + BAR + (LINE.format(line=self.line) if self.line else "") + HELD_KEYS + "".join(KEY_TABLES.format(table=table, stay=stay, own=OWN) for table, stay in TABLES.items()) + "".join(SCROLL_KEYS.format(table=table, stay=stay, passes=PASSES, wheel=WHEEL) for table, stay in TABLES.items() if table != "-T opened") + COPY_KEYS)
+        self._write(tabs, TABS + BAR + (LINE.format(line=self.line) if self.line else "") + HELD_KEYS + "".join(KEY_TABLES.format(table=table, stay=stay, gone=GONE, own=OWN, fills=FILLS, nothing=NOTHING_EARLIER) for table, stay in TABLES.items()) + "".join(SCROLL_KEYS.format(table=table, stay=stay, passes=PASSES, wheel=WHEEL) for table, stay in TABLES.items() if table != "-T opened") + COPY_KEYS.replace("COPIED", COPIED))
         self._must("source-file", str(tabs))
         place = self.folder / "toggle.conf"
-        self._write(place, MARKED.format(cockpit=cockpit, session=SESSION) + "".join(TOGGLE.format(cockpit=cockpit, left=LEFT, table=table, stay=stay) for table, stay in TABLES.items()))
+        self._write(place, MARKED.format(cockpit=cockpit, session=SESSION) + "".join(TOGGLE.format(cockpit=cockpit, left=LEFT, table=table, stay=stay) for table, stay in TABLES.items()) + "".join(ALT_NUMBER.format(table=table, number=number, cockpit=cockpit, sent=alt(number).encode().hex(" "), stay=stay, other=PASSED[table], is_held=IS_HELD, pressed=PRESSED, waits=WAITS_FOR_THE_RELEASE) for table, stay in TABLES.items() for number in range(5)) + CLICKS)
         self._must("source-file", str(place))
 
     def _cockpit(self) -> Handle:

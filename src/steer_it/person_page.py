@@ -17,6 +17,7 @@ KEY = "f"
 TITLE, SENT = "For you", "SENT"
 CHOICES = ("1", "2", "3", "4")
 PICK = "pick "
+NOWHERE, LIST, PAGE, ABOVE = "nowhere", "list", "page", "above"
 SEEN_FOR, HELD_FOR = 0.5, 1.0
 NARROWEST = 21
 MOST_SENT, SENT_FOR = 5, 24 * 60 * 60
@@ -90,6 +91,7 @@ class Tasks:
         self.drafts: dict[Id, Field] = {}
         self._meant: dict[Id, str] = {}
         self._over: Id | None = None
+        self.pressed_at: Callable[[], float] = time.monotonic
         self._refused, self._on_screen, self._has_tab = refused, on_screen, has_tab
         self._stamp: object = None
         self._shows = ""
@@ -121,6 +123,10 @@ class Tasks:
     @property
     def task(self) -> Task | None:
         return next((task for task in self.rows if _id(task) == self.chosen), None)
+
+    @property
+    def _stands(self) -> str:
+        return (PAGE if self.entered else LIST) if self.open else ABOVE if self.entered else NOWHERE
 
     @property
     def rescued(self) -> Field | None:
@@ -164,17 +170,60 @@ class Tasks:
                 self._meant[key, number] = str(meant)
         self.lost = [_draft(text, at) for text, at in typed["lost"]]
 
-    def turn(self, view: View) -> None:
+    def turn(self, view: View, task: Task | None = None) -> None:
         self.leave()
-        self.open = True
         self.refresh()
         current = view.selected()
         mine = next((task for task in self.asked if current and (row := self.asker(task, view).row) and row.key == current.key), None)
-        first = mine or next(iter(self.rows), None)
-        self._choose(_id(first) if first else None)
+        first = task or mine or next(iter(self.rows), None)
+        wanted = _id(first) if first else None
+        self._show(PAGE if task and wanted in map(_id, self.rows) else LIST, wanted)
+
+    def stand(self, task: Task, again: bool = False) -> None:
+        self._show(ABOVE, _id(task), again=again)
+
+    def covered(self) -> None:
+        self._read_at = "", 0.0
+
+    def wants(self, view: View, width: int) -> int:
+        return len(self._question(view, width)) + 2
+
+    def answer(self, number: int, view: View) -> Asker | None:
+        task = self.task
+        self._option(number)
+        self._over = None
+        return self.asker(task, view) if task and _id(task) in self.answers else None
+
+    def _question(self, view: View, width: int) -> list[Line]:
+        if (task := self.task) is None:
+            return []
+        lines, end = self._detail(task, self.asker(task, view), width - 3, 0.0, pointed=False)
+        return lines[:end]
+
+    def above(self, view: View, now: float, width: int, room: int) -> list[Line]:
+        if (task := self.task) is None or room < 1:
+            return []
+        asker, lines = self.asker(task, view), self._question(view, width)
+        body = max(room - 2, 0)
+        self.last = max(len(lines) - body, 0)
+        self.scroll = min(self.scroll, self.last)
+        shown = lines[self.scroll : self.scroll + body]
+        self._shown(task, width, self.scroll, self.scroll + len(shown), len(lines))
+        since = self._from(asker, task, now)
+        head = Line(clip(f" {self.told}", width), BOLD) if self.told else laid(width, [(1, clip(f"{asker.name} {HEADS[task.kind]}", width - width_of(since) - 4), NEEDS_YOU), (width - width_of(since) - 1, since, GREY)])
+        moved = [replace(laid(width, [(1, line, "")]), keys=tuple((first + 1, last + 1, key) for first, last, key in line.keys)) for line in shown]
+        return [head, *moved, *cockpit.key_lines(self._above_bar(task, width), width, 1)][:room]
+
+    def _above_bar(self, task: Task, width: int) -> Bar:
+        read = self._read_at[0] == _digest(task)
+        if task.options and not read:
+            return [("wheel", "read to the end, then answer"), ("F8", "open it on a page"), ("Alt+0", "hide it")]
+        rest = [("F8", "own words" if task.options else "write the answer"), ("Alt+0", "hide it")]
+        bars = [[(f"Alt+1-{len(task.options)}", words), *rest] for words in ("or click: answer", "answer")] if task.options else [rest]
+        return next((bar for bar in bars if sum(len(f" [{key}] {word} ") for key, word in bar) <= width), bars[-1])
 
     def leave(self) -> None:
-        self.open = self.entered = self.typing = False
+        self._show(NOWHERE, self.chosen)
         self.told = ""
 
     def back(self) -> None:
@@ -184,8 +233,7 @@ class Tasks:
         elif self.typing:
             self.typing = False
         elif self.entered:
-            self.entered, self.scroll = False, 0
-            self._forget_reading()
+            self._show(LIST, self.chosen)
         else:
             self.leave()
 
@@ -194,7 +242,7 @@ class Tasks:
 
     def press(self, key: str, clicked: bool = False) -> bool:
         if key == cockpit.FOR_YOU:
-            self.entered = self.typing = False
+            self._show(LIST, self.chosen)
             return True
         if self.typing:
             return self._type(key, clicked)
@@ -256,11 +304,11 @@ class Tasks:
         task, before, self._enter_at = self.task, self._enter_at, time.monotonic()
         if task is None:
             self._step(1)
-        elif self.entered and self._enter_at - before < HELD_FOR:
+        elif self.entered and self.pressed_at() - before < HELD_FOR:
             self.told = AGAIN
         elif not self.entered:
-            self.entered, self.scroll, self.told, self.changed = True, 0 if task.is_open else BOTTOM, "", False
-            self._forget_reading()
+            self._show(PAGE, self.chosen)
+            self.scroll, self.told, self.changed = 0 if task.is_open else BOTTOM, "", False
         elif not task.is_open:
             self._to_the_session(task)
         elif task.kind == ANSWER:
@@ -280,7 +328,8 @@ class Tasks:
         if (task := self.task) and self.shows_task and self._takes_answer(task):
             self.drafts.setdefault(_id(task), _draft())
             self.changed = self._meant.setdefault(_id(task), _digest(task)) != _digest(task)
-            self.typing = self.entered = self.follows = True
+            self._show(PAGE, self.chosen, stays=True)
+            self.typing = self.follows = True
             self.told = ""
 
     def _send(self, how: str, option: int | None = None, text: str = "") -> None:
@@ -298,7 +347,8 @@ class Tasks:
         except (SourceError, OSError) as error:
             self.told = _said(error)
             return
-        self.told, self.typing, self.entered, self.scroll = "", False, True, BOTTOM
+        self._show(ABOVE if self._stands == ABOVE else PAGE, self.chosen, stays=True)
+        self.told, self.scroll = "", BOTTOM
         self._drop(_id(task))
         self._again()
 
@@ -341,7 +391,7 @@ class Tasks:
             self.told, self.changed, self._read_at = CHANGED, False, (seen, time.monotonic())
             if _id(task) in self._meant:
                 self._meant[_id(task)] = seen
-        elif time.monotonic() - at < SEEN_FOR:
+        elif self.pressed_at() - at < SEEN_FOR:
             self.told, self._read_at = AGAIN, (seen, time.monotonic())
         else:
             return True
@@ -376,9 +426,8 @@ class Tasks:
                 self.told, self.changed = CHANGED, True
             self._shows = _digest(task)
             return
-        self._choose(None)
+        self._show(LIST if self.open else self._stands, None)
         if self.open:
-            self.entered = self.typing = False
             self.told = GONE
 
     def _keep_drafts(self) -> None:
@@ -386,7 +435,7 @@ class Tasks:
             if (field := self._drop(one)) and field.text.strip():
                 self.lost.append(field)
             if one == self.chosen:
-                self.entered = self.typing = False
+                self._show(LIST if self.open else self._stands, self.chosen, again=True)
 
     def _to_the_list(self) -> None:
         self.told, self.scroll = "", 0
@@ -395,7 +444,7 @@ class Tasks:
 
     def _pick(self, key: str) -> None:
         wanted = key.removeprefix(PICK)
-        self._choose(next((_id(task) for task in self.rows if _named(task) == wanted), self.chosen))
+        self._show(self._stands, next((_id(task) for task in self.rows if _named(task) == wanted), self.chosen))
 
     def _step(self, step: int) -> None:
         rows = self.rows
@@ -403,12 +452,18 @@ class Tasks:
             at = next((place for place, task in enumerate(rows) if _id(task) == self.chosen), None)
             if at is None:
                 at, step = 0, 0
-            self._choose(_id(rows[min(max(at + step, 0), len(rows) - 1)]))
+            self._show(self._stands, _id(rows[min(max(at + step, 0), len(rows) - 1)]))
 
-    def _choose(self, wanted: Id | None) -> None:
+    def _show(self, place: str, wanted: Id | None, again: bool = False, stays: bool = False) -> None:
+        self.typing = False
+        if (place, wanted) == (self._stands, self.chosen) and not again:
+            return
+        self.open, self.entered = place in (LIST, PAGE), place in (PAGE, ABOVE)
         if wanted != self.chosen:
-            self.chosen, self.scroll, self.told, self.changed = wanted, 0, "", False
+            self.chosen, self.told, self.changed = wanted, "", False
             self._shows = _digest(task) if (task := self.task) else ""
+        if not stays:
+            self.scroll = 0
             self._forget_reading()
 
     def _move(self, step: int) -> None:
@@ -468,6 +523,8 @@ class Tasks:
         entered = task is not None and self.entered
 
         def fill(width: int, room: int) -> list[Line]:
+            if self._stands == LIST and self.beside != (width >= BESIDE):
+                self._show(LIST, self.chosen, again=True)
             self.beside = width >= BESIDE
             told = self._told(width)
             return [*self._filled(task, asker, view, now, width, room - len(told)), *told][:room]
@@ -549,13 +606,13 @@ class Tasks:
         at = person_box.moment_of(str(found.get("at", "")))
         return f"read {at.astimezone():%H:%M}" if at else "read" if found else "not read yet"
 
-    def _detail(self, task: Task, asker: Asker, width: int, now: float) -> tuple[list[Line], int]:
+    def _detail(self, task: Task, asker: Asker, width: int, now: float, pointed: bool = True) -> tuple[list[Line], int]:
         lines = _quoted(task.text, width, BOLD)
         lines += _quoted(f"Why: {task.why}", width) if task.why else []
         lines += _quoted(f"Still open: {task.kept}", width) if task.kept else []
         lines += _quoted(f"Record {task.record}", width, GREY) if task.record else []
         lines += [Line(""), *([Line(f" {EXACTLY}")] if task.kind == DECIDE else []), *(line for command in task.commands for line in _command(command, width))] if task.commands else []
-        marked = self.marked(task) if self.entered and task.is_open and not self.typing else 0
+        marked = self.marked(task) if pointed and self.entered and task.is_open and not self.typing else 0
         lines += [Line(""), *(line for number, option in enumerate(task.options, 1) for line in _choice(number, option, number == task.recommended, number == marked, width))] if task.options else []
         end = len(lines)
         if answer := self.answers.get(_id(task)) if not task.is_open else None:
@@ -686,7 +743,7 @@ def _choice(number: int, option: str, good: bool, marked: bool, width: int) -> l
         start = f"{'>' if marked else ' '} {key} " if place == 0 else f"{QUOTE if text else '':>6}"
         mark = extra if place == len(said) - 1 else ""
         whole = f"{start}{text}{mark}"
-        marks = ((0, len(whole), SELECTED_LINE),) if marked else (*(((2, 2 + len(key), BOLD),) if place == 0 else ()), *(((len(whole) - len(mark), len(whole), RUNS),) if mark else ()))
+        marks = ((0, len(whole), SELECTED_LINE),) if marked else (*(((2, 2 + len(key), BOLD),) if place == 0 else ()), *(((len(start), len(whole), RUNS),) if good else ()))
         lines.append(Line(whole, "", marks, keys=((2, width_of(whole), str(number)),)))
     return lines
 
