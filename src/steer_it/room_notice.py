@@ -1,5 +1,6 @@
 import shlex
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from steer_it import bring, consent, pace, privacy, room
@@ -52,6 +53,7 @@ def asks(name: str, hours: int, messages: int) -> str:
 class Asking:
     def __init__(self, seen_for: float) -> None:
         self.seen_for = seen_for
+        self.pressed_at: Callable[[], float] = time.monotonic
         self.close()
 
     def close(self) -> None:
@@ -93,7 +95,7 @@ class Asking:
         if key != YES:
             self.close()
             return NOTHING
-        if self.seen_at is None or time.monotonic() - self.seen_at < self.seen_for:
+        if self.seen_at is None or self.pressed_at() - self.seen_at < self.seen_for:
             return ""
         name, size, ends = self.name, self.size, self.ends
         self.close()

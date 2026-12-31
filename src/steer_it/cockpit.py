@@ -39,6 +39,7 @@ NO_REASON = "gives no reason"
 FRONT, NOT_READ = "front page", "not read"
 GOALS, GOALS_SHORT = "goals and tasks", "goals"
 QUESTIONS_KEY, QUESTIONS = NO_QUESTION = "f", "questions"
+STOP = ("x", "stop")
 NO_GOAL = "no goal set"
 FIRST_KEYS = ("y", "Esc", "b", "Tab", "w", "F6", "Enter", "l")
 NEEDS_YOU = "1;38;5;209"
@@ -576,7 +577,7 @@ def kept_keys(keys: Bar, room: int, gap: int, ranks: tuple[str, ...] = FIRST_KEY
     if sum(width_of(key) + width_of(text) + gap for key, text in first) > room:
         keys = [(key, GOALS_SHORT if text == GOALS else text) for key, text in keys]
     kept, left = set[str](), room
-    for key, text in sorted(keys, key=lambda one: ranks.index(one[0]) if one[0] in ranks else len(ranks) + (one == NO_QUESTION)):
+    for key, text in sorted(keys, key=lambda one: ranks.index(one[0]) if one[0] in ranks else len(ranks) + (2 if one == STOP else one == NO_QUESTION)):
         if (width := width_of(key) + width_of(text) + gap) <= left:
             kept.add(key)
             left -= width

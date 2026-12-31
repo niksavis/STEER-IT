@@ -109,9 +109,16 @@ class Writing(Cockpit):
     def test_a_new_goal_is_stored_with_one_yes_after_the_question_showed_it(self):
         self.edit("a", START.title)
         self.write(title="The mill grinds", text="Flour for a year\nand bread", next="Buy a stone", tasks="farm-3, farm-4 farm-3", since="2026-12-02")
+        self.assertFalse(self.starter.needs_yes)
         self.press("\r")
+        self.assertTrue(self.starter.needs_yes)
         self.assertRegex(self.said(), "lines 1 to 7 of 8. Press ↓ to read on New goal.*Store this goal\\?")
         self.assertRegex(self.said(160, 48), "New goal. It belongs to: a part of The farm feeds the town.*The mill grinds.*Flour for a year.*Next milestone: Buy a stone.*Named tasks: farm-3, farm-4.*Runs since: 2026-12-02.*Store this goal\\?")
+        self.starter.seen()
+        pressed = self.clock + watch.SEEN_FOR / 2
+        self.clock += 60
+        with mock.patch.object(self.starter, "pressed_at", return_value=pressed):
+            self.press("y")
         self.assertEqual(self.stored(), [])
         self.yes()
         self.assertIsNone(self.form)

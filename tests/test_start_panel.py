@@ -89,7 +89,7 @@ class Workspace(unittest.TestCase):
 
     def answer(self, starter: watch.Starter, key: str, *sessions: Session) -> None:
         starter.seen()
-        with mock.patch.object(watch.time, "monotonic", return_value=time.monotonic() + 1):
+        with mock.patch.object(watch.time, "monotonic", return_value=time.monotonic() + 1), mock.patch.object(starter, "pressed_at", side_effect=lambda: watch.time.monotonic()):
             self.press(starter, key, sessions=list(sessions))
 
     def started(self, starter: watch.Starter) -> list[str]:
@@ -1278,7 +1278,7 @@ class Stop(Workspace):
         starter = self.starter()
         starter.ask_stop(live("plum"))
         starter.seen()
-        with mock.patch.object(watch.time, "monotonic", return_value=time.monotonic() + 31):
+        with mock.patch.object(watch.time, "monotonic", return_value=time.monotonic() + 31), mock.patch.object(starter, "pressed_at", side_effect=lambda: watch.time.monotonic()):
             starter.press("y", [live("plum")], "")
         self.assertEqual(starter.told, "the stop question expired; nothing was stopped")
         self.assertEqual(self.started(starter), [])

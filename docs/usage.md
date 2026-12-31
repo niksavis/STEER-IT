@@ -473,7 +473,7 @@ What the check still does not see is a private fact in plain words. "The big ban
 
 **Add your own words.** Write the names that must never appear into `basicly.local.toml` in the project or the workspace. Git must ignore this file. Each entry is one TOML table `[[privacy.denied]]` with two texts: `name` holds a label of your choice, and `token` holds the text to deny. Then run `steer memory check`.
 
-The answers say that a denied word is there, and never which one. `steer memory ask` leaves out an entry with a denied word at once. Codex and Copilot sessions may not see the file in the workspace. So run `steer memory check` after each new word: it takes the entry out for every tool. `steer memory check` reads each entry again and takes those that fail out of the project memory, as personal notes. It also lists the records, commits and goals that hold something private, and changes none of them. `steer memory ask` still finds those. The goals belong to the workspace, so it checks them only in the folder of the workspace.
+The answers say that a denied word is there, and never which one. `steer memory ask` leaves out an entry or a piece of code with a denied word at once. Codex and Copilot sessions may not see the file in the workspace. So run `steer memory check` after each new word: it takes the entry out for every tool, and it deletes the index of the code, which the next question makes again. It also takes a piece of code out of the index that passed only because of a word that is in no file of the project any more. `steer memory check` reads each entry again and takes those that fail out of the project memory, as personal notes. It also lists the records, commits and goals that hold something private, and changes none of them. `steer memory ask` still finds those. The goals belong to the workspace, so it checks them only in the folder of the workspace.
 
 `steer memory remove ID` deletes the text of an entry or a waiting note from the file. Only its id stays. A copy that you or a tool made before, such as a backup or a conversation, is not deleted.
 
@@ -493,6 +493,7 @@ It searches these sources:
 
 - the notes of `steer facts` that are not private, and with `--private` also the private notes and the open lessons of `steer lessons`
 - the project memory: in a project folder the one of this project, in the folder of a workspace the one of each listed project, and with `--all-projects` the one of every project of the workspace. Each such hit names its `project`, and `state` says `in force` or `replaced`
+- the [code](#ask-for-code) of the project: files, functions and classes with their lines
 - the goals of the workspace
 - the records with their comments: in a project folder those of this project, and with `--all-projects` those of each project that shares its tracker; in the folder of a workspace those of each listed project, without an option and also when the projects have different trackers
 - with `--file PATH`, the newest 500 commits of this file
@@ -503,11 +504,64 @@ The answer holds at most 10 hits and 8,000 characters. `--most N` lowers the num
 
 The field `answer` says `found`, `nothing found`, or `nothing found, but a source cannot be read`. In the last case the command ends with exit code 1. `unreadable` names each source that failed and why. A source with some damaged lines or with entries that hold a denied word stands there too, and the rest of it is searched. `not_there` names each source that does not exist here. `projects` names the projects whose records were searched, by the first part of their record ids. `left_out` names what was not searched: personal text, text that this tool may not see, how many notes wait for `steer memory release`, and with `--all-projects` in a project folder the projects of the workspace that have another tracker. Ask in the folder of the workspace to search those. `removed_notes` counts the removed notes and never shows their text. `no_room_for` names hits that did not fit into the 8,000 characters.
 
-Private notes and the lessons of the workspace are personal and not project memory. No tool gets them without `--private`, and each such hit has the field `private`. Codex and Copilot sessions never get them. They get only the notes that they may read, the project memory and the records of the tracker of their folder, also in the folder of a workspace, and no option changes that. A project without its own tracker uses the tracker of the workspace.
+Private notes and the lessons of the workspace are personal and not project memory. No tool gets them without `--private`, and each such hit has the field `private`. Codex and Copilot sessions never get them. They get only the notes that they may read, the project memory, the index of the code of their project and the records of the tracker of their folder, also in the folder of a workspace, and no option changes that. A project without its own tracker uses the tracker of the workspace.
 
 The search looks for words, not for meaning. In the first test, one run on 2026-12-29, it found a named source for 6 of 10 questions. So `nothing found` does not mean that something was never decided. Ask again with other words, or read the record.
 
-The command only reads. It writes no file, uses no network and leaves no program behind. It reads the copy of the shared tracker on this computer, and `tracker_read_seconds_ago` tells how old that copy is.
+The command changes no entry, uses no network and leaves no program behind. It writes only the index of the code. It reads the copy of the shared tracker on this computer, and `tracker_read_seconds_ago` tells how old that copy is.
+
+### Ask for code
+
+`steer memory ask --code WORDS` searches only the code, and it is the fastest question.
+
+```sh
+steer memory ask --code where is the watering plan drawn
+```
+
+Each hit gives the file with the first and last line, such as `garden/plan.py:40-58`, the name of the function or class, and the lines that fit best. Open the file there to read the rest. When the same lines are in several files, only one of them is shown, unless a line of them was left out. Without `--code`, the code stands between the hits of the other sources. In the folder of a workspace and with `--all-projects`, the question goes to every project, and each hit names its `project`.
+
+STEER-IT keeps an index of the code for this, in the state folder beside the project memory. The first question makes it, which can take half a minute for large projects and uses up to half of the processor cores, at most 8, with a low priority. Each later question reads only the files that changed, so a change is in the next answer, also before you commit it. Every worktree shares the index and sees its own files, and so does a second clone with the same folder name and the same first commit. The first question after a commit takes a little longer, because it reads the known words of the project again. A new author, a new denied word or a new version of the check makes the whole index again, at the next question from Claude Code or from a terminal. Until then, a line with the name of the new author can still be shown to Codex and Copilot. When the index is deleted or damaged, the next question makes it again. The entries of the project memory are in another file and are not touched. Codex and Copilot sessions only read the index: when it is missing or older than a file, the answer says so.
+
+**The index holds the lines of your files that pass the check of the project memory.** A line that the check refuses or doubts stays out, and `left_out` counts these lines. In running text the whole passage stays out. A name that starts with a capital letter and that no commit holds yet is such a doubt, so a new class can be missing until you commit it. A line that was left out of a committed file stays out until that file changes. A line that passed because of a word, a host name or a link that is in no file any more is checked again after the commit that removed it. A name of an author that is also a word in the files of the project can stand in the index in small letters. The check has the same limits here: it stops much and not everything. So the index stays in your state folder, and other users of the computer cannot open it.
+
+The index does not hold:
+
+- files that Git does not track, `.env` files, `basicly.local.toml`, the private folders of STEER-IT and the folder of the tracker
+- links, and files behind a folder that is a link
+- pictures, archives, lock files such as `package-lock.json`, and other data files, and every ending that is not known as code or text
+- files with more than 400 kB, lines with more than 5,000 characters, and lines that are not in UTF-8
+- files with a quotation mark or a sign that is not in UTF-8 in their name. `left_out` counts them
+- more than 5,000 files of one project. The answer says how many are missing
+
+Functions and classes come from Python files. Files in other languages are found by their text, in parts of some lines.
+
+### See what belongs to one thing
+
+`steer memory about THING` shows the neighbours of one thing in the project of the folder. Use it before you change a function, to see who calls it, and to see for which task a line was written.
+
+```sh
+steer memory about plan.draw_beds
+steer memory about garden/plan.py
+steer memory about garden/plan.py:52
+steer memory about garden-4f2a1c
+steer memory about 3f9c2d1e
+```
+
+| THING | What the answer shows |
+| --- | --- |
+| a function or a class, alone or after its file or module | who calls it (`called_by`), what it calls (`calls`, for a class also what its methods call), the commits that its lines come from, and their tasks |
+| a file | its functions and classes, the files that import it or call something in it, the files that it uses in the same way, its commits and their tasks |
+| a file with a line | the smallest function or class around this line |
+| the id of a task | the commits that name it, and the files that they changed |
+| the id of a commit, at least 7 characters | its files and its task |
+
+When several things have the name, the answer lists them, and you ask again with one of the ids.
+
+**Each link has the field `sure`.** `true` means that the code or Git says so: the name is imported from this file or defined in it, the line comes from this commit, or the subject of the commit ends with the id of the task. `false` is a guess: only the name is the same, the commit changed the file but not the lines of today, or the id stands somewhere else in the subject. `how` gives the reason. An imported name is sure only when all of this is true: its file is found from the top of the project or from the `src` folder of the same program, no other file has this module name, and neither the package nor the file gives the name a second value. A single file that is in no package is sure only for the files beside it. Everything else is a guess. In a copy of the project without its full history, the oldest commit can stand for older ones. A guess is a place to look, not a fact.
+
+Calls come from Python files without a syntax error only. A call through `getattr`, a call of an own module with the name of a module of Python itself, such as `code`, a call of a method through a variable that holds an object, and a call in a line that was left out of the index can be missing or be a guess. So an empty list does not prove that nothing calls a function. The answer says this in `not_in_the_links`. When the answer finds nothing, `not_in_the_index` says how many lines were left out, and `unreadable` says how many files were too many. A long answer shows the first links, and `not_shown` counts the rest.
+
+The links between functions are part of the index of the code. Commits are read from Git at each question and are not saved. A subject, a file name or a task id that can hold something private stays out, and `left_out` counts it. The answer never shows the author of a commit. When Git gives an error or no answer in time, `unreadable` says so. Codex and Copilot sessions can use the command for their own project. They get no text of a task from it, only the ids in the commits.
 
 ## Share facts
 

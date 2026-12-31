@@ -1,5 +1,7 @@
 import json
 import os
+import shlex
+import shutil
 import signal
 import socket
 import subprocess
@@ -27,6 +29,8 @@ YES = (
     ("room", ("r",), "Give atlas room for", "Give atlas room for"),
     ("goal", ("b", "a", "t", "Tab", "g", "Enter"), "yes, store it", "yes, store it"),
 )
+LEFT, CAME = "\x1b[O", "\x1b[I"
+AT_WORK = "the work of the person"
 UNDER = (
     ("the list", (), LIST, False),
     ("a typed number", ("1",), "Number: 1_", False),
@@ -451,6 +455,159 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
                     self.press("n")
                     self.sees("NEW GOAL" if name == "goal" else LIST, without=(held,))
                     self.let_go()
+
+    def on_the_view(self, *words):
+        return subprocess.run(["tmux", "-S", str(self.view), "-f", os.devnull, *words], env=engine.bare_environment(), capture_output=True, text=True, timeout=engine.WAIT, check=False)
+
+    def looks_on(self):
+        words = ["env", "-u", "TMUX", "-u", "TMUX_PANE", "TERM=xterm-256color", "tmux", "-S", str(self.outer), "attach-session", "-t", "outer"]
+        self.assertEqual(self.on_the_view("new-session", "-d", "-s", "view", "-x", "120", "-y", "56", "--", *words).returncode, 0)
+        self.until(lambda: self.on_the_outer("list-clients").stdout.strip(), "nobody looks at the tmux of the person")
+
+    def in_a_terminal(self):
+        client = ["env", "-u", "TMUX", "-u", "TMUX_PANE", "TERM=xterm-256color", "tmux", "-S", str(self.hosting.socket), "attach-session", "-t", "=steer-it"]
+        self.assertEqual(self.on_the_outer("new-session", "-d", "-s", "outer", "-x", "120", "-y", "56", "--", "sh", "-c", f"{shlex.join(client)}; :").returncode, 0)
+
+    def closes_the_terminal(self):
+        self.on_the_outer("kill-server")
+        self.until(lambda: not self.hosting.viewers(), "the terminal is still open")
+
+    def opens_a_terminal(self):
+        self.in_a_terminal()
+        self.looks_on()
+        self.until(self.hosting.viewers, "no terminal is open")
+
+    def detaches(self):
+        self.on_the_outer("detach-client", "-s", "outer")
+        self.until(lambda: not self.on_the_outer("list-clients").stdout.strip(), "somebody looks at the tmux of the person")
+
+    def suspends(self):
+        self.on_the_outer("suspend-client", "-t", self.on_the_outer("list-clients", "-F", "#{client_tty}").stdout.strip())
+        self.until(lambda: "suspended" in self.on_the_outer("list-clients", "-F", "#{client_flags}").stdout, "the tmux of the person is not suspended")
+
+    def continues(self):
+        os.kill(int(self.on_the_outer("list-clients", "-F", "#{client_pid}").stdout), signal.SIGCONT)
+        self.until(lambda: "suspended" not in self.on_the_outer("list-clients", "-F", "#{client_flags}").stdout, "the tmux of the person is still suspended")
+
+    def ways(self):
+        return {
+            "another tab of Herdr": (lambda: self.press("-l", LEFT), lambda: self.press("-l", CAME)),
+            "the terminal closed": (self.closes_the_terminal, self.opens_a_terminal),
+            "the tmux of the person detached": (self.detaches, self.looks_on),
+            "the tmux of the person suspended": (self.suspends, self.continues),
+            "another window in the tmux of the person": (lambda: self.on_the_outer("new-window", "-t", "outer", f"echo {AT_WORK}; sleep 60"), lambda: self.on_the_outer("last-window", "-t", "outer")),
+        }
+
+    def opens(self, name, keys, words):
+        if name == "room":
+            entries.enter(*entries.add("atlas", tool="claude", folder=str(self.root)))
+        for key in keys:
+            self.press(key)
+        self.sees(words)
+
+    def nobody_reads_before_the_yes(self, way):
+        self.enterContext(mock.patch.object(watch, "SEEN_FOR", 3.0))
+        self.view = self.root / "view"
+        self.addCleanup(self.on_the_view, "kill-server")
+        self.questions(rows=56)
+        self.closes_the_terminal()
+        self.opens_a_terminal()
+        self.sees(LIST)
+        leaves, returns = self.ways()[way]
+        for name, keys, words, held in YES:
+            with self.subTest(name):
+                self.opens(name, keys, words)
+                time.sleep(watch.SEEN_FOR + 0.3)
+                leaves()
+                time.sleep(0.6)
+                returns()
+                self.sees(words)
+                self.press("y")
+                time.sleep(0.5)
+                self.shows(self.sees(held))
+                self.press("n")
+                self.sees("NEW GOAL" if name == "goal" else LIST, without=(held,))
+                for _ in range(3 if name == "goal" else 0):
+                    self.press("Escape")
+                    time.sleep(0.3)
+                self.let_go()
+        self.opens(*YES[0][:3])
+        leaves()
+        time.sleep(0.6)
+        returns()
+        self.sees(YES[0][2])
+        time.sleep(watch.SEEN_FOR + 0.6)
+        self.press("y")
+        self.sees("steer exited 0", without=(YES[0][2],))
+
+    def opens_without_tabs(self, program):
+        self.view = self.root / "view"
+        self.addCleanup(self.on_the_view, "kill-server")
+        self.addCleanup(self.on_the_outer, "kill-server")
+        self.assertEqual(self.on_the_outer("new-session", "-d", "-s", "outer", "-x", "120", "-y", "56", "-c", str(self.root), "--", sys.executable, "-P", "-c", program, "--plain").returncode, 0)
+        self.looks_on()
+        self.sees("atlas", "is taken. Stop that program")
+        self.press("Escape")
+        self.sees("atlas", "[Enter] go to it", without=("is taken. Stop that program",))
+
+    def test_a_yes_does_not_count_the_time_in_which_a_slow_tmux_answers(self):
+        slow, slower = self.root / "slow", self.root / "bin/tmux"
+        slower.write_text(f"""#!/bin/sh
+case "$*" in *pane_tty*) [ ! -e {slow} ] || sleep 2.5;; esac
+exec {shutil.which("tmux", path=os.defpath)} "$@"
+""")
+        slower.chmod(0o755)
+        times = WITH_TIMES.format(let_go=above.LET_GO_FOR, clicks=above.CLICKS_AGAIN, seen=2.0)
+        self.opens_without_tabs(times.replace("runpy.run_module", "from steer_it import outer_tmux\nouter_tmux.QUICK = 9.0\nrunpy.run_module"))
+        slow.touch()
+        self.press("x")
+        self.sees("stop atlas? y/n")
+        self.press("y")
+        self.sees("press y again to stop atlas? y/n")
+        slow.unlink()
+        time.sleep(5)
+        self.press("y")
+        self.sees("steer exited 0", without=("stop atlas? y/n",))
+
+    def test_a_yes_in_a_cockpit_without_tabs_waits_for_the_time_of_reading(self):
+        self.enterContext(mock.patch.object(watch, "SEEN_FOR", 3.0))
+        self.opens_without_tabs(WITH_TIMES.format(let_go=above.LET_GO_FOR, clicks=above.CLICKS_AGAIN, seen=watch.SEEN_FOR))
+        self.press("x")
+        self.sees("stop atlas? y/n")
+        time.sleep(watch.SEEN_FOR + 0.3)
+        for way, (leaves, returns) in self.ways().items():
+            if way != "the terminal closed":
+                with self.subTest(way):
+                    leaves()
+                    time.sleep(0.6)
+                    returns()
+                    self.sees("stop atlas? y/n")
+                    self.press("y")
+                    self.sees("press y again to stop atlas? y/n")
+                    time.sleep(watch.SEEN_FOR + 0.6)
+        for way, keys in {"away and back in one read": LEFT + CAME + "y", "a yes while away": LEFT + "y"}.items():
+            with self.subTest(way):
+                self.press("-l", keys)
+                time.sleep(0.5)
+                self.sees("press y again to stop atlas? y/n")
+                time.sleep(watch.SEEN_FOR + 0.6)
+        self.press("y")
+        self.sees("steer exited 0", without=("stop atlas? y/n",))
+
+    def test_a_yes_after_another_tab_of_herdr_waits_for_the_time_of_reading(self):
+        self.nobody_reads_before_the_yes("another tab of Herdr")
+
+    def test_a_yes_after_the_terminal_was_closed_waits_for_the_time_of_reading(self):
+        self.nobody_reads_before_the_yes("the terminal closed")
+
+    def test_a_yes_after_the_tmux_of_the_person_was_detached_waits_for_the_time_of_reading(self):
+        self.nobody_reads_before_the_yes("the tmux of the person detached")
+
+    def test_a_yes_after_the_tmux_of_the_person_was_suspended_waits_for_the_time_of_reading(self):
+        self.nobody_reads_before_the_yes("the tmux of the person suspended")
+
+    def test_a_yes_after_another_window_in_the_tmux_of_the_person_waits_for_the_time_of_reading(self):
+        self.nobody_reads_before_the_yes("another window in the tmux of the person")
 
     def test_whatever_is_open_in_the_cockpit_each_key_goes_where_the_person_looks(self):
         self.questions(rows=56)

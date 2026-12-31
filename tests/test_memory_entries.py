@@ -76,7 +76,7 @@ class Store(unittest.TestCase):
         return {hit["id"]: hit for hit in self.ask(*words, **named)["hits"] if hit["source"] == ENTRIES}
 
     def on_disk(self):
-        return "".join(path.read_text() for path in state_folder().rglob("*") if path.is_file())
+        return "".join(path.read_bytes().decode(errors="replace") for path in state_folder().rglob("*") if path.is_file())
 
     def tracker(self, *identities):
         entries = [{"id": identity, "status": "open", "claimed": False, "dates": {"created": "2026-12-01", "closed": None}, "writer": "", "closer": "", "fields": {"title": "count"}, "comments": []} for identity in identities]
@@ -209,7 +209,7 @@ class ToTheProjectMemory(Store):
             closed.chmod(0)
             self.addCleanup(closed.chmod, 0o700)
             answer = self.ask("prune", all_projects=True)
-        self.assertEqual([hit["id"] for hit in answer["hits"]], [identity])
+        self.assertEqual([hit["id"] for hit in answer["hits"] if hit["source"] == ENTRIES], [identity])
         self.assertIn("closed: STEER-IT cannot open this folder", [each["why"] for each in answer["unreadable"]])
 
     def test_a_folder_without_git_has_no_project_memory(self):
@@ -225,7 +225,7 @@ class ToTheProjectMemory(Store):
                 self.assertEqual(self.add("we prune", code=1), f"steer: {memory_entries.CLOSED}\n")
                 self.assertIn(memory_entries.CLOSED, self.run_it(memory_entries.remove, identity, code=1))
                 answer = self.ask("prune")
-                self.assertEqual([hit["id"] for hit in answer["hits"]], [identity])
+                self.assertEqual([hit["id"] for hit in answer["hits"] if hit["source"] == ENTRIES], [identity])
                 self.assertNotIn("waiting notes", answer["left_out"])
         self.assertIn(identity, self.found("prune"))
 
@@ -358,7 +358,7 @@ class OutOfTheMemory(Store):
         lines = ["{", '{"id": 5}', '{"id": "0a1b2c3d", "text": 4}', '{"id": "0a1b2c3d", "kind": "decision", "text": "we prune", "date": "x", "replaces": []}']
         held.write_text(held.read_text() + "\n" + "\n".join(lines))
         answer = self.ask("prune")
-        self.assertEqual([hit["id"] for hit in answer["hits"]], [identity])
+        self.assertEqual([hit["id"] for hit in answer["hits"] if hit["source"] == ENTRIES], [identity])
         self.assertIn("left out: 4", answer["unreadable"][0]["why"])
 
 

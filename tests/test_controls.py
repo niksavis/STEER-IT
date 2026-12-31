@@ -144,7 +144,7 @@ BRANCHES = {
     ("person_page.Tasks._type", "not (field is None or task is None) / not (clicked) / key in (cockpit.PAGE_UP, cockpit.PAGE_DOWN)"): "task-text-read",
     ("person_page.Tasks._type", "not (field is None or task is None) / not (clicked) / key in (cockpit.PAGE_UP, cockpit.PAGE_DOWN) / key == cockpit.PAGE_DOWN"): "task-text-read",
 }
-GIVE_NO_MEANING = {"watch.Aim.pressed", "watch.Digits.pressed"}
+GIVE_NO_MEANING = {"watch.Aim.pressed", "watch.Digits.pressed", "watch.Sight.pressed"}
 READ_ANOTHER_WAY = {
     "above.Above.press: NUMBERS.index(key)",
     "person_page.Tasks._go: key in ways", "person_page.Tasks._go: key in {**ways, **pages}", "person_page.Tasks._go: ways[key]", "person_page.Tasks._go: {**ways, **pages}[key]", "person_page.Tasks._pick: key.removeprefix(PICK)",

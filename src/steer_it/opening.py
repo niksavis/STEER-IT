@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import cells, codex, consent, copilot, dialog, engine, herdr, kept_tabs, privacy, seat, tab_screen, terminal, tracker
+from steer_it import cells, codex, consent, copilot, dialog, engine, herdr, kept_tabs, outer_tmux, privacy, seat, tab_screen, terminal, tracker
 from steer_it.session import DID_NOT_START, NAME, Group, Kind, Session, SourceError, visible
 
 READ_EVERY = 5.0
@@ -349,6 +349,15 @@ class Opener:
             return self.hosting.shown() is None
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
             return False
+
+    def sight(self) -> frozenset[tuple[int, str, frozenset[int]]]:
+        try:
+            if self.hosting is not None and self.hosting.shown() is not None:
+                return frozenset()
+            looks = [(os.getpid(), "")] if self.hosting is None else self.hosting.looks()
+            return frozenset((pid, flags, eyes) for pid, flags in looks if (eyes := outer_tmux.eyes(pid)))
+        except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
+            return frozenset()
 
     def on_screen(self) -> bool:
         try:
