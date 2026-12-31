@@ -635,13 +635,14 @@ def _cards(canvas: Canvas, plan: Plan, top: int, end: int, stage: Stage) -> dict
             laid.append((name, rows, [each + (place + step >= count - spare) for step in range(len(rows))]))
             place += len(rows)
         aims = _aims(laid, high, stage) if len(bands) == 1 and not plan.full else 0
+        under = max(_under(stage, name, rows, sum(sizes) + len(sizes) - 3, aims) for name, rows, sizes in laid) if aims else 0
         foot = max(_foot(stage, name, rows, sum(sizes) + len(sizes) - 3, high - 3).high for name, rows, sizes in laid) if plan.full else 0
         for name, rows, sizes in laid:
             right = left + sum(sizes) + len(sizes)
             if plan.full:
                 _full_project(canvas, left, top, right, top + high - 1, name, rows, sizes, foot, stage)
             else:
-                _project(canvas, left, top, right, top + high - 1, name, rows, sizes, aims, stage)
+                _project(canvas, left, top, right, top + high - 1, name, rows, sizes, aims, under, stage)
             at = left + 1
             for row, size in zip(rows, sizes, strict=True):
                 places[row.key] = (top - 1, at + 1)
@@ -654,7 +655,12 @@ def _cards(canvas: Canvas, plan: Plan, top: int, end: int, stage: Stage) -> dict
 def _aims(laid: list[tuple[str, list[Row], list[int]]], high: int, stage: Stage) -> int:
     goals = max(len(wrap(_goal(stage, name, rows), sum(sizes) + len(sizes) - 3, high)) for name, rows, sizes in laid)
     cards = max(5 + works_on(row) + len(wrap(board._task(stage, row)[0], size - 2, high)) for _, rows, sizes in laid for row, size in zip(rows, sizes, strict=True))
-    return max(min(goals, max(high - 5 - cards, 5)), 2)
+    return min(goals, max(high - 5 - cards, 5))
+
+
+def _under(stage: Stage, name: str, rows: list[Row], room: int, aims: int) -> int:
+    _, every, today = _counts(stage, name, rows)
+    return max(aims + 2, 7) if every else len(wrap(_goal(stage, name, rows), room, aims)) + bool(today)
 
 
 def _goal(stage: Stage, name: str, rows: list[Row]) -> str:
@@ -662,15 +668,15 @@ def _goal(stage: Stage, name: str, rows: list[Row]) -> str:
     return f"goal: {goal}" if goal else stage.view.no_goal
 
 
-def _project(canvas: Canvas, left: int, top: int, right: int, bottom: int, name: str, rows: list[Row], sizes: list[int], aims: int, stage: Stage) -> None:
+def _project(canvas: Canvas, left: int, top: int, right: int, bottom: int, name: str, rows: list[Row], sizes: list[int], aims: int, under: int, stage: Stage) -> None:
     tint, inner = project_tint(stage, name), right - left - 1
     counts = _counts(stage, name, rows)
     done, every, today = counts
     count = f"{done} of {every}" if every else ""
     tall, goal = bool(aims), _goal(stage, name, rows)
-    foot = bottom - max(aims + 3, 8) if tall else bottom - 2
+    foot = bottom - 1 - under if tall else bottom - 2
     lines = wrap(goal, inner - 2, aims) if tall else []
-    count_at = foot + 1 + max(len(lines), 2)
+    count_at = min(foot + 1 + max(len(lines), 2), bottom - 1)
     holds, first, mark = _bricks(canvas, count_at + 1 if tall else bottom - 1, left + 2, inner - 2, min(bottom - count_at - 1, 4) if tall else 1, counts, tint, 2 if tall else None) if every else (1, NO_MARK, NO_MARK)
     told = next((text for text in (f"{count} done", count) if width_of(name + text) + 7 <= inner), count) if every else "no goal"
     _frame(canvas, left, top, right, bottom, name, tint, "" if tall else told)
@@ -689,7 +695,8 @@ def _project(canvas: Canvas, left: int, top: int, right: int, bottom: int, name:
         canvas.across(foot, left + 1, right - 1, tint[1])
         for line, text in enumerate(lines, foot + 1):
             canvas.put(line, left + 2, text, TEXT if goal.startswith("goal: ") else SOFT)
-        _done(canvas, count_at, left + 2, inner - 2, counts, mark if every else ("✓", strong(tint[0])))
+        if every or today:
+            _done(canvas, count_at, left + 2, inner - 2, counts, mark if every else ("✓", strong(tint[0])))
     at = left + 1 if tall or not (every and today) else canvas.put(bottom, left + 1, f" {mark[0]} {today} today ", mark[1])
     if holds > 1 and at + width_of(f" {first[0]} = {holds} tasks ") <= right:
         _scale(canvas, bottom, at, holds, first)
@@ -767,9 +774,10 @@ def _foot(stage: Stage, name: str, rows: list[Row], room: int, space: int) -> Fo
     project = rows[0].project if name != "ended" else ""
     goal = visible(str(stage.view.goals.get(project) or ""))
     aims = wrap(f"goal: {goal}" if goal else SEE_GOALS.format(words=stage.view.no_goal), own, 4) if project else []
-    bricks = min(-(-_counts(stage, name, rows)[1] * 3 // (own + 1)), 3)
+    _, every, today = _counts(stage, name, rows)
+    bricks = min(-(-every * 3 // (own + 1)), 3)
     found = _finished(stage, project) if project else []
-    high, listed = len(aims) + 1 + bricks, max(len(found), 1) + 1
+    high, listed = len(aims) + bool(every or today) + bricks, max(len(found), 1) + 1
     if own < room:
         listed = min(listed, high + 3, space - BODY)
         return Foot(max(high, listed), project, goal, aims, bricks, found, listed if project and listed > 1 else 0)
@@ -798,7 +806,7 @@ def _draw_foot(canvas: Canvas, foot: int, at: int, room: int, bottom: int, held:
             _scale(canvas, bottom, at - 1, holds, first)
     canvas.put(line, end, f"{mark} {today} today" if today else "", style)
     if held.listed:
-        beside, first = (at + own + 3, foot + 1) if own < room else (at, line + held.bricks + 2)
+        beside, first = (at + own + 3, foot + 1) if own < room else (at, line + bool(every or today) + held.bricks + 1)
         canvas.put(first, beside, "DONE TODAY", strong(WHITE))
         nothing = stage.view.progress.empty("nothing yet")
         _list(canvas, first + 1, bottom - 1, beside, at + room - beside, held.found, nothing)

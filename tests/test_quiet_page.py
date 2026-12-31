@@ -3,7 +3,9 @@ import unittest
 from dataclasses import replace
 from itertools import product
 
+from steer_it import frames, spotlight
 from steer_it.session import Group
+from tests import test_areas
 from tests.test_team import LOUD, NOW, crowd, drawn, feed_of, style_at, texts, view_of
 
 SIZES = ((80, 22), (100, 24), (120, 40), (150, 45), (170, 55), (378, 56))
@@ -47,6 +49,26 @@ class QuietPage(unittest.TestCase):
             shown = " ".join(line.text for line in screen_of(view_of(made), 380, 56))
             with self.subTest(count=count, place=place):
                 self.assertFalse([word for word in asks.split() if word not in shown])
+
+    def test_the_goal_area_is_as_high_as_what_it_shows_and_the_cards_get_the_rest(self):
+        first, other = test_areas.PROJECTS[:2]
+        for (columns, rows), waiting in product(((188, 57), (250, 60), (380, 56)), (0, 1)):
+            for done, today, high in (({}, "", 1), ({}, first, 2), ({first: (69, 112)}, "", 7), ({first: (69, 112)}, other, 7)):
+                with self.subTest(size=(columns, rows), waiting=waiting, done=done, today=today):
+                    stage = test_areas.staged(6, 2, columns, rows, waiting)
+                    view = stage.view
+                    view.goals = dict.fromkeys(view.goals, "Bake each day")
+                    view.progress = replace(view.progress, done=done, finished=[one for one in view.progress.finished if one.project == today])
+                    canvas = frames.Canvas(columns, rows)
+                    spotlight.draw(canvas, rows - 2, stage)
+                    lines = [line.text for line in canvas.lines()]
+                    top = next(place for place, line in enumerate(lines) if "goal: Bake each day" in line)
+                    end = next(place for place, line in enumerate(lines) if place > top and line.startswith(" └"))
+                    self.assertEqual(lines[top].count("goal: Bake each day"), 2)
+                    self.assertEqual(end - top, high)
+                    under = " ".join(lines[top:end])
+                    self.assertEqual("69 of 112 done" in under, bool(done))
+                    self.assertEqual(" today" in under, bool(today))
 
     def test_the_usage_stands_once_when_nothing_runs(self):
         for columns, rows in SIZES:
