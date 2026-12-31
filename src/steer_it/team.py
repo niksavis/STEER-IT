@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 
 from steer_it import cockpit, front_task
 from steer_it.cockpit import BOLD, GREY, LEADS, NEEDS_LINE, NO_REASON, SELECTED_LINE, STATES, Bar, Line, Row, View, asked, clip, fit, middle, question, state_of, width_of
+from steer_it.keys import ALWAYS, WAITING, now as bound_keys
 from steer_it.needs import age, visible
 from steer_it.opening import why_not
 from steer_it.session import TOOLS, Group, Kind
@@ -287,7 +288,7 @@ def keys(view: View, reading: bool = False) -> Bar:
         bar.append(("Tab", f"{'answer' if chosen.waits else 'write to'} {name}" if named else "write to it"))
     opens = [("l", f"look at {middle(waiting.name or 'it', 30)}")] if waiting and waiting is not chosen else []
     bar = [("Esc", back(view)), *opens, *bar] if reading else [("l", f"look at {middle(waiting.name or 'it', 30)}" if waiting else "look"), *bar] if chosen or waiting else bar
-    bar += [("F6", "next waiting")] if view.next_wait() else []
+    bar += [(bound_keys().short(WAITING) if view.tabs else ALWAYS[WAITING], "next waiting")] if view.next_wait() else []
     bar += [("↑↓", "choose")] if len(view.rows) > 1 else []
     bar += [("Enter", (f"{name} in full" if named else "full screen") if way.hosted else f"go to {name if named else 'it'}")] if way else []
     return [*bar, ("b", cockpit.GOALS), cockpit.for_you(view) if reading else front_task.key(view), ("s", "new session"), *([] if reading else [("u", "usage"), ("t", "changes")]), (ALL_KEYS, "all keys")]

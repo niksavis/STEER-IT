@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
-from steer_it import codex, copilot, engine, entries, half_way, seat, terminal, wall
+from steer_it import codex, copilot, engine, entries, half_way, keys, seat, terminal, wall
 from steer_it.masking import masked_lines
 from steer_it.session import Group, Session, SourceError, process_folder, state_folder, visible
 
@@ -28,7 +28,7 @@ OLD_ENDS_WITHIN = 10.0
 FAULTS = (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError)
 PROGRAM = ("-P", "-m", "steer_it")
 SAYS = ("sh", "-c", "printf '%s\\n' \"$1\"; exit 1", "sh")
-NO_CONVERSATION = "steer: the tab {name} has no conversation that STEER-IT can open again: no message was sent in it, or its start had not finished. Press F12, then s, to start a new session."
+NO_CONVERSATION = "steer: the tab {name} has no conversation that STEER-IT can open again: no message was sent in it, or its start had not finished. Press {back}, then s, to start a new session."
 RESTARTS = "steer: a restart of {name} stopped half way, so STEER-IT does not open it here. Its conversation is saved. To open it, run in another tab: steer restart {command}"
 LIST = "conversations"
 WHICH = "steer: {tool} had {count} conversations open in the tab {name}, and STEER-IT cannot tell which one was the last. Open the one that you want in a terminal in {place}, then close this tab with x in the cockpit. The time is that of the last entry, and the newest one of yours is on top."
@@ -511,7 +511,7 @@ def _again(tab: Tab) -> tuple[list[str], Path | None]:
             return terminal.told(TERMINAL_AGAIN), Path(tab.place)
         return terminal.told(NO_TERMINAL_FOLDER.format(place=_shown(tab.place))), Path.home()
     if not tab.tool or not tab.id:
-        return [*SAYS, NO_CONVERSATION.format(name=tab.name)], None
+        return [*SAYS, NO_CONVERSATION.format(name=tab.name, back=keys.now().either(keys.COCKPIT))], None
     folder = Path(tab.place) if tab.place else None
     gone = folder is not None and not folder.is_dir()
     if tab.tool == "claude":

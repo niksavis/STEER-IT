@@ -163,7 +163,7 @@ class LastWorkspace(Started):
         with mock.patch.object(home.lifecycle, "ancestors", return_value=[self._tab()]):
             attached, said = self._steer_in(self.other)
         self.assertFalse(attached)
-        self.assertIn(home.IN_A_TAB, said)
+        self.assertIn(home.IN_A_TAB.format(back="Alt+H or F12"), said)
         self.assertIn(str(self.workspace), said)
         self.assertEqual(self._saved(), self.other)
 

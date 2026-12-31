@@ -10,7 +10,7 @@ from functools import partial
 from pathlib import Path
 from typing import NoReturn
 
-from steer_it import beside, beside_build, cockpit_load, consent, engine, kept_tabs, last_workspace, lifecycle, privacy, repository, resolver, tracker, verifier, version, watch
+from steer_it import beside, beside_build, cockpit_load, consent, engine, keys, kept_tabs, last_workspace, lifecycle, privacy, repository, resolver, tracker, verifier, version, watch
 from steer_it.opening import of_an_agent
 from steer_it.outer_tmux import tmux_of
 from steer_it.session import SourceError
@@ -26,7 +26,7 @@ COCKPIT_STOPPED = "steer: the cockpit stopped, and the sessions in {command} sti
 FOR_AN_AGENT = "steer --host: an agent session gets its own cockpit, not the shared one."
 INSTALL = "Install tmux {least} or later for {needs_it}: {found}."
 HOSTED = "steer"
-IN_A_TAB = "steer: this terminal is a tab of STEER-IT already. F12 changes between it and the cockpit."
+IN_A_TAB = "steer: this terminal is a tab of STEER-IT already. {back} changes between it and the cockpit."
 SHOWN_IN_A_TAB = "steer: this tmux is also open in a terminal tab of STEER-IT, so STEER-IT cannot open inside it. Leave this tmux or open another terminal, and run steer there."
 LOOKS_ON = ("list-panes", "-a", "-F", "#{pane_id} #{session_id}", ";", "list-clients", "-F", "#{client_pid} #{session_id}")
 NO_TABS = "the cockpit runs without tabs: {error}"
@@ -64,7 +64,7 @@ def run(note: str = "") -> int:
         print(f"steer: {error}", file=sys.stderr)
         return 1
     seen = last_workspace.mark()
-    told = "\n".join(line for line in (note, _renewed(), cockpit_load.told(carried), beside_build.told(), _enter_workspace(), "" if beside.name() else _start_server()) if line)
+    told = "\n".join(line for line in (note, _renewed(), keys.now().told() if os.environ.get(engine.MARK) else "", cockpit_load.told(carried), beside_build.told(), _enter_workspace(), "" if beside.name() else _start_server()) if line)
     if place := os.environ.get(engine.MARK):
         return _hosted(engine.TmuxEngine(Path(place).parent), told, seen, carried)
     return watch.run(told)
@@ -148,7 +148,7 @@ def _in_a_tab(hosting: engine.TmuxEngine, root: Path | None, fault: str) -> int 
         told = _shows_another(hosting.cockpit(), root, fault)
         _keep(root)
         hosting.show_cockpit()
-        print(IN_A_TAB, *([told] if told else []), sep="\n")
+        print(IN_A_TAB.format(back=keys.now().either(keys.COCKPIT)), *([told] if told else []), sep="\n")
         return 0
     if shown:
         print(SHOWN_IN_A_TAB, file=sys.stderr)

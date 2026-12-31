@@ -228,7 +228,7 @@ class Attention(unittest.TestCase):
             text = "\n".join(drawn(staged(4, waiting, 120, 40, TYPE, chosen=3))[0])
             self.assertIn("type your answer below", text)
             self.assertNotIn("[Enter]", text)
-        self.assertIn("[F12] list   [3] choose", "\n".join(drawn(staged(4, 1, 120, 40, TYPE, chosen=1))[0]))
+        self.assertIn("[Alt+H] list   [3] choose", "\n".join(drawn(staged(4, 1, 120, 40, TYPE, chosen=1))[0]))
 
 
 if __name__ == "__main__":

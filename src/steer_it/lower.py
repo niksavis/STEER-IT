@@ -1,10 +1,10 @@
 import time
 from dataclasses import replace
 
-from steer_it import front_task, guess, guess_page, live, team
+from steer_it import front_task, guess, guess_page, keys, live, team
 from steer_it.attention import NEXT, acted, enters
 from steer_it.cells import width_of
-from steer_it.cockpit import GOALS, PRESSED, STOP, TOOL_COLOURS, Bar, Row, asked, clip, kept_keys, middle
+from steer_it.cockpit import GOALS, PRESSED, STOP, TOOL_COLOURS, Bar, Row, asked, clicked, clip, kept_keys, middle
 from steer_it.frames import DIM, NAME, NEED, NOW, PICK, RULE, SOFT, TEXT, USED, WARM, WHITE, Canvas, strong
 from steer_it.lanes import Event
 from steer_it.live import Meter
@@ -299,7 +299,7 @@ def _after(event: Event) -> str:
 
 
 def _cap(canvas: Canvas, row: int, at: int, key: str, words: str = "") -> int:
-    return canvas.cap(row, at, key, words, SOFT, PRESSED.get(key, key if len(key) == 1 else ""))
+    return canvas.cap(row, at, key, words, SOFT, clicked(key))
 
 
 def _percent(meter: Meter) -> str:
@@ -479,7 +479,8 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
     if stage.mode == TYPE:
         said, style = (stage.note, WARM) if stage.note else (f"All keys go to {number(chosen)}." if chosen else "All keys go to it.", strong(WHITE))
         at = canvas.put(row, 1, clip(said, note_room(canvas.columns)), style) + 2
-        canvas.cap(row, at, "F12", "back to the list" if at + 23 <= canvas.columns else "")
+        back = keys.now().short(keys.COCKPIT)
+        canvas.cap(row, at, back, "back to the list" if at + 20 + len(back) <= canvas.columns else "")
         return
     if stage.typed:
         _entry(canvas, row, stage)
@@ -495,25 +496,25 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
     way = view.way_of(chosen.session) if chosen else None
     found = front_task.key(view)
     answers = found[1] != front_task.HERE and chosen is not None and (chosen.waits or bool(guess.stands(chosen.session, chosen.told)))
-    keys = [("y", "approval page")] if "y" in works else []
+    bar = [("y", "approval page")] if "y" in works else []
     if stage.mode == READ:
-        keys += [*([("Tab", "answer" if answers else "write")] if way and "Tab" in works else []), ("Esc", team.back(view))]
+        bar += [*([("Tab", "answer" if answers else "write")] if way and "Tab" in works else []), ("Esc", team.back(view))]
     if stage.last > 1 and not stage.wrong:
-        keys.append((f"1-{stage.last}" if stage.last == len(view.rows) else "number", "choose"))
+        bar.append((f"1-{stage.last}" if stage.last == len(view.rows) else "number", "choose"))
     if following:
-        keys.append((NEXT, f"next waiting: {number(following)}" if canvas.columns >= 150 else f"next: {number(following)}"))
+        bar.append((NEXT, f"next waiting: {number(following)}" if canvas.columns >= 150 else f"next: {number(following)}"))
     if way:
-        keys.append(("Enter", "see why" if way.failed else "open" if way.hosted else "go to it"))
-        keys += [("x", "close its tab")] if way.failed else []
+        bar.append(("Enter", "see why" if way.failed else "open" if way.hosted else "go to it"))
+        bar += [("x", "close its tab")] if way.failed else []
     if stage.mode != READ:
-        keys += [("Tab", "answer here" if answers else "write")] if way and "Tab" in works else []
-        keys += [("Space", "board")] if view.big and view.rows and not view.board else []
-        keys += [("l", "look")] if "l" in works else []
-        keys += [("d", "details")] if not stage.small else []
-    keys += [("b", GOALS), found, ("s", "new session" if wide else "new")]
+        bar += [("Tab", "answer here" if answers else "write")] if way and "Tab" in works else []
+        bar += [("Space", "board")] if view.big and view.rows and not view.board else []
+        bar += [("l", "look")] if "l" in works else []
+        bar += [("d", "details")] if not stage.small else []
+    bar += [("b", GOALS), found, ("s", "new session" if wide else "new")]
     if chosen is None or chosen.told.get("role") != "orchestrator":
-        keys.append(("o", "Orchestrator" if wide else "lead"))
-    keys.append(("t", "changes"))
+        bar.append(("o", "Orchestrator" if wide else "lead"))
+    bar.append(("t", "changes"))
     ends = ends or canvas.columns + 0
     if stage.mode == LIST and view.away:
         back = "front page" if at + 18 <= ends - 15 else "back"
@@ -521,7 +522,7 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
         if at > ends - 15:
             canvas.cap(row, min(at, ends - 3), "?", pressed="?")
             return
-    for key, text in _with_stop(keys, ends - 15 - at) if stage.mode != READ and team.stops(view) else kept_keys(keys, ends - 15 - at, 5):
+    for key, text in _with_stop(bar, ends - 15 - at) if stage.mode != READ and team.stops(view) else kept_keys(bar, ends - 15 - at, 5):
         at = canvas.put(row, _cap(canvas, row, at, key) + 1, text, TEXT) + 2
     canvas.cap(row, min(at, ends - 15), "?", "all keys", pressed="?")
 

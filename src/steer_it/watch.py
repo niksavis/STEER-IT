@@ -20,6 +20,7 @@ from typing import Protocol
 from steer_it import above as above_page, asked, cells, claude, cockpit, cockpit_act, cockpit_load, cockpit_press, cockpit_state, cockpit_turn, codex, consent, copilot, engine, exchange_notice, front_task, goal, goal_form, goal_page, goal_propose, goal_yes, goals as goal_records, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, person_box, person_page, privacy, progress, prompts, resolver, room_notice, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, version, version_notice, visibility
 from steer_it.cockpit_rules import Place
 from steer_it.guess import HAS_TASK
+from steer_it.keys import COCKPIT, WAITING, Keys, now as bound_keys
 from steer_it.needs import collect, visible
 from steer_it.question import with_a_task, open_by, stamp
 from steer_it.session import COULD_NOT_START, NAME, NOT_ON_PATH, Group, Session, SourceError, installed_program, not_started
@@ -85,7 +86,6 @@ OPENED_KEYS = [("↑↓", "one line"), ("PgDn", "page down")]
 OPENED_KEYS_LAST = [("PgUp", "page up"), ("←→", "another project"), ("s", "new session")]
 KEY_GAP = 5
 STOP_BAR = [("y", "yes, stop it"), ("n", "no, let it run")]
-TYPING_BAR = [("F12", "back to the lanes"), ("F6", "next waiting")]
 ESCAPE = "\x1b"
 INPUT_MODES_OFF = "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[<u"
 ENTER = "\x1b[?1049h\x1b[?25l\x1b[?7l"
@@ -216,6 +216,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     beside = in_front = None
     looked_at: set[cockpit.Key] = set()
     bottom: list[cockpit.Line] = []
+    laid = bound_keys()
     while True:
         saved_at = folder_stamps(), person_box.stamp()
         if collected_at is None or time.monotonic() - collected_at >= CHECK_EVERY:
@@ -224,6 +225,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             if view.tabs:
                 if starter.workspace is None and (root := newly_saved()):
                     starter.workspace, starter.told, known = root, last_workspace.told(root), Known()
+                laid = _laid(opener, starter, laid)
                 opener.refresh()
                 if back := opener.came_back():
                     starter.told = "\n".join(line for line in (starter.told, back) if line)
@@ -937,8 +939,25 @@ class Question(Protocol):
     def yes(self) -> str: ...
 
 
+def _laid(opener: opening.Opener, starter: Starter, before: Keys) -> Keys:
+    bound = bound_keys()
+    if bound == before or opener.hosting is None:
+        return before
+    try:
+        opener.hosting.lay_keys()
+    except (engine.EngineError, OSError, subprocess.SubprocessError):
+        return before
+    starter.told = bound.told() or starter.told
+    return bound
+
+
+def typing_bar() -> cockpit.Bar:
+    bound = bound_keys()
+    return [(bound.short(COCKPIT), "back to the lanes"), (bound.short(WAITING), "next waiting")]
+
+
 def later(asking: Question, docking: bool, call: str = "", small: bool = False) -> str:
-    way = "  [F12] list" if docking else " Answer the call that waits first." if call else " Make the window larger to read it." if small else "  [Esc] close this first"
+    way = f"  [{bound_keys().short(COCKPIT)}] list" if docking else " Answer the call that waits first." if call else " Make the window larger to read it." if small else "  [Esc] close this first"
     return f"STEER-IT has a question for you.{way}" if asking.line() else ""
 
 
@@ -1066,7 +1085,7 @@ def _opened(
         entered = goals.entered
         return open_goals(goals, view, known, found, root), _goal_bar("list of goals" if entered else team.back(view), bool(entered), goal_form.keys(goals.chosen), cockpit.for_you(view), columns)
     if docking:
-        return openings.docked(row, typing, team.back(view)), TYPING_BAR if typing else team.keys(view, True)
+        return openings.docked(row, typing, team.back(view)), typing_bar() if typing else team.keys(view, True)
     if reading and row is not None:
         way = view.way_of(row.session)
         return openings.screen_of(row, bool(way and way.hosted), partial(opener.screen_of, row.session), team.back(view)), team.keys(view, True)

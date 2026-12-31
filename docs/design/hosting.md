@@ -107,9 +107,16 @@ Enter opens a session, and Enter also answers a question in it. So the press tha
 
 Why F12. Ctrl+Space is taken by Codex 0.179.0 (`keymap.rs`, `START_TRANSCRIPT_SELECTION`) and by Copilot CLI (voice dictation). Ctrl+] is taken by Claude Code 2.1.352 (`app:openArtifact`, `selection:openLink`) and by Codex (`skip_question`). F12 is unbound in all three. Open: whether the person's terminal takes F12 itself. That is checked on the person's terminal in slice 1.
 
+Each of F12, F9, F10 and F6 also has two keys with Alt, one for a full keyboard and one for a keyboard without Home, End, PgUp and PgDn (`src/steer_it/keys.py`, table in the [guide](../guide.md#the-keys-for-the-tabs)). They are bound in the same three key tables.
+
+- The new keys for the cockpit and for the waiting session send F12 and F6 on to the page. The page never gets the key with Alt, because it would read Esc and a letter, and Esc closes what is open there.
+- A key that the settings turn off keeps a binding: it does nothing over the page and goes to the program in every other tab. `@steer_keys` holds the keys that were bound last, so a change of the settings also reaches a tmux that runs already.
+- tmux gives no event for the release of a key, and a held key repeats. The first press of the new key for the cockpit acts at once. A second press acts 0.15 s later, and only when no further press follows in that time. The count ends 1.1 s after the last press. So a hold that starts less than 1.1 s after an earlier press does nothing more. F12 has no such guard.
+- `escape-time` is 0, so Esc and a letter count as a key with Alt only when both arrive in one read. Measured: together or 1 ms apart they do, 5 ms apart they do not.
+
 ## The bar and the waiting mark
 
-- `status-right` holds the F6 part, which shows only while another session waits, and then `#{@steer}`. `status-right-length 60` keeps both whole. STEER-IT runs `set -g @steer TEXT`. The bar redraws by itself in about 13 ms (measured), with no `refresh-client -S`.
+- `status-right` holds the F6 part, which shows only while another session waits, and then `#{@steer}`. `status-right-length 110` keeps both whole. STEER-IT runs `set -g @steer TEXT`. The bar redraws by itself in about 13 ms (measured), with no `refresh-client -S`.
 - `status-interval 0`, so tmux never redraws the bar on a timer.
 - The tabs: `window-status-format` and `window-status-current-format` draw each window as its index and name, and the cockpit as STEER-IT. tmux redraws them when a window opens, closes or is shown. `renumber-windows on` keeps the numbers without gaps, and a cockpit that starts again in a new window goes to the front with `new-window -b`.
 - A waiting session: `set -w -t WINDOW window-status-style fg=colour209,bold`. `set -u` on the same option clears it. The cockpit sets the mark when the waiting state of a session changes. It reads the Claude status each second, and it looks four times a second whether a state file of `steer state set` was saved.

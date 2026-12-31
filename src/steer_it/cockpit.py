@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from itertools import product
 
-from steer_it import guess
+from steer_it import guess, keys
 from steer_it.cells import cell_width, width_of
 from steer_it.claude import BUSY, UNSAID
 from steer_it.guess import can_ask, waits
@@ -33,7 +33,7 @@ ESCAPE = "\x1b"
 ORCHESTRATOR_KEY = "o"
 COLOURS = 8
 NO_NUMBER, NUMBER_KEPT, PLACE_KEPT = 10**6, 600.0, 7 * 86400.0
-PRESSED = {"Esc": ESCAPE, "Tab": "\t", "F6": NEXT_WAIT, "Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN, "Del": "\x1b[3~"}
+PRESSED = {"Esc": ESCAPE, "Tab": "\t", "Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN, "Del": "\x1b[3~"}
 TOKEN = re.compile(r"\x1b[\[O][0-9;?<]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
 BOLD, GREY = "1", "38;5;244"
 NO_REASON = "gives no reason"
@@ -42,7 +42,8 @@ GOALS, GOALS_SHORT = "goals and tasks", "goals"
 QUESTIONS_KEY, QUESTIONS = NO_QUESTION = "f", "questions"
 STOP = ("x", "stop")
 NO_GOAL = "no goal set"
-FIRST_KEYS = ("y", "Esc", "b", "Tab", "w", "F6", "Enter", "l")
+NEAR = {"k": UP[0], "j": DOWN[0]}
+FIRST_KEYS = ("y", "Esc", "b", "Tab", "w", keys.WAITING, "Enter", "l")
 NEEDS_YOU = "1;38;5;209"
 NEEDS_LINE, SELECTED_LINE = "38;5;203", "1;38;5;221"
 RUNS, ASKED, GUESSED = "38;5;114", "38;5;179", "38;5;252"
@@ -418,7 +419,7 @@ class View:
 
     def press(self, key: str, now: float) -> None:
         self.said = ""
-        rows = self.listed()
+        key, rows = NEAR.get(key, key), self.listed()
         if key in UP or key in DOWN:
             if rows:
                 place = next((place for place, row in enumerate(rows) if row.key == self.chosen), None)
@@ -581,15 +582,23 @@ def for_you(view: View) -> tuple[str, str]:
     return QUESTIONS_KEY, f"answer {view.for_you} question{several}" if view.questions == view.for_you else f"{view.for_you} task{several} for you"
 
 
+def clicked(key: str) -> str:
+    return NEXT_WAIT if _ranked(key) == keys.WAITING else PRESSED.get(key, key if len(key) == 1 else "")
+
+
+def _ranked(key: str) -> str:
+    return keys.WAITING if key in (keys.ALWAYS[keys.WAITING], keys.now().short(keys.WAITING)) else key
+
+
 def kept_keys(keys: Bar, room: int, gap: int, ranks: tuple[str, ...] = FIRST_KEYS) -> Bar:
     if QUESTIONS_KEY not in ranks and dict(keys).get(QUESTIONS_KEY, QUESTIONS) != QUESTIONS:
         after = ranks.index("b") + 1
         ranks = (*ranks[:after], QUESTIONS_KEY, *ranks[after:])
-    first = [one for one in keys if one[0] in ranks]
+    first = [one for one in keys if _ranked(one[0]) in ranks]
     if sum(width_of(key) + width_of(text) + gap for key, text in first) > room:
         keys = [(key, GOALS_SHORT if text == GOALS else text) for key, text in keys]
     kept, left = set[str](), room
-    for key, text in sorted(keys, key=lambda one: ranks.index(one[0]) if one[0] in ranks else len(ranks) + (2 if one == STOP else one == NO_QUESTION)):
+    for key, text in sorted(keys, key=lambda one: ranks.index(_ranked(one[0])) if _ranked(one[0]) in ranks else len(ranks) + (2 if one == STOP else one == NO_QUESTION)):
         if (width := width_of(key) + width_of(text) + gap) <= left:
             kept.add(key)
             left -= width
@@ -619,7 +628,7 @@ def key_lines(keys: Bar, columns: int, most: int) -> list[Line]:
             if lines[-1] and len(lines[-1]) + len(part) > columns:
                 lines.append("")
                 places.append([])
-            if pressed := PRESSED.get(key, key if len(key) == 1 else ""):
+            if pressed := clicked(key):
                 places[-1].append((len(lines[-1]) + 1, len(lines[-1]) + len(part) - 1, pressed))
             lines[-1] += part
         if len(lines) <= most or len(keys) < 2:

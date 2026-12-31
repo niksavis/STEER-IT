@@ -83,12 +83,12 @@ class Lower(unittest.TestCase):
 
     def test_only_keys_that_work_are_named(self):
         text, _ = drawn(with_usage(staged(4, 0, 170, 50)))
-        for key in ("[w]", "[y]", "[Esc]", "[F12]"):
+        for key in ("[w]", "[y]", "[Esc]", "[F12]", "[Alt+H]"):
             self.assertNotIn(key, text)
         text, _ = drawn(with_usage(staged(4, 1, 170, 50, TYPE)))
         for key in ("[Enter]", "[Space]", "[w]", "[Tab]"):
             self.assertNotIn(key, text)
-        self.assertEqual(last(staged(4, 1, 120, 40, TYPE)).strip().replace("  ", " "), "All keys go to 1. [F12] back to the list")
+        self.assertEqual(last(staged(4, 1, 120, 40, TYPE)).strip().replace("  ", " "), "All keys go to 1. [Alt+H] back to the list")
 
     def test_the_session_without_a_window_gets_a_reason_and_no_enter(self):
         stage = with_usage(staged(4, 0, 170, 50))
@@ -117,7 +117,7 @@ class Lower(unittest.TestCase):
         for columns, rows in ((80, 24), (120, 40), (170, 50)):
             stage = with_usage(staged(4, 2, columns, rows, TYPE, COMMAND))
             text = drawn(stage)[0] + last(stage)
-            self.assertEqual({part.partition("]")[0] for part in text.split("[")[1:]}, {"F12"})
+            self.assertEqual({part.partition("]")[0] for part in text.split("[")[1:]}, {"Alt+H"})
 
     def test_the_orchestrator_has_a_key_unless_it_is_chosen(self):
         stage = with_usage(staged(6, 0, 170, 50, chosen=4))

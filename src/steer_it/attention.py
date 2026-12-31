@@ -1,9 +1,9 @@
 import time
 from itertools import product
 
-from steer_it import cockpit, front_task, letters, signs, team
+from steer_it import cockpit, front_task, keys, letters, signs, team
 from steer_it.cells import width_of
-from steer_it.cockpit import PRESSED, Row, View, clip, middle
+from steer_it.cockpit import Row, View, clicked, clip, middle
 from steer_it.frames import IDLE, NEED, NOW, PICK, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.front_task import Focus
 from steer_it.guess import ASKS_YOU, MAY_ASK
@@ -264,7 +264,7 @@ def _some(canvas: Canvas, top: int, right: int, height: int, waiting: list[Row],
     chosen = next((row for row in waiting if stage.chosen is not None and stage.chosen.key == row.key), None)
     parts = _also(waiting[len(listed) :])
     if stage.mode == TYPE:
-        parts += ["type your answer below" if chosen else "[F12] list"]
+        parts += ["type your answer below" if chosen else f"[{keys.now().short(keys.COCKPIT)}] list"]
     else:
         parts += [] if under_a_page(stage) else [f"[{NEXT}] next", *(ways(chosen, stage) if chosen else ["[number] choose"])]
         parts += [] if whole else [FULL_TEXT]
@@ -303,7 +303,7 @@ def ways(row: Row, stage: Stage) -> list[str]:
     own = f"[{number(row)}] choose"
     chosen = stage.chosen is not None and stage.chosen.key == row.key
     if stage.mode == TYPE:
-        return ["type your answer below"] if chosen else ["[F12] list", own]
+        return ["type your answer below"] if chosen else [f"[{keys.now().short(keys.COCKPIT)}] list", own]
     if under_a_page(stage):
         return []
     way, first = stage.view.way_of(row.session), [] if chosen else [own]
@@ -334,7 +334,7 @@ def said(canvas: Canvas, line: int, at: int, room: int, parts: list[str], first:
             return
         at = canvas.put(line, at, before, TEXT, end - at)
         if opened:
-            at = canvas.cap(line, at, key, pressed=PRESSED.get(key, key if len(key) == 1 and not key.isdigit() else ""))
+            at = canvas.cap(line, at, key, pressed="" if key.isdigit() else clicked(key))
             at = canvas.put(line, at, words, TEXT if place else first, end - at)
         at += 3
 
