@@ -5,7 +5,9 @@ import json
 import os
 import sqlite3
 import subprocess
+import sys
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from steer_it import facts, memory_about, memory_calls, memory_door, memory_index, memory_place
@@ -91,6 +93,34 @@ class Calls(Linked):
         self.write("src/garden/reader.py", "import yaml\n\n\ndef read(text):\n    return yaml.load(text)\n")
         self.assertEqual(self.links("load", "called_by"), {"src/garden/reader.py:5": False})
         self.assertEqual(self.links("src/garden/yaml.py", "used_by_files"), {"src/garden/reader.py": False})
+
+    def python(self, folder, code):
+        return subprocess.run([sys.executable, "-B", "-c", code], cwd=self.top / folder, env=os.environ | {"PYTHONPATH": str(self.top / "src")}, check=True, capture_output=True, text=True).stdout.strip()
+
+    def test_python_takes_the_helper_of_the_tests_so_the_other_one_is_only_a_guess(self):
+        self.write("src/helpers.py", "def make():\n    return 1\n")
+        self.write("tests/helpers.py", "from functools import partial\n\nmake = partial(str, 'tests')\n")
+        self.write("tests/test_make.py", "from helpers import make\n\nmake()\n")
+        self.assertEqual(self.python("tests", "import helpers, os; print(os.path.relpath(helpers.__file__, '..'))"), str(Path("tests", "helpers.py")))
+        self.assertEqual(self.links("make", "called_by"), {"tests/test_make.py:3": False})
+        self.assertEqual(self.links("tests/helpers.py", "used_by_files"), {"tests/test_make.py": False})
+
+    def test_python_takes_the_function_of_the_package_so_the_file_of_that_name_is_only_a_guess(self):
+        self.write("src/shop/__init__.py", "from .core import config\n")
+        self.write("src/shop/core.py", "def config():\n    return 1\n")
+        self.write("src/shop/config.py", "HEIGHT = 3\n")
+        self.write("src/start.py", "from shop import config\n\nconfig()\n")
+        self.assertEqual(self.python("src", "import sys; from shop import config; print(config.__module__, 'shop.config' in sys.modules)"), "shop.core False")
+        self.assertEqual(self.links("src/shop/config.py", "used_by_files"), {"src/start.py": False})
+
+    def test_a_file_of_another_program_is_only_a_guess_for_an_outside_module(self):
+        self.write("one/src/yaml.py", "def load():\n    return 1\n")
+        self.write("two/src/main.py", "import yaml\n\nyaml.load()\n")
+        self.assertEqual(self.links("load", "called_by"), {"two/src/main.py:3": False})
+        self.assertEqual(self.links("one/src/yaml.py", "used_by_files"), {"two/src/main.py": False})
+
+    def test_a_line_number_that_is_much_too_long_finds_nothing(self):
+        self.assertEqual(self.about(f"pick.py:{'9' * 5000}")["answer"], memory_about.NOTHING)
 
     def test_a_module_that_two_files_can_be_is_only_a_guess(self):
         self.write("src/helpers.py", "def paint():\n    return 1\n")
