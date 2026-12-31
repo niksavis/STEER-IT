@@ -45,6 +45,7 @@ Limits:
 - Do not set `XDG_DATA_HOME` inside your trial. The script sees only the environment that it gets.
 - Stop every session of the trial before the trial ends. The script does not see what a session does later.
 - A script that starts `claude` without `STEER_TRIAL_ID` starts a session that STEER-IT takes for a real one. Its question then stands on the front page of the person.
+- A conversation of a trial stays a trial, also when a person resumes it later. When it asks, no sign, count or row shows it. In a window with 18 rows or more, one grey line says `1 trial session waits` with its name. Start a new session without the script when its question must stand on the front page.
 - A background session can start from a process of Claude Code that already runs. It is not known if that process gets the variable. The comparison at the end holds for it too.
 
 ## More for a contributor
