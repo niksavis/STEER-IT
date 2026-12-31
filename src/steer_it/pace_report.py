@@ -68,10 +68,13 @@ def judged(moment: int) -> list[Judged]:
     return found
 
 
+def claude_windows(moment: int) -> tuple[dict[str, dict], str]:
+    found = pace._found(moment)
+    return found if "five_hour" in found[0] else pace._found(moment, STALE_WINDOW_S)
+
+
 def _claude(moment: int, settings: dict) -> Usage:
-    raw, reset = pace._found(moment)
-    if "five_hour" not in raw:
-        raw, reset = pace._found(moment, STALE_WINDOW_S)
+    raw, reset = claude_windows(moment)
     windows = tuple(_window(pace.LENGTHS[name] // 60, window) for name, window in raw.items())
     stop = pace._stop(settings, datetime.fromtimestamp(moment, UTC).date().isoformat())
     return Usage("claude", windows, tuple(raw.values()), raw.get("seven_day"), (reset,) if reset else (), stop)

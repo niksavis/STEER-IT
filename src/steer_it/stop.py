@@ -25,12 +25,10 @@ STOP_WORDS = re.compile(
 
 def line(moment: int | None = None) -> tuple[str, bool]:
     moment = pace.now() if moment is None else moment
-    windows = pace.windows(moment)
-    if "five_hour" not in windows:
-        return f"today's stop unknown (no fresh usage snapshot); {RUN_PACE}", False
+    windows = pace_report.claude_windows(moment)[0]
     seven = windows.get("seven_day")
     if seven is None:
-        return f"today's stop unknown (no seven_day reading); {RUN_PACE}", False
+        return f"today's stop unknown ({'no seven_day reading' if windows else 'no fresh usage snapshot'}); {RUN_PACE}", False
     stored = pace._stop(pace._settings(), datetime.fromtimestamp(moment, UTC).date().isoformat())
     limit, source = stored if stored and stored[0] < pace_rule.SAVE_LONG else (pace_rule.SAVE_LONG, "")
     week = pace_report._window(pace.SEVEN_DAYS_S // 60, seven)

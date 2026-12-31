@@ -91,6 +91,20 @@ class Stop(unittest.TestCase):
                     found = next(each.answer for each in pace_report.judged(NOW) if each.usage.tool == "claude")
                     self.assertEqual(stop.line(NOW)[1], found.advice == pace_rule.FINISH)
 
+    def test_an_old_or_missing_5_hour_reading_does_not_open_a_week_that_is_used(self):
+        for age in (700, 7200, None):
+            for used, percent, over in ((97.9, None, False), (98.0, None, True), (69.9, 70.0, False), (70.0, 70.0, True)):
+                with self.subTest(age=age, used=used, stop=percent):
+                    self.snapshot(seven=used)
+                    self.owner_stop(percent or 100.0)
+                    document = json.loads((self.folder / "statusline.json").read_text())
+                    five = document["windows"].pop("five_hour")
+                    if age:
+                        document["windows"]["five_hour"] = {**five, "read_at": NOW - age}
+                    (self.folder / "statusline.json").write_text(json.dumps(document))
+                    found = next(each.answer for each in pace_report.judged(NOW) if each.usage.tool == "claude")
+                    self.assertEqual((stop.line(NOW)[1], found.advice == pace_rule.FINISH), (over, over))
+
     def test_a_week_that_has_reset_refuses_no_order(self):
         self.snapshot(seven=99.0)
         ended = json.loads((self.folder / "statusline.json").read_text())
