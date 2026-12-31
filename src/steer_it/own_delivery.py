@@ -20,6 +20,7 @@ PIECE = 300
 DRAWN_WITHIN, TAKEN_WITHIN, ENDS_WITHIN = 2.0, 5.0, 12.0
 WORKS_WITHIN, NEXT_AFTER = 60.0, 10.0
 LEAST_SHOWN = 20
+UNSEEN_FOR = 1.0
 ENTER = ""
 ENDED = "this session does not run now"
 WORKS = "the session works"
@@ -39,7 +40,7 @@ OTHER_COCKPIT = "another open cockpit of STEER-IT brings it"
 STARTS_SOON = "goes out in {seconds} s"
 WAITS = "waits: {why}"
 IS_ON_ITS_WAY = "goes to the session now"
-STANDS_THERE = "stands in the input line of the session, and STEER-IT goes on when this ends: {why}"
+STANDS_THERE = "stands in the input line of the session, and STEER-IT looks at it again when this ends: {why}"
 NOT_SURE = "not certain that it arrived"
 LOOK_THERE = "It is not certain that the session got this answer. Look into its tab. If the text stands in the input line, send or clear it there. STEER-IT does not send it again by itself."
 GIVEN_AT = "given to the session at {at}"
@@ -59,6 +60,8 @@ class Bringing:
     on_its_way: bool = False
     given: float = 0.0
     looks_at: float = 0.0
+    seen_at: float = 0.0
+    touched: bool = False
     typing: Generator[str, None, str] | None = None
 
     @property
@@ -206,7 +209,7 @@ class Bringer:
             one.why = FAULT.format(kind=type(fault).__name__)
         finally:
             one.on_its_way = one.typing is not None
-        if one.why not in (WORKS, ""):
+        if one.why not in (WORKS, "") and (one.typing is None or one.touched):
             one.looks_at = time.monotonic() + HEAVY_EVERY
 
     def _follow(self, one: Bringing) -> None:
@@ -271,12 +274,12 @@ class Bringer:
         if tab.waits or tab.unclear:
             return OPENS if tab.waits else _first(tab.unclear)
         windows = _others(tab.program)
-        if any(host_tab._attached(words) and host_tab._can_show(words, name, one.session.id) for words in windows):
+        if _is_elsewhere(windows, name, one.session.id):
             return ELSEWHERE
         if self._is_in_front(tab):
             return IN_FRONT
         if why := host_tab.quiet(tab, name):
-            return (IN_A_LIST if any(words[1:2] == ["agents"] for words in windows) else "{why}").format(why=_first(why))
+            return (IN_A_LIST if _has_list(windows) else "{why}").format(why=_first(why))
         host_tab.unlock(tab)
         one.typing = self._types(one, steps, tab, name)
         return ""
@@ -285,8 +288,8 @@ class Bringer:
         at = self._empty(tab, name)
         if at is None or self._is_in_front(tab):
             return CHANGES
-        one.on_its_way = True
-        if why := self._rests(one):
+        one.on_its_way, one.touched, one.seen_at = True, False, time.monotonic()
+        if why := self._holds_back(one, tab, name):
             return why
         steps.begins()
         done = seen = ""
@@ -298,7 +301,7 @@ class Bringer:
                 if not done:
                     steps.not_begun()
                     return CHANGES
-                yield CHANGES
+                yield self._pauses(one, tab, CHANGES)
                 if not (found := (yield from self._stands(one, tab, name, done))):
                     return ""
                 text, *at = found
@@ -320,17 +323,28 @@ class Bringer:
     def _stands(self, one: Bringing, tab: host_tab.Tab, name: str, done: str) -> Generator[str, None, tuple[str, int, int] | None]:
         while True:
             found = None
-            if not (why := self._holds_back(one, tab)):
+            if not (why := self._holds_back(one, tab, name)):
                 found = self._written(tab, name, done)
-                why = self._holds_back(one, tab)
+                why = self._holds_back(one, tab, name)
             if why == ENDED:
                 return None
             if not why:
-                return found
-            yield why
+                if found and is_whole(found[0], name, done):
+                    one.touched = False
+                return None if one.touched else found
+            yield self._pauses(one, tab, why)
 
-    def _holds_back(self, one: Bringing, tab: host_tab.Tab) -> str:
-        return self._rests(one) or (IN_FRONT if self._is_in_front(tab) else "")
+    def _pauses(self, one: Bringing, tab: host_tab.Tab, why: str) -> str:
+        one.touched = one.touched or _has_list(_others(tab.program))
+        return why
+
+    def _holds_back(self, one: Bringing, tab: host_tab.Tab, name: str) -> str:
+        now = time.monotonic()
+        shown = IN_FRONT if self._is_in_front(tab) else ELSEWHERE if _is_elsewhere(_others(tab.program), name, one.session.id) else ""
+        if shown or now - one.seen_at > UNSEEN_FOR:
+            one.touched = True
+        one.seen_at = now
+        return self._rests(one) or shown
 
     def _is_in_front(self, tab: host_tab.Tab) -> bool:
         return self.hosting.attached() and (tab.window == self.hosting.shown() or (tab.window == self.hosting.docked() and self.hosting.typing()))
@@ -361,17 +375,34 @@ def _others(own: int) -> list[list[str]]:
     return [words for pid in processes.every() if pid != own and (words := host_tab._of_claude(host_tab._words(pid))) and "--json" not in words]
 
 
+def _is_elsewhere(windows: list[list[str]], name: str, conversation: str) -> bool:
+    return any(host_tab._attached(words) and host_tab._can_show(words, name, conversation) for words in windows)
+
+
+def _has_list(windows: list[list[str]]) -> bool:
+    return any(words[1:2] == ["agents"] for words in windows)
+
+
 def _first(why: str) -> str:
     return why.partition(". ")[0]
 
 
 def holds(text: str, name: str, done: str) -> bool:
+    shown, is_cut = _typed(text, name)
+    return is_whole(text, name, done) or (is_cut and len(shown) >= LEAST_SHOWN and own_prompt.shown(done).endswith(shown.removeprefix("❯")))
+
+
+def is_whole(text: str, name: str, done: str) -> bool:
+    shown, is_cut = _typed(text, name)
+    return not is_cut and bool(shown) and shown == own_prompt.shown(done)
+
+
+def _typed(text: str, name: str) -> tuple[str, bool]:
     plain, top, frame, _ = host_tab._frame(text, name)
     if frame is None or "↓" in plain[-1]:
-        return False
+        return "", False
     first, *others = plain[top + 1 : -1]
-    shown, wanted = own_prompt.shown(" ".join((first.removeprefix("❯"), *others))), own_prompt.shown(done)
-    return shown == wanted or (bool(frame["mark"]) and len(shown) >= LEAST_SHOWN and wanted.endswith(shown.removeprefix("❯")))
+    return own_prompt.shown(" ".join((first.removeprefix("❯"), *others))), bool(frame["mark"])
 
 
 def _within[Found](limit: float, look: Callable[[], Found | None]) -> Found | None:

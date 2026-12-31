@@ -27,7 +27,7 @@ class Room:
         self.status, self.line, self.entered, self.pieces = "idle", "", [], []
         self.dialog = self.front = self.beside = self.in_keys = False
         self.before_type = self.before_enter = self.after_type = lambda: None
-        self.shift = 0
+        self.shift, self.height = 0, 99
         self.takes, self.since, self.keys, self.unlocked = True, time.time() - 60, [], 0
 
     def about(self, *_):
@@ -44,7 +44,9 @@ class Room:
         if self.dialog:
             return "\n".join(("● Bash(rm -r /)", "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No")), 1, 3
         rows = self._rows()
-        frame = "─" * (WIDE - len(NAME) - 4) + f" {NAME} ──"
+        rows, hidden = rows[-self.height :], len(rows) - self.height
+        above = f"─ ↑ {hidden} more " if hidden > 0 else ""
+        frame = above + "─" * (WIDE - len(above) - len(NAME) - 4) + f" {NAME} ──"
         lines = ["● Done.", "", frame, *rows, "─" * WIDE, "  ? for shortcuts"]
         return "\n".join(lines), len(rows[-1]), 2 + len(rows)
 
@@ -395,6 +397,72 @@ class StaysSafe(Bringing):
                 time.sleep(0.1)
                 self.assertEqual((room.entered, len(room.pieces), room.line), ([], 2, left))
                 self.assertIn("It is not certain that it arrived", self.ask("--list"))
+
+    def pauses_with_a_hidden_start(self):
+        room = self.room
+        room.__init__()
+        self.others, room.height = [], 3
+        room.after_type = lambda: room.becomes("busy") if len(room.pieces) == 3 else None
+        task = self.asks(replace(DELETE, commands=tuple(f"rm -r /tmp/{'plum' * 19}/{number}" for number in range(4))))
+        self.answers(task)
+        self.until(own_delivery.STANDS_THERE.format(why=own_delivery.WORKS), task)
+        self.assertIn("↑", room.drawn("")[0])
+        return task
+
+    def test_a_turn_alone_holds_a_long_answer_back_and_it_goes_on(self):
+        task = self.pauses_with_a_hidden_start()
+        self.room.becomes("idle")
+        self.is_sent(task)
+        self.assertEqual((len(self.room.entered), self.room.entered[0].count("my own answer to your task")), (1, 1))
+
+    def test_words_that_the_person_put_before_a_hidden_start_are_never_sent(self):
+        room = self.room
+
+        def opens_the_tab():
+            room.front = True
+            time.sleep(0.05)
+            room.front = False
+
+        def opens_another_terminal():
+            self.others = [["claude", "attach", NAME]]
+            time.sleep(0.05)
+            self.others = []
+
+        def opens_it_in_a_list():
+            self.others = [["claude", "agents"]]
+            time.sleep(0.05)
+            self.others = []
+
+        def is_not_looked_at():
+            with mock.patch.object(own_delivery, "UNSEEN_FOR", -1.0):
+                time.sleep(0.05)
+
+        for way in (opens_the_tab, opens_another_terminal, opens_it_in_a_list, is_not_looked_at):
+            with self.subTest(way.__name__):
+                task = self.pauses_with_a_hidden_start()
+                shown = room.drawn("")
+                way()
+                room.line = left = "x" * (WIDE - 2) + room.line
+                self.assertEqual(shown[0].partition("more")[2], room.drawn("")[0].partition("more")[2])
+                room.becomes("idle")
+                self.until(own_delivery.NOT_SURE, task)
+                time.sleep(0.1)
+                self.assertEqual((room.entered, len(room.pieces), room.line), ([], 3, left))
+
+    def test_another_terminal_that_opens_during_the_pause_holds_a_whole_text_back(self):
+        room = self.room
+        room.after_type = lambda: room.becomes("busy") if len(room.pieces) == 2 else None
+        task = self.asks()
+        self.answers(task)
+        self.until(own_delivery.WORKS, task)
+        self.others = [["claude", "attach", NAME]]
+        room.becomes("idle")
+        self.until(own_delivery.STANDS_THERE.format(why=own_delivery.ELSEWHERE), task)
+        time.sleep(0.1)
+        self.assertEqual(room.entered, [])
+        self.others = []
+        self.is_sent(task)
+        self.assertEqual(len(room.entered), 1)
 
     def test_a_cockpit_that_ends_during_that_turn_leaves_it_as_not_certain(self):
         self.room.after_type = lambda: self.room.becomes("busy") if len(self.room.pieces) == 2 else None
