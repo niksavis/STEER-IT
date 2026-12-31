@@ -15,7 +15,7 @@ Use `steer` or `steer-it` for the cockpit and `steer-it-gate` for the gate. [Nam
   - `1 waiting in another STEER-IT`: a session waits that belongs to a second STEER-IT on this computer, one with its own runtime folder (`XDG_RUNTIME_DIR`). A line near the bottom of the window names the session and its folder and says how to get there: `claude attach` with its number for a Claude Code session in the background, else its own window. In a window with fewer than 14 rows only the first row says that a session waits there. When the runtime folder of the second STEER-IT is below the temporary folder (`$TMPDIR`, `/tmp` or `/var/tmp`), its sessions are trials. A trial never counts in the sign. In a window with 18 rows or more, the line then says `1 trial session waits` with the name.
   - `Orchestrator asks you`: STEER-IT knows that one session needs you. It needs a permission, or it has an open question.
   - `3 waiting`: several sessions ask you.
-  - `2 tasks for you`: your sessions gave you two tasks that are still open. `f` shows them, see [Tasks for you](guide.md#tasks-for-you). A session that waits comes first, as in `plum asks you, 2 tasks for you`. A narrow window counts them together, `3 waiting`.
+  - `2 tasks for you`: your sessions gave you two tasks that are still open. `f` opens the one in the red box, see [Tasks for you](guide.md#tasks-for-you). A session that waits comes first, as in `plum asks you, 2 tasks for you`. A narrow window counts them together, `3 waiting`.
   - `2 not checked`: STEER-IT could not read these sessions, so it does not know if they wait. Known waits come first, as in `1 waiting, 2 not checked`. A session counts here when it gives no signal, when a running gate server gives no answer, or when the session is idle and STEER-IT could not read its last answer. An answer with a question mark that is not at the end of its last line, with or without a short choice behind it, counts here too. In the list, such a session shows `no signal` or `not read` as its state. When nothing waits in the list, a large window also names these sessions beside the sign. When nothing waits at all and a question was closed in the last hours, the window says beside the sign first that there is nothing to answer, and then when the last question was closed. `sessions not checked` means that a list of sessions could not be read. When Claude Code cannot be asked for its sessions, STEER-IT keeps the last list, says what failed and from what time the list is, and reads it again as soon as Claude Code can be started. When the program `claude` stays missing for 10 minutes, only the message stays.
 
   A session that only [may ask](#asks-you-and-may-ask) is not part of these words. The first line counts it behind them, as in `? 1 may ask`.
@@ -71,7 +71,7 @@ The last line names the keys that work now. `?` shows the keys of the list. See 
 
 With the mouse, a click selects a session, two clicks within 0.4 seconds open it, and the wheel moves the selection. A click on a key in the last line presses it, also on `Esc` and `Tab`. `m` gives the mouse back to the terminal to mark text, and `m` again takes it.
 
-`steer cockpit keys` prints each key and action of the cockpit, with the state in which it is true and the command that does the same. In place of a command it can say `missing` when no command does it yet, `only a person` when an agent must not do it, `the command of that key` when the entry points to the same key in another state, and `not needed` when the key only helps the person at the screen, for example in a form. `--json` prints the same table for another program. The command only reads, and it needs no open cockpit.
+`steer cockpit keys` prints each key and action of the cockpit, with the state in which it is true and the command that does the same. In place of a command it can say `only a person` when no command does it for an agent, and then `why` can name the reason; `the command of that key` when the entry points to the same key in another state, and `not needed` when the key only helps the person at the screen, for example in a form. `--json` prints the same table for another program. The command only reads, and it needs no open cockpit.
 
 `steer cockpit state` prints JSON: what `steer needs --json` prints, and `screen`, the last picture that the open cockpit drew, at most 5 seconds old. `screen` holds:
 
@@ -81,7 +81,7 @@ With the mouse, a click selects a session, two clicks within 0.4 seconds open it
 - `toggles`, `size` and `at`: what is switched on, the size of the window, and the time of the picture.
 - `part`: the visible part when a list or an opened goal is longer than the window: `first`, `last` and `of`. It counts the sessions of the list and the lines of the goal. It is `null` when everything shows, and in a window that is too small to scroll the list.
 - `for_you`: the number of open tasks for you. The texts of the tasks and your answers are not in the state.
-- `actions`: the last 20 actions of the commands below, each with its time. `who` says if the Orchestrator or a person did it. `choose`, `open`, `send` and `close` have the name of the session; a Codex or Copilot session has its tool and its number in place of a name. `show`, `set`, `scroll` and `back` have a `value`, for example `usage off`.
+- `actions`: the last 20 actions of the commands below, each with its time. `who` says if the Orchestrator or a person did it. `choose`, `open`, `send` and `close` have the name of the session; a Codex or Copilot session has its tool and its number in place of a name. `show`, `set`, `scroll`, `back` and `press` have a `value`, for example `usage off`.
 - `tabs`: the name of each background session of Claude Code that has a tab open, as `steer cockpit open` and `steer up` make them.
 
 It holds no text from the screen of a session and nothing that you typed. Only you and the session that leads get `screen`: the Orchestrator that STEER-IT knows, or the Overseer that STEER-IT started while it has the seat. Every other session gets `null`, and `screen_missing` says why. This keeps a session from a view that is not its own. It does not stop a program that hides that an agent started it. Codex and Copilot cannot run the command. With two open cockpits, the command shows the one that opened first. When that one closes, open the other again to see it. The command changes nothing. It also reads a cockpit that `steer cockpit open` started without a terminal.
@@ -127,12 +127,14 @@ An agent can use the tabs of STEER-IT with these commands, without keys and with
 | --- | --- |
 | `steer cockpit open` | Starts the cockpit with its tabs, without a terminal. When a cockpit runs already, nothing changes. |
 | `steer cockpit open NAME` | Opens a running background session of Claude Code in a tab, behind the page that shows. |
+| `steer cockpit read` | Gives the lines and the state of the page that the cockpit shows now. |
+| `steer cockpit press KEY` | Presses one key of the cockpit. |
 | `steer cockpit read NAME` | Gives the lines that the tab shows now. `input_free` says if the input is empty and no question stands there. |
 | `steer cockpit send NAME TEXT` | Types one line into the tab and presses Enter. |
 | `steer cockpit close NAME` | Closes the tab. The session runs on. |
 | `steer cockpit close` | Ends the cockpit. The Orchestrator can only end one that an agent opened. |
 
-Each prints one line of JSON: `version`, `action`, `name`, `done`, and after a refusal `code` and `reason`. `open` also gives `changed`, and `read` gives `lines`, `input_free` and `input_missing`. The exit code is 1 after a refusal.
+Each but `read` without a name and `press` prints one line of JSON: `version`, `action`, `name`, `done`, and after a refusal `code` and `reason`. `open` also gives `changed`, and `read NAME` gives `lines`, `input_free` and `input_missing`. The exit code is 1 after a refusal.
 
 You can run them in a terminal of your own, and so can the Orchestrator that STEER-IT knows. The Overseer that STEER-IT started can only `read`. Every other session is refused, and Codex and Copilot too.
 
@@ -144,9 +146,32 @@ You can run them in a terminal of your own, and so can the Orchestrator that STE
 - **You see who did it.** The page shows a line such as `Orchestrator closed the tab "plum", 12:40` until you press a key. It stays for at least 3 seconds.
 - **Your tabs wait for you.** After a restart of the computer, tabs of the last time do not open in a cockpit that an agent started. They open in the next one that you start.
 
-`read` shows what stands on the screen of the session, also a text in its input. Text that looks like a secret is hidden.
+`read NAME` shows what stands on the screen of the session, also a text in its input. Text that looks like a secret is hidden.
 
 A cockpit that an agent opened does not count as yours, so your approvals do not work in it. When you run `steer` and no tab is open in it, STEER-IT ends it and starts your own. When tabs are open, STEER-IT names them and says what to do.
+
+#### Read the page and press a key
+
+`steer cockpit read` and `steer cockpit press KEY` work only in a cockpit that an agent started, and only while no terminal shows it. In your own cockpit both are refused, for everyone. The Orchestrator can run both. The Overseer can only read.
+
+`read` gives `screen`, which is the same as in `steer cockpit state`, and `lines`, the text of the page from top to bottom. Text that looks like a secret is hidden. `lines` is `null`, and `lines_missing` says why, while a box or a question is open, on the page of your tasks, beside a session in a tab, and on the screen of a Codex or Copilot session. The page shows the number of your open tasks and, at the session that asked, the words `a task for the person`, but not their text. The text of a permission request of Claude Code does not show in the list or the cards either, the same as in `steer needs --json`. A call that STEER-IT itself holds shows, the same as in `steer prompts --json`.
+
+`press` knows these keys. `steer cockpit keys` is the full list, and it decides: a key works only when its entry for the page that shows names `steer cockpit press KEY`.
+
+| Page | Key | What it does |
+| --- | --- | --- |
+| Sessions | `l`, `Space` | Opens the live screen of the selected Claude Code session, to read. In a large window, `Space` changes between cards and board and belongs to `steer cockpit show`. |
+| Live screen | `Esc`, `l`, `Space` | Closes the live screen. |
+| Goals | `Enter` | Opens the selected goal. |
+| Goals | `Up`, `Down`, `Home`, `End`, `Left`, `Right` | Moves in the list, or to the next project. |
+
+`press` never sends a key to a session and never answers a question. While a session waits for you, only the keys that close the live screen work. STEER-IT knows this from its last look at the sessions, so `l` can still open a screen on which a question has just appeared. That screen is only to read. `steer cockpit back` also works then. The rules of `choose` hold too: who may run it, the limit of 5 tries, and the 2 seconds after a change.
+
+The list `actions` of the state also names a `press` whose screen did not open, because its tab can be open now.
+
+Both print one line of JSON after the page is drawn: `version`, `action`, `screen`, `code`, `wait` and `reason`, and `press` also gives `key` and `changed`. After a refusal, `refused` is one of the words in [the table of JSON answers](#control-steer-it-from-a-program), and `next` is the command that helps or `only a person`. The exit code is 1 after a refusal.
+
+An agent cannot read these parts with a command, because they belong to you: the texts of your tasks and answers, a question in the cockpit, a session that stands beside the list, and the live screen of a Codex or Copilot session.
 
 ### Open a session
 

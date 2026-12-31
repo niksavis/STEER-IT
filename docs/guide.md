@@ -69,7 +69,7 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `F12` | From a session you type into, back to the list. Otherwise, switch between the cockpit and the last session shown |
 | `F6` | Go to the session that has waited longest, except the one you look at. It works from the list and from a tab. Pressed again, it goes on to the next one that waits. The key line names it only while another session waits |
 | `F9` `F10` | The previous or next tab. These keys do not reach the session: in a Codex tab, `F9` does not mute the voice |
-| `f` `F8` | Answer [the questions and tasks that sessions have for you](#tasks-for-you): open their list. The bottom line of the cockpit names `f` with their number. `F8` works from a tab too, so it does not reach the session: in a Codex tab, it does not turn the voice on or off |
+| `f` `F8` | Answer [the questions and tasks that sessions have for you](#tasks-for-you). On the front page, `[f] answer here` opens the question or the task that the red box shows. Without one there and on the selected session, it opens the list, and the bottom line names `f` with the number of tasks. `F8` works from a tab too, so it does not reach the session: in a Codex tab, it does not turn the voice on or off |
 | `Alt+1` to `Alt+4`, `Alt+0` | While [a question stands above a session](#a-question-above-its-session): answer it, or hide it. In the 3 seconds after the question went away, these keys do nothing. At every other time they go to the session. While [the end of the last answer](#a-question-in-the-last-answer) stands there, only `Alt+0` belongs to STEER-IT |
 | `F7` or the wheel | In a tab: show the earlier output. See [Scroll back and copy](#scroll-back-and-copy) |
 | `h` | Show or hide idle Codex helpers. A helper that has work or a question stays visible |
@@ -94,7 +94,11 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 
 A session can give you a task with [`steer ask`](usage.md#give-the-person-a-task). While one is open, the cockpit shows `FOR YOU` and the number of tasks above the key line. In a window of at least 120 columns and 40 rows, it shows up to 5 of them.
 
-Press `f`, or `F8` from a tab. The list has the open tasks of all sessions, also of sessions that do not run now. Under them, `SENT` holds your 5 newest answers that no session has read yet or that are from the last 24 hours. In a window of at least 100 columns, the selected task shows beside the list. When the session closes the task that you look at, no key answers another task until you select one.
+The red box at the top of the front page shows the open question of a session whole: its text, the reason and each option with its number. The note of a task that stays open and its record show there too. `recommended` stands behind the option that the session recommends. When several sessions wait, the box shows the question of the selected session, or else the one that waits longest. When no session waits for you, it shows a task to do with its commands. What has no room is counted, as in `2 more lines`. When a session waits with a prompt of its own tool, that prompt keeps its line in the box.
+
+Two presses answer: `f` opens this question, and its number chooses the option. On the front page, `1` to `9` only select a session. When the box shows no question and no task, `f` opens the task of the selected session.
+
+Press `f`, or `F8` from a tab. Without a question on the front page, the list opens. The list has the open tasks of all sessions, also of sessions that do not run now. Under them, `SENT` holds your 5 newest answers that no session has read yet or that are from the last 24 hours. In a window of at least 100 columns, the selected task shows beside the list. When the session closes the task that you look at, no key answers another task until you select one.
 
 | Key | What it does |
 | --- | --- |
