@@ -3,7 +3,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from steer_it import bring_kept, cockpit, person_answer, person_box, person_give, team
+from steer_it import bring_kept, cockpit, front_task, person_answer, person_box, person_give, team
 from steer_it.cockpit import BOLD, GREY, NEEDS_YOU, RUNS, SELECTED_LINE, Bar, Line, Row, View, clip, width_of
 from steer_it.goal_form import Field
 from steer_it.needs import age, visible
@@ -100,6 +100,7 @@ class Tasks:
         self._read_to: tuple[str, int, int] = ("", 0, 0)
         self._read_at: tuple[str, float] = ("", 0.0)
         self._marked: tuple[str, int] = ("", 0)
+        self.behind = False
 
     def refresh(self) -> None:
         if (stamp := person_box.stamp()) == self._stamp:
@@ -157,6 +158,10 @@ class Tasks:
         unseen = row is None and (view.failed or not all(one.session.id for one in same))
         name = "earlier question" if task.key == NO_SESSION else team.called(row) if row else f"{TOOLS.get(tool, tool)}{'' if unseen else ' (closed)'}"
         return Asker(visible(name), tool, row, unseen)
+
+    def given(self, view: View) -> tuple[cockpit.Given, ...]:
+        askers = [(task, self.asker(task, view)) for task in self.asked]
+        return tuple(cockpit.Given(task, asker.row.key if asker.row else None, asker.name) for task, asker in askers)
 
     def typed(self) -> dict[str, object]:
         drafts = [[*one, field.text, field.at, self._meant.get(one, "")] for one, field in self.drafts.items()]
@@ -476,6 +481,8 @@ class Tasks:
         self._read_to, self._read_at, self._marked = ("", 0, 0), ("", 0.0), ("", 0)
 
     def _shown(self, task: Task, width: int, first: int, last: int, end: int) -> None:
+        if self.behind:
+            return
         digest, self._wide, self.away = _digest(task), width, False
         if self._read_at[0] == digest or width < NARROWEST:
             return
@@ -639,9 +646,9 @@ class Tasks:
     def above_the_keys(self, view: View, now: float, columns: int, rows: int) -> list[Line]:
         if not self.asked:
             return []
-        way, count = f"[{KEY}] open", f" FOR YOU {len(self.asked)}"
+        way, count = f"[{KEY}] {front_task.HERE if front_task.answers_here(view) else 'open'}", f" FOR YOU {len(self.asked)}"
         if columns < LEAST_FRAME[0] or rows < LEAST_FRAME[1]:
-            first = self.asked[0]
+            first = front_task.meant(view) or self.asked[0]
             words = f"{self.asker(first, view).name} {_verb(first)}: {visible(first.text)}"
             return [_clickable(laid(columns, [(0, count, NEEDS_YOU), (len(count) + 3, clip(words, columns - len(count) - len(way) - 6), ""), (columns - len(way) - 1, way, BOLD)]), way)]
         shown = self.asked[:MOST_ROWS]
@@ -721,15 +728,7 @@ def _quoted(text: str, width: int, style: str = "") -> list[Line]:
 
 
 def _command(command: str, width: int) -> list[Line]:
-    room, words = max(width - 4, 1), visible(command)
-    parts = []
-    while words:
-        part = words[:room]
-        while width_of(part) > room and len(part) > 1:
-            part = part[:-1]
-        parts.append(part)
-        words = words[len(part) :]
-    return [Line(f"  {'$' if number == 0 else ' '} {part}", BOLD) for number, part in enumerate(parts)]
+    return [Line(f"  {'$' if number == 0 else ' '} {part}", BOLD) for number, part in enumerate(front_task.parts_of(command, max(width - 4, 1)))]
 
 
 def _choice(number: int, option: str, good: bool, marked: bool, width: int) -> list[Line]:

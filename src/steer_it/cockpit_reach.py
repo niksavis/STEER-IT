@@ -10,6 +10,7 @@ from steer_it import caller, cockpit_rules, cockpit_words, engine
 from steer_it.cockpit_peer import Peer
 
 LONGEST = 65536
+LONGEST_ANSWER = 1 << 20
 MOST = 10_000
 TOOLS = ("claude", "codex", "copilot")
 PAGES = ("cards", "board", "list", "tasks", "goals", "screen", "docked", "beside")
@@ -61,7 +62,7 @@ def _in_own_tabs(peer: Peer) -> bool:
 def _line(connection: socket.socket, until: float) -> bytes:
     found = b""
     while not found.endswith(b"\n"):
-        if (left := until - time.monotonic()) <= 0 or len(found) > LONGEST:
+        if (left := until - time.monotonic()) <= 0 or len(found) > LONGEST_ANSWER:
             raise TimeoutError("no whole answer")
         connection.settimeout(left)
         if not (part := connection.recv(LONGEST)):
@@ -95,6 +96,10 @@ def screen(found: object) -> dict | None:
         and isinstance(at, float)
     )
     return found if known else None
+
+
+def lines(found: object) -> list[str] | None:
+    return found if isinstance(found, list) and len(found) <= MOST and all(isinstance(line, str) and line.isprintable() for line in found) else None
 
 
 def chosen(found: object) -> dict | None:

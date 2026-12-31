@@ -12,7 +12,7 @@ LEAST_ROOM = 54
 NOTHING, HELD_BACK = ". Your key did nothing", ". Key held back"
 DID = {"open": "opened the tab", "close": "closed the tab", "send": "sent a text to"}
 
-Planned = Callable[[dict], cockpit_turn.Turn | str | None]
+Planned = Callable[[dict], cockpit_turn.Turn | Refusal | str | None]
 
 
 class Chosen(NamedTuple):
@@ -67,14 +67,18 @@ class Acting:
 
     def take(self, view: cockpit.View, place: Callable[[], Place], planned: Planned) -> None:
         if (asked := self.actions.take()) is not None and (refusal := self._starts(asked, view, place, planned)) is not None:
-            self.actions.done({"code": refusal.code, "wait": refusal.wait})
+            self.actions.done({"code": refusal.code, "wait": refusal.wait, **({"row": refusal.row} if refusal.row else {})})
 
     def _starts(self, asked: Asked, view: cockpit.View, place: Callable[[], Place], planned: Planned) -> Refusal | None:
-        if refusal := self.rules.busy(place(), self.clock(), asked.action["op"] == cockpit_turn.LOAD):
+        op, here = asked.action["op"], place()
+        pressed = _change(asked, view, planned) if op == cockpit_turn.PRESS else None
+        if isinstance(pressed, str | Refusal):
+            return Refusal(pressed) if isinstance(pressed, str) else pressed
+        if refusal := self.rules.busy(here if op == cockpit_turn.PRESS else here._replace(box=here.box or here.reads), self.clock(), op == cockpit_turn.LOAD):
             return refusal
-        step = _choice(asked, view) if asked.action["op"] == cockpit_state.CHOOSE else _change(asked, view, planned)
-        if isinstance(step, str):
-            return Refusal(step)
+        step = pressed if op == cockpit_turn.PRESS else _choice(asked, view) if op == cockpit_state.CHOOSE else _change(asked, view, planned)
+        if isinstance(step, str | Refusal):
+            return Refusal(step) if isinstance(step, str) else step
         if not asked.still_waits():
             return Refusal(GONE)
         if select.select([sys.stdin], [], [], 0)[0]:
@@ -87,8 +91,11 @@ class Acting:
             cockpit_log.keep(step.about)
         except OSError:
             return Refusal(words.LOG)
-        step.run()
-        if asked.action["op"] in (cockpit_turn.SHOW, cockpit_turn.BACK):
+        try:
+            step.run()
+        except cockpit_turn.NotDone as error:
+            return Refusal(str(error))
+        if op in (cockpit_turn.SHOW, cockpit_turn.BACK):
             self.own_goals = asked.action.get("page") == cockpit_turn.GOALS
         self.rules.changed(step.shown)
         self.chosen, self.turned = step.chosen, None if step.chosen else True
@@ -121,8 +128,8 @@ def _choice(asked: Asked, view: cockpit.View) -> Step | str:
     return Step(about, Shown(asked.who, name, time.strftime("%H:%M")), lambda: view.choose(row.number), Chosen(row.key, told))
 
 
-def _change(asked: Asked, view: cockpit.View, planned: Planned) -> Step | str | None:
-    if asked.action["op"] != cockpit_turn.BACK and any(row.waits for row in [*view.rows, *view.hidden]):
+def _change(asked: Asked, view: cockpit.View, planned: Planned) -> Step | Refusal | str | None:
+    if asked.action["op"] not in (cockpit_turn.BACK, cockpit_turn.PRESS) and any(row.waits for row in [*view.rows, *view.hidden]):
         return words.HELD
     turn = planned(asked.action)
     return Step({"action": asked.action["op"], "who": asked.who, "value": turn.value}, Shown(asked.who, "", time.strftime("%H:%M"), turn.says), turn.run) if isinstance(turn, cockpit_turn.Turn) else turn

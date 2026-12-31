@@ -122,6 +122,7 @@ BRANCHES = {
     ("cockpit_rules.Rules.key", "now - self.drawn_at < HOLD_BACK_FOR / return key in STILL_WORK"): "front-page quit",
     ("cockpit_rules.Rules.key", "now - self.drawn_at < HOLD_BACK_FOR / self.held_back = self.held_back or key not in STILL_WORK"): "front-page quit",
     ("watch._watch", "key in (person_page.KEY, cockpit.FOR_YOU)"): "tasks-open goals-others tab-tasks",
+    ("watch._watch", "key in (person_page.KEY, cockpit.FOR_YOU) / key == cockpit.FOR_YOU"): "tasks-open goals-others tab-tasks",
     ("watch._watch", "tasks.open / key == DOCK_KEY"): "tasks-session task-session",
     ("watch._watch", "tasks.open / key not in (mouse.KEY, team.ALL_KEYS, 'q')"): "tasks-others task-others",
     ("watch._watch", "above.on / key == cockpit.FOR_YOU and starter.mode"): "above-open",
@@ -421,7 +422,8 @@ class TestTheTable(unittest.TestCase):
         for row in controls.ACTIONS:
             with self.subTest(row.name):
                 self.assertIn(row.state, controls.STATES)
-                self.assertTrue(row.command.startswith("steer ") or row.command in (controls.MISSING, controls.PERSON, controls.NOT_NEEDED, controls.SAME))
+                self.assertTrue(row.command.startswith("steer ") or row.command in (controls.PERSON, controls.NOT_NEEDED, controls.SAME))
+                self.assertNotIn("missing", (row.command, *row.part))
 
     def test_a_key_with_two_meanings_in_one_state_says_when_each_is_true(self):
         meanings: dict[tuple[str, str], list[controls.Action]] = {}
@@ -447,6 +449,8 @@ class TestTheTable(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("  Space: change between the cards and the board\n    when: the cards or the board show", told)
         self.assertEqual(told.count("    command: "), len(controls.ACTIONS))
+        self.assertEqual(told.count("    why: "), sum(bool(row.why) for row in controls.ACTIONS))
+        self.assertNotIn("missing", told)
         code, told = printed("cockpit", "keys", "--json")
         self.assertEqual(code, 0)
         self.assertEqual([one["name"] for one in json.loads(told)["actions"]], [row.name for row in controls.ACTIONS])

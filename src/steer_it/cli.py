@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, clean, cockpit_change, cockpit_choose, cockpit_state, cockpit_tab, cockpit_turn, consent, control, controls, coordinator, decision, doctor, engine, facts, goal_propose, goal_set, goal_start, goals, guard, health, home, hook, idle, json_answer, keepalive, kept_tabs, ledger, lessons, mail_command, memory, memory_about, memory_entries, migration, move, needs, note_command, overseer, own_tab, pace, pace_report, prompts, question, ready, report, restart, room, room_command, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
+from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, clean, cockpit_change, cockpit_choose, cockpit_page, cockpit_print, cockpit_state, cockpit_tab, cockpit_turn, consent, control, controls, coordinator, decision, doctor, engine, facts, goal_propose, goal_set, goal_start, goals, guard, health, home, hook, idle, json_answer, keepalive, kept_tabs, ledger, lessons, mail_command, memory, memory_about, memory_entries, migration, move, needs, note_command, overseer, own_tab, pace, pace_report, prompts, question, ready, report, restart, room, room_command, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -75,12 +75,17 @@ def main() -> int:
     command.set_defaults(run=cockpit_change.run, action=cockpit_turn.BACK)
     command = of_cockpit.add_parser(cockpit_turn.LOAD, help="load the installed version of STEER-IT in the open cockpit, as the key c does: the tabs, the sessions, the selected session and the text of the answers stay, and when the new version does not start, the cockpit before it is back and says why. Only a person in a terminal and the Orchestrator that STEER-IT started can do it, not while the person uses the cockpit or a session waits on a permission or a choice, and the cockpit shows who did it. Prints one JSON line; changed is false when no newer version is installed")
     command.set_defaults(run=cockpit_change.run, action=cockpit_turn.LOAD)
+    command = of_cockpit.add_parser(cockpit_turn.PRESS, help="press one key in an open cockpit that an agent opened and that no terminal shows; a cockpit of a person refuses it. It presses only the keys that steer cockpit keys lists with this command for the page that shows, and never while a session waits, except to close the screen of a session. It answers no question and types into no session. Only a person in a terminal and the Orchestrator that STEER-IT started can do it. Prints one JSON line with the screen of steer cockpit state after the drawing; after a refusal, next names the command that helps")
+    command.set_defaults(run=cockpit_page.press)
+    command.add_argument("key", metavar="KEY", help=f"the name of the key: {', '.join(cockpit_turn.VALUES[cockpit_turn.PRESS])}")
     command = of_cockpit.add_parser("open", help="without a name: start the cockpit with its tabs, without a terminal. With the name of a running background session of Claude Code: open it in a tab, behind the page that shows. Only a person in a terminal and the Orchestrator that STEER-IT started can do it. Prints one JSON line")
     command.set_defaults(run=cockpit_tab.open_)
     command.add_argument("name", nargs="?", help="the name of the session")
-    command = of_cockpit.add_parser("read", help="print as JSON the lines that the tab of a session shows now, without secrets, and if its input is free. For a person in a terminal and for the Orchestrator or the Overseer that STEER-IT started; it only reads")
-    command.set_defaults(run=cockpit_tab.read)
-    command.add_argument("name", help="the name of the session")
+    command = of_cockpit.add_parser("read", help="without a name: print as JSON the lines and the state of the page that the open cockpit shows, when an agent opened it and no terminal shows it. With a name: print the lines that the tab of a session shows now, and if its input is free. Without secrets. For a person in a terminal and for the Orchestrator or the Overseer that STEER-IT started; it only reads")
+    command.set_defaults(run=cockpit_page.read)
+    command.add_argument("name", nargs="?", help="the name of the session")
+    command.add_argument("--page", help=f"print this page, drawn new from the same sources, in place of the page that shows: {', '.join(cockpit_print.LEAST)}. The open cockpit is not asked and does not change, so it also works beside the cockpit of a person. Needs --size")
+    command.add_argument("--size", metavar="COLUMNSxROWS", help=f"the size of this page; {cockpit_print.TAKES}")
     command = of_cockpit.add_parser("send", help="type one line into the tab of an idle session and press Enter. Refused at a question or a permission prompt, while the input holds text, and while the person has the tab in front. Only a person in a terminal and the Orchestrator that STEER-IT started can do it; the text of the Orchestrator says who wrote it. Prints one JSON line")
     command.set_defaults(run=cockpit_tab.send)
     command.add_argument("name", help="the name of the session")
@@ -88,7 +93,7 @@ def main() -> int:
     command = of_cockpit.add_parser("close", help="with a name: close the tab of a session; the session runs on. Without a name: end a cockpit that an agent opened, when no tab is open and no terminal shows it. Only a person in a terminal and the Orchestrator that STEER-IT started can do it. Prints one JSON line")
     command.set_defaults(run=cockpit_tab.close)
     command.add_argument("name", nargs="?", help="the name of the session")
-    command = of_cockpit.add_parser("keys", help="print each key and action of the cockpit, with the state in which it is true and with its command; missing: no command does it yet; it only reads")
+    command = of_cockpit.add_parser("keys", help="print each key and action of the cockpit, with the state in which it is true and with its command, or with the reason why only a person does it; it only reads")
     command.set_defaults(run=controls.run)
     command.add_argument("--json", dest="as_json", action="store_true", help="print the table as JSON for another program")
     command = commands.add_parser("activity", help="on: let STEER-IT read the session files of the agents on this machine to show what each does; all: also show its last answer, its last calls and the command that waits; off: stop it")

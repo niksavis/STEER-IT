@@ -325,9 +325,7 @@ class InTheCockpit(Started):
         self._press("Down")
         wait_until(lambda: self.chosen() == "lime", "a session to be selected")
         self._press("f")
-        self.sees("FOR YOU: 1")
-        self._press("Enter")
-        self.sees("[Enter] write")
+        self.sees("PLUM ASKS YOU", "[Enter] write")
         self._press("c")
         wait_until(lambda: "[Enter] write" not in self.screen(), "the box for the answer")
         self._press("the apple tree")
@@ -356,9 +354,7 @@ class InTheCockpit(Started):
         wait_until(lambda: self.chosen() == "lime", "the same session to be selected")
         self.assertTrue(self.hosting.attached())
         self._press("f")
-        self.sees("FOR YOU: 1")
-        self._press("Enter")
-        self.sees("the apple tree")
+        self.sees("PLUM ASKS YOU", "the apple tree")
         self.assertFalse(list(self.hosting.folder.glob(cockpit_load.NAME)))
 
     def test_the_old_version_is_back_with_the_typed_answer_when_the_new_one_does_not_start(self):
@@ -385,9 +381,7 @@ class InTheCockpit(Started):
         self._press("Escape")
         self.sees("[c] load it", "[?] all keys")
         self._press("f")
-        self.sees("FOR YOU: 1")
-        self._press("Enter")
-        self.sees("the apple tree")
+        self.sees("PLUM ASKS YOU", "the apple tree")
 
     def tool(self, name: str) -> str:
         program = self.root / "lead" / name
@@ -434,7 +428,7 @@ class InTheCockpit(Started):
         self.sees("STEER-IT 0.0.25 is installed")
         found = self.loads()
         self.assertEqual((found["code"], found["changed"], found["runs"], self.hosting.cockpit()), (words.OLD_AGAIN, False, "0.0.24", old))
-        self.sees("still runs 0.0.24", "it ended right after", "lime")
+        self.sees("still runs 0.0.24: it ended", "right after it took this place", "lime")
 
     def test_the_command_loads_behind_a_tab_that_rests_and_the_tab_keeps_the_keyboard_and_its_text(self):
         old = self.begins(RESTS)

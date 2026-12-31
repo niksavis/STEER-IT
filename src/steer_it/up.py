@@ -88,7 +88,7 @@ def _open(entry: dict[str, str], running: set[str], tabs: up_tab.Tabs | None = N
         return False
     task = {option: entry[option] for option in TASK if option in entry}
     with contextlib.chdir(entry["folder"]):
-        if control.start(name, tool, access, **({"tabs": tabs} if tabs else {}), **task):
+        if control.start(name, tool, access, **({"tabs": tabs} if tabs else {"needs_herdr": True}), **task):
             raise SourceError(f"{tool} refused the start.")
     return False
 

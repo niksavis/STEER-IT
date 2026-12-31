@@ -12,13 +12,15 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from steer_it import beside, caller, cockpit, cockpit_log, cockpit_reach, cockpit_tab, cockpit_turn, cockpit_words, engine, needs, privacy, role_holder, up_tab
+from steer_it import beside, caller, cockpit, cockpit_log, cockpit_reach, cockpit_tab, cockpit_turn, cockpit_words, delivery, engine, needs, privacy, role_holder, tab_screen, up_tab
 from steer_it.cockpit_peer import Peer
 from steer_it.cockpit_rules import Asked, HandOver, Limits, Refusal
 from steer_it.session import Session, SourceError
 
 MESSAGE = {"op": "state"}
 LINE = json.dumps(MESSAGE).encode("ascii") + b"\n"
+READ = {"op": "read"}
+READ_LINE = json.dumps(READ).encode("ascii") + b"\n"
 CHOOSE = "choose"
 LONGEST = 4096
 READ_WITHIN = 1.0
@@ -31,6 +33,7 @@ class Latest(NamedTuple):
     at: float
     screen: dict
     sessions: list[dict]
+    lines: list[str] | None = None
 
 
 def run() -> int:
@@ -54,6 +57,10 @@ def _asked() -> tuple[dict | None, str | None]:
     if code in cockpit_words.REFUSED:
         raise SourceError(cockpit_words.WORDS[code])
     return None, cockpit_words.WORDS[code]
+
+
+def without_secrets(lines: list[str]) -> list[str]:
+    return [delivery.COLOR.sub("", each).rstrip() for each in tab_screen.safe("\n".join(lines))]
 
 
 def picture(view: cockpit.View, page: str, box: str | None, mouse: bool, columns: int, rows: int, part: dict | None = None, for_you: int = 0) -> dict:
@@ -108,6 +115,7 @@ class Listener:
         self.lock: int | None = None
         self.closed = False
         self.wake: Callable[[], object] = lambda: None
+        self.shut: Callable[[], str] = lambda: cockpit_words.PERSONS
         self.actions = HandOver(lambda: self.wake())
         self.limits = Limits()
         self.slots = threading.BoundedSemaphore(WAITING)
@@ -129,8 +137,8 @@ class Listener:
         self.server.listen(WAITING)
         threading.Thread(target=self._serve, args=(self.server,), daemon=True).start()
 
-    def publish(self, screen: dict, sessions: list[Session]) -> None:
-        self.latest = Latest(time.monotonic(), screen, [{"sessionId": one.id, "pid": one.pid} for one in sessions if one.tool == caller.CLAUDE and one.id and one.pid])
+    def publish(self, screen: dict, sessions: list[Session], lines: list[str] | None = None) -> None:
+        self.latest = Latest(time.monotonic(), screen, [{"sessionId": one.id, "pid": one.pid} for one in sessions if one.tool == caller.CLAUDE and one.id and one.pid], lines)
 
     def close(self) -> None:
         self.closed = True
@@ -180,8 +188,8 @@ class Listener:
         if peer.user != os.getuid():
             return {"code": cockpit_words.OTHER_USER}
         line = _line(connection)
-        asked = None if line == LINE else action(line)
-        if asked is None and line != LINE:
+        asked = None if line in (LINE, READ_LINE) else action(line)
+        if asked is None and line not in (LINE, READ_LINE):
             return {"code": cockpit_words.NOT_KNOWN}
         if peer.began is None or peer.began > accepted:
             return {"code": cockpit_words.LEFT}
@@ -200,7 +208,11 @@ class Listener:
             return self._act(Asked(asked, cockpit_log.PERSON if who.person else cockpit_log.LEAD, lambda: _still_waits(peer, connection)), who.process)
         if latest is None or time.monotonic() - latest.at > FRESH_FOR:
             return {"code": cockpit_words.STILL}
-        return {"screen": latest.screen}
+        if line == LINE:
+            return {"screen": latest.screen}
+        if code := self.shut():
+            return {"code": code}
+        return {"screen": latest.screen, "lines": None if latest.lines is None else without_secrets(latest.lines)}
 
     def _act(self, asked: Asked, process: tuple[int, int] | None) -> dict:
         answer = self.limits.refuses(process, time.monotonic()) or self.actions.ask(asked)

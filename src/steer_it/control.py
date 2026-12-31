@@ -26,6 +26,11 @@ OPENS = "opens in a tab of STEER-IT."
 HAS_A_TAB = "has a tab of STEER-IT already."
 FIRST_MESSAGES = "first-messages"
 FIRST_MESSAGE_KEPT = 3600
+NEEDS_A_TAB = "{tool} needs a tab of STEER-IT or a terminal, and none is open here."
+ASK_THE_PERSON = "Ask the person to run in a terminal: {command}"
+TAKEN = "Nothing was started. Give the new session another name"
+LOOK_FIRST = "Look first if STEER-IT shows a new tab for it. Only when it does not, go on."
+HERE_INSTEAD = "To open it in this window, run the same command again with --here"
 CODEX_DROPS = "Codex drops the first message if you go back at its question about folder trust."
 A_PERSON, REASON = "a person", 200
 TRACKER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -33,7 +38,7 @@ TRACKER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 def start(
     name: str | None, tool: str | None, sandbox: str | None, here: bool = False, ends_worktree: bool = False, effort: str | None = None, save: bool = False,
-    unsaved: bool = False, tabs: up_tab.Tabs | None = None, **task: str | None,
+    unsaved: bool = False, tabs: up_tab.Tabs | None = None, needs_herdr: bool = False, **task: str | None,
 ) -> int:
     hosted, in_cockpit = engine.leave_hosted(), engine.leave_cockpit()
     kept = began = None
@@ -70,7 +75,9 @@ def start(
         if tabs is not None:
             return _refusable(_start_in_own_tab, tabs, str(name), tool, sandbox, task)
         if herdr.inside() and not here and not hosted:
-            return _refusable(_start_in_tab, name, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began)
+            if needs_herdr:
+                return _refusable(_start_in_tab, name, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began)
+            return _refusable(_start_in_herdr, name, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began, unsaved=unsaved)
         own = None if given is None and tool == "codex" else name
         return _refusable(_start_hosted if hosted else _start, own, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began)
     finally:
@@ -353,37 +360,82 @@ def _start_hosted(
         _action(tool, "attach")(str(name), sandbox)
 
 
+def _start_in_herdr(
+    name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None,
+    *, in_cockpit: bool = False, began: Callable[[], None] | None = None, unsaved: bool = False,
+) -> None:
+    ask = _ask_the_person(name, tool, sandbox, task, folder, unsaved)
+    instead = ask if _agent_without_a_terminal() else HERE_INSTEAD
+    try:
+        _start_in_tab(name, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began, instead=instead)
+    except herdr.Closed:
+        if any(variable in os.environ for variable in tracker.AGENTS) and (tabs := up_tab.of_steer_it(without_herdr=True)[0]) is not None:
+            _start_in_own_tab(tabs, name or tool, tool, sandbox, task, folder, instead=instead)
+            json_answer.found(name, None)
+            return
+        if _agent_without_a_terminal():
+            raise SourceError(f"{NEEDS_A_TAB.format(tool=tool)} {ask}") from None
+        json_answer.opens_here()
+        _start(None if tool == "codex" else name, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began)
+
+
 def _start_in_tab(
     name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None,
-    *, in_cockpit: bool = False, began: Callable[[], None] | None = None,
+    *, in_cockpit: bool = False, began: Callable[[], None] | None = None, instead: str = "",
 ) -> None:
     if tool not in NEED_WINDOW:
         _start(name, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began)
         try:
             herdr.open_tab(str(name), tool, _program(), "attach", str(name))
+        except herdr.Closed:
+            return
         except SourceError as error:
-            print(f"steer: {name} runs, but its Herdr tab did not open: {error}", file=sys.stderr)
+            print(f"steer: {name} runs, but its Herdr tab did not open: {str(error).rstrip('.')}. Open it: steer attach {shlex.quote(str(name))}", file=sys.stderr)
         return
     given, argv = _for_a_tab(name, tool, sandbox, task, "--here")
     argv += [*(["--ends-worktree"] if folder else []), *(["--save"] if began else _unsaved(given))]
     mark = ["env", f"{engine.FROM_COCKPIT}=1"] if in_cockpit else []
     try:
         herdr.open_tab(name or tool, tool, *mark, *argv)
-    except BaseException:
+    except BaseException as error:
         _end_kept(given.get("prompt"))
+        if instead and isinstance(error, SourceError) and not isinstance(error, herdr.Closed):
+            raise SourceError(f"{str(error).rstrip('.')}. {instead}") from None
         raise
     json_answer.found(name, None)
     print(" ".join([f"{name or tool} opens in a new Herdr tab.", *(["It saves the choices when the session begins."] if began else []), *_hints(tool, given)]))
 
 
-def _start_in_own_tab(tabs: up_tab.Tabs, name: str, tool: str, sandbox: str | None, task: dict[str, str | None]) -> None:
+def _agent_without_a_terminal() -> bool:
+    return any(variable in os.environ for variable in tracker.AGENTS) and not (sys.stdin.isatty() and sys.stdout.isatty())
+
+
+def _ask_the_person(name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None, unsaved: bool) -> str:
+    given = {option: value for option, value in task.items() if value}
+    if "prompt" in given:
+        given["prompt"] = os.path.abspath(given["prompt"])
+        if os.path.dirname(given["prompt"]) == os.path.abspath(state_folder() / FIRST_MESSAGES):
+            del given["prompt"]
+    argv = _start_words("steer", name, tool, given, sandbox)
+    return ASK_THE_PERSON.format(command=f"cd {shlex.quote(os.getcwd())} && {shlex.join([*argv, *(['--ends-worktree'] if folder else []), *(['--unsaved'] if unsaved else [])])}")
+
+
+def _start_in_own_tab(
+    tabs: up_tab.Tabs, name: str, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None, *, instead: str = "",
+) -> None:
     given, argv = _for_a_tab(name, tool, sandbox, task)
     opened = False
     try:
-        opened = tabs.start(name, tool, [*argv, *_unsaved(given)], approves=tool == "codex" and sandbox != FULL_ACCESS)
+        opened = tabs.start(name, tool, [*argv, *(["--ends-worktree"] if folder else []), *_unsaved(given)], approves=tool == "codex" and sandbox != FULL_ACCESS, by_hand=bool(instead))
+    except SourceError as error:
+        if instead:
+            raise SourceError(f"{str(error).rstrip('.')}. {LOOK_FIRST} {instead}") from None
+        raise
     finally:
         if not opened:
             _end_kept(given.get("prompt"))
+    if instead and not opened:
+        raise SourceError(f"{name} {HAS_A_TAB} {TAKEN}")
     print(" ".join([f"{name} {OPENS}", *_hints(tool, given)]) if opened else f"{name} {HAS_A_TAB}")
 
 
@@ -395,9 +447,13 @@ def _for_a_tab(name: str | None, tool: str, sandbox: str | None, task: dict[str,
     given = dict(task)
     if given.get("prompt"):
         given["prompt"] = _keep_for_the_tab(str(given["prompt"]))
+    return given, _start_words(_program(), name, tool, given, sandbox, *where)
+
+
+def _start_words(program: str, name: str | None, tool: str, given: dict[str, str | None], sandbox: str | None, *where: str) -> list[str]:
     options = [f"--{option}={value}" for option, value in given.items() if value]
     named = [name] if name and tool != "codex" else []
-    return given, [_program(), "start", *named, "--tool", tool, *where, *options, *_access_options(sandbox)]
+    return [program, "start", *named, "--tool", tool, *where, *options, *_access_options(sandbox)]
 
 
 def _unsaved(given: dict[str, str | None]) -> list[str]:

@@ -5,6 +5,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -103,6 +104,7 @@ class Opener:
         self.unread = False
         self.kept: kept_tabs.Tabs | None = None
         self.keeps = False
+        self.by_agent = False
 
     def come_back(self) -> None:
         if self.hosting is not None:
@@ -334,7 +336,10 @@ class Opener:
         if hosting is None or window is None:
             return None
         try:
-            return hosting.capture(window.handle, columns, rows)
+            if not self.by_agent:
+                return hosting.capture(window.handle, columns, rows)
+            whole = tab_screen.safe("\n".join(hosting.capture(window.handle, sys.maxsize, sys.maxsize)))
+            return cells.bottom(whole, columns, rows, cells.coloured())
         except (engine.EngineError, OSError, subprocess.SubprocessError):
             return None
 
@@ -404,10 +409,13 @@ class Opener:
             return f"{name} did not dock: {error}"
         return ""
 
-    def attend(self, session: Session) -> str:
+    def opens(self, session: Session) -> bool:
         way, window = self.way(session), self._window(session)
-        command = _command(session)
-        if self.hosting is None or way is None or not way.hosted or not command or (window is not None and not window.ended):
+        return self.hosting is not None and way is not None and way.hosted and bool(_command(session)) and (window is None or window.ended)
+
+    def attend(self, session: Session) -> str:
+        window, command = self._window(session), _command(session)
+        if self.hosting is None or not self.opens(session):
             return ""
         try:
             if window is not None:

@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from steer_it import attention, away, board, cockpit, frames, listing, live, lower, packing, signs, spotlight, stage, team
-from steer_it.cockpit import ASKED, BOLD, GREY, GUESSED, SELECTED_LINE, STATES, Line, Screen, View, asked, clip, width_of
+from steer_it.cockpit import ASKED, BOLD, GREY, GUESSED, SELECTED_LINE, STATES, Bar, Line, Screen, View, asked, clip, width_of
 from steer_it.frames import HOT, Piece, laid
 from steer_it.guess import MAY_ASK
 from steer_it.mouse import letter_at
@@ -14,7 +14,16 @@ from steer_it.session import Group
 CALL, CALL_EDGE, FAINT, STRONG = "1;38;5;209", "38;5;209", "38;5;238", "1;39"
 LEAST, LOWEST, BOXES = 4, 8, 6
 LEAST_WORDS = 30
+LEAST_ROWS = 18
+ASIDE, ABOVE, INSIDE, WIDEST = 8, 4, 5, 84
 
+
+@dataclass(frozen=True)
+class Popup:
+    about: str
+    body: tuple[tuple[str, str], ...]
+    keys: Bar
+    click: bool = False
 
 
 @dataclass(frozen=True)
@@ -28,9 +37,12 @@ class Opened:
     mode: str = stage.LIST
     least: int = 0
     needs: Callable[[int], int] = lambda width: 0
+    popup: Popup | None = None
 
 
-def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bottom: list[Line], past: live.Feed | None = None, note: str = "", opened: Opened | None = None) -> Screen:
+def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bottom: list[Line], past: live.Feed | None = None, note: str = "", opened: Opened | None = None, over: Opened | None = None) -> Screen:
+    if over is not None:
+        return _over(draw(view, notes, now, columns, rows, bottom, past, note, opened), over, view, columns, rows)
     feed = past or live.Feed(now)
     view.scroll.drawn = False
     apart = away.lines(view, columns, rows)
@@ -52,7 +64,57 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
 
 
 def fits(columns: int, rows: int) -> bool:
-    return columns >= team.SIDE_BY_SIDE and rows >= 18
+    return columns >= team.SIDE_BY_SIDE and rows >= LEAST_ROWS
+
+
+def pops(opened: Opened, columns: int, rows: int, begins: str = "") -> bool:
+    lines = _inside(opened, columns, rows) if fits(columns, rows) else None
+    return lines is not None and any(begins in line.text for line in lines)
+
+
+def _inside(opened: Opened, columns: int, rows: int) -> list[Line] | None:
+    if (popup := opened.popup) is None:
+        return None
+    lines: list[Line] = []
+    room = min(columns - ASIDE - INSIDE, WIDEST)
+    for text, style in popup.body:
+        told = team.wrapped(text, room, rows, style) if text else [Line("")]
+        if visible(text).split() != " ".join(line.text for line in told).split():
+            return None
+        lines += told
+    head = [opened.title, *([popup.about] if popup.about else [])]
+    edges = (sum(width_of(text) + 2 for text in head), sum(width_of(key) + width_of(words) + 5 for key, words in popup.keys))
+    return lines if len(lines) + 2 <= rows - ABOVE and max(edges) <= columns - ASIDE - INSIDE else None
+
+
+def _over(page: Screen, over: Opened, view: View, columns: int, rows: int) -> Screen:
+    popup, lines = over.popup, _inside(over, columns, rows)
+    if popup is None or lines is None:
+        return page
+    view.covered = True
+    canvas = frames.Canvas(columns, rows, frames.WARM)
+    for place, line in enumerate(page.lines[:rows]):
+        marks = tuple((start, end, frames.NEED_BEHIND) for start, end, style in line.marks if frames.NEED in style)
+        canvas.put(place, 0, Line(line.text, frames.BEHIND, marks))
+    head = [(over.title.upper(), frames.strong(frames.PICK)), *([(popup.about, frames.strong(frames.WHITE))] if popup.about else [])]
+    airy = 2 * (len(lines) + 4 <= rows - ABOVE)
+    edges = (sum(width_of(text) + 2 for text, _ in head), sum(width_of(key) + width_of(words) + 5 for key, words in popup.keys))
+    wide, high = max(*edges, *(width_of(line.text) for line in lines)) + INSIDE, len(lines) + 2 + airy
+    left, top = (columns - wide) // 2, (rows - high) // 2
+    right, bottom = left + wide - 1, top + high - 1
+    canvas.clear(top, bottom, left - 1, right + 1)
+    canvas.box(left, top, right, bottom)
+    canvas.title(top, left, right, head)
+    for place, line in enumerate(lines, top + 1 + airy // 2):
+        canvas.put(place, left + INSIDE // 2, line)
+    at = left + 2
+    for key, words in popup.keys:
+        canvas.put(bottom, at, " " * (width_of(key) + 4))
+        end = canvas.cap(bottom, at + 1, key, words)
+        if popup.click:
+            canvas.key(bottom, at + 1, end, key)
+        at = canvas.put(bottom, end, " ")
+    return Screen(canvas.lines(), [], page=page.page)
 
 
 def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: Opened | None) -> Screen:

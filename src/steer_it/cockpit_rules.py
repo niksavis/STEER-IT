@@ -19,6 +19,7 @@ KEY, BOX, DOCKED, SMALL, KEYBOARD, ANOTHER, LIMIT, LATE, GONE, UNSURE, TAB = "ke
 class Refusal(NamedTuple):
     code: str
     wait: int | None = None
+    row: str = ""
 
 
 class Place(NamedTuple):
@@ -27,6 +28,7 @@ class Place(NamedTuple):
     small: bool = False
     keyboard_here: bool | None = True
     tab_rests: float | None = None
+    reads: bool = False
 
 
 class Shown(NamedTuple):
