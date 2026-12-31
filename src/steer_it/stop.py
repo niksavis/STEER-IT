@@ -2,7 +2,7 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steer_it import goal, order, pace
+from steer_it import goal, order, pace, pace_report, pace_rule
 from steer_it.session import SourceError
 
 RUN_PACE = "run steer pace"
@@ -31,13 +31,12 @@ def line(moment: int | None = None) -> tuple[str, bool]:
     seven = windows.get("seven_day")
     if seven is None:
         return f"today's stop unknown (no seven_day reading); {RUN_PACE}", False
-    settings = pace._settings()
-    used = float(seven["used_percentage"])
-    stored = pace._stop(settings, datetime.fromtimestamp(moment, UTC).date().isoformat())
-    today = pace._today(seven, moment, stored)
-    binds = used >= pace._guard(settings) or stored is not None
-    over = pace._weekly_advice(used, today if binds else None) == "close idle"
-    return f"{pace._today_line(today)}; new orders are {'refused' if over else 'not refused'} ({RUN_PACE})", over
+    stored = pace._stop(pace._settings(), datetime.fromtimestamp(moment, UTC).date().isoformat())
+    limit, source = stored if stored and stored[0] < pace_rule.SAVE_LONG else (pace_rule.SAVE_LONG, "")
+    week = pace_report._window(pace.SEVEN_DAYS_S // 60, seven)
+    over = bool(pace_rule.ended(week, moment, limit))
+    stop = f", now at {week.used:.1f}%, stop at {limit:.1f}%" + (f" ({source})" if source else "") if week.resets_at > moment else ""
+    return f"{pace_report._today(seven, moment, None)}{stop}; new orders are {'refused' if over else 'not refused'} ({RUN_PACE})", over
 
 
 def gate(workspace: Path, repo: str, purpose: str | None, purpose_record: str, moment: int | None = None, ledger: goal.Open = goal.Ledger, scan: goal.Scan | None = None) -> tuple[str, str]:

@@ -158,10 +158,10 @@ def _rule(force: pace_settings.InForce) -> str:
 
 
 def _today(week: dict, moment: int, stop: tuple[float, str] | None) -> str:
-    today = pace._today(week, moment, stop)
+    today = pace._today(week, moment)
     if today is None:
         return "seven_day today: unknown (the window reset and has no reading yet)"
-    return f"seven_day today: used {today['used']:.1f} since {today['since']}" + (f", stop at {stop[0]:.1f}% ({stop[1]})" if stop else "")
+    return f"seven_day today: used {today[0]:.1f} since {today[1]}" + (f", stop at {stop[0]:.1f}% ({stop[1]})" if stop else "")
 
 
 def _target(goal: Target, short: Window | None, long: Window | None, rule: pace_rule.Rule) -> list[str]:

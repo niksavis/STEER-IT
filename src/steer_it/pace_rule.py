@@ -85,10 +85,8 @@ def leading(windows: Iterable[Window], short: bool) -> Window | None:
 
 def decide(windows: Sequence[Window], rule: Rule, now: float, known: float | None = None, stop: float | None = None) -> Answer:
     short, long = leading(windows, True), leading(windows, False)
-    if long and long.resets_at > now and long.used >= SAVE_LONG:
-        return Answer(FINISH, NEAR, long)
-    if long and long.resets_at > now and stop is not None and long.used >= stop:
-        return Answer(FINISH, AT_STOP, long)
+    if why := ended(long, now, stop):
+        return Answer(FINISH, why, long)
     if short is None or rule.leads == LONG:
         found = _of_the_long(short, long, rule, now)
     else:
@@ -96,6 +94,14 @@ def decide(windows: Sequence[Window], rule: Rule, now: float, known: float | Non
     if found.advice == MORE and long and long.resets_at > now and stop is not None and long.used >= stop - STOP_MARGIN:
         return Answer(STEADY, NEAR_STOP, found.by, found.target, found.burn, found.recent, found.projected)
     return found
+
+
+def ended(long: Window | None, now: float, stop: float | None) -> str:
+    if long is None or long.resets_at <= now:
+        return ""
+    if long.used >= SAVE_LONG:
+        return NEAR
+    return AT_STOP if stop is not None and long.used >= stop else ""
 
 
 def _of_the_long(short: Window | None, long: Window | None, rule: Rule, now: float) -> Answer:

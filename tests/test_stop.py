@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import stop
+from steer_it import pace_report, pace_rule, stop
 from steer_it.session import SourceError
 from tests.test_goal import FakeLedger
 
@@ -54,17 +54,49 @@ class Stop(unittest.TestCase):
         found, over = stop.line(NOW)
         self.assertFalse(over)
         self.assertTrue(found.startswith("seven_day today: used 1.0 since "))
-        self.assertIn("stop at 100.0% (owner 18:00 UTC; budget stop ", found)
-        self.assertTrue(found.endswith("; new orders are not refused (run steer pace)"))
+        self.assertTrue(found.endswith(", now at 3.0%, stop at 98.0%; new orders are not refused (run steer pace)"))
         self.assertEqual(stop.limits("one PR", found), f"one PR; {found}")
         self.assertEqual(stop.limits("one PR", found, "relayed"), f"one PR; {found}; relayed")
 
     def test_the_line_says_what_happens_to_an_order_and_contradicts_nothing(self):
-        self.snapshot(seven=96.0)
-        self.owner_stop(100.0)
-        found, over = stop.line(NOW)
-        self.assertTrue(over)
-        self.assertTrue(found.endswith(", under today's stop; new orders are refused (run steer pace)"))
+        for used, percent, over, said in (
+            (97.9, None, False, "now at 97.9%, stop at 98.0%; new orders are not refused"),
+            (98.0, None, True, "now at 98.0%, stop at 98.0%; new orders are refused"),
+            (96.0, 100.0, False, "now at 96.0%, stop at 98.0%; new orders are not refused"),
+            (98.0, 100.0, True, "now at 98.0%, stop at 98.0%; new orders are refused"),
+            (69.9, 70.0, False, "now at 69.9%, stop at 70.0% (owner 18:00 UTC); new orders are not refused"),
+            (70.0, 70.0, True, "now at 70.0%, stop at 70.0% (owner 18:00 UTC); new orders are refused"),
+        ):
+            with self.subTest(used=used, stop=percent):
+                self.snapshot(seven=used)
+                self.owner_stop(percent) if percent else None
+                found, refused = stop.line(NOW)
+                self.assertEqual(refused, over)
+                self.assertTrue(found.endswith(f", {said} (run steer pace)"), found)
+
+    def test_a_week_over_an_even_daily_share_still_takes_new_orders(self):
+        self.snapshot(seven=64.5)
+        self.assertFalse(stop.line(NOW)[1])
+        self.notes.append({"id": "dev-1#ev-1", "text": f"[goal {DAY} orchard]\nGoal: made-up"})
+        self.assertEqual(self.gate()[1], "")
+        self.assertEqual(self.written, [])
+
+    def test_new_orders_are_refused_exactly_when_the_week_makes_steer_pace_say_finish(self):
+        for percent in (None, 60.0, 97.0, 100.0):
+            if percent:
+                self.owner_stop(percent)
+            for used in (10.0, 49.0, 50.0, 59.9, 60.0, 94.9, 95.0, 96.9, 97.0, 97.9, 98.0, 100.0):
+                with self.subTest(stop=percent, used=used):
+                    self.snapshot(five=20.0, seven=used)
+                    found = next(each.answer for each in pace_report.judged(NOW) if each.usage.tool == "claude")
+                    self.assertEqual(stop.line(NOW)[1], found.advice == pace_rule.FINISH)
+
+    def test_a_week_that_has_reset_refuses_no_order(self):
+        self.snapshot(seven=99.0)
+        ended = json.loads((self.folder / "statusline.json").read_text())
+        ended["windows"]["seven_day"]["resets_at"] = NOW - 30
+        (self.folder / "statusline.json").write_text(json.dumps(ended))
+        self.assertEqual(stop.line(NOW), ("seven_day today: unknown (the window reset and has no reading yet); new orders are not refused (run steer pace)", False))
 
     def test_an_unknown_stop_is_named(self):
         self.assertEqual(stop.line(NOW), ("today's stop unknown (no fresh usage snapshot); run steer pace", False))
