@@ -185,6 +185,28 @@ def denied_in(text: str, known: Known) -> bool:
     return bool(_privacy().hit(text.replace(_privacy().ALLOW_PRAGMA, "\n"), list(known.denied)))
 
 
+def own_in(text: str, known: Known) -> bool:
+    return _own(text, known.computer | known.authors, known) or denied_in(text, known)
+
+
+def sources() -> tuple[Path, ...]:
+    beside = Path(__file__).parent
+    return (Path(__file__), beside / "masking.py", beside / "facts.py", bundle.part("hooks") / "secret-scan.py", bundle.part("tracker") / "privacy.py")
+
+
+def private_words(top: Path) -> bytes:
+    places = [folder / LOCAL for folder in dict.fromkeys([top, resolver.checkout(top), *resolver.workspaces(top)])]
+    marks = [f"{found.st_ino} {found.st_size} {found.st_mtime_ns} {found.st_ctime_ns}" for place in places if (found := _found(place))]
+    return "\0".join([*sorted(_computer()), "", *sorted(_authors(top)), "", *marks]).encode()
+
+
+def _found(place: Path) -> os.stat_result | None:
+    try:
+        return place.stat()
+    except OSError:
+        return None
+
+
 def _hits(rules: dict[str, Callable[[], object]]) -> tuple[str, ...]:
     return tuple(name for name, holds in rules.items() if holds())
 

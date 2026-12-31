@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TextIO
 
-from steer_it import caller, facts, memory_door, memory_sources, note_command, resolver
+from steer_it import caller, facts, memory_door, memory_index, memory_sources, note_command, resolver
 from steer_it.memory_door import Known, judge
 from steer_it.memory_place import NotThere, Project, of
 from steer_it.memory_sources import Item, Passage
@@ -168,6 +168,7 @@ def _check() -> str:
             lines += [f"{source} {item.id}: {_listed(verdict.refused)}"] if verdict.refused else []
             doubts.update({source: 1} if verdict.doubts and not verdict.refused else {})
         lines += [f"{source}: not checked, {items}"] if isinstance(items, str) else []
+    lines += [code] if (code := memory_index.dropped_when_old(project)) else []
     unsure = "".join(f", and {count} {source} hold a doubtful word" for source, count in doubts.items())
     waiting = len(read(project.waiting)[0])
     return "\n".join([*lines, f"Checked: {', '.join(f'{count} {source}' for source, count in found.items()) or 'no records'} and {len(read(project.entries)[0])} entries{unsure}. {waiting} notes wait for steer memory release. Nothing outside the project memory was changed."])

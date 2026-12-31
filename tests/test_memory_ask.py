@@ -10,8 +10,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import facts, goals, lessons, memory, memory_sources
+from steer_it import facts, goals, lessons, memory, memory_index, memory_sources
 from steer_it.memory_entries import ENTRIES
+from steer_it.memory_index import CODE
 from steer_it.memory_sources import COMMITS, GOALS, LESSONS, NOTES, RECORDS, Item, NotThere, Passage
 from steer_it.session import SourceError
 
@@ -36,6 +37,7 @@ class Asked(unittest.TestCase):
         self.entries, self.damaged = [], 0
         self.start(mock.patch.object(memory_sources, "tracker", return_value=self.base))
         self.read = self.start(mock.patch.object(memory_sources, "read_tracker", side_effect=lambda *_: {"age": 5, "damaged": self.damaged, "records": self.entries}))
+        self.code = self.start(mock.patch.object(memory_index, "ask", return_value=memory_index.Answer([], 0, 0, 0, "")))
         self.start(mock.patch.object(memory_sources, "workspace_goals", return_value=([item("goal-1", "an orchard for all", source=GOALS)], 0)))
 
     def start(self, patch):
@@ -384,7 +386,7 @@ class RealTracker(unittest.TestCase):
     def files(self):
         return {path: path.stat().st_mtime_ns for path in self.base.rglob("*")}
 
-    def test_records_and_commits_are_found_and_no_file_changes(self):
+    def test_records_and_commits_are_found_and_only_the_code_index_changes(self):
         self.steer("workspace", "init", "acme", cwd=self.base)
         started = json.loads(self.steer("ledger", "start", "--title", "Fix the pay button", "--why", "Two clicks make two charges.", "--check", "One charge."))["record"]
         self.steer("ledger", "comment", started, "--text", "The clicks come from a slow page.")
@@ -393,7 +395,9 @@ class RealTracker(unittest.TestCase):
         file = next(path for path in (self.place / ".basicly" / "ledger").rglob("*.jsonl"))
         before = self.files()
         answer = json.loads(self.steer("memory", "ask", "slow", "clicks", "--file", str(file.relative_to(self.place))))
-        self.assertEqual(self.files(), before)
+        after = self.files()
+        self.assertEqual({path for path in {*before, *after} if before.get(path) != after.get(path) and not path.is_dir()}, {*self.base.glob("state/steer-it/memory/acme-*/code.*")})
+        self.assertEqual({path for path in before if before[path] != after.get(path)} - {self.base / "state", self.base / "state" / "steer-it"}, set())
         first, commit = answer["hits"][0], next(hit for hit in answer["hits"] if hit["source"] == COMMITS)
         self.assertEqual((first["id"], first["kind"], first["state"], first["title"]), (started, "comment", "in progress", "Fix the pay button"))
         self.assertEqual((commit["record"], commit["writer"]), (started, "made-up"))
@@ -420,7 +424,7 @@ class RealTracker(unittest.TestCase):
                 answer = json.loads(self.steer("memory", "ask", "frost"))
                 self.assertEqual(sorted(hit["title"] for hit in answer["hits"]), ["Count the frost in acme", "Count the frost in plum"])
                 failed = {each["source"]: each["why"].partition(": ")[0] for each in answer["unreadable"]}
-                self.assertEqual(failed, {RECORDS: "kiwi", **({ENTRIES: "kiwi"} if locked.name == "kiwi" else {})})
+                self.assertEqual(failed, {RECORDS: "kiwi", **({ENTRIES: "kiwi", CODE: "kiwi"} if locked.name == "kiwi" else {})})
                 inside = json.loads(self.steer("memory", "ask", "frost", cwd=self.place / "plum"))
                 self.assertEqual(([hit["title"] for hit in inside["hits"]], inside.get("unreadable")), (["Count the frost in plum"], None))
             locked.chmod(0o700)
