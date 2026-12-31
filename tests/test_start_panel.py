@@ -1219,6 +1219,7 @@ class Stop(Workspace):
                         starter.poll()
                     else:
                         self.press(starter, close, sessions=[live("plum")])
+                        self.assertEqual(starter.told, told)
                 with mock.patch.object(watch.time, "monotonic", return_value=closed + 1.9):
                     self.assertTrue(starter.swallows("y"))
                     self.assertEqual(starter.told, told)

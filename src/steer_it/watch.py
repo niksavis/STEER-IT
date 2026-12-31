@@ -451,6 +451,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 digits.pressed(key)
                 if mouse.is_event(key) and above.clicks_again():
                     continue
+                if not above.on and key in (above_page.WHOLE, *above_page.NUMBERS):
+                    continue
                 if above.on:
                     if mouse.is_event(key):
                         kind, value = mice.act(key, lines, time.monotonic()) or ("", "")
@@ -1278,6 +1280,7 @@ class Starter:
                 self._close("")
             else:
                 self._close("the stop question was cancelled; nothing changed")
+                self.told = self.closed_told
             return True
         if self.form is not None:
             self._fill(self.form, key)
