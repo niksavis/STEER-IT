@@ -71,6 +71,8 @@ STARTS_NOW = "a session starts now, so nothing changed; press the key again in a
 ANSWERS = ("y", "n")
 JOBS = {"Overseer": "the session that guards the workers", "Orchestrator": "the session that directs the projects"}
 PASTE_ON, PASTE_OFF = "\x1b[?2004h", "\x1b[?2004l"
+FOCUS_ON, FOCUS_OFF = "\x1b[?1004h", "\x1b[?1004l"
+LEFT, CAME = "\x1b[O", "\x1b[I"
 PASTE_MOST = 65536
 PASTE_START, PASTE_FINISH = b"\x1b[200~", b"\x1b[201~"
 REST_OF_A_PASTE = 0.5
@@ -91,7 +93,7 @@ SYNC_ON = "\x1b[?2026h"
 SYNC_OFF = "\x1b[?2026l"
 DOCK_KEY = "\t"
 CLOSE_KEYS = (ESCAPE, "\x1b[24~")
-LEAVE = mouse.OFF + PASTE_OFF + "\x1b[?7h\x1b[?25h\x1b[?1049l"
+LEAVE = mouse.OFF + PASTE_OFF + FOCUS_OFF + "\x1b[?7h\x1b[?25h\x1b[?1049l"
 
 
 def run(told: str = "", hosting: engine.Engine | None = None, seen: tuple[int, ...] | None = None, carried: cockpit_load.Carried | None = None, load: Callable[[cockpit_load.Carried], str] | None = None) -> int:
@@ -195,7 +197,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     sought = str(carried["chosen"]) if carried else ""
     seen_before = dict(carried["looked"]) if carried else {}
     hidden_rounds = 0
-    sys.stdout.write(mice.mode() + PASTE_ON)
+    away, sight = False, opener.sight()
+    sys.stdout.write(mice.mode() + PASTE_ON + FOCUS_ON)
     aim, digits = Aim(), Digits()
     marked: set[str] = set()
     front, fronted = "", None
@@ -369,9 +372,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             if not asks or readable(asks, screen.lines):
                 break
             asks, hidden = "", later(asking, docking, view.call(), opened is None)
-        if gives and asks:
-            sizing.drawn()
-        elif gives:
+        if gives and not asks:
             sizing.close()
             starter.told, gives = "Make the window larger to give a session room for more messages.", ""
             continue
@@ -387,11 +388,14 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         digits.paint(view.numbers_now(), time.monotonic())
         aim.paint(target.key if (target := view.asking() or view.selected()) else None, time.monotonic())
         needs_yes = bool(starter.mode or sizing.text)
-        in_sight = not needs_yes or opener.cockpit_shown()
-        if above.on or not in_sight:
+        last_sight, sight = sight, opener.sight() if needs_yes else sight
+        hides = above.on or away or not sight
+        if hides or sight != last_sight:
             starter.covered()
             sizing.covered()
-        elif starter.stopping is None or any(starter.asked(columns - 4)[:12] in line.text for line in lines):
+        if gives and not hides:
+            sizing.drawn()
+        if not hides and (starter.stopping is None or any(starter.asked(columns - 4)[:12] in line.text for line in lines)):
             starter.seen()
         prompts.shown_now(seen, marked)
         watching = reading and not (starter.mode or starter.popup or tasks.open or goals.open)
@@ -406,7 +410,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         while True:
             left = max(until - time.monotonic(), 0)
             ready = presses.wait(woken, min(left, STATES_EVERY), above.on or tasks.open)
-            if ready or left <= STATES_EVERY or (folder_stamps(), person_box.stamp()) != saved_at or above.moved() or (needs_yes and opener.cockpit_shown() != in_sight):
+            if ready or left <= STATES_EVERY or (folder_stamps(), person_box.stamp()) != saved_at or above.moved() or (needs_yes and opener.sight() != sight):
                 break
             if watching:
                 drawn = _paint(picture().lines, columns, rows, colour, drawn)
@@ -420,6 +424,12 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             sought = ""
             digits.left(time.monotonic())
             for key in pressed:
+                if key in (LEFT, CAME) or away or (needs_yes and key in ANSWERS and opener.sight() != sight):
+                    starter.covered()
+                    sizing.covered()
+                away = key == LEFT
+                if key in (LEFT, CAME):
+                    continue
                 if not acting.key(key):
                     continue
                 aim.pressed(key)
@@ -776,7 +786,7 @@ def _aside(command: tuple[str, ...], before: list, mode: str = "") -> int:
     finally:
         termios.tcsetattr(sys.stdin, termios.TCSAFLUSH, before)
         tty.setcbreak(sys.stdin)
-        sys.stdout.write(INPUT_MODES_OFF + ENTER + mode + PASTE_ON)
+        sys.stdout.write(INPUT_MODES_OFF + ENTER + mode + PASTE_ON + FOCUS_ON)
         sys.stdout.flush()
 
 
@@ -846,7 +856,7 @@ class Pasting:
                 self.open, ended = False, True
             elif self.open:
                 text.append(token)
-            elif token != start_panel.PASTE_END and not ended:
+            elif token in (LEFT, CAME) or (token != start_panel.PASTE_END and not ended):
                 keys.append(token)
         if self.open:
             keys.append(start_panel.PASTED + start_panel.pasted_lines("".join(text)))

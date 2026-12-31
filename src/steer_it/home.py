@@ -5,13 +5,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 from typing import NoReturn
 
 from steer_it import beside, beside_build, cockpit_load, consent, engine, kept_tabs, last_workspace, lifecycle, privacy, repository, resolver, tracker, verifier, version, watch
 from steer_it.opening import of_an_agent
+from steer_it.outer_tmux import tmux_of
 from steer_it.session import SourceError
 
 NONE_SAVED = "no workspace is known yet. Run steer once inside your workspace,\nor make one with: steer setup FOLDER"
@@ -143,7 +144,7 @@ def _in_a_tab(hosting: engine.TmuxEngine, root: Path | None, fault: str) -> int 
         return None
     tabs, seen = {window.pane_pid for window in hosting.windows()}, hosting.attached()
     shown = not tabs.isdisjoint(_looking_on())
-    if not tabs.isdisjoint([os.getpid(), *lifecycle.ancestors(os.getpid())]) or (seen and (shown or _tmux_of(os.getpid())[0] == str(hosting.socket))):
+    if not tabs.isdisjoint([os.getpid(), *lifecycle.ancestors(os.getpid())]) or (seen and (shown or tmux_of(os.getpid())[0] == str(hosting.socket))):
         told = _shows_another(hosting.cockpit(), root, fault)
         _keep(root)
         hosting.show_cockpit()
@@ -162,7 +163,7 @@ def _looking_on() -> set[int]:
             continue
         found.add(pid)
         left += lifecycle.ancestors(pid)
-        if (known := _tmux_of(pid)) not in asked:
+        if (known := tmux_of(pid)) not in asked:
             asked.add(known)
             left += _clients(*known)
     return found
@@ -178,17 +179,6 @@ def _clients(socket: str, pane: str) -> list[int]:
     rows = [row for line in said.stdout.splitlines() if len(row := line.split()) == 2]
     shows = {session for one, session in rows if one == pane}
     return [int(one) for one, session in rows if one.isdigit() and session in shows]
-
-
-def _tmux_of(pid: int) -> tuple[str, str]:
-    known: Mapping[str, str] = os.environ
-    if pid != os.getpid():
-        try:
-            words = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
-        except OSError:
-            return "", ""
-        known = {name: value for name, _, value in (os.fsdecode(word).partition("=") for word in words)}
-    return known.get("TMUX", "").rsplit(",", 2)[0], known.get("TMUX_PANE", "")
 
 
 def _shows_another(found: engine.Cockpit | None, root: Path | None, fault: str) -> str:
