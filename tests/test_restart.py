@@ -30,7 +30,6 @@ class Restarting(Window):
             os.environ.pop(name, None)
         self.above = self.patched(caller, "_above", return_value=[caller.FIRST])
         self.screen = self.patched(delivery, "shown", return_value=("", "w1:p1"))
-        self.patched(restart.move, "ENDS_WITHIN", new=0.6)
         self.patched(restart, "STOPS_WITHIN", new=0.4)
         self.patched(restart, "SETTLES_WITHIN", new=0.1)
 
@@ -38,6 +37,10 @@ class Restarting(Window):
         patch = mock.patch.object(owner, name, **more)
         self.addCleanup(patch.stop)
         return patch.start()
+
+    def refuses_to_end(self):
+        self.touch("deaf")
+        self.patched(restart.move, "ENDS_WITHIN", new=0.6)
 
     def in_an_empty_herdr_tab(self):
         self.patched(herdr, "agents", return_value=[{"agent": "claude", "pane_id": "w1:p1", "agent_session": {"value": IDENTITY}}])
@@ -265,7 +268,7 @@ class Restarts(Restarting):
         self.assertIn("this still runs: sleep (process", err)
 
     def test_a_session_that_does_not_end_offers_hard_and_stays(self):
-        self.touch("deaf")
+        self.refuses_to_end()
         window = self.session()
         self.turn(window)
         code, _, err = self.run_it("y")
@@ -281,7 +284,7 @@ class Restarts(Restarting):
         self.assertEqual(self.notes(), [])
 
     def test_a_session_that_ends_after_the_wait_leaves_the_way_back(self):
-        self.touch("deaf")
+        self.refuses_to_end()
         window = self.session("--model", "small")
         self.turn(window)
         self.assertEqual(self.run_it("y")[0], 1)
@@ -1248,7 +1251,7 @@ class ByAgents(Restarting):
         self.assertEqual(self.notes(), [])
 
     def test_a_session_that_still_runs_or_a_person_who_reads_the_error_gets_no_notice(self):
-        self.touch("deaf")
+        self.refuses_to_end()
         window = self.session()
         self.turn(window)
         self.assertEqual(self.run_it()[0], 1)
