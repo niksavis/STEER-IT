@@ -237,6 +237,7 @@ def _cells(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> int:
         _project(canvas, start + 1, plan.cell * len(rows) - 1, grid, name, rows, stage)
     for place, row in enumerate(plan.rows):
         _cell(canvas, first + plan.cell * place, plan.cell, grid, row, stage)
+    timeline.legend(canvas, end, grid.lane, canvas.columns - grid.lane, stage)
     return end
 
 
@@ -354,6 +355,7 @@ def _lines(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> int:
     if plan.window and plan.window.scrolls:
         above, below = scrolling.words([scrolling.Item(number(row), "", row.waits) for row in plan.rows], plan.window)
         canvas.title(end, 0, grid.lane, [(words, strong(HOT) if coral else TEXT) for words, coral in [*above, *below]])
+    timeline.legend(canvas, end, grid.lane, canvas.columns - grid.lane, stage)
     if plan.idle:
         return _asleep(canvas, end + 1, plan.folded - 2, plan.idle, stage)
     return end
@@ -507,7 +509,3 @@ def _pairs(canvas: Canvas, top: int, bottom: int, left: int, limits: list[tuple[
 
 def _used(meter: Meter) -> str:
     return f"{'≥' if meter.floor else ''}{meter.used:.0f}%"
-
-
-def legend(canvas: Canvas, line: int, stage: Stage) -> int:
-    return timeline.key_line(canvas, line, _grid(stage).lane, canvas.columns - 1, stage)

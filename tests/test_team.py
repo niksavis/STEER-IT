@@ -846,7 +846,7 @@ class Head(unittest.TestCase):
         view.failed = True
         for columns, rows in ((60, 24), (100, 30), (170, 55)):
             shown = told(texts(drawn(view, columns, rows)))
-            self.assertNotIn("nothing waiting", shown.lower(), columns)
+            self.assertNotRegex(shown.lower(), "nothing wait(?:s|ing)")
             self.assertIn("sessions not checked", shown, columns)
 
     def test_a_failed_read_is_named_at_every_size_and_never_looks_like_nothing_runs(self):

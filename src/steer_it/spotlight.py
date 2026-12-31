@@ -1,4 +1,5 @@
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from steer_it import attention, board, cockpit, front_task, guess_page, letters, live, lower, scrolling, signs, team, timeline
@@ -16,7 +17,7 @@ from steer_it.stage import Stage, beside_name, box_of, named, number, project_ti
 
 LEAST_COLUMNS, LEAST_ROWS, LEAST_BESIDE = 150, 46, 36
 CARDS, CARD, TALL, LOW = 12, 16, 18, 8
-FEW, FULL, SPLIT, BODY, ROOMY, LONG_BAR = 3, 46, 110, 14, 18, 48
+FEW, FULL, SPLIT, BODY, ROOMY = 3, 46, 110, 14, 18
 STAGE, LANES, LONGEST_LINE = 10, 4, 200
 SIGN, LEAST_BESIDE_SIGN, ROOM_TO_NAME, FACTS = 4, 22, 24, 5
 AHEAD, LEAST_AHEAD, TITLE = 7, 4, 3
@@ -105,8 +106,6 @@ def _welcome(canvas: Canvas, end: int, stage: Stage, top: int = 3) -> None:
         for part in wrap(text, room, 2):
             line += 1
             canvas.put(line, 3, part, SOFT)
-    if view.usage:
-        _meters(canvas, line + 2, end, 3, 90, stage)
 
 
 def _least(canvas: Canvas, end: int, stage: Stage, aside: int) -> int:
@@ -268,34 +267,11 @@ def _list(canvas: Canvas, top: int, bottom: int, at: int, room: int, found: list
             line += 1
 
 
-def _limits(stage: Stage) -> list[tuple[str, str, live.Meter | str]]:
-    used_by = {row.session.tool for row in stage.view.rows}
-    return [limit for limit in lower.limits(stage) if isinstance(limit[2], live.Meter) or limit[0] in used_by]
-
-
-def _meters(canvas: Canvas, top: int, high: int, at: int, room: int, stage: Stage) -> None:
-    canvas.put(top, at, "USAGE", strong(WHITE))
-    limits = _limits(stage)
-    step, long, before = 2 if 2 * len(limits) - 1 <= high - top else 1, min(max(room - 47 - 10 * any(isinstance(meter, live.Meter) and lower.is_spent(meter) for _, _, meter in limits), 8), LONG_BAR), ""
-    for line, (tool, name, meter) in zip(range(top + 1, high + 1, step), limits, strict=False):
-        canvas.put(line, at, tool if tool != before else "", strong(TEXT))
-        before = tool
-        if not isinstance(meter, live.Meter):
-            canvas.put(line, at + 9, "not known yet", SOFT)
-            continue
-        canvas.put(line, at + 9, name, SOFT)
-        full = min(max(round(meter.used * long / 100), 1), long)
-        canvas.put(line, at + 17, "▄" * full, lower.heat(meter))
-        canvas.put(line, at + 17 + full, "▁" * (long - full), HALF)
-        _right(canvas, line, at + 17 + long + 6, board._used(meter), strong(lower.heat(meter)))
-        ends = at + 17 + long + 7
-        canvas.put(line, ends, lower.reading(stage, name, meter, at + room - ends), lower.heat(meter, SOFT))
-
-
-def _shape(canvas: Canvas, high: int, aside: int) -> tuple[int, int, int]:
+def _shape(canvas: Canvas, high: int, aside: int, needs: Callable[[int], int] = lambda room: 0) -> tuple[int, int, int]:
     side = canvas.columns - max(44, canvas.columns // 4) if aside else canvas.columns + 1
-    room = min(side - 5 - SIGN, LONGEST_LINE)
-    return side, room, 2 if high >= 12 else 1
+    whole, large = side - 5 - SIGN, 2 if high >= 12 else 1
+    room = min(whole, LONGEST_LINE)
+    return side, room if needs(room) <= high - 4 - letters.height(large) else whole, large
 
 
 def _sign(canvas: Canvas, room: int, most: int, stage: Stage) -> tuple[int, int, bool]:
@@ -404,14 +380,15 @@ def _stage(canvas: Canvas, high: int, stage: Stage, aside: int) -> list[str]:
     waiting, right = stage.waiting, canvas.columns - 1
     row, at = waiting[0], SIGN
     canvas.box(1, 1, right, high, HOT, 2)
-    side, room, large = _shape(canvas, high, aside)
+    reason = dict(team.facts(stage.view, row, "")).get("Reason", "")
+    side, room, large = _shape(canvas, high, aside, lambda room: high if len(folded(reason, room - 8)) > ABOUT else len(folded(team.question(row), room)) + 1)
     for line in range(2, high):
         canvas.places[line].append((1, side - 3, row.number))
     beside, large, named = _sign(canvas, room, large, stage)
     lasted = stage.lasted(row)
     since = f"for {lasts(lasted)}, since {_clock(stage.now - lasted)}" if lasted is not None else ""
     place, asks = attention.place_of(row), team.question(row)
-    about = [("Reason", dict(team.facts(stage.view, row, "")).get("Reason", "")), ("Task", board._task(stage, row)[0]), ("asks", f"1 of {len(row.prompts)}" if len(row.prompts) > 1 else ""), ("Doing", _call(stage, row)), ("Goal", visible(str(stage.view.goals.get(row.project) or "")))]
+    about = [("Reason", reason), ("Task", board._task(stage, row)[0]), ("asks", f"1 of {len(row.prompts)}" if len(row.prompts) > 1 else ""), ("Doing", _call(stage, row)), ("Goal", visible(str(stage.view.goals.get(row.project) or "")))]
     known = [(name, words) for name, words in about if words and words != team.NO_TASK]
     lines, line, both = [asks], 2 + letters.height(large) + 1, f"{place}   {since}".strip()
     beneath = [[both], [place], []] if known else [[]]
@@ -463,7 +440,7 @@ def _steer_it(canvas: Canvas, high: int, stage: Stage, aside: int = ALONE) -> No
 
 
 def _task(canvas: Canvas, high: int, found: front_task.Focus, stage: Stage, aside: int = ALONE) -> None:
-    side, room, _ = _shape(canvas, high, aside)
+    side, room, _ = _shape(canvas, high, aside, lambda room: front_task.wants(found.task, room))
     row, who = found.row, attention.whose(found, stage)
     canvas.box(1, 1, canvas.columns - 1, high, HOT, 2)
     if row is not None:

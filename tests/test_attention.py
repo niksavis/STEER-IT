@@ -55,7 +55,7 @@ class QuestionOfSteerIt(unittest.TestCase):
         "more": (consent.QUESTION_MORE, ("[a] yes", "[n] no, only what it reads now")),
         "later": ("STEER-IT has a question for you.  [Esc] close this first", ("[Esc] close this first",)),
     }
-    CALM = re.compile("nothing waiting|nobody", re.IGNORECASE)
+    CALM = re.compile("nothing wait(?:s|ing)|nobody", re.IGNORECASE)
 
     def screen(self, count: int, waiting: int, columns: int, rows: int, asks: str, **state: bool) -> list[str]:
         view = crowds.view_of(crowds.crowd(count, waiting)) if count else View()
@@ -86,7 +86,7 @@ class QuestionOfSteerIt(unittest.TestCase):
         for columns, rows in ((80, 24), (120, 40), (168, 59)):
             lines = self.screen(7, 0, columns, rows, "")
             self.assertRegex(lines[0], r"^ +(?:STEER-IT! +)?1 not checked(?:: \S+)? +● 3 work")
-            self.assertNotRegex("\n".join(lines), "(?i)nothing waiting")
+            self.assertNotRegex("\n".join(lines), "(?i)nothing wait(?:s|ing)")
             self.assertRegex(self.screen(7, 0, columns, rows, "", failed=True)[0], "sessions not checked")
 
 

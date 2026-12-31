@@ -133,11 +133,7 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
         lit = view.big and not (view.board and view.rows)
         shown = (spotlight if lit else board).draw(canvas, end, stand)
         told = bool(stand.note) and stand.note in canvas.lines()[0].text
-        ends = None if lit else board.legend(canvas, last, stand)
-        if ends is not None and not told and width_of(stand.note) > lower.note_room(ends):
-            canvas.put(last, ends, " " * (columns - ends))
-            ends = None
-        lower.last_line(canvas, last, replace(stand, note="") if told else stand, ends)
+        lower.last_line(canvas, last, replace(stand, note="") if told else stand)
         lines = canvas.lines()
         lines[end : end + len(warned)] = warned
         return Screen(lines, list(dict.fromkeys(shown)), page="cards" if lit else "board")

@@ -76,10 +76,9 @@ class Legends(unittest.TestCase):
                 stage = worked(count, projects)
                 canvas = frames.Canvas(stage.columns, stage.rows)
                 board.draw(canvas, stage.rows - 2, stage)
-                board.legend(canvas, stage.rows - 1, stage)
                 _, sample = before(canvas, "worked")
                 top = next(line for line in range(canvas.rows) if text_of(canvas, line).rstrip().endswith("now"))
-                bottom = next(line for line in range(canvas.rows) if re.search("○ IDLE|JUST FINISHED", text_of(canvas, line)) and line > top)
+                bottom = next(line for line in range(canvas.rows) if re.search(" worked ", text_of(canvas, line)) and line > top)
                 self.assertEqual(sample, colours(canvas, range(top + 1, bottom), board._grid(stage).lane, BARS))
 
     def test_a_small_window_explains_only_the_bars_that_are_in_view(self):

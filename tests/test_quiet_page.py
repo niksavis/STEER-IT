@@ -30,7 +30,29 @@ class QuietPage(unittest.TestCase):
             with self.subTest(size=(columns, rows), waiting=waiting):
                 self.assertTrue(usage)
                 self.assertFalse([line for line in usage if KEY.search(line)])
-                self.assertIn("[?] all keys", lines[-1])
+                self.assertTrue(lines[-1].rstrip().endswith("[?] all keys"), lines[-1])
+
+    def test_the_heading_of_the_orchestrator_never_stands_without_a_row_below_it(self):
+        for rows, count, waiting in product(range(16, 34), (1, 5, 9), (0, 1)):
+            lines = [line.text for line in screen_of(view_of(crowd(count, waiting)), 80, rows)]
+            for place, line in enumerate(lines):
+                if "ORCHESTRATOR" in line:
+                    with self.subTest(rows=rows, count=count, waiting=waiting):
+                        self.assertRegex(lines[place + 1], r"No Orchestrator runs|\d")
+
+    def test_a_long_question_is_whole_while_there_is_free_room_beside_it(self):
+        asks = " ".join(f"word{number}" for number in range(90)) + "?"
+        for count, place in product((1, 5), ("text", "asked")):
+            made = [(replace(one, **{place: asks}) if one.group is Group.WAITING else one, told) for one, told in crowd(count, 1)]
+            shown = " ".join(line.text for line in screen_of(view_of(made), 380, 56))
+            with self.subTest(count=count, place=place):
+                self.assertFalse([word for word in asks.split() if word not in shown])
+
+    def test_the_usage_stands_once_when_nothing_runs(self):
+        for columns, rows in SIZES:
+            shown = "\n".join(line.text for line in screen_of(view_of([]), columns, rows))
+            with self.subTest(size=(columns, rows)):
+                self.assertEqual(shown.count("59%"), 1, shown)
 
     def test_z_hides_the_usage_and_shows_it_again_and_u_changes_nothing(self):
         for columns, rows in SIZES:

@@ -23,8 +23,9 @@ PLAIN_LIST = {HOT: "38;5;209", SOFT: "38;5;244"}
 TIME_LANES = ((150, 46), (170, 56), (120, 40), (80, 24))
 
 
-def screen_of(names: tuple[str, ...], columns: int, rows: int) -> Screen:
+def screen_of(names: tuple[str, ...], columns: int, rows: int, board: bool = False) -> Screen:
     view = view_of([(Session(MADE[name][0], "claude", name, "", MADE[name][1], test_team.NOW - 300, id=name, fault=FAULTS.get(name, "")), {}) for name in names])
+    view.board = board
     return drawn(view, columns, rows, feed_of(view))
 
 
@@ -93,10 +94,10 @@ class InColour(unittest.TestCase):
     def test_the_time_lane_of_a_guess_is_quiet_and_the_legend_names_it(self):
         for columns, rows in TIME_LANES:
             with self.subTest(size=(columns, rows)):
-                lanes = [(text, styles) for text, styles in parts_of(screen_of(tuple(MADE), columns, rows), "granary") if re.search("[█▆]{9}", text)]
+                lanes = [(text, styles) for text, styles in parts_of(screen_of(tuple(MADE), columns, rows, board=True), "granary") if re.search("[█▆]{9}", text)]
                 self.assertTrue(lanes)
                 self.assertEqual({styles[at] for text, styles in lanes for at in range(text.index("granary") + 8 if "granary" in text else 1, len(text)) if text[at] in "█▆"}, {GUESSED})
-        screen = screen_of(tuple(MADE), 170, 56)
+        screen = screen_of(tuple(MADE), 170, 56, board=True)
         legend = next(line for line in screen.lines if "worked" in line.text)
         self.assertRegex(legend.text, r"██ asks you +██ may ask")
         self.assertEqual(style_at(legend, legend.text.index("██ may ask")), GUESSED)
@@ -126,11 +127,11 @@ class WithoutColour(unittest.TestCase):
 
     def test_the_time_lanes_tell_a_question_from_a_wait(self):
         for columns, rows in TIME_LANES:
-            screen = screen_of(tuple(MADE), columns, rows)
+            screen = screen_of(tuple(MADE), columns, rows, board=True)
             for name, sign in (("granary", "?"), ("windmill", "!")):
                 with self.subTest(size=(columns, rows), name=name):
                     self.assertTrue(any(re.search(rf"{re.escape(sign)}{{9}}", text) for text, _ in parts_of(screen, name)))
-        self.assertRegex(next(line.text for line in screen_of(tuple(MADE), 170, 56).lines if "worked" in line.text), r"! asks you +\? may ask")
+        self.assertRegex(next(line.text for line in screen_of(tuple(MADE), 170, 56, board=True).lines if "worked" in line.text), r"! asks you +\? may ask")
 
 
 class Counted(unittest.TestCase):
