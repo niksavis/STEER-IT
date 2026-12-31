@@ -124,6 +124,16 @@ class UnseenTab(test_cockpit_tab.TabOfASession):
             self.assertEqual(self.told(cockpit_tab.send, NAME, "pear")["code"], cockpit_words.TYPED)
         self.assertEqual(self.taken(), "")
 
+    def test_a_hook_that_stood_there_before_still_runs_and_each_opening_counts_once(self):
+        for event in ("session-window-changed", "client-session-changed"):
+            self.hosting.tmux("set-hook", "-g", event, f"set -ag @before ' {event}'")
+        for _ in range(2):
+            self.hosting.nobody_sees(self.pane)
+        self.hosting.tmux("select-window", "-t", self.handle)
+        self.assertEqual(self.hosting.tmux("show-options", "-wqv", "-t", self.handle, engine.OPENINGS).stdout.strip(), "1")
+        self.joins()
+        wait_until(lambda: self.hosting.tmux("show-options", "-gqv", "@before").stdout.split() == ["session-window-changed", "client-session-changed"], "both hooks from before")
+
     def test_a_tab_behind_the_cockpit_takes_the_text_and_closes_while_the_person_looks_at_the_cockpit(self):
         for place in ("own", "docked"):
             self.goes(place)
