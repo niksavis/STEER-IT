@@ -9,7 +9,7 @@ from steer_it.front_task import Focus
 from steer_it.guess import ASKS_YOU, MAY_ASK
 from steer_it.needs import visible
 from steer_it.phrases import folded
-from steer_it.session import Group
+from steer_it.session import Group, not_opened, shorter
 from steer_it.stage import LIST, TYPE, Stage, number, span
 
 NEXT = "w"
@@ -241,8 +241,9 @@ def _one(canvas: Canvas, top: int, right: int, height: int, row: Row, stage: Sta
     asks = team.question(row)
     count = [(f"asks 1 of {len(row.prompts)}", strong(WHITE))] if len(row.prompts) > 1 else []
     named = [(f"{number(row)}  {team.called(row)}", strong(NEED)), (f"{ASKS_YOU} {_long(lasted)}" if lasted is not None else ASKS_YOU, strong(WHITE)), *count, (place_of(row), SOFT)]
-    beside = right - 7 - max(width_of(asks), _size(named[:2]))
-    large = signs.large(stage.view, beside)[0] if height >= letters.height() else ""
+    far, large = next((way for way in ways(row, stage) if shorter(way) != way), ""), ""
+    for needs in dict.fromkeys((far, shorter(far))) if height >= letters.height() else ():
+        large = large or signs.large(stage.view, right - 7 - max(width_of(asks), _size(named[:2]), width_of(needs)))[0]
     at = letters.draw(canvas, top, 3, large, NEED) + 3 if large else 3
     room = right - 1 - at
     fitting = _fitting(named, room, 2)
@@ -313,7 +314,7 @@ def ways(row: Row, stage: Stage) -> list[str]:
         return [*first, f"[Enter] open {number(row)} to answer" if way.hosted else "[Enter] go to its window"]
     if any(prompt.get("answer") for prompt in row.prompts):
         return [*first, "[y] its approval page"]
-    return ["answer in its own window"]
+    return [not_opened(row.session)]
 
 
 def _long(seconds: float) -> str:
@@ -324,7 +325,7 @@ def _long(seconds: float) -> str:
 def said(canvas: Canvas, line: int, at: int, room: int, parts: list[str], first: str = TEXT) -> None:
     end = at + room
     if sum(width_of(part) + 3 for part in parts) - 3 > room:
-        parts = [part.removesuffix(" choose") if part[1:2].isdigit() else part for part in parts]
+        parts = [part.removesuffix(" choose") if part[1:2].isdigit() else shorter(part) for part in parts]
     for place, part in enumerate(parts):
         before, opened, rest = part.partition("[")
         key, _, words = rest.partition("]")

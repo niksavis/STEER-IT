@@ -3,7 +3,7 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
-from steer_it import attention, consent, frames, letters, scene
+from steer_it import attention, consent, frames, letters, scene, session
 from steer_it.cells import width_of
 from steer_it.cockpit import Line, View
 from steer_it.opening import Way
@@ -127,10 +127,11 @@ class Attention(unittest.TestCase):
 
     def test_each_way_to_answer_names_its_own_keys(self):
         stage = staged(4, 1, 120, 40, chosen=4)
-        ways = ((Way("a tab", "press F12", hosted=True), "[Enter] open 3 to answer"), (Way("a tab", "press F12"), "[Enter] go to its window"), (None, "answer in its own window"))
+        ways = ((Way("a tab", "press F12", hosted=True), "[Enter] open 3 to answer"), (Way("a tab", "press F12"), "[Enter] go to its window"), (None, "STEER-IT cannot open it. It runs in the terminal pts/7."))
         for way, said in ways:
-            stage.view.way_of = lambda session, way=way: way
-            text = "\n".join(drawn(stage)[0])
+            stage.view.way_of = lambda _, way=way: way
+            with mock.patch.object(session, "terminal_of", return_value="pts/7"):
+                text = "\n".join(drawn(stage)[0])
             self.assertIn(said, text)
             self.assertEqual("[Enter]" in text, way is not None)
 

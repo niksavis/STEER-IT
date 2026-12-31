@@ -3,7 +3,7 @@ import time
 from datetime import UTC, datetime
 
 from steer_it import facts, needs, privacy, seat, state
-from steer_it.session import Group, Session, SourceError
+from steer_it.session import Group, Session, SourceError, is_trial
 
 LIMIT_MINUTES = 60
 NOT_IN_CODEX_OR_COPILOT = "The overseer check is private: it does not run in a Codex or Copilot session."
@@ -33,7 +33,7 @@ def check(limit: int = LIMIT_MINUTES) -> int:
 
 
 def report(stale: int, pairs: list, limit: int, now: float, told: dict[tuple[str, str], dict] | None = None) -> tuple[str, bool]:
-    waits = [(*_wait(session, told or {}, now), shown) for session, shown in pairs]
+    waits = [(*_wait(session, told or {}, now), shown) for session, shown in pairs if not is_trial(session)]
     waiting = sorted(((since, why, shown) for since, why, shown in waits if since is not None and now - since >= limit * 60), key=lambda wait: wait[0])
     lines = [seat.line(), f"stale facts: {stale}" + ("; run: steer facts stale" if stale else "")]
     lines.append(f"sessions waiting {needs.age(now - limit * 60, now)} or longer: {len(waiting)}")

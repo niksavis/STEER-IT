@@ -68,10 +68,13 @@ def judged(moment: int) -> list[Judged]:
     return found
 
 
+def claude_windows(moment: int) -> tuple[dict[str, dict], str]:
+    found = pace._found(moment)
+    return found if "five_hour" in found[0] else pace._found(moment, STALE_WINDOW_S)
+
+
 def _claude(moment: int, settings: dict) -> Usage:
-    raw, reset = pace._found(moment)
-    if "five_hour" not in raw:
-        raw, reset = pace._found(moment, STALE_WINDOW_S)
+    raw, reset = claude_windows(moment)
     windows = tuple(_window(pace.LENGTHS[name] // 60, window) for name, window in raw.items())
     stop = pace._stop(settings, datetime.fromtimestamp(moment, UTC).date().isoformat())
     return Usage("claude", windows, tuple(raw.values()), raw.get("seven_day"), (reset,) if reset else (), stop)
@@ -158,10 +161,10 @@ def _rule(force: pace_settings.InForce) -> str:
 
 
 def _today(week: dict, moment: int, stop: tuple[float, str] | None) -> str:
-    today = pace._today(week, moment, stop)
+    today = pace._today(week, moment)
     if today is None:
         return "seven_day today: unknown (the window reset and has no reading yet)"
-    return f"seven_day today: used {today['used']:.1f} since {today['since']}" + (f", stop at {stop[0]:.1f}% ({stop[1]})" if stop else "")
+    return f"seven_day today: used {today[0]:.1f} since {today[1]}" + (f", stop at {stop[0]:.1f}% ({stop[1]})" if stop else "")
 
 
 def _target(goal: Target, short: Window | None, long: Window | None, rule: pace_rule.Rule) -> list[str]:
