@@ -172,7 +172,8 @@ IN_THE_BACKGROUND = ("claude", "--bg")
 
 
 def run_tool(*command: str, folder: str | None = None) -> None:
-    words = own_scope.tool([*command], (environment() or os.environ).get("PATH")) if command[:2] == IN_THE_BACKGROUND else command
+    there = shutil.which(command[0], path=(environment() or os.environ).get("PATH")) is not None
+    words = own_scope.start([*command]) if there and command[:2] == IN_THE_BACKGROUND else command
     try:
         result = subprocess.run(words, capture_output=True, text=True, timeout=TOOL_SECONDS, stdin=subprocess.DEVNULL, cwd=folder, env=environment())
     except OSError as error:

@@ -404,7 +404,7 @@ def _launched(argv: list[str], place: Path | None) -> list[str]:
     folder = _moved_to(place) if place is not None else []
     known = environment() if argv[0] == "claude" else None
     first = ["-u", beside.VARIABLE, f"PATH={known['PATH']}"] if known else []
-    return own_scope.tab([*folder, *LAUNCHER, *first, *argv])
+    return own_scope.start([*folder, *LAUNCHER, *first, *argv])
 
 
 def _kind(guess: bool) -> str:
