@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import doctor, gate, verifier
+from steer_it import doctor, gate, own_scope, verifier
 
 REAL_INSTALLED_INTERPRETER = doctor.installed_interpreter
 REAL_STARTED = doctor._started
@@ -32,6 +32,7 @@ class DoctorTest(unittest.TestCase):
             mock.patch.object(doctor, "MANAGED", self.root / "managed-settings.json"),
             mock.patch.object(doctor, "installed_interpreter", side_effect=lambda: self.interpreter),
             mock.patch.object(doctor, "_passkeys", return_value=[]),
+            mock.patch.object(own_scope, "told", return_value=[]),
             mock.patch.object(doctor, "_started", side_effect=lambda pid: sys.executable if pid == os.getpid() else REAL_STARTED(pid)),
         ):
             patch.start()

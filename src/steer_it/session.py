@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
-from steer_it import beside, migration
+from steer_it import beside, migration, own_scope
 from steer_it.transcript import Answer
 
 TOOL_SECONDS = 20
@@ -168,9 +168,13 @@ def not_started(program: str, error: OSError, absent: str) -> str:
     return absent if missing(program, error) else f"{program}{COULD_NOT_START}: {error.strerror or type(error).__name__}."
 
 
+IN_THE_BACKGROUND = ("claude", "--bg")
+
+
 def run_tool(*command: str, folder: str | None = None) -> None:
+    words = own_scope.tool([*command], (environment() or os.environ).get("PATH")) if command[:2] == IN_THE_BACKGROUND else command
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=TOOL_SECONDS, stdin=subprocess.DEVNULL, cwd=folder, env=environment())
+        result = subprocess.run(words, capture_output=True, text=True, timeout=TOOL_SECONDS, stdin=subprocess.DEVNULL, cwd=folder, env=environment())
     except OSError as error:
         raise SourceError(not_started(command[0], error, f"{command[0]} is not on PATH. Install it or add it to PATH.")) from None
     except subprocess.TimeoutExpired:

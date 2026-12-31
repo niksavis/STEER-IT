@@ -172,6 +172,19 @@ The text goes to the clipboard of your terminal, if your terminal lets programs 
 
 To copy inside Claude Code, Codex or Copilot, hold `Shift` while you drag. Then most terminals mark the text themselves, and you copy it with the copy key of your terminal. Without `Shift`, the tool can say "copied" although the text did not reach your clipboard: STEER-IT does not let a program in a tab write there.
 
+### When a program takes too much memory
+
+Linux ends a program that takes more memory than there is. STEER-IT starts each tab and each background session of Claude Code in a part of its own (a systemd scope), so that only this program ends. The other sessions, the cockpit and the other tabs go on. `steer doctor` says if this works on your computer.
+
+This needs systemd 254 or later with a user session. Without it, everything starts as in older versions, and one program can take other sessions with it.
+
+STEER-IT cannot protect these:
+
+- Background sessions of Claude Code, when their background process was started outside STEER-IT or by an older version of it. All background sessions share that process, and it stays where it started. It gets the protection the next time STEER-IT starts it.
+- A session that you start with `steer start` in your own terminal, outside the cockpit. It stays in the part of that terminal.
+- A tab that was already open when you updated STEER-IT, until you open it again.
+- Programs that each take little memory, but too much together. Linux then chooses which one ends.
+
 ## Coordinate work across projects
 
 Suppose a checkout sometimes charges twice. The goal is to make the same test pass in the shop and in the payments service.
