@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, clean, cockpit_change, cockpit_choose, cockpit_page, cockpit_state, cockpit_tab, cockpit_turn, consent, control, controls, coordinator, decision, doctor, engine, facts, goal_propose, goal_set, goal_start, goals, guard, health, home, hook, idle, json_answer, keepalive, kept_tabs, ledger, lessons, mail_command, memory, memory_about, memory_entries, migration, move, needs, note_command, overseer, own_tab, pace, prompts, question, ready, report, restart, room, room_command, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
+from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, clean, cockpit_change, cockpit_choose, cockpit_page, cockpit_state, cockpit_tab, cockpit_turn, consent, control, controls, coordinator, decision, doctor, engine, facts, goal_propose, goal_set, goal_start, goals, guard, health, home, hook, idle, json_answer, keepalive, kept_tabs, ledger, lessons, mail_command, memory, memory_about, memory_entries, migration, move, needs, note_command, overseer, own_tab, pace, pace_report, prompts, question, ready, report, restart, room, room_command, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -178,8 +178,8 @@ def main() -> int:
     ends.add_argument("--reached", dest="ended", action="store_const", const=goals.REACHES, help="propose that the goal is reached")
     ends.add_argument("--stopped", dest="ended", action="store_const", const=goals.STOPS, help="propose to stop the goal without being reached")
     command.add_argument("--reason", required=True, help="why, in one line; the person reads it")
-    command = commands.add_parser("pace", help="print the used percent and reset time of the 5-hour and 7-day usage windows")
-    command.set_defaults(run=pace.show)
+    command = commands.add_parser("pace", help="show how fast the usage windows of each tool fill, the target at the reset and one advice: one more, steady, one fewer or finish")
+    command.set_defaults(run=pace_report.show)
     json_answer.add(command)
     stop = command.add_subparsers().add_parser("stop", help="set the stop of a UTC day, as the owner gave it; steer pace and steer send use it")
     stop.set_defaults(run=pace.set_stop)
