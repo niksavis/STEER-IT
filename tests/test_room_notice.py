@@ -122,6 +122,10 @@ class Question(Cockpit):
         with mock.patch.object(room_notice.time, "monotonic", return_value=time.monotonic() + 1):
             asking.press("r")
             self.assertEqual((asking.press("y"), room.read()), ("", None))
+            asking.drawn()
+        with mock.patch.object(room_notice.time, "monotonic", return_value=time.monotonic() + 2):
+            asking.covered()
+            self.assertEqual((asking.press("y"), room.read()), ("", None))
 
     def test_any_other_key_changes_nothing(self) -> None:
         for key in ("n", "\x1b", "q", "\r"):

@@ -982,6 +982,14 @@ class Message(Workspace):
                 starter.fade(80, 1000.0)
                 self.assertTrue(starter.told)
 
+    def test_a_long_message_opens_no_note_over_a_question_of_a_session(self):
+        starter = self.starter()
+        starter.told = "showing atlas; to come back here, press F12"
+        starter.fade(20, 100.0, answers=True)
+        self.assertEqual((starter.popup, starter.told), ((), "showing atlas; to come back here, press F12"))
+        starter.fade(20, 101.0)
+        self.assertEqual(starter.popup[:1], ("Note",))
+
     def test_no_escape_code_of_a_message_or_a_folder_reaches_the_terminal(self):
         starter = self.starter()
         starter.told = "first \x1b[2J line\nsecond \x1b]0;title\x07 line"

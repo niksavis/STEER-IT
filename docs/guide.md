@@ -70,6 +70,7 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `F6` | Go to the session that has waited longest, except the one you look at. It works from the list and from a tab. Pressed again, it goes on to the next one that waits. The key line names it only while another session waits |
 | `F9` `F10` | The previous or next tab. These keys do not reach the session: in a Codex tab, `F9` does not mute the voice |
 | `f` `F8` | Open the list of [the tasks that sessions have for you](#tasks-for-you). `F8` works from a tab too, so it does not reach the session: in a Codex tab, it does not turn the voice on or off |
+| `Alt+1` to `Alt+4`, `Alt+0` | While [a question stands above a session](#a-question-above-its-session): answer it, or hide it. In the 3 seconds after the question went away, these keys do nothing. At every other time they go to the session |
 | `F7` or the wheel | In a tab: show the earlier output. See [Scroll back and copy](#scroll-back-and-copy) |
 | `h` | Show or hide idle Codex helpers. A helper that has work or a question stays visible |
 | `w` | The same as `F6` in the list |
@@ -114,6 +115,20 @@ An answer counts only when the end of the task was on the screen for half a seco
 Before and after your answer, the page says how this session hears it. A session without the message hooks of STEER-IT gets no notice, and neither does Codex or Copilot: see [how the answer arrives](usage.md#give-the-person-a-task). STEER-IT types nothing into a session. While the answer is not read, the page shows one line of text that you can copy into the session. For an option it holds only the number, and else your own words. It ends with the command that gives the session the whole answer, `steer ask --wait`. The line cuts an answer of more than 400 characters.
 
 `Enter` on that page goes to the tab of the session. When STEER-IT cannot prove which tab belongs to the session, or two running sessions have the same name, it says so and opens nothing.
+
+### A question above its session
+
+When you go to the tab of a session that has an open question for you, the question stands above the session: its text, the reason, the options and the mark `recommended`. The recommended option is green, and no option is chosen before you answer. This happens each time you open that tab, until the question has an answer. Every other key still goes to the session, so you can type there as before, also at the moment when the question comes or goes. A task of the kind do does not show there.
+
+| Key | What it does |
+| --- | --- |
+| `Alt+1` to `Alt+4` or a click on the option | Send this option. The question goes away or the next one takes its place, and nothing is typed into the session. A key that you hold or press again and again sends one answer only: when another question comes, the next answer counts only when you pressed none of these keys for about 2 seconds, and the page says so. For up to 2 seconds after the question went away, a click into the session is not taken. The question must stand on the screen for half a second first, also when you come back to it |
+| `F8` | Open the question on the page of the tasks, to answer in your own words. In the minute after an answer, it opens that answer when no other question stands there. Else press `Esc` for the list and open the answer there. `u` takes it back until the session read it. The page also says how the session hears it. While a form that you did not finish is open in the cockpit, `F8` opens nothing, and the last row says that you close the form first |
+| `Alt+0` | Show the session in the whole window until you change the tab |
+| The wheel on the question | Scroll a question that is longer than its place |
+| `F12` | Go to the list of the sessions |
+
+The session keeps at least 8 rows. In a window that is too low for that and the question, the session shows alone, and the question waits in the list. When a session has more than one open question, they come one after the other.
 
 ### Open a terminal tab
 
