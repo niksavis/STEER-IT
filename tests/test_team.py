@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, consent, goal_page, live, openings, person_page, scene, spotlight, team, watch
+from steer_it import cockpit, consent, goal_page, live, lower, openings, person_page, scene, spotlight, team, watch
 from steer_it.goals import History
 from steer_it.opening import Way
 from steer_it.session import Group, Kind, Session
@@ -781,11 +781,30 @@ class Openings(unittest.TestCase):
                 self.assertRegex(shown, rf"Space +{space}(  |$|\n)")
                 self.assertRegex(shown, r"Esc +close, then the front page")
 
+    def test_the_line_of_keys_names_x_for_stop_and_takes_no_key_for_questions_away(self):
+        for count, waiting in ((5, None), (5, 1), (12, 3)):
+            for columns, rows in ((60, 24), (80, 24), (100, 30), (120, 40), (140, 40), (160, 45), (200, 58)):
+                view = view_of(crowd(count, waiting))
+                with self.subTest(count=count, waiting=waiting, columns=columns):
+                    named = re.findall(r"\[([^]]+)\]", texts(drawn(view, columns, rows))[-1])
+                    with mock.patch.object(lower, "_with_stop", side_effect=lambda keys, room: cockpit.kept_keys(keys, room, 5)):
+                        before = re.findall(r"\[([^]]+)\]", texts(drawn(view, columns, rows))[-1])
+                    self.assertLessEqual(set(before) - set(named), {"t", "o", "d"})
+                    self.assertEqual([key for key in named if key != "x"], [key for key in before if key in named])
+                    self.assertTrue("x" in named or columns < 140, named)
+
+    def test_the_line_of_keys_names_no_stop_for_a_session_that_has_ended(self):
+        view = view_of(crowd(4, 0))
+        self.assertIn("[x] stop", texts(drawn(view, 160, 45))[-1])
+        view.rows = [replace(row, session=replace(row.session, group=Group.STOPPED)) for row in view.rows]
+        self.assertIs(view.selected().session.group, Group.STOPPED)
+        self.assertNotIn("[x]", texts(drawn(view, 160, 45))[-1])
+
     def test_the_help_names_each_key_once_at_every_width(self):
         view = view_of(crowd(3, 1))
         for width in (72, 100, 120, 170):
             shown = "\n".join(line.text for line in openings.keys(view, "turn off", "let the mouse mark text", [], width).fill(width, 40))
-            for key in ("Space", "Tab", "F12", "Del", "PgUp PgDn"):
+            for key in ("Space", "Tab", "F12", "x Del", "PgUp PgDn"):
                 self.assertEqual(len(re.findall(rf"(?m)(?:^|  ){re.escape(key)}  ", shown)), 1, (width, key))
 
 
