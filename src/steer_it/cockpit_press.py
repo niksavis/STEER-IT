@@ -1,6 +1,6 @@
 import copy
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from steer_it import cockpit, cockpit_turn, cockpit_words as words, consent, controls, engine, openings, opening, privacy, up_tab
 from steer_it.cockpit_rules import Refusal
@@ -9,6 +9,8 @@ UNDER = {"screen": ("screen", "sessions"), "tasks": ("tasks", "task", "task-text
 STROKES = {"Enter": "\r", "Up": cockpit.UP[0], "Down": cockpit.DOWN[0], "Home": cockpit.HOME[0], "End": cockpit.END[0], "Left": openings.LEFT_RIGHT[0], "Right": openings.LEFT_RIGHT[2]}
 CLOSES = ("screen-close", "screen-close-again")
 OF_THE_PERSON = ("tasks", "docked", "beside")
+OTHER_KEYS = ("any other key", "any key")
+A_TASK = "a task for the person"
 
 Planned = cockpit_turn.Turn | Refusal | str | None
 
@@ -56,11 +58,12 @@ def plan(action: dict, page: Page, others: Callable[[dict], Planned]) -> Planned
 
 
 def _row(name: str, page: Page) -> controls.Action | None:
-    for state in (page.box,) if page.box else UNDER.get(page.page, ("sessions",)):
+    states = (page.box,) if page.box else UNDER.get(page.page, ("sessions",))
+    for state in states:
         for row in controls.ACTIONS:
             if row.state == state and name in row.keys and (row.name not in TRUE or TRUE[row.name](page, name)):
                 return row
-    return None
+    return next((row for row in controls.ACTIONS if row.state in states and row.state != "sessions" and set(row.keys) & set(OTHER_KEYS)), None)
 
 
 def _on_large(page: Page, name: str) -> bool:
@@ -77,10 +80,17 @@ def _is_its_screen(page: Page, name: str) -> bool:
     return target is not None and target.key == page.view.chosen
 
 
+def _in_herdr(page: Page) -> bool:
+    row = page.view.selected()
+    return row is not None and page.view.outside(row.session)
+
+
 TRUE: dict[str, Callable[[Page, str], bool]] = {
     "cards-or-board": _on_large,
     "look": lambda page, name: not _on_large(page, name) and _can_show(page),
     "look-in-full": lambda page, name: not _on_large(page, name) and not _can_show(page),
+    "write": lambda page, _: not _in_herdr(page),
+    "write-in-herdr": lambda page, _: _in_herdr(page),
     "screen-close-again": _is_its_screen,
     "choose-orchestrator": lambda page, _: page.view.leads("orchestrator") is not None,
     "start-orchestrator": lambda page, _: page.view.leads("orchestrator") is None,
@@ -137,6 +147,21 @@ DOES: dict[tuple[str, str], Callable[[Page, str], Planned]] = {
 def told(lines: list[cockpit.Line], screen: dict) -> list[str] | None:
     private = screen["page"] == "screen" and screen["chosen"] and screen["chosen"]["tool"] in privacy.CODEX_OR_COPILOT_TOOLS
     return None if screen["box"] or screen["page"] in OF_THE_PERSON or private or privacy.own_view() else [line.text for line in lines]
+
+
+def public(view: cockpit.View) -> cockpit.View:
+    shown = copy.copy(view)
+    shown.scroll = copy.copy(view.scroll)
+    shown.rows, shown.hidden, shown.beyond = ([_public(row) for row in rows] for rows in (view.rows, view.hidden, view.beyond))
+    return shown
+
+
+def _public(row: cockpit.Row) -> cockpit.Row:
+    told = {**row.told, "question": A_TASK} if row.told.get("open") and row.told.get("question") else row.told
+    session = row.session
+    if session.asked or session.open_call:
+        session = replace(session, asked="", open_call="", action="", latest=None)
+    return replace(row, told=told, session=session)
 
 
 def without_tasks(bottom: list[cockpit.Line], tasks: list[cockpit.Line], count: int) -> list[cockpit.Line]:

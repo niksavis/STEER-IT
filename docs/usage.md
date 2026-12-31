@@ -154,7 +154,7 @@ A cockpit that an agent opened does not count as yours, so your approvals do not
 
 `steer cockpit read` and `steer cockpit press KEY` work only in a cockpit that an agent started, and only while no terminal shows it. In your own cockpit both are refused, for everyone. The Orchestrator can run both. The Overseer can only read.
 
-`read` gives `screen`, which is the same as in `steer cockpit state`, and `lines`, the text of the page from top to bottom. Text that looks like a secret is hidden. `lines` is `null`, and `lines_missing` says why, while a box or a question is open, on the page of your tasks, beside a session in a tab, and on the screen of a Codex or Copilot session. The page shows the number of your open tasks and not their text.
+`read` gives `screen`, which is the same as in `steer cockpit state`, and `lines`, the text of the page from top to bottom. Text that looks like a secret is hidden. `lines` is `null`, and `lines_missing` says why, while a box or a question is open, on the page of your tasks, beside a session in a tab, and on the screen of a Codex or Copilot session. The page shows the number of your open tasks and, at the session that asked, the words `a task for the person`, but not their text. The text of a permission request of Claude Code does not show in the list or the cards either, the same as in `steer needs --json`. A call that STEER-IT itself holds shows, the same as in `steer prompts --json`.
 
 `press` knows these keys. `steer cockpit keys` is the full list, and it decides: a key works only when its entry for the page that shows names `steer cockpit press KEY`.
 
@@ -162,10 +162,12 @@ A cockpit that an agent opened does not count as yours, so your approvals do not
 | --- | --- | --- |
 | Sessions | `l`, `Space` | Opens the live screen of the selected Claude Code session, to read. In a large window, `Space` changes between cards and board and belongs to `steer cockpit show`. |
 | Live screen | `Esc`, `l`, `Space` | Closes the live screen. |
-| Goals | `Enter` | Opens or closes the selected goal. |
+| Goals | `Enter` | Opens the selected goal. |
 | Goals | `Up`, `Down`, `Home`, `End`, `Left`, `Right` | Moves in the list, or to the next project. |
 
-`press` never sends a key to a session and never answers a question. While a session waits for you, only the keys that close the live screen work. `steer cockpit back` also works then. The rules of `choose` hold too: who may run it, the limit of 5 tries, and the 2 seconds after a change.
+`press` never sends a key to a session and never answers a question. While a session waits for you, only the keys that close the live screen work. STEER-IT knows this from its last look at the sessions, so `l` can still open a screen on which a question has just appeared. That screen is only to read. `steer cockpit back` also works then. The rules of `choose` hold too: who may run it, the limit of 5 tries, and the 2 seconds after a change.
+
+The list `actions` of the state also names a `press` whose screen did not open, because its tab can be open now.
 
 Both print one line of JSON after the page is drawn: `version`, `action`, `screen`, `code`, `wait` and `reason`, and `press` also gives `key` and `changed`. After a refusal, `refused` is one of the words in [the table of JSON answers](#control-steer-it-from-a-program), and `next` is the command that helps or `only a person`. The exit code is 1 after a refusal.
 

@@ -3,12 +3,12 @@ import json
 from functools import partial
 from unittest import mock
 
-from steer_it import cockpit, cockpit_log, cockpit_press, cockpit_reach, cockpit_rules, cockpit_turn, cockpit_words as words, controls, engine
+from steer_it import cells, cockpit, cockpit_log, cockpit_press, cockpit_reach, cockpit_rules, cockpit_turn, cockpit_words as words, controls, engine, opening, scene
 from tests import test_cockpit_act, test_cockpit_change, test_cockpit_state, test_cockpit_tab
 from tests.test_caller import STEER
-from tests.test_cockpit import one
+from tests.test_cockpit import NOW, one, shown, texts
 
-BOXES = ("number", "panel", "goal", "goal-question", "stop", "question", "keys", "note")
+BOXES = ("number", "panel", "goal", "goal-question", "stop", "question", "room", "docked", "keys", "note")
 
 
 class Pressing(test_cockpit_act.Choosing):
@@ -120,6 +120,14 @@ class Pressing(test_cockpit_act.Choosing):
         self.keeps("b", words.NOT_BY_PRESS, "goals-open")
         self.keeps("y", words.ONLY_PERSON, "approve")
         self.keeps("Backspace", words.NO_MEANING)
+        self.view.outside = lambda session: True
+        self.keeps("Tab", words.ONLY_PERSON, "write-in-herdr")
+        self.view.outside = lambda session: False
+        self.keeps("Tab", words.NOT_BY_PRESS, "write")
+        for box, name, code, row in (("room", "y", words.ONLY_PERSON, "room-yes"), ("room", "l", words.NOT_BY_PRESS, "room-no"), ("docked", "y", words.ONLY_PERSON, "docked-write"), ("note", "l", words.ONLY_PERSON, "note-close"), ("question", "l", words.NO_MEANING, "")):
+            with self.subTest(box=box, name=name):
+                self.page.box = box
+                self.keeps(name, code, row)
 
     def test_the_text_of_a_codex_session_and_a_screen_that_does_not_open_stay_closed(self):
         self.opener.attend.return_value = "it did not open"
@@ -163,6 +171,51 @@ class Pressing(test_cockpit_act.Choosing):
                 self.assertIsNone(cockpit_press.told(lines, plain | more))
         tasks = [cockpit.Line("FOR YOU 2"), cockpit.Line("Pay the bill")]
         self.assertEqual([line.text for line in cockpit_press.without_tasks([lines[0], *tasks, lines[1]], tasks, 2)], ["one", " FOR YOU 2", "", "two"])
+
+
+class WhatAnAgentReads(test_cockpit_act.unittest.TestCase):
+    def test_the_texts_of_a_task_and_of_a_permission_request_stay_away_from_each_page(self):
+        waiting = test_cockpit_act.Group.WAITING
+        sessions = [
+            one("fig", test_cockpit_act.Group.IDLE),
+            one("lime", waiting, asked="Bash: deploy the orchard"),
+            one("plum", waiting, open_call="Bash: burn the orchard", action="Bash: burn the orchard"),
+            one("pear"),
+        ]
+        told = {"fig": {"question": "Pay the gardener", "open": True}, "pear": {"question": "Pay the gardener", "open": True}}
+        texts_of = ("Pay the", "deploy", "burn")
+        for columns, rows in ((60, 16), (120, 40), (200, 50)):
+            for details in (False, True):
+                found = {False: "", True: ""}
+                for number in range(1, 5):
+                    view = cockpit.View()
+                    shown(view, sessions, columns, rows, told=told)
+                    view.details = details
+                    view.choose(number)
+                    for public in found:
+                        page = cockpit_press.public(view) if public else view
+                        found[public] += texts(scene.draw(page, [], NOW, columns, rows, []))
+                with self.subTest(columns=columns, rows=rows, details=details):
+                    seen = [text for text in texts_of if text in found[False]]
+                    self.assertTrue(seen if columns == 60 else seen == list(texts_of), f"the page of the person shows only {seen}")
+                    self.assertFalse([text for text in texts_of if text in found[True]])
+                    self.assertIn("fig", found[True])
+                    self.assertIn(cockpit_press.A_TASK[:17], found[True])
+
+    def test_a_secret_stays_hidden_when_its_name_is_above_the_part_that_shows(self):
+        screen = [*(f"row {number}" for number in range(10)), "The password is:", "", "  plum7shed", *(f"row {number}" for number in range(6)), "", ""]
+        hosting = mock.create_autospec(engine.TmuxEngine, instance=True)
+        hosting.windows.return_value = [engine.Window(engine.Handle("@7"), "fig", False, None, None, "claude:id-fig")]
+        hosting.capture.side_effect = lambda handle, columns, rows: cells.bottom(screen, columns, rows, True)
+        opener = opening.Opener(hosting)
+        opener.refresh()
+        self.assertIn("plum7shed", "".join(opener.screen_of(one("fig"), 30, 8)))
+        opener.by_agent = True
+        for rows in (7, 8, 9, 10, 40):
+            with self.subTest(rows=rows):
+                lines = opener.screen_of(one("fig"), 30, rows)
+                self.assertNotIn("plum7shed", "".join(lines))
+                self.assertEqual((len(lines), lines[-1].removesuffix(cells.RESET)), (min(rows, 19), "row 5"))
 
 
 for name in [name for name in dir(test_cockpit_act.Choosing) if name.startswith("test_")]:

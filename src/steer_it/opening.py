@@ -5,6 +5,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -335,8 +336,10 @@ class Opener:
         if hosting is None or window is None:
             return None
         try:
-            shown = hosting.capture(window.handle, columns, rows)
-            return tab_screen.safe("\n".join(shown)) if self.by_agent and shown else shown
+            if not self.by_agent:
+                return hosting.capture(window.handle, columns, rows)
+            whole = tab_screen.safe("\n".join(hosting.capture(window.handle, sys.maxsize, sys.maxsize)))
+            return cells.bottom(whole, columns, rows, cells.coloured())
         except (engine.EngineError, OSError, subprocess.SubprocessError):
             return None
 

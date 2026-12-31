@@ -75,7 +75,7 @@ WORDS = {
     LOOKS: "the cockpit still reads the version that is installed. Ask again in some seconds",
     PERSONS: "a person opened this cockpit. steer cockpit press and steer cockpit read without a name work only in a cockpit that steer cockpit open started for an agent",
     NO_KEY: "the cockpit has no key with this name",
-    NO_MEANING: "this key does nothing on the page that shows",
+    NO_MEANING: "the list of steer cockpit keys names no action for this key on the page that shows",
     NOT_BY_PRESS: "steer cockpit press does not do this key on the page that shows",
     ONLY_PERSON: "only a person does this",
     NONE_CHOSEN: "no session is selected",
