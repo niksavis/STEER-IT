@@ -64,7 +64,7 @@ class ProcessMemory(unittest.TestCase):
         self.assertRegex(said, r"(?m)^FAILED test_made_up\.py: \d tests in .* s, (unknown memory|\d+ MB)$")
 
     def test_each_process_of_a_test_run_has_the_limit(self):
-        self.assertLessEqual(resource.getrlimit(resource.RLIMIT_DATA)[0], process_memory.MOST)
+        self.assertIn(resource.getrlimit(resource.RLIMIT_DATA)[0], range(1, process_memory.MOST + 1))
 
     def test_a_lower_limit_of_the_person_stays(self):
         lower = 300 << 20
