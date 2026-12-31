@@ -19,6 +19,7 @@ SHORT_CHOICE = re.compile(rf"(?<=[?？])[*_]*\s+{ASKS_FOR}(?:yes\s+or\s+no|yes\s
 BOLD = re.compile(r"(?<!\*)\*\*(?!\*)")
 CHOICES, CHOICE_WORDS = 6, 4
 MOST_SHOWN, MOST_AFTER, WRAPPED = 4000, 1000, 60
+CLOSES = ")]}\"'”’»`"
 HEADING = re.compile(r"^#+\s+")
 CUT = "… "
 
@@ -105,7 +106,7 @@ def asked_in(message: object) -> Answer | None:
 def _starts_at(written: list[str], at: int) -> int:
     while at and not MARKDOWN_LEAD.match(written[at].strip()):
         above, begins = written[at - 1].rstrip(), written[at].lstrip()[:1]
-        if not (above[-1:].isalnum() or above.endswith(",")) or not (begins.islower() or len(above) >= WRAPPED):
+        if not (above.rstrip(CLOSES)[-1:].isalnum() or above.endswith((",", ";"))) or not (begins.islower() or len(above) >= WRAPPED):
             break
         at -= 1
     return at

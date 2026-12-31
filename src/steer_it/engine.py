@@ -265,6 +265,7 @@ class Place:
     docked: Handle | None
     above: bool
     typing: bool
+    guess: bool = False
 
 
 @dataclass(frozen=True)
@@ -334,6 +335,7 @@ class Engine(Protocol):
     def undock(self) -> None: ...
     def place(self) -> Place: ...
     def stand_above(self, handle: Handle, share: int, coming: bool = True, guess: bool = False) -> bool: ...
+    def becomes(self, guess: bool) -> None: ...
     def not_above(self) -> None: ...
     def lower(self) -> None: ...
     def free_keys(self) -> None: ...
@@ -387,6 +389,10 @@ def _launched(argv: list[str], place: Path | None) -> list[str]:
     known = environment() if argv[0] == "claude" else None
     first = ["-u", beside.VARIABLE, f"PATH={known['PATH']}"] if known else []
     return [*folder, *LAUNCHER, *first, *argv]
+
+
+def _kind(guess: bool) -> str:
+    return BECOMES_A_GUESS if guess else f"set -gu {GUESS}"
 
 
 def _literal(name: str) -> str:
@@ -838,17 +844,17 @@ class TmuxEngine:
         return f"{handle} {pane} {holder} {key if KEY.fullmatch(key) else '-'}"
 
     def place(self) -> Place:
-        window, pane, cockpit, docked, above = (self._must("display-message", "-p", "-t", f"={SESSION}:", "#{window_id} #{pane_id} #{@cockpit} #{s/ /,/:@docked} #{@above} .").split(" ") + [""] * 5)[:5]
+        window, pane, cockpit, docked, above, guess = (self._must("display-message", "-p", "-t", f"={SESSION}:", f"#{{window_id}} #{{pane_id}} #{{@cockpit}} #{{s/ /,/:@docked}} #{{@above}} #{{{GUESS}}} .").split(" ") + [""] * 6)[:6]
         parts = docked.split(",")
         known = len(parts) == 4 and WINDOW_ID.fullmatch(parts[0]) is not None
         here = window == cockpit
-        return Place(None if here else self._window_id(window), Handle(parts[0]) if known else None, WINDOW_ID.fullmatch(above) is not None, here and known and pane == parts[1])
+        return Place(None if here else self._window_id(window), Handle(parts[0]) if known else None, WINDOW_ID.fullmatch(above) is not None, here and known and pane == parts[1], guess == "1")
 
     def stand_above(self, handle: Handle, share: int, coming: bool = True, guess: bool = False) -> bool:
         if not WINDOW_ID.fullmatch(handle):
             raise EngineError(f"{handle!r} is not a window id")
         cockpit = self._cockpit()
-        kind = BECOMES_A_GUESS if guess else f"set -gu {GUESS}"
+        kind = _kind(guess)
         here = f"#{{==:#{{window_id}},{handle if coming else cockpit}}}"
         if self.docked() == handle:
             pane = self._docked_pane()
@@ -861,6 +867,9 @@ class TmuxEngine:
             return True
         self.tmux("kill-pane", "-t", holder)
         return False
+
+    def becomes(self, guess: bool) -> None:
+        self._must("if-shell", "-F", f"#{{{ABOVE}}}", _kind(guess))
 
     def not_above(self) -> None:
         self._must(*self._no_question())

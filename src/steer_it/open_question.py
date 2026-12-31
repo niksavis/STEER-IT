@@ -15,6 +15,7 @@ class _Read:
     until: int
     question: str = ""
     asked_at: float | None = None
+    asked: Answer | None = None
     last: str = ""
     whole: Answer | None = None
     last_at: float | None = None
@@ -38,7 +39,9 @@ class OpenQuestions:
 
     def whole(self, path: Path, idle: bool) -> Answer | None:
         read = self.reads.get(path)
-        return read.whole if read and idle and read.last else None
+        if read is None or not idle:
+            return None
+        return read.whole if read.last else read.asked
 
     def standing(self, path: Path) -> str:
         try:
@@ -118,10 +121,10 @@ def _follow(read: _Read, record: dict) -> None:
         read.last, read.last_at, read.whole = "", None, None
     elif record.get("type") == "user" or (record.get("type") == "attachment" and queued.get("type") == "queued_command"):
         if _typed(record):
-            read.question, read.asked_at = "", None
+            read.question, read.asked_at, read.asked = "", None, None
             read.typed_at = max(time_of(record) or 0, read.typed_at or 0) or None
         elif read.last:
-            read.question, read.asked_at, read.stands = read.last, read.last_at, True
+            read.question, read.asked_at, read.asked, read.stands = read.last, read.last_at, read.whole, True
         read.last, read.last_at, read.whole = "", None, None
 
 

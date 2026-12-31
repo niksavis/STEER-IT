@@ -70,14 +70,20 @@ def _most(stage: Stage) -> int:
 
 
 def _longest_block(stage: Stage, width: int) -> int:
-    return max((len(guess_page.block(row, width, _most(stage))) for row in stage.view.rows), default=0)
+    return max((len(guess_page.block(row, width, _most(stage))[0]) for row in stage.view.rows), default=0)
 
 
 def _block(canvas: Canvas, at: int, bottom: int, width: int, stage: Stage, row: Row, facts: list[Fact]) -> tuple[int, list[Fact]]:
-    lines = guess_page.block(row, width, min(_most(stage), bottom - at)) if _pages(stage) and not row.prompts else []
+    if not _pages(stage) or row.prompts:
+        return at, facts
+    key = _reads_on(stage, row)
+    hint = width_of(f"  [{key}] {READ_ALL}")
+    lines, free = guess_page.block(row, width, min(_most(stage), bottom - at), hint)
     for line in lines:
         canvas.put(at, 2, line, room=width)
         at += 1
+    if key and free is not None:
+        _cap(canvas, at - len(lines) + free, 4 + width - hint, key, READ_ALL)
     return at, [fact for fact in facts if fact[0] != "Asked"] if lines else facts
 
 

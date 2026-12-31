@@ -96,13 +96,16 @@ class Above:
         guess = isinstance(task, Guess)
         comes = not guess and (was_away or task != self.task)
         self._shows(task, again=was_away)
-        share = tall - 1 - min(guess_page.wants(task, columns, min(tall // 2, tall - 1 - LEAST_SESSION)) if isinstance(task, Guess) else self.tasks.wants(view, columns), tall - 1 - LEAST_SESSION)
+        most = tall - 1 - LEAST_SESSION
+        share = tall - 1 - min(guess_page.wants(task, columns, min(tall // 2, most), most) if isinstance(task, Guess) else self.tasks.wants(view, columns), most)
         if place.shown:
             if not hosting.stand_above(here, share, guess=guess):
                 return self._shows(None)
             self.raised = here
         elif not place.above or not (place.typing or self.key_waits()):
             hosting.stand_above(here, share, coming=False, guess=guess)
+        elif place.guess != guess:
+            hosting.becomes(guess)
         if comes and hosting.just_pressed():
             self.held_at = time.monotonic()
         if place.shown or share != fits:

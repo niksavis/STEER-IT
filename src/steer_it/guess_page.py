@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from steer_it import cockpit, guess, team
 from steer_it.cockpit import GREY, GUESSED, Bar, Line, Row, clip, width_of
@@ -13,7 +13,8 @@ MOST_LINES = 400
 HEAD = "may ask you"
 PLACE = "Type your answer below"
 WHEEL, HIDE = ("wheel", "what it said before"), ("Alt+0", "hide it")
-DOWN = ("wheel", "down to the question")
+DOWN, ALL = ("wheel", "down to the question"), ("wheel", "read it all")
+CUT = "…"
 
 
 @dataclass(frozen=True)
@@ -37,9 +38,14 @@ class Text:
 
     def first(self, room: int) -> int:
         first, last = self.asks
+        if last - first > room:
+            return last - room
         end = len(self.lines) if len(self.lines) - first <= room else last
         fits = next((start for start in self.starts if end - start <= room), first)
-        return max(end - room, 0) if fits == first and first not in self.starts and last - first <= room else fits
+        return max(end - room, 0) if fits == first and first not in self.starts else fits
+
+    def parts(self, at: int) -> bool:
+        return 0 < at < len(self.lines) and at not in (*self.starts, *self.asks)
 
 
 def of(row: Row) -> Guess | None:
@@ -76,18 +82,23 @@ def _edged(said: str, width: int, edge: str, edge_style: str, style: str) -> lis
     return [Line(f"{lead}{line.text}", "", ((0, 1, edge_style), (len(lead), len(lead) + len(line.text), style))) for line in team.wrapped(said, max(width - len(lead), 1), MOST_LINES)]
 
 
-def wants(found: Guess, columns: int, most: int) -> int:
-    said, body = text(found.answer, columns - 2), max(most - 2, 1)
+def wants(found: Guess, columns: int, most: int, for_the_question: int) -> int:
+    said = text(found.answer, columns - 2)
+    first, last = said.asks
+    body = max(most - 2, min(last - first, for_the_question - 2), 1)
     return min(len(said.lines) - said.first(body), body) + 2
 
 
-def block(row: Row, columns: int, most: int) -> list[Line]:
+def block(row: Row, columns: int, most: int, hint: int = 0) -> tuple[list[Line], int | None]:
     answer = guess.whole(row.session, row.told)
-    if answer is None:
-        return []
+    if answer is None or most < 2:
+        return [], None
     said = text(answer, columns)
-    first, last = said.asks
-    return shown(said, most, 0)[1] if last - first <= most else []
+    lines = shown(said, most, 0)[1]
+    if len(said.lines) <= most:
+        return lines, None
+    free = [at for at, line in enumerate(lines) if width_of(line.text) + hint <= columns]
+    return (lines, free[-1]) if free else ([Line(CUT, "", ((0, 1, GREY),)), *shown(said, most - 1, 0)[1]], 0)
 
 
 def tells_more(row: Row) -> bool:
@@ -97,7 +108,17 @@ def tells_more(row: Row) -> bool:
 
 def shown(said: Text, room: int, back: int) -> tuple[int, list[Line]]:
     first = min(max(said.first(room) + back, 0), max(len(said.lines) - room, said.first(room)))
-    return first, said.lines[first : first + room]
+    end = first + room
+    lines = said.lines[first:end]
+    if lines and said.parts(first):
+        lines[0] = _cut(lines[0])
+    if lines and said.parts(end):
+        lines[-1] = _cut(lines[-1])
+    return first, lines
+
+
+def _cut(line: Line) -> Line:
+    return replace(line, text=CUT + line.text[1:])
 
 
 def above(found: Guess, now: float, columns: int, room: int, back: int = 0) -> tuple[list[Line], int]:
@@ -109,11 +130,11 @@ def above(found: Guess, now: float, columns: int, room: int, back: int = 0) -> t
     left = columns - width_of(since) - 1
     head = laid(columns, [(1, clip(f"{found.name} {HEAD}", max(left - 3, 1)), GUESSED), *([(left, since, GREY)] if left > 3 else [])])
     moved = [laid(columns, [(1, line, "")]) for line in lines]
-    return [head, *moved, _bar(columns, first, said.first(body))][:room], first - said.first(body)
+    return [head, *moved, _bar(columns, first, said.first(body), len(said.lines) - first - body)][:room], first - said.first(body)
 
 
-def _bar(columns: int, first: int, starts: int) -> Line:
-    wheel = [WHEEL] if first > 0 else [DOWN] if starts > 0 else []
+def _bar(columns: int, first: int, starts: int, below: int) -> Line:
+    wheel = [ALL] if first >= starts and below > 0 else [WHEEL] if first > 0 else [DOWN] if starts > 0 else []
     ways: tuple[tuple[str, Bar], ...] = ((PLACE, [*wheel, HIDE]), ("", [*wheel, HIDE]), ("", [HIDE]))
     for words, keys in ways:
         line = cockpit.key_lines(keys, max(columns - len(words), 1), 1)[0]

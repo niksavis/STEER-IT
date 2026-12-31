@@ -117,6 +117,23 @@ class Open(unittest.TestCase):
                 self.assertEqual(self.asked(), "Shall I also water the ferns?")
                 self.assertEqual(self.asked(idle=True), "Shall I also water the ferns?")
 
+    def test_a_question_that_stays_open_keeps_its_whole_text_until_the_person_replies(self):
+        long = "I read the notes.\n\nShall I keep one file for each bed of the garden and of the field,\nor the shared one?\n\n1. One\n2. Shared"
+        for source, record in NOT_THE_PERSON.items():
+            with self.subTest(source=source):
+                self.path.write_text("")
+                self.open = OpenQuestions()
+                self.add(prompt(origin=HUMAN), says(long, 40))
+                self.asked(idle=True)
+                whole = self.open.whole(self.path, True)
+                self.assertEqual(whole.before[0], "I read the notes.")
+                self.add(record, CALL, RESULT, says("The gate is green."))
+                self.assertEqual(self.asked(idle=True), "or the shared one?")
+                self.assertEqual(self.open.whole(self.path, True), whole)
+                self.assertIsNone(self.open.whole(self.path, False))
+                self.add(prompt(origin=HUMAN), says("I keep one."))
+                self.assertEqual((self.asked(idle=True), self.open.whole(self.path, True)), ("", None))
+
     def test_the_banner_shows_the_question_that_stands_when_a_wait_has_no_reason(self):
         self.path = Path(self.path.parent) / "projects" / "orchard" / "tree.jsonl"
         self.path.parent.mkdir(parents=True)
