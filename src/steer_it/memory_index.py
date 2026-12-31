@@ -109,7 +109,15 @@ def ask(project: Project, wanted: list[str], closed: bool) -> Answer:
         unsure = f"{len(looked.new)} files changed after the index was made, and Codex and Copilot only read it. Search these files another way"
     known = Known(denied=memory_door.denied(project.top))
     shown = [hit for hit in hits if not memory_door.denied_in(f"{hit.path}\n{hit.name}\n{hit.plain}", known)]
-    return Answer(shown, len(looked.held) + len(looked.moved), looked.left_out + len(hits) - len(shown), not_read, unsure)
+    left_out = looked.left_out + len(hits) - len(shown)
+    return Answer(_without_copies(shown), len(looked.held) + len(looked.moved), left_out, not_read, unsure)
+
+
+def _without_copies(hits: list[Found]) -> list[Found]:
+    first = {}
+    for hit in hits:
+        first.setdefault((hit.name, hit.plain), hit)
+    return list(first.values())
 
 
 def _searched(folder: Path, project: Project, files: list[_File], wanted: list[str], closed: bool) -> tuple[list[Found], _Looked]:

@@ -516,7 +516,7 @@ The command changes no entry, uses no network and leaves no program behind. It w
 steer memory ask --code where is the watering plan drawn
 ```
 
-Each hit gives the file with the first and last line, such as `garden/plan.py:40-58`, the name of the function or class, and the lines that fit best. Open the file there to read the rest. Without `--code`, the code stands between the hits of the other sources. In the folder of a workspace and with `--all-projects`, the question goes to every project, and each hit names its `project`.
+Each hit gives the file with the first and last line, such as `garden/plan.py:40-58`, the name of the function or class, and the lines that fit best. Open the file there to read the rest. When the same lines are in several files, only one of them is shown. Without `--code`, the code stands between the hits of the other sources. In the folder of a workspace and with `--all-projects`, the question goes to every project, and each hit names its `project`.
 
 STEER-IT keeps an index of the code for this, in the state folder beside the project memory. The first question makes it, which can take half a minute for large projects and uses up to half of the processor cores, at most 8, with a low priority. Each later question reads only the files that changed, so a change is in the next answer, also before you commit it. Every worktree shares the index and sees its own files. When the index is deleted or damaged, the next question makes it again. The entries of the project memory are in another file and are not touched. Codex and Copilot sessions only read the index: when it is missing or older than a file, the answer says so.
 

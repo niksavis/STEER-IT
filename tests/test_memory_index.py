@@ -75,6 +75,10 @@ class Places(Indexed):
         self.write("tests/test_ladder.py", "def test_draw_ladder():\n    ladder = draw_ladder(3)\n    assert ladder\n")
         self.assertEqual(self.ids("draw", "ladder")[:2], ["pick.py:12-15", "tests/test_ladder.py:1-3"])
 
+    def test_a_copy_of_a_file_takes_no_second_place(self):
+        self.write("copies/pick.py", PICK)
+        self.assertEqual(self.ids("ladder"), ["pick.py:12-15"])
+
     def test_a_file_that_python_cannot_parse_is_read_as_text(self):
         self.write("broken.py", "def shake(:\n    acorns = 4\n")
         self.assertEqual(self.ids("acorns"), ["broken.py:1-2"])
