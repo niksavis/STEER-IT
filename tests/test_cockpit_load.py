@@ -428,7 +428,7 @@ class InTheCockpit(Started):
         self.sees("STEER-IT 0.0.25 is installed")
         found = self.loads()
         self.assertEqual((found["code"], found["changed"], found["runs"], self.hosting.cockpit()), (words.OLD_AGAIN, False, "0.0.24", old))
-        self.sees("still runs 0.0.24", "it ended right after", "lime")
+        self.sees("still runs 0.0.24: it ended", "right after it took this place", "lime")
 
     def test_the_command_loads_behind_a_tab_that_rests_and_the_tab_keeps_the_keyboard_and_its_text(self):
         old = self.begins(RESTS)

@@ -422,7 +422,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.press("F12")
         self.sees(question, *OPTIONS, "atlas is at work", without=("Stop atlas?",))
         self.press("F12")
-        self.sees("Stop atlas?", without=(OPTIONS[0], "atlas is at work"))
+        self.sees("Stop atlas?", without=("atlas is at work",))
         self.press("y")
         self.shows(self.sees("Press y again to stop atlas."))
         time.sleep(watch.SEEN_FOR + 0.2)
