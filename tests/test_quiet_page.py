@@ -1,0 +1,65 @@
+import re
+import unittest
+from dataclasses import replace
+from itertools import product
+
+from steer_it.session import Group
+from tests.test_team import LOUD, NOW, crowd, drawn, feed_of, style_at, texts, view_of
+
+SIZES = ((80, 22), (100, 24), (120, 40), (150, 45), (170, 55), (378, 56))
+KEY = re.compile(r"\[(?:[a-z?]|Enter|Tab|Space|Esc|\d-\d)\]")
+QUESTION = "Shall I also write the page for the guests?"
+
+
+def fed(view):
+    feed = feed_of(view)
+    feed.windows = {"five_hour": {"used_percentage": 59, "resets_at": NOW + 3600, "read_at": NOW - 60}}
+    return feed
+
+
+def screen_of(view, columns, rows):
+    return drawn(view, columns, rows, fed(view)).lines
+
+
+class QuietPage(unittest.TestCase):
+    def test_the_usage_and_the_keys_never_share_a_line_and_the_last_line_has_only_keys(self):
+        for (columns, rows), waiting in product(SIZES, (0, 1)):
+            view = view_of(crowd(5, waiting))
+            lines = [line.text for line in screen_of(view, columns, rows)]
+            usage = [line for line in lines if re.search(r"\d+% used|\b59%", line)]
+            with self.subTest(size=(columns, rows), waiting=waiting):
+                self.assertTrue(usage)
+                self.assertFalse([line for line in usage if KEY.search(line)])
+                self.assertIn("[?] all keys", lines[-1])
+
+    def test_z_hides_the_usage_and_shows_it_again_and_u_changes_nothing(self):
+        for columns, rows in SIZES:
+            view, seen = view_of(crowd(5, 0)), []
+            for key in ("", "z", "z", "u"):
+                if key:
+                    view.press(key, NOW)
+                seen.append("59%" in "\n".join(texts(drawn(view, columns, rows, fed(view)))))
+            with self.subTest(size=(columns, rows)):
+                self.assertEqual(seen, [True, False, True, True])
+
+    def test_a_guess_is_named_in_a_quiet_colour_and_the_page_still_says_that_nothing_waits(self):
+        made = crowd(5, 0)
+        made = [(replace(one, group=Group.WORKING), told) for one, told in made]
+        made[-1] = (replace(made[-1][0], group=Group.IDLE, name="tide", text=QUESTION, question=QUESTION, question_read=True), made[-1][1])
+        for columns, rows in SIZES:
+            view = view_of(made)
+            lines = screen_of(view, columns, rows)
+            shown = "\n".join(line.text for line in lines)
+            line = next((line for line in lines if re.search(r"\? .*may ask", line.text)), None)
+            with self.subTest(size=(columns, rows)):
+                self.assertIsNotNone(line, shown)
+                self.assertIn("nothing waits for you", lines[0].text)
+                self.assertNotIn("asks you", shown.lower())
+                style = style_at(line, line.text.index("may ask"))
+                self.assertFalse([loud for loud in LOUD if loud in style], style)
+                view.choose(next(row.number for row in view.rows if row.session.name == "tide"))
+                self.assertIn(QUESTION[:20], "\n".join(line.text for line in screen_of(view, columns, rows)))
+
+
+if __name__ == "__main__":
+    unittest.main()
