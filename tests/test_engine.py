@@ -761,21 +761,17 @@ class OnlyWhereItStood(Hosting):
         self._took(text)
         self.assertEqual(self._engine("list-buffers"), "")
 
-    def test_enter_goes_in_only_while_the_mark_and_the_cursor_stand_there(self):
-        self.hosting.type_at(self.pane, "\u2811\u2822", 2, 2)
-        self._took("\u2811\u2822")
-        wait_until(lambda: self.hosting.drawn(self.pane)[1] == 4, "the mark")
-        self.assertEqual([self.hosting.enter_at(self.pane, *at) for at in ((3, 2, "\u2811\u2822"), (4, 2, "\u2811\u2833"))], [False, False])
-        self._engine("copy-mode", "-t", self.pane)
-        self.assertFalse(self.hosting.enter_at(self.pane, 4, 2, "\u2811\u2822"))
-        self._engine("send-keys", "-t", self.pane, "-X", "cancel")
-        self.assertTrue(self.hosting.enter_at(self.pane, 4, 2, "\u2811\u2822"))
-        self._took("\u2811\u2822\r")
+    def test_a_text_with_a_line_end_or_a_control_sign_never_reaches_the_program(self):
+        for sign in "\r\n\t\x03\x1b\x7f\u2028":
+            with self.subTest(sign=ascii(sign)), self.assertRaises(engine.EngineError):
+                self.hosting.type_at(self.pane, f"plum{sign}", 2, 2)
+        self.assertTrue(self.hosting.type_at(self.pane, "ok", 2, 2))
+        self._took("ok")
 
     def test_a_mark_or_a_pane_that_is_not_one_reaches_no_command_of_the_engine(self):
         for pane, seen in ((self.pane, "}},1}"), (self.pane, "a"), ("%0 ; kill-server", "\u2811")):
             with self.subTest(pane=pane, seen=seen), self.assertRaises(engine.EngineError):
-                self.hosting.enter_at(pane, 2, 2, seen)
+                self.hosting.type_at(pane, "x", 2, 2, seen)
 
 
 class Viewers(Hosting):

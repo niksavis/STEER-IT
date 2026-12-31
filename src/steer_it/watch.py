@@ -330,7 +330,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             kept.keep_tints(coloured)
         _first_look(starter, opener, view.selected() if reading else None)
         tasks.refresh()
-        view.for_you, view.questions, view.tasks = len(tasks.asked), sum(task.asks for task in tasks.asked), tasks.given(view)
+        view.for_you, view.questions, view.tasks = len(tasks.for_you), sum(task.asks for task in tasks.asked), tasks.given(view)
         if not carried and above.look(view, columns):
             docking, fitted, drawn = opener.docked(), None, []
         if docking and not above.on:
@@ -390,8 +390,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         front = screen.page if opened is None else front
         if not privacy.own_view():
             opener.text_gone()
-        shows = cockpit_state.picture(view, _page(tasks.open, goals.open, typing, docking, reading, front), _box(starter, asks, digits.typed), mice.on, columns, rows, cockpit_turn.part(view, goals), len(tasks.asked))
-        public = _picture(cockpit_press.public(view), loud, columns, rows, cockpit_press.without_tasks(bottom, for_you, len(tasks.asked)), feed, acting.text(note_room) or visible(starter.told), opened) if opener.by_agent else screen
+        shows = cockpit_state.picture(view, _page(tasks.open, goals.open, typing, docking, reading, front), _box(starter, asks, digits.typed), mice.on, columns, rows, cockpit_turn.part(view, goals), len(tasks.for_you))
+        public = _picture(cockpit_press.public(view), loud, columns, rows, cockpit_press.without_tasks(bottom, for_you, len(tasks.for_you)), feed, acting.text(note_room) or visible(starter.told), opened) if opener.by_agent else screen
         listener.publish(shows, sessions, cockpit_press.told(public.lines, shows) if opener.by_agent and not above.on else None)
         acting.drawn(view, shows)
         digits.paint(view.numbers_now(), time.monotonic())

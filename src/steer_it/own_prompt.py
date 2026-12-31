@@ -12,6 +12,7 @@ ROWS, EDGE = 6, 4
 FRAME = "─"
 MARK_SIGNS = "".join(map(chr, range(0x2801, 0x2900)))
 MARK_LONG = 4
+MARK = re.compile(f"[{MARK_SIGNS[0]}-{MARK_SIGNS[-1]}]{{{MARK_LONG}}}")
 BEGINS = "This is my own answer to your task {number}, which I gave in STEER-IT."
 SAYS = {
     CHOSEN: "I chose option {option}.",
@@ -38,7 +39,11 @@ def of(task: Task, answer: Answer, mark: str) -> str:
     yours = " | ".join(parts)
     marked = _one_line(yours)
     said = f"{mark} {BEGINS.format(number=task.number)} {fits}{ONLY_THIS if answer.how == CHOSEN else ''}{MARKS if marked != yours or _one_line(answer.text) != answer.text else ''}{YOURS} {marked} {mark} "
-    return said if len(said) <= LONGEST else ""
+    return said if len(said) <= LONGEST and all(map(_is_shown, said)) else ""
+
+
+def marks_in(text: str) -> list[str]:
+    return MARK.findall(text)
 
 
 def _one_line(text: str) -> str:

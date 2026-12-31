@@ -10,17 +10,17 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
 
-from steer_it import claude, engine, host_tab, own_prompt, person_answer, person_box, person_give, processes, seen, up_tab
+from steer_it import claude, engine, host_tab, opening, own_prompt, person_answer, person_box, person_give, processes, seen, up_tab
 from steer_it.person_answer import OWN_GIVEN, OWN_SENDS, OWN_WORKS, Answer
 from steer_it.person_box import Task
-from steer_it.session import Kind, Session, SourceError
+from steer_it.session import Kind, Session, SourceError, visible
 
 FAILED = (engine.EngineError, SourceError, OSError, subprocess.SubprocessError, ValueError)
 LOOK_EVERY, HEAVY_EVERY = 0.2, 1.0
 PIECE = 300
-DRAWN_WITHIN, TAKEN_WITHIN, ENDS_WITHIN = 2.0, 5.0, 12.0
+DRAWN_WITHIN, GONE_WITHIN, ENDS_WITHIN = 2.0, 5.0, 12.0
 WORKS_WITHIN, NEXT_AFTER = 60.0, 10.0
-ENTER = ""
+WHOLE, CHANGED, SENT, GONE, HIDDEN = "whole", "changed", "sent", "gone", "hidden"
 ENDED = "this session does not run now"
 WORKS = "the session works"
 ASKS = "the session asks something in its own tab"
@@ -30,7 +30,8 @@ SAME_NAME = "another session has the same name, so STEER-IT cannot tell their ta
 SEVERAL = "more than one tab shows this session. Close all but one"
 IN_FRONT = "the tab of the session is in front of you"
 NOT_BY_ID = "the tab that shows this session was not opened for exactly this session. Close that tab, then STEER-IT opens its own"
-SHOWS_OTHER = "its tab shows the list of sessions or another session now. Go to that tab and open this session there with Enter"
+NOT_SEEN = "STEER-IT does not see the input line of the session in its tab. The tab still opens, or it shows the list of sessions, another session or a menu. Go to that tab and look"
+IN_A_LIST_TAB = "another tab with claude agents can show this session. Close that tab, then STEER-IT opens its own"
 NARROW = "its tab is too narrow to show the whole message. Make the window wider"
 ELSEWHERE = "another terminal shows this session too. Close it there"
 IN_A_LIST = "{why}, or an open list of claude agents shows it in another size"
@@ -41,10 +42,22 @@ ANOTHER_FIRST = "another answer goes to this session first"
 OTHER_COCKPIT = "another open cockpit of STEER-IT brings it"
 STARTS_SOON = "goes out in {seconds} s"
 WAITS = "waits: {why}"
-IS_ON_ITS_WAY = "goes to the session now"
-STANDS_THERE = "stands in the input line of the session, and STEER-IT looks at it again when this ends: {why}"
+IS_ON_ITS_WAY = "goes into the input line of the session now"
+IS_STASHED = "a stashed draft stands above the input line. Ctrl+S brings it back"
+SHOWS_ANOTHER = "its tab shows the session {other} now, and the text can stand in the input line there"
+NOT_SENT = "not sent yet: it stands in the input line of {name}"
+SEND_IT = "Your answer stands in the input line of {name}. Enter opens it, Enter there sends it. It is not sent yet."
+NOT_SEEN_NOW = "not sent yet, and STEER-IT does not see it now: {why}"
+WROTE_IT = "It is not sent yet. STEER-IT wrote your answer into the input line of {name} and does not see it there now: {why}."
+A_PART = "not sent yet, and only a part of it is written: {why}"
+HOLDS_A_PART = "It is not sent yet. A part of your answer stands in the input line of {name}, so do not send it now. STEER-IT writes the rest when this ends: {why}."
+BROKEN = "not sent yet: a part of it stands in the input line of {name}"
+CLEAR_IT = "It is not sent yet. A part of your answer, or a text that is not the same any more, stands in the input line of {name}. STEER-IT writes no more of it. Clear it there, then this task opens again."
 NOT_SURE = "not certain that it arrived"
-LOOK_THERE = "It is not certain that the session got this answer. Look into its tab. If the text stands in the input line, send or clear it there. STEER-IT does not send it again by itself."
+LOOK_THERE = "It is not certain that the session got this answer. Look into its tab. If all of the text stands in the input line, you can send it there. If only a part stands there, clear it. Then [x] says that the answer arrived, and [u] opens the task again. STEER-IT does not write it again by itself."
+REMOVED_THERE = "Your answer did not go out, because its text is not in the input line of {name} any more. The session did not get it. Answer again."
+CLEAR_THERE = " A part of the text can stand in the input line of {other}. Clear it there."
+RETURNED = "Your answer to this task did not go out before STEER-IT closed. Answer again."
 GIVEN_AT = "given to the session at {at}"
 WORKS_SINCE = "the session works on it since {at}"
 TOO_LONG = "This answer and its task do not fit in the input line of the session, so they do not go there as your own message."
@@ -60,6 +73,11 @@ class Bringing:
     began: int = 0
     why: str = ""
     on_its_way: bool = False
+    stands: bool = False
+    broken: bool = False
+    name: str = ""
+    other: str = ""
+    rested: object = None
     given: float = 0.0
     looks_at: float = 0.0
     job: str = ""
@@ -75,6 +93,7 @@ class Steps:
     begins: Callable[[], object]
     not_begun: Callable[[], object]
     given: Callable[[float], object]
+    opens: Callable[[], object]
 
 
 def of(by_agent: bool, hosting: engine.Engine | None, wake: Callable[[], None]) -> "Bringer | None":
@@ -87,7 +106,9 @@ class Bringer:
         me = processes.every().get(os.getpid())
         self.me = (me.pid, me.began) if me else None
         self.brought: list[Bringing] = []
-        self.returned: set[tuple[str, int]] = set()
+        self.returned: dict[tuple[str, int], str] = {}
+        self.removed: set[tuple[str, int]] = set()
+        self.words: dict[tuple[str, int], str] = {}
         self._guard = threading.Lock()
         self._worker: threading.Thread | None = None
         self._ends = threading.Event()
@@ -101,7 +122,7 @@ class Bringer:
         if not prompt or not own_prompt.fits(prompt, shutil.get_terminal_size().columns):
             return False
         answer = person_give.give(task, how, option, text, self.me)
-        self.returned.discard((task.key, task.number))
+        self.returned.pop((task.key, task.number), None)
         known = processes.every().get(session.pid or 0)
         with self._guard:
             self.brought.append(Bringing(task, answer, session, prompt, mark, known.began if known else 0))
@@ -116,7 +137,7 @@ class Bringer:
 
     def waiting(self) -> int:
         with self._guard:
-            return sum(not one.given for one in self.brought)
+            return sum(not one.given and not one.stands for one in self.brought)
 
     def warns(self, knows: bool) -> bool:
         return bool(self.waiting()) and not knows
@@ -125,9 +146,9 @@ class Bringer:
         step, at = person_answer.step(task)
         one = self._of(task)
         if step == OWN_SENDS:
-            if one is None or not one.on_its_way:
+            if self.is_unsure(task, answer):
                 return NOT_SURE
-            return STANDS_THERE.format(why=one.why) if one.typing and one.why else IS_ON_ITS_WAY
+            return _standing(one)[0] if one else WAITS.format(why=OTHER_COCKPIT)
         if step:
             return {OWN_GIVEN: GIVEN_AT, OWN_WORKS: WORKS_SINCE}[step].format(at=f"{datetime.fromtimestamp(at):%H:%M}")
         if one is None:
@@ -136,13 +157,46 @@ class Bringer:
             return STARTS_SOON.format(seconds=math.ceil(answer.ready_in()))
         return WAITS.format(why=one.why) if one.why else IS_ON_ITS_WAY
 
+    def tells(self, task: Task, answer: Answer) -> str:
+        if self.is_unsure(task, answer):
+            return LOOK_THERE
+        if (one := self._of(task)) and person_answer.step(task)[0] == OWN_SENDS:
+            return _standing(one)[1]
+        said = self.says(task, answer)
+        return f"{said[:1].upper()}{said[1:]}."
+
+    def is_unsure(self, task: Task, answer: Answer) -> bool:
+        if answer.own is None or person_answer.step(task)[0] != OWN_SENDS:
+            return False
+        one = self._of(task)
+        return self._is_left(task, answer.own) if one is None else not one.on_its_way
+
+    def opens_again(self, task: Task, answer: Answer) -> None:
+        self.keeps(task, answer)
+        person_give.open_again(task, answer)
+        self.forget(task)
+
+    def starts_over(self, task: Task) -> None:
+        self.removed.discard((task.key, task.number))
+        self.returned.pop((task.key, task.number), None)
+
+    def arrived(self, task: Task, answer: Answer) -> None:
+        person_give.only_a_person()
+        person_give.own_step(task, answer, OWN_GIVEN, time.time())
+        self.forget(task)
+
+    def keeps(self, task: Task, answer: Answer) -> None:
+        if answer.how == person_answer.WORDS:
+            self.words[task.key, task.number] = answer.text
+
     def take_in(self, tasks: list[tuple[Task, Answer]]) -> bool:
         with contextlib.suppress(SourceError, OSError):
             person_give.only_a_person()
-            left = [task for task, answer in tasks if answer.own and not person_answer.is_read(task) and self._is_left(task, answer.own)]
-            for task in left:
+            left = [(task, answer) for task, answer in tasks if answer.own and not person_answer.is_read(task) and self._is_left(task, answer.own)]
+            for task, answer in left:
                 person_give.take_back(task)
-                self.returned.add((task.key, task.number))
+                self.keeps(task, answer)
+                self.returned[task.key, task.number] = RETURNED
             return bool(left)
         return False
 
@@ -247,7 +301,7 @@ class Bringer:
         return SAME_NAME if claude.shares_name(one.session.id, str(about.get("name")), _drawn) else ""
 
     def _steps(self, one: Bringing) -> Steps:
-        return Steps(partial(person_give.begin_own, one.task, one.answer), partial(person_give.not_begun, one.task), partial(person_give.own_step, one.task, one.answer, OWN_GIVEN))
+        return Steps(partial(person_give.begin_own, one.task, one.answer), partial(person_give.not_begun, one.task), partial(person_give.own_step, one.task, one.answer, OWN_GIVEN), partial(person_give.open_again, one.task, one.answer))
 
     def carry(self, one: Bringing, steps: Steps) -> str:
         if one.typing is None and (why := self._begins(one, steps)):
@@ -271,9 +325,9 @@ class Bringer:
             return NOT_KNOWN
         tab = host_tab.of(one.session.id, attached, name, one.session.pid or 0)
         if tab is None:
-            return OPENS if up_tab.Tabs(self.hosting).show(name) else SHOWS_OTHER if self._opened_for(attached) else NO_TABS
+            return OPENS if up_tab.Tabs(self.hosting).show(name) else NOT_SEEN if self._opened_for(attached, name) else NO_TABS
         if tab.waits or tab.unclear:
-            return OPENS if tab.waits else SHOWS_OTHER
+            return OPENS if tab.waits else NOT_SEEN if tab.window in self._opened_for(attached, name) else IN_A_LIST_TAB
         if not self._is_by_id(tab, attached):
             return NOT_BY_ID
         one.job, windows = attached, _others(tab.program)
@@ -283,9 +337,13 @@ class Bringer:
             return IN_FRONT
         if why := host_tab.quiet(tab, name):
             return (IN_A_LIST if _has_list(windows) else "{why}").format(why=_first(why))
-        if not own_prompt.fits(one.prompt, _columns(self.hosting.drawn(tab.pane)[0], name)):
+        text = self.hosting.drawn(tab.pane)[0]
+        if not own_prompt.fits(one.prompt, _columns(text, name)) or _name_in(text, name).endswith("…"):
             return NARROW
+        if _name_in(text, name) != name:
+            return NOT_SEEN
         host_tab.unlock(tab)
+        one.name, one.rested = visible(name), about.get("statusUpdatedAt")
         one.typing = self._types(one, steps, tab, name)
         return ""
 
@@ -299,31 +357,75 @@ class Bringer:
         steps.begins()
         done = seen = ""
         rest = one.prompt.removeprefix(one.mark)
-        for piece in (one.mark, *(rest[start : start + PIECE] for start in range(0, len(rest), PIECE)), ENTER):
-            if not piece and not seen:
-                return ""
-            while not (self.hosting.type_at(tab.pane, piece, *at, seen) if piece else self.hosting.enter_at(tab.pane, *at, seen)):
+        for piece in (one.mark, *(rest[start : start + PIECE] for start in range(0, len(rest), PIECE))):
+            if done:
+                if not (found := (yield from self._stands(one, tab, name, done))):
+                    return (yield from self._watches(one, steps, tab, name, False))
+                text, *at = found
+                seen = one.mark if one.mark in text else ""
+            while not self.hosting.type_at(tab.pane, piece, *at, seen):
                 if not done:
                     steps.not_begun()
                     return CHANGES
                 yield CHANGES
                 if not (found := (yield from self._stands(one, tab, name, done))):
-                    return ""
+                    return (yield from self._watches(one, steps, tab, name, False))
                 text, *at = found
                 seen = one.mark if one.mark in text else ""
-                if not piece and not seen:
+            done += piece
+        return (yield from self._watches(one, steps, tab, name, True))
+
+    def _watches(self, one: Bringing, steps: Steps, tab: host_tab.Tab, name: str, is_all: bool) -> Generator[str, None, str]:
+        stood, until, one.broken = time.time(), time.monotonic() + DRAWN_WITHIN, not is_all
+        while True:
+            about = self._about(one)
+            name = str(about.get("name") or name)
+            text = self.hosting.drawn(tab.pane)[0]
+            place = place_of(text, name, one.mark, one.prompt) if about else ENDED
+            rests, late = about.get("status") in claude.RESTS, time.monotonic() > until
+            one.broken = one.broken or (place == CHANGED and not one.stands and late)
+            if place == SENT:
+                if one.broken:
+                    break
+                one.given, one.stands = stood, False
+                steps.given(stood)
+                return ""
+            if place == WHOLE or (place == CHANGED and (one.stands or one.broken)):
+                one.stands = place == WHOLE or holds(text, name, one.prompt)
+                one.broken = not one.stands
+                one.rested = about.get("statusUpdatedAt") if rests else one.rested
+                stood, until = time.time(), time.monotonic() + GONE_WITHIN
+            elif place == HIDDEN:
+                until = time.monotonic() + GONE_WITHIN
+            elif late:
+                if place != GONE or not self._is_removed(one, about):
+                    break
+                with contextlib.suppress(SourceError):
+                    self._opens(one, steps)
                     return ""
-            if piece:
-                done += piece
-                if not (found := (yield from self._stands(one, tab, name, done))):
-                    return ""
-                text, *at = found
-                seen = one.mark if one.mark in text else ""
-        pressed = time.time()
-        if _within(TAKEN_WITHIN, lambda: self._is_taken(one, tab, name, pressed)):
-            one.given = time.time()
-            steps.given(one.given)
+            one.looks_at = 0.0 if self._is_in_front(tab) or not (one.stands or one.broken) else time.monotonic() + HEAVY_EVERY
+            yield self._hidden(one, about, text, name) if place == HIDDEN else ""
+        one.stands = one.broken = False
         return ""
+
+    def _is_removed(self, one: Bringing, about: dict) -> bool:
+        return about.get("status") in claude.RESTS and one.rested is not None and about.get("statusUpdatedAt") == one.rested
+
+    def _opens(self, one: Bringing, steps: Steps) -> None:
+        self.keeps(one.task, one.answer)
+        self.returned[one.id] = REMOVED_THERE.format(name=one.name) + (CLEAR_THERE.format(other=one.other) if one.other else "")
+        self.removed.add(one.id)
+        steps.opens()
+        one.stands = one.broken = False
+
+    def _hidden(self, one: Bringing, about: dict, text: str, name: str) -> str:
+        if about.get("status") == claude.OPEN_BOX:
+            return ASKS
+        if other := _another(text, name):
+            one.other = other
+            return SHOWS_ANOTHER.format(other=other)
+        plain, top, frame, _ = host_tab._frame(text, name)
+        return IS_STASHED if frame and host_tab._stashed(plain, top) else NOT_SEEN
 
     def _stands(self, one: Bringing, tab: host_tab.Tab, name: str, done: str) -> Generator[str, None, tuple[str, int, int] | None]:
         while why := self._holds_back(one, tab, name):
@@ -341,18 +443,12 @@ class Bringer:
         words = host_tab._of_claude(host_tab._words(tab.program))[1:]
         return words == ["attach", job] or (words[:1] == ["agents"] and tab.window in self._opened_for(job))
 
-    def _opened_for(self, job: str) -> list[engine.Handle]:
-        return [window.handle for window in self.hosting.windows() if window.key == f"claude:{job}" and not window.ended]
+    def _opened_for(self, job: str, name: str = "") -> list[engine.Handle]:
+        keys = {f"claude:{job}", opening.started_key("claude", name)} - {""}
+        return [window.handle for window in self.hosting.windows() if window.key in keys and not window.ended]
 
     def _is_in_front(self, tab: host_tab.Tab) -> bool:
         return self.hosting.attached() and (tab.window == self.hosting.shown() or (tab.window == self.hosting.docked() and self.hosting.typing()))
-
-    def _is_taken(self, one: Bringing, tab: host_tab.Tab, name: str, pressed: float) -> bool:
-        screen = host_tab.read(tab, name)
-        if screen.typed or screen.doubt == host_tab.SILENT:
-            return False
-        at = self._about(one).get("statusUpdatedAt")
-        return not screen.doubt or screen.doubt == host_tab.QUEUED or (isinstance(at, int | float) and at / 1000 >= pressed)
 
     def _empty(self, tab: host_tab.Tab, name: str) -> tuple[int, int] | None:
         before = self.hosting.drawn(tab.pane)
@@ -377,6 +473,24 @@ def _drawn(name: str) -> list[str]:
     return "".join(sign for sign in name if seen.shows(sign) or sign.isspace()).split()
 
 
+def _standing(one: Bringing) -> tuple[str, str]:
+    if one.why:
+        row, page = (NOT_SEEN_NOW, WROTE_IT) if one.stands or one.broken else (A_PART, HOLDS_A_PART)
+    else:
+        row, page = (BROKEN, CLEAR_IT) if one.broken else (NOT_SENT, SEND_IT) if one.stands else (IS_ON_ITS_WAY, f"{IS_ON_ITS_WAY[:1].upper()}{IS_ON_ITS_WAY[1:]}.")
+    return row.format(name=one.name, why=one.why), page.format(name=one.name, why=one.why)
+
+
+def _name_in(text: str, name: str) -> str:
+    _, _, frame, _ = host_tab._frame(text, name)
+    return (frame["name"] or "") if frame else ""
+
+
+def _another(text: str, name: str) -> str:
+    drawn = host_tab._shown(text, name)
+    return visible(drawn) if drawn and drawn != name else ""
+
+
 def _columns(text: str, name: str) -> int:
     plain, *_ = host_tab._frame(text, name)
     return len(plain[-1])
@@ -394,13 +508,29 @@ def _first(why: str) -> str:
     return why.partition(". ")[0]
 
 
+def place_of(text: str, name: str, mark: str, prompt: str) -> str:
+    plain, top, frame, _ = host_tab._frame(text, name)
+    if frame is None or frame["name"] != name or host_tab._stashed(plain, top):
+        return HIDDEN
+    if is_whole(text, name, prompt):
+        return WHOLE
+    if any(mark in line for line in plain[top + 1 : -1]) or frame["mark"]:
+        return CHANGED
+    return SENT if any(mark in line for line in plain[:top]) else GONE
+
+
 def is_whole(text: str, name: str, done: str) -> bool:
     plain, top, frame, _ = host_tab._frame(text, name)
-    if frame is None or frame["mark"] or "↓" in plain[-1]:
+    if frame is None or frame["name"] != name or frame["mark"] or "↓" in plain[-1]:
         return False
     first, *others = plain[top + 1 : -1]
     shown = own_prompt.shown(" ".join((first.removeprefix("❯"), *others)))
     return bool(shown) and shown == own_prompt.shown(done)
+
+
+def holds(text: str, name: str, prompt: str) -> bool:
+    plain, top, *_ = host_tab._frame(text, name)
+    return own_prompt.shown(prompt) in own_prompt.shown(" ".join(plain[top + 1 : -1]))
 
 
 def _within[Found](limit: float, look: Callable[[], Found | None]) -> Found | None:

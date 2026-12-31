@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable
 from typing import NamedTuple
 
-from steer_it import caller, claude, cockpit_log, cockpit_reach, cockpit_words as words, delivery, engine, home, host_tab, kept_tabs, role_holder, tab_screen, up_tab, version
+from steer_it import caller, claude, cockpit_log, cockpit_reach, cockpit_words as words, delivery, engine, home, host_tab, kept_tabs, own_prompt, role_holder, tab_screen, up_tab, version
 from steer_it.session import SourceError
 
 JSON_VERSION = 1
@@ -130,13 +130,17 @@ def _send(name: str, text: str) -> dict:
         raise Refused(words.BUSY)
     _log("send", name)
     hosting.type_text(shown.pane, line)
-    if not _within(DRAWN_WITHIN, lambda: bool(host_tab.read(shown.tab, name).typed)) or not _is_idle(name) or _in_front(hosting, shown.window.handle):
+    if not _within(DRAWN_WITHIN, lambda: bool(host_tab.read(shown.tab, name).typed)) or _holds_an_answer(hosting, shown.pane, name, line) or not _is_idle(name) or _in_front(hosting, shown.window.handle):
         raise Refused(words.TYPED)
     if not _unseen(words.TYPED, "pressed no Enter", lambda: hosting.press_enter(shown.pane, opened)):
         raise Refused(words.TYPED, SAW)
     if not _within(TAKEN_WITHIN, lambda: not host_tab.read(shown.tab, name).typed):
         raise Refused(words.TYPED)
     return {}
+
+
+def _holds_an_answer(hosting: engine.TmuxEngine, pane: str, name: str, line: str) -> bool:
+    return any(mark not in line for mark in own_prompt.marks_in(host_tab.input_of(hosting.drawn(pane)[0], name)))
 
 
 def _close_tab(name: str) -> dict:

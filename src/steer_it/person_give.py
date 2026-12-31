@@ -13,7 +13,8 @@ LONGEST_WORDS = 2_000
 KEPT_FOR = timedelta(days=30)
 ONLY_A_PERSON = "only a person answers a task, in the cockpit"
 IS_READ_NOW = "the session reads its answers at this moment. Try again"
-IS_OUT = "STEER-IT gave this answer to the session already, so it cannot be taken back"
+IS_OUT = "the session has this answer already, so it cannot be taken back"
+STANDS = "STEER-IT wrote this answer into the input line of the session already. To stop it, clear the text there, then this task opens again"
 CHANGED = "the session changed or closed this task. Look at it again"
 
 
@@ -34,7 +35,7 @@ def take_back(task: Task) -> None:
     only_a_person()
     with _held(task) as folder:
         if is_read(task):
-            raise SourceError(IS_OUT if person_answer.step(task)[0] else "the session read this answer already, so it cannot be taken back")
+            raise SourceError(STANDS if person_answer.step(task)[0] == person_answer.OWN_SENDS else IS_OUT if person_answer.step(task)[0] else "the session read this answer already, so it cannot be taken back")
         try:
             (folder / task.file).unlink()
         except FileNotFoundError:
@@ -48,6 +49,17 @@ def begin_own(task: Task, answer: Answer) -> None:
         found = next((one for one in person_box.tasks(task.key) if one.number == task.number), None)
         if found is None or found.digest != task.digest or person_answer.of(task) != answer or not person_box.write(_read_at(task), _step(person_answer.OWN_SENDS), once=True):
             raise SourceError(CHANGED)
+
+
+def open_again(task: Task, answer: Answer) -> None:
+    only_a_person()
+    with _held(task) as folder:
+        if person_answer.of(task) != answer or person_answer.step(task)[0] != person_answer.OWN_SENDS:
+            raise SourceError(CHANGED)
+        _read_at(task).unlink()
+        person_box.flush(_read_at(task).parent)
+        (folder / task.file).unlink(missing_ok=True)
+        person_box.flush(folder)
 
 
 def not_begun(task: Task) -> None:

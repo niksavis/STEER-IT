@@ -455,6 +455,11 @@ def _frame(text: str, name: str) -> tuple[list[str], int, re.Match[str] | None, 
     return plain, top, frame, lines[top + 1].partition("❯")[2]
 
 
+def input_of(text: str, name: str) -> str:
+    plain, top, frame, _ = _frame(text, name)
+    return "\n".join(plain[top + 1 : -1] if frame else plain)
+
+
 def _shown(text: str, name: str) -> str:
     plain, top, frame, _ = _frame(text, name)
     shown = (frame["name"] or "") if frame else ""

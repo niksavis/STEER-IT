@@ -842,6 +842,9 @@ class OwnPrompt(Page):
         self.page.given(self.view)
         return super().picture(*size)
 
+    def told(self):
+        return " ".join(self.text().replace("│", " ").split())
+
     def answers(self):
         self.press("1")
         if not self.page.open:
@@ -881,21 +884,67 @@ class OwnPrompt(Page):
         self.assertEqual((self.brings.brought, person_answer.of(self.key), self.brings.waiting()), ([], None, 0))
         self.assertIn(RELEASE.text, self.text())
 
-    def test_an_answer_that_may_have_arrived_tells_the_person_to_look(self):
+    def begins(self, **state):
         self.answers()
         self.later()
-        person_give.begin_own(self.key, self.one().answer)
-        said = " ".join(self.text().split())
-        self.assertIn("not certain", said)
-        self.assertIn("Look into its tab", said)
+        one = self.one()
+        person_give.begin_own(self.key, one.answer)
+        one.name, one.on_its_way = "plum", True
+        for name, value in state.items():
+            setattr(one, name, value)
+        return one
+
+    def test_a_text_that_waits_for_enter_stays_under_for_you_with_what_is_left_to_do(self):
+        self.begins(stands=True)
+        said = self.told()
+        self.assertIn("Your answer stands in the input line of plum. Enter opens it, Enter there sends it. It is not sent yet.", said)
         self.assertNotIn("take it back", said)
+        self.press(ESCAPE)
+        said = self.told()
+        self.assertRegex(said, "FOR YOU: 1 .*send .*Which release first")
+        self.assertEqual(([task.number for task in self.page.unsent], self.page.sent, self.page.asked), ([self.key.number], (), ()))
+        above = " ".join(line.text for line in self.page.above_the_keys(self.view, self.wall, 120, 40))
+        self.assertIn("FOR YOU 1", above)
+        self.assertIn("your answer not sent yet", above)
+        person_give.own_step(self.key, self.one().answer, person_answer.OWN_GIVEN, time.time())
+        self.page.refresh()
+        self.assertEqual((self.page.unsent, [task.number for task in self.page.sent]), ((), [self.key.number]))
+        self.assertEqual(self.page.above_the_keys(self.view, self.wall, 120, 40), [])
+
+    def test_an_answer_that_may_have_arrived_tells_the_person_to_look_and_u_opens_it_again(self):
+        self.begins(on_its_way=False)
+        said = self.told()
+        for words in ("not certain", "Look into its tab", "answer again", "it arrived"):
+            self.assertIn(words, said)
+        self.assertNotIn("take it back", said)
+        self.press("u")
+        self.assertIsNone(person_answer.of(self.key))
+        self.assertEqual((self.page.asked, self.page.unsent), ((self.key,), ()))
+
+    def test_x_says_that_an_uncertain_answer_arrived(self):
+        self.begins(on_its_way=False)
+        self.text()
+        self.press("x")
+        self.assertEqual(person_answer.step(self.key)[0], person_answer.OWN_GIVEN)
+        self.assertEqual((self.page.unsent, [task.number for task in self.page.sent]), ((), [self.key.number]))
+
+    def test_after_the_person_removed_the_text_the_page_says_so_and_takes_the_old_way(self):
+        one = self.begins(stands=True)
+        steps = self.brings._steps(one)
+        self.brings._opens(one, steps)
+        said = self.told()
+        self.assertIn("its text is not in the input line of plum any more", said)
+        self.assertNotIn("types this answer", said)
+        self.answers()
+        self.later()
+        self.assertEqual((self.given(PLUM), self.brings.removed), ([(CHOSEN, 1, "The small one")], set()))
 
     def test_an_answer_that_a_closed_cockpit_left_is_a_question_again(self):
         self.answers()
         self.later()
         self.brings.brought.clear()
-        said = " ".join(self.text().split())
-        self.assertIn(person_page.RETURNED[:40], said)
+        said = self.told()
+        self.assertIn(own_delivery.RETURNED[:40], said)
         self.assertIsNone(person_answer.of(self.key))
 
     def test_without_the_tabs_of_steer_it_the_answer_takes_the_old_way(self):

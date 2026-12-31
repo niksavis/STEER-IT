@@ -26,9 +26,10 @@ class Room:
     def __init__(self):
         self.status, self.line, self.entered, self.pieces = "idle", "", [], []
         self.dialog = self.front = self.beside = self.in_keys = False
-        self.before_type = self.before_enter = self.after_type = lambda: None
+        self.shows, self.said = NAME, []
+        self.before_type = self.after_type = lambda: None
         self.shift, self.height, self.key = 0, 99, "claude:abcd1234"
-        self.takes, self.since, self.keys, self.unlocked = True, time.time() - 60, [], 0
+        self.since, self.unlocked = time.time() - 60, 0
 
     def about(self, *_):
         return {"sessionId": NAME, "kind": "bg", "name": NAME, "jobId": "abcd1234", "status": self.status, "statusUpdatedAt": self.since * 1000} if self.status else {}
@@ -46,9 +47,9 @@ class Room:
         rows = self._rows()
         rows, hidden = rows[-self.height :], len(rows) - self.height
         above = f"─ ↑ {hidden} more " if hidden > 0 else ""
-        frame = above + "─" * (WIDE - len(above) - len(NAME) - 4) + f" {NAME} ──"
-        lines = ["● Done.", "", frame, *rows, "─" * WIDE, "  ? for shortcuts"]
-        return "\n".join(lines), len(rows[-1]), 2 + len(rows)
+        frame = above + "─" * (WIDE - len(above) - len(self.shows) - 3) + f" {self.shows} ─"
+        lines = ["● Done.", *self.said, "", frame, *rows, "─" * WIDE, "  ? for shortcuts"]
+        return "\n".join(lines), len(rows[-1]), 2 + len(self.said) + len(rows)
 
     def _stands(self, across, down, seen):
         text, *at = self.drawn("")
@@ -63,15 +64,10 @@ class Room:
         self.after_type()
         return True
 
-    def enter_at(self, _pane, across, down, seen):
-        self.before_enter()
-        if not self._stands(across, down, seen):
-            return False
-        if self.takes:
-            self.entered.append(self.line)
-            self.line = ""
-            self.becomes("busy")
-        return True
+    def sends(self):
+        self.entered.append(self.line)
+        self.said, self.line = self._rows(), ""
+        self.becomes("busy")
 
     def lock(self, *_):
         return None
@@ -102,7 +98,8 @@ class Bringing(Answers):
             (own_delivery, "LOOK_EVERY", 0.01),
             (own_delivery, "HEAVY_EVERY", 0.02),
             (own_delivery, "DRAWN_WITHIN", 0.3),
-            (own_delivery, "TAKEN_WITHIN", 0.3),
+            (own_delivery, "GONE_WITHIN", 0.3),
+            (own_delivery, "PIECE", 100),
             (host_tab, "SETTLES", 0.01),
             (host_tab, "own_engine", lambda: self.room),
             (host_tab, "of", self.tabs),
@@ -135,16 +132,31 @@ class Bringing(Answers):
         return self.bringer.says(task, person_answer.of(task))
 
     def until(self, words, task):
-        wait_until(lambda: words in self.says(task), f"{words!r}, it says {self.says(task)!r}")
+        wait_until(lambda: words in self.says(task), f"{words!r} for {task.text!r}")
 
     def stays_out(self, task, words):
         self.until(words, task)
         time.sleep(0.1)
         self.assertEqual((self.room.entered, self.room.pieces), ([], []))
 
+    def tells(self, task):
+        return self.bringer.tells(task, person_answer.of(task))
+
+    def stands(self, task):
+        before = len(self.room.entered)
+        self.until(own_delivery.NOT_SENT.format(name=NAME), task)
+        time.sleep(0.05)
+        self.assertEqual((self.room.status in claude.RESTS, len(self.room.entered)), (True, before))
+        self.assertEqual(self.tells(task), own_delivery.SEND_IT.format(name=NAME))
+
     def is_sent(self, task):
-        wait_until(lambda: self.room.entered, f"the prompt, it says {self.says(task)!r}")
+        self.stands(task)
+        self.room.sends()
         self.until("works on it since", task)
+
+    def is_open_again(self, task):
+        wait_until(lambda: person_answer.of(task) is None, f"the open task, it says {self.bringer.brought}")
+        self.assertTrue(self.task(task.number).is_open)
 
 
 class Goes(Bringing):
@@ -172,8 +184,9 @@ class Goes(Bringing):
         self.stays_out(task, own_delivery.WORKS)
         self.room.becomes("idle")
         rests = time.time()
-        self.is_sent(task)
+        self.stands(task)
         self.assertLess(time.time() - rests, 1.5)
+        self.is_sent(task)
 
     def test_it_waits_for_each_reason_and_goes_out_when_it_ends(self):
         room = self.room
@@ -273,11 +286,12 @@ class Goes(Bringing):
         self.answers(task)
         self.is_sent(task)
 
-    def test_a_session_that_takes_the_same_name_while_it_types_holds_the_enter_back(self):
+    def test_a_session_that_takes_the_same_name_while_it_types_holds_the_rest_back(self):
         self.room.after_type = lambda: self.another_session(NAME)
         task = self.asks()
         self.answers(task)
-        self.until(own_delivery.STANDS_THERE.format(why=own_delivery.SAME_NAME), task)
+        self.until(own_delivery.A_PART.format(why=own_delivery.SAME_NAME), task)
+        self.assertIn(f"A part of your answer stands in the input line of {NAME}, so do not send it now", self.tells(task))
         time.sleep(0.1)
         self.assertEqual(self.room.entered, [])
         self.room.after_type = lambda: None
@@ -291,7 +305,7 @@ class Goes(Bringing):
         self.is_sent(first)
         self.assertEqual(len(self.room.entered), 1)
         self.room.becomes("idle")
-        wait_until(lambda: len(self.room.entered) == 2, "the second prompt")
+        self.is_sent(second)
         self.assertIn("And the other folder?", self.room.entered[1])
 
 
@@ -317,32 +331,28 @@ class StaysSafe(Bringing):
         time.sleep(0.1)
         self.assertEqual((self.room.pieces, person_answer.of(task)), ([], None))
 
-    def test_what_happens_while_it_types_never_gets_an_enter_and_never_a_second_try(self):
+    def test_what_happens_while_it_types_stops_it_and_nothing_is_sent_or_typed_again(self):
         room = self.room
-
-        def once(change, after):
-            def act():
-                if len(room.pieces) >= after:
-                    change()
-
-            return act
-
-        def types():
-            room.line += "mine"
-
-        for name, step, change in (("a box opens before Enter", "before_enter", lambda: setattr(room, "dialog", True)), ("the person types before Enter", "before_enter", types), ("a box opens in the middle", "before_type", once(lambda: setattr(room, "dialog", True), 1))):
+        for name, step, change in (("a box opens", "before_type", lambda: setattr(room, "dialog", True)), ("the person types", "after_type", lambda: setattr(room, "line", f"{room.line}mine"))):
             with self.subTest(name):
                 room.__init__()
-                setattr(room, step, change)
+
+                def once(change=change):
+                    if len(room.pieces) == 2:
+                        change()
+
+                setattr(room, step, once)
                 task = self.asks()
                 self.answers(task)
-                self.until(own_delivery.NOT_SURE, task)
-                room.before_enter = room.before_type = room.after_type = lambda: None
-                room.dialog = room.front = False
-                room.status, count = "idle", len(room.pieces)
-                time.sleep(0.1)
-                self.assertEqual((room.entered, len(room.pieces)), ([], count))
-                self.assertEqual(person_answer.unread(FIG), [])
+                self.until("not sent yet, and STEER-IT does not see it now" if step == "before_type" else "not sent yet: a part of it", task)
+                room.before_type = room.after_type = lambda: None
+                room.dialog = False
+                self.until(own_delivery.BROKEN.format(name=NAME), task)
+                time.sleep(0.05)
+                self.assertEqual((room.entered, len(room.pieces), person_answer.unread(FIG)), ([], 2, []))
+                self.assertIn("Clear it there, then this task opens again", self.tells(task))
+                room.line = ""
+                self.is_open_again(task)
 
     def test_a_turn_that_starts_while_it_types_holds_it_back_and_it_goes_on_in_the_next_rest(self):
         room = self.room
@@ -362,7 +372,7 @@ class StaysSafe(Bringing):
                 setattr(room, step, act)
                 task = self.asks()
                 self.answers(task)
-                self.until(own_delivery.STANDS_THERE.format(why=why), task)
+                self.until(own_delivery.A_PART.format(why=why), task)
                 count = len(room.pieces)
                 time.sleep(0.1)
                 self.assertEqual((room.entered, len(room.pieces), self.bringer.waiting()), ([], count, 1))
@@ -370,21 +380,112 @@ class StaysSafe(Bringing):
                 self.is_sent(task)
                 self.assertEqual((len(room.entered), room.entered[0].count("my own answer to your task")), (1, 1))
 
-    def test_a_turn_that_starts_directly_before_the_enter_holds_it_back(self):
-        def moves():
-            self.room.before_enter = lambda: None
-            self.room.becomes("busy")
-            self.room.shift = 1
-
-        self.room.before_enter = moves
+    def test_a_text_that_nobody_sends_stays_not_sent(self):
         task = self.asks()
         self.answers(task)
-        self.until(own_delivery.WORKS, task)
-        self.assertEqual(self.room.entered, [])
-        self.room.shift = 0
+        self.stands(task)
+        said, pieces = self.room.line, len(self.room.pieces)
+        time.sleep(0.8)
+        self.stands(task)
+        self.assertEqual((self.room.line, len(self.room.pieces), self.bringer.waiting()), (said, pieces, 0))
+
+    def test_the_person_removes_the_text_and_the_next_answer_goes_the_old_way(self):
+        task = self.asks(Task("answer", "Which name?"))
+        self.answers(task, WORDS, None, "plum, please")
+        self.stands(task)
+        self.room.line = ""
+        self.is_open_again(task)
+        name = (task.key, task.number)
+        self.assertEqual(self.bringer.returned[name], own_delivery.REMOVED_THERE.format(name=NAME))
+        self.assertEqual((name in self.bringer.removed, self.bringer.words[name], person_answer.unread(FIG)), (True, "plum, please", []))
+        person_give.give(task, WORDS, None, "plum")
+        self.later()
+        self.assertEqual([answer.text for _, answer in person_answer.unread(FIG)], ["plum"])
+
+    def test_a_text_that_went_away_in_another_turn_is_not_certain(self):
+        task = self.asks()
+        self.answers(task)
+        self.stands(task)
+        self.room.line = ""
+        self.room.becomes("busy")
         self.room.becomes("idle")
-        self.is_sent(task)
-        self.assertEqual(len(self.room.entered), 1)
+        self.until(own_delivery.NOT_SURE, task)
+        self.assertEqual((self.tells(task), self.task().is_open), (own_delivery.LOOK_THERE, False))
+        self.assertTrue(self.bringer.is_unsure(task, person_answer.of(task)))
+        self.bringer.opens_again(task, person_answer.of(task))
+        self.is_open_again(task)
+
+    def test_the_person_says_that_an_answer_arrived(self):
+        task = self.asks()
+        self.answers(task)
+        self.stands(task)
+        self.room.line = ""
+        self.room.becomes("busy")
+        self.until(own_delivery.NOT_SURE, task)
+        with mock.patch.dict(os.environ, {goal_yes.MARKERS[0]: "1"}):
+            for act in (self.bringer.arrived, self.bringer.opens_again):
+                with self.assertRaises(SourceError):
+                    act(task, person_answer.of(task))
+        self.bringer.arrived(task, person_answer.of(task))
+        self.assertIn("given to the session at", self.says(task))
+
+    def test_only_a_text_that_holds_the_whole_answer_counts_as_given(self):
+        room = self.room
+        for name, line, words in (("adds words", lambda line: f"{line} and hurry", "works on it since"), ("cuts words", lambda line: line[:4] + line[-20:], own_delivery.NOT_SURE)):
+            with self.subTest(name):
+                room.__init__()
+                task = self.asks()
+                self.answers(task)
+                self.stands(task)
+                room.line = line(room.line)
+                self.until(own_delivery.NOT_SENT.format(name=NAME) if name == "adds words" else own_delivery.BROKEN.format(name=NAME), task)
+                room.sends()
+                self.until(words, task)
+
+    def test_a_tab_that_shows_another_session_stops_the_typing_and_the_page_names_it(self):
+        room = self.room
+
+        def moves():
+            if len(room.pieces) == 2:
+                room.shows = "plum"
+
+        room.after_type = moves
+        task = self.asks()
+        self.answers(task)
+        self.until(own_delivery.SHOWS_ANOTHER.format(other="plum"), task)
+        time.sleep(0.1)
+        self.assertEqual((room.entered, len(room.pieces)), ([], 2))
+        self.assertIn("the session plum", self.tells(task))
+        room.after_type, room.line, room.shows = lambda: None, "", NAME
+        self.is_open_again(task)
+        self.assertIn("in the input line of plum. Clear it there", self.bringer.returned[task.key, task.number])
+
+    def test_a_text_that_the_person_stashed_is_not_removed(self):
+        task = self.asks()
+        self.answers(task)
+        self.stands(task)
+        said = self.room.line
+        with mock.patch.object(host_tab, "_stashed", return_value=["a draft"]):
+            self.room.line = ""
+            self.until(own_delivery.IS_STASHED, task)
+            time.sleep(0.5)
+            self.assertIsNotNone(person_answer.of(task))
+            self.room.line = said
+        self.stands(task)
+
+    def test_a_name_that_the_window_cuts_gets_nothing(self):
+        with mock.patch.object(own_delivery, "_name_in", return_value="fi…"):
+            task = self.asks()
+            self.answers(task)
+            self.stays_out(task, own_delivery.NARROW)
+
+    def test_a_text_with_a_sign_that_is_a_key_is_no_prompt(self):
+        answer = person_give.fitting(DELETE, CHOSEN, 1, "")
+        self.assertTrue(own_prompt.of(DELETE, answer, "\u2801\u2802\u2803\u2804"))
+        with mock.patch.object(own_prompt, "_one_line", lambda text: text):
+            for sign in "\r\n\x03\x1b\t\u2028\x85":
+                with self.subTest(sign=ascii(sign)):
+                    self.assertEqual(own_prompt.of(replace(DELETE, text=f"May I?{sign}"), answer, "\u2801\u2802\u2803\u2804"), "")
 
     def test_what_the_person_does_with_the_text_during_that_turn_ends_the_answer(self):
         room = self.room
@@ -397,10 +498,10 @@ class StaysSafe(Bringing):
                 self.until(own_delivery.WORKS, task)
                 room.line = left = line(room.line)
                 room.becomes("idle")
-                self.until(own_delivery.NOT_SURE, task)
+                self.until(own_delivery.BROKEN.format(name=NAME) if name == "adds words" else own_delivery.NOT_SURE, task)
                 time.sleep(0.1)
                 self.assertEqual((room.entered, len(room.pieces), room.line), ([], 2, left))
-                self.assertIn("It is not certain that it arrived", self.ask("--list"))
+                self.assertIn(person_answer.UNSURE.partition("{at}")[2], self.ask("--list"))
 
     def test_a_tab_that_was_not_opened_for_exactly_this_session_gets_nothing(self):
         ours, other = "claude:abcd1234", "claude:abcd1235"
@@ -428,17 +529,20 @@ class StaysSafe(Bringing):
         self.is_sent(task)
         self.assertEqual(len(self.room.entered), 1)
 
-    def test_a_tab_of_this_session_that_shows_the_list_or_another_session_says_so(self):
-        for shows in (None, replace(self.tab, unclear="claude agents")):
-            with self.subTest(shows=shows), mock.patch.object(up_tab.Tabs, "show", return_value=False):
+    def test_a_tab_that_does_not_show_the_session_says_what_is_known(self):
+        ours, other = "claude:abcd1234", "claude:zz99"
+        unclear = replace(self.tab, unclear="claude agents")
+        for shows, self.room.key, words in ((None, ours, own_delivery.NOT_SEEN), (None, other, own_delivery.NO_TABS), (unclear, ours, own_delivery.NOT_SEEN), (unclear, other, own_delivery.IN_A_LIST_TAB)):
+            with self.subTest(shows=shows, words=words), mock.patch.object(up_tab.Tabs, "show", return_value=False):
                 own, self.tab = self.tab, shows
                 task = self.asks()
                 self.answers(task)
-                self.stays_out(task, own_delivery.SHOWS_OTHER)
+                self.stays_out(task, words)
                 self.bringer.forget(task)
                 self.tab = own
 
-    def test_a_text_whose_start_is_out_of_sight_never_gets_an_enter(self):
+    def test_a_text_whose_start_is_out_of_sight_never_counts_as_whole(self):
+        self.enterContext(mock.patch.object(own_delivery, "PIECE", 300))
         room = self.room
         for name, typed in (("nobody typed", ""), ("words before it", "x" * (WIDE - 2))):
             for with_a_turn in (False, True):
@@ -458,7 +562,7 @@ class StaysSafe(Bringing):
                     if with_a_turn:
                         self.until(own_delivery.WORKS, task)
                         room.becomes("idle")
-                    self.until(own_delivery.NOT_SURE, task)
+                    self.until(own_delivery.BROKEN.format(name=NAME), task)
                     time.sleep(0.05)
                     self.assertIn("↑", room.drawn("")[0])
                     self.assertEqual((room.entered, len(room.pieces)), ([], 2))
@@ -484,7 +588,7 @@ class StaysSafe(Bringing):
         self.until(own_delivery.WORKS, task)
         self.others = [["claude", "attach", NAME]]
         room.becomes("idle")
-        self.until(own_delivery.STANDS_THERE.format(why=own_delivery.ELSEWHERE), task)
+        self.until(own_delivery.A_PART.format(why=own_delivery.ELSEWHERE), task)
         time.sleep(0.1)
         self.assertEqual(room.entered, [])
         self.others = []
@@ -524,21 +628,14 @@ class StaysSafe(Bringing):
         with mock.patch.object(person_box.seen, "clean", lambda text, _: text), mock.patch.object(person_box, "is_plain", lambda _: True):
             task = self.asks(HOSTILE)
             self.answers(task)
-            wait_until(lambda: self.room.entered, f"the prompt, it says {self.says(task)!r}")
-        [said] = self.room.entered
+            self.stands(task)
+        said = self.room.line
+        self.assertEqual("".join(self.room.pieces), said)
         self.assertTrue(said.isprintable())
         self.assertNotIn(" @", said)
         self.assertIn(r"Look\r/exit\r\n\x1b[A\x03 \x40/etc/hosts\n!ls \u202e\ufe0f", said)
         self.assertIn(r"printf 'a\\n' ; ls;", said)
         self.assertGreater(said.index("/exit"), said.index("which you wrote and I did not"))
-
-    def test_an_enter_that_the_session_does_not_take_is_told_as_not_certain(self):
-        self.room.takes = False
-        task = self.asks()
-        self.answers(task)
-        self.until(own_delivery.NOT_SURE, task)
-        time.sleep(0.4)
-        self.assertIn(own_delivery.NOT_SURE, self.says(task))
 
     def test_a_removed_task_says_that_it_approves_nothing(self):
         task = self.asks()
@@ -561,6 +658,11 @@ class Once(Bringing):
         self.assertEqual(told["comes"], person_answer.COMES.format(number=task.number))
         self.assertEqual(self.room.entered, [])
         self.room.becomes("idle")
+        self.stands(task)
+        self.assertEqual(person_answer.unread(FIG), [])
+        said = self.ask("--wait")
+        self.assertIn(person_answer.UNSURE.partition("{at}")[2], said)
+        self.assertNotIn("I chose", said)
         self.is_sent(task)
         self.assertEqual((person_answer.unread(FIG), len(self.room.entered)), ([], 1))
 

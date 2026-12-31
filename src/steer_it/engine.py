@@ -1118,12 +1118,11 @@ class TmuxEngine:
         return self._if_unseen(pane, opened, f"send-keys -t {pane} Enter")
 
     def type_at(self, pane: str, text: str, across: int, down: int, seen: str = "") -> bool:
+        if not text.isprintable():
+            raise EngineError("this text holds a sign that acts as a key")
         named = f"steer-{secrets.token_hex(8)}"
         self._must("set-buffer", "-b", named, "--", _one_word(text))
         return self._if_still(pane, across, down, seen, f"paste-buffer -d -r -b {named} -t {pane}", f"delete-buffer -b {named}")
-
-    def enter_at(self, pane: str, across: int, down: int, seen: str) -> bool:
-        return self._if_still(pane, across, down, seen, f"send-keys -t {pane} Enter")
 
     def _if_still(self, pane: str, across: int, down: int, seen: str, act: str, left: str = "") -> bool:
         if not PANE_ID.fullmatch(pane):

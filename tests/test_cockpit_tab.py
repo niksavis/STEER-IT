@@ -145,6 +145,12 @@ class TabOfASession(test_host_tab.InATab):
         with mock.patch.object(engine.TmuxEngine, "type_text", then_busy):
             self.refused(cockpit_words.TYPED, cockpit_tab.send, NAME, "yes")
 
+    def test_no_enter_follows_when_a_part_of_an_answer_of_the_person_stands_in_the_line(self):
+        self.opens()
+        real = engine.TmuxEngine.type_text
+        with mock.patch.object(engine.TmuxEngine, "type_text", lambda hosting, pane, _: real(hosting, pane, "yes\u2801\u2802\u2803\u2804")):
+            self.refused(cockpit_words.TYPED, cockpit_tab.send, NAME, "yes")
+
     def test_a_tab_that_a_person_has_in_front_is_left_alone(self):
         self.opens()
         for shown, docked in ((self.handle, None), (None, self.handle)):
