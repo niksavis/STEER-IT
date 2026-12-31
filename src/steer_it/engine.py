@@ -426,6 +426,10 @@ def _literal(name: str) -> str:
     return name.replace("#", "##")
 
 
+def _stands(across: int, down: int) -> str:
+    return f"#{{==:#{{pane_in_mode}} #{{cursor_x}} #{{cursor_y}},0 {int(across)} {int(down)}}}"
+
+
 def _one_word(word: str) -> str:
     return f"{word[:-1]}\\;" if word.endswith(";") else word
 
@@ -1116,6 +1120,10 @@ class TmuxEngine:
         across, down = cursor.split()
         return text, int(across), int(down)
 
+    def measured(self, pane: str) -> tuple[int, int]:
+        columns, rows = self._must("display-message", "-p", "-t", pane, "#{pane_width} #{pane_height}").split()
+        return int(columns), int(rows)
+
     def lock(self, pane: str, seconds: int) -> None:
         turn = secrets.token_hex(8)
         opens = f"if-shell -F -t {pane} '##{{==:##{{{LOCKS}}},{turn}}}' 'select-pane -e -t {pane}'"
@@ -1143,11 +1151,18 @@ class TmuxEngine:
     def type_command(self, pane: str, words: list[str]) -> None:
         self._must("send-keys", "-l", "-t", pane, "--", _one_word(shlex.join(words)), ";", "send-keys", "-t", pane, "Enter")
 
-    def type_text(self, pane: str, text: str) -> None:
-        self._must("send-keys", "-l", "-t", pane, "--", _one_word(text))
+    def type_text(self, pane: str, opened: str, across: int, down: int, text: str) -> bool:
+        if not text.isprintable():
+            raise EngineError("this text holds a sign that acts as a key")
+        named = f"steer-{secrets.token_hex(8)}"
+        self._must("set-buffer", "-b", named, "--", _one_word(text))
+        try:
+            return self._if_unseen(pane, opened, f"paste-buffer -d -r -b {named} -t {pane}", _stands(across, down))
+        finally:
+            self.tmux("delete-buffer", "-b", named)
 
-    def press_enter(self, pane: str, opened: str) -> bool:
-        return self._if_unseen(pane, opened, f"send-keys -t {pane} Enter")
+    def press_enter(self, pane: str, opened: str, across: int, down: int) -> bool:
+        return self._if_unseen(pane, opened, f"send-keys -t {pane} Enter", _stands(across, down))
 
     def _own_folder(self) -> None:
         for place in beside.steps(self.folder.parent):
