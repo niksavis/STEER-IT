@@ -90,8 +90,12 @@ def _read(asks: Asker, waits: bool, as_json: bool) -> None:
 
 
 def _waits_for(task: Task) -> str:
+    return _comes(task) or _told(task)
+
+
+def _comes(task: Task) -> str:
     answer = person_answer.of(task) if task.answered else None
-    return person_answer.COMES.format(number=task.number) if answer and answer.own else _told(task)
+    return person_answer.COMES.format(number=task.number) if answer and answer.own else ""
 
 
 def _print(said: str, tasks: list[Task], as_json: bool) -> None:
@@ -302,6 +306,7 @@ def _as_json(task: Task) -> dict:
     return {
         "number": task.number, "kind": task.kind, "text": task.text, "why": task.why, "commands": list(task.commands), "options": list(task.options),
         "recommended": task.recommended, "record": task.record, "opened_at": task.opened_at, "kept": task.kept, "closed": dict(task.closed),
+        "comes": "" if task.closed else _comes(task),
     }
 
 

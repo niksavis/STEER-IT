@@ -122,6 +122,7 @@ An answer counts only when the end of the task was on the screen for half a seco
 | --- | --- |
 | `Goes out in 5 s` | You have 5 seconds to take the answer back with `u`. |
 | `Waits:` and a reason | The session works, its input line holds text, it asks something in its own tab, you look at that tab now, or another running session has the same name. STEER-IT looks again each second and sends the answer when the reason is gone. It never sends or deletes the text in the input line. A background command that still runs does not hold the answer back. `u` still takes the answer back. |
+| `Stands in the input line of the session` and a reason | A turn of the session began while STEER-IT typed, or you opened its tab. STEER-IT waits, and goes on when the session rests again and exactly its own text still stands there. When you change, send or clear that text, STEER-IT sends nothing more and says that it is not certain. |
 | `Given to the session at` a time | The input line took the message. |
 | `The session works on it since` a time | A turn started with it. |
 | `It is not certain that the session got this answer` | The screen changed while STEER-IT typed or pressed `Enter`. Look into the tab of the session. STEER-IT does not send the answer again by itself. |

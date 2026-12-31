@@ -51,7 +51,7 @@ def begin_own(task: Task, answer: Answer) -> None:
 
 
 def not_begun(task: Task) -> None:
-    with _held(task):
+    with person_box.locked(), person_box.hold(task.key):
         _read_at(task).unlink(missing_ok=True)
 
 

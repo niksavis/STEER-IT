@@ -4,7 +4,7 @@ import os
 import subprocess
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
@@ -20,6 +20,7 @@ PIECE = 300
 DRAWN_WITHIN, TAKEN_WITHIN, ENDS_WITHIN = 2.0, 5.0, 12.0
 WORKS_WITHIN, NEXT_AFTER = 60.0, 10.0
 LEAST_SHOWN = 20
+ENTER = ""
 ENDED = "this session does not run now"
 WORKS = "the session works"
 ASKS = "the session asks something in its own tab"
@@ -38,6 +39,7 @@ OTHER_COCKPIT = "another open cockpit of STEER-IT brings it"
 STARTS_SOON = "goes out in {seconds} s"
 WAITS = "waits: {why}"
 IS_ON_ITS_WAY = "goes to the session now"
+STANDS_THERE = "stands in the input line of the session, and STEER-IT goes on when this ends: {why}"
 NOT_SURE = "not certain that it arrived"
 LOOK_THERE = "It is not certain that the session got this answer. Look into its tab. If the text stands in the input line, send or clear it there. STEER-IT does not send it again by itself."
 GIVEN_AT = "given to the session at {at}"
@@ -57,6 +59,7 @@ class Bringing:
     on_its_way: bool = False
     given: float = 0.0
     looks_at: float = 0.0
+    typing: Generator[str, None, str] | None = None
 
     @property
     def id(self) -> tuple[str, int]:
@@ -118,7 +121,9 @@ class Bringer:
         step, at = person_answer.step(task)
         one = self._of(task)
         if step == OWN_SENDS:
-            return IS_ON_ITS_WAY if one and one.on_its_way else NOT_SURE
+            if one is None or not one.on_its_way:
+                return NOT_SURE
+            return STANDS_THERE.format(why=one.why) if one.typing and one.why else IS_ON_ITS_WAY
         if step:
             return {OWN_GIVEN: GIVEN_AT, OWN_WORKS: WORKS_SINCE}[step].format(at=f"{datetime.fromtimestamp(at):%H:%M}")
         if one is None:
@@ -176,7 +181,7 @@ class Bringer:
     def _is_over(self, one: Bringing) -> bool:
         if one.given:
             return person_answer.step(one.task)[0] != OWN_GIVEN or time.time() - one.given > WORKS_WITHIN
-        return bool(person_answer.step(one.task)[0]) or person_answer.of(one.task) != one.answer
+        return (bool(person_answer.step(one.task)[0]) and one.typing is None) or person_answer.of(one.task) != one.answer
 
     def _look(self, one: Bringing, first: set[tuple[str, int]]) -> None:
         whose = (one.task.key, one.session.pid or 0)
@@ -200,7 +205,7 @@ class Bringer:
         except Exception as fault:
             one.why = FAULT.format(kind=type(fault).__name__)
         finally:
-            one.on_its_way = False
+            one.on_its_way = one.typing is not None
         if one.why not in (WORKS, ""):
             one.looks_at = time.monotonic() + HEAVY_EVERY
 
@@ -241,6 +246,19 @@ class Bringer:
         return Steps(partial(person_give.begin_own, one.task, one.answer), partial(person_give.not_begun, one.task), partial(person_give.own_step, one.task, one.answer, OWN_GIVEN))
 
     def carry(self, one: Bringing, steps: Steps) -> str:
+        if one.typing is None and (why := self._begins(one, steps)):
+            return why
+        typing, one.typing = one.typing, None
+        if typing is None:
+            return ""
+        try:
+            why = next(typing)
+        except StopIteration as end:
+            return str(end.value)
+        one.typing = typing
+        return why
+
+    def _begins(self, one: Bringing, steps: Steps) -> str:
         about = self._about(one)
         name, attached = about.get("name"), about.get("jobId")
         if why := self._rests(one):
@@ -260,9 +278,10 @@ class Bringer:
         if why := host_tab.quiet(tab, name):
             return (IN_A_LIST if any(words[1:2] == ["agents"] for words in windows) else "{why}").format(why=_first(why))
         host_tab.unlock(tab)
-        return self._types(one, steps, tab, name)
+        one.typing = self._types(one, steps, tab, name)
+        return ""
 
-    def _types(self, one: Bringing, steps: Steps, tab: host_tab.Tab, name: str) -> str:
+    def _types(self, one: Bringing, steps: Steps, tab: host_tab.Tab, name: str) -> Generator[str, None, str]:
         at = self._empty(tab, name)
         if at is None or self._is_in_front(tab):
             return CHANGES
@@ -272,23 +291,46 @@ class Bringer:
         steps.begins()
         done = seen = ""
         rest = one.prompt.removeprefix(one.mark)
-        for piece in (one.mark, *(rest[start : start + PIECE] for start in range(0, len(rest), PIECE))):
-            typed = self.hosting.type_at(tab.pane, piece, *at, seen)
-            if not typed and not done:
-                steps.not_begun()
-                return CHANGES
-            done += piece
-            if not typed or (found := self._written(tab, name, done)) is None or self._rests(one) or self._is_in_front(tab):
+        for piece in (one.mark, *(rest[start : start + PIECE] for start in range(0, len(rest), PIECE)), ENTER):
+            if not piece and not seen:
                 return ""
-            text, *at = found
-            seen = one.mark if one.mark in text else ""
-        if not seen or not self.hosting.enter_at(tab.pane, *at, seen):
-            return ""
+            while not (self.hosting.type_at(tab.pane, piece, *at, seen) if piece else self.hosting.enter_at(tab.pane, *at, seen)):
+                if not done:
+                    steps.not_begun()
+                    return CHANGES
+                yield CHANGES
+                if not (found := (yield from self._stands(one, tab, name, done))):
+                    return ""
+                text, *at = found
+                seen = one.mark if one.mark in text else ""
+                if not piece and not seen:
+                    return ""
+            if piece:
+                done += piece
+                if not (found := (yield from self._stands(one, tab, name, done))):
+                    return ""
+                text, *at = found
+                seen = one.mark if one.mark in text else ""
         pressed = time.time()
         if _within(TAKEN_WITHIN, lambda: self._is_taken(one, tab, name, pressed)):
             one.given = time.time()
             steps.given(one.given)
         return ""
+
+    def _stands(self, one: Bringing, tab: host_tab.Tab, name: str, done: str) -> Generator[str, None, tuple[str, int, int] | None]:
+        while True:
+            found = None
+            if not (why := self._holds_back(one, tab)):
+                found = self._written(tab, name, done)
+                why = self._holds_back(one, tab)
+            if why == ENDED:
+                return None
+            if not why:
+                return found
+            yield why
+
+    def _holds_back(self, one: Bringing, tab: host_tab.Tab) -> str:
+        return self._rests(one) or (IN_FRONT if self._is_in_front(tab) else "")
 
     def _is_in_front(self, tab: host_tab.Tab) -> bool:
         return self.hosting.attached() and (tab.window == self.hosting.shown() or (tab.window == self.hosting.docked() and self.hosting.typing()))

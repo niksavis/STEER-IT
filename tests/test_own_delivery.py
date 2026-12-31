@@ -27,6 +27,7 @@ class Room:
         self.status, self.line, self.entered, self.pieces = "idle", "", [], []
         self.dialog = self.front = self.beside = self.in_keys = False
         self.before_type = self.before_enter = self.after_type = lambda: None
+        self.shift = 0
         self.takes, self.since, self.keys, self.unlocked = True, time.time() - 60, [], 0
 
     def about(self, *_):
@@ -49,7 +50,7 @@ class Room:
 
     def _stands(self, across, down, seen):
         text, *at = self.drawn("")
-        return at == [across, down] and (not seen or seen in text)
+        return at == [across + self.shift, down] and (not seen or seen in text)
 
     def type_at(self, _pane, text, across, down, seen=""):
         self.before_type()
@@ -266,12 +267,16 @@ class Goes(Bringing):
         self.answers(task)
         self.is_sent(task)
 
-    def test_a_session_that_takes_the_same_name_while_it_types_stops_the_enter(self):
+    def test_a_session_that_takes_the_same_name_while_it_types_holds_the_enter_back(self):
         self.room.after_type = lambda: self.another_session(NAME)
         task = self.asks()
         self.answers(task)
-        self.until(own_delivery.NOT_SURE, task)
+        self.until(own_delivery.STANDS_THERE.format(why=own_delivery.SAME_NAME), task)
+        time.sleep(0.1)
         self.assertEqual(self.room.entered, [])
+        self.room.after_type = lambda: None
+        self.another_session("pear")
+        self.is_sent(task)
 
     def test_two_answers_for_one_session_go_out_one_after_the_other(self):
         first, second = self.asks(), self.asks(replace(DELETE, text="And the other folder?"))
@@ -319,7 +324,7 @@ class StaysSafe(Bringing):
         def types():
             room.line += "mine"
 
-        for name, step, change in (("a box opens before Enter", "before_enter", lambda: setattr(room, "dialog", True)), ("the person types before Enter", "before_enter", types), ("a box opens in the middle", "before_type", once(lambda: setattr(room, "dialog", True), 1)), ("the session begins to work", "after_type", once(lambda: room.becomes("busy"), 2)), ("the tab comes to the front", "after_type", once(lambda: setattr(room, "front", True), 2))):
+        for name, step, change in (("a box opens before Enter", "before_enter", lambda: setattr(room, "dialog", True)), ("the person types before Enter", "before_enter", types), ("a box opens in the middle", "before_type", once(lambda: setattr(room, "dialog", True), 1))):
             with self.subTest(name):
                 room.__init__()
                 setattr(room, step, change)
@@ -332,6 +337,76 @@ class StaysSafe(Bringing):
                 time.sleep(0.1)
                 self.assertEqual((room.entered, len(room.pieces)), ([], count))
                 self.assertEqual(person_answer.unread(FIG), [])
+
+    def test_a_turn_that_starts_while_it_types_holds_it_back_and_it_goes_on_in_the_next_rest(self):
+        room = self.room
+        for name, step, after, begins, ends, why in (
+            ("after the mark", "after_type", 1, lambda: room.becomes("busy"), lambda: room.becomes("idle"), own_delivery.WORKS),
+            ("in the middle", "after_type", 2, lambda: room.becomes("busy"), lambda: room.becomes("shell"), own_delivery.WORKS),
+            ("a box of the session", "after_type", 2, lambda: room.becomes("waiting"), lambda: room.becomes("idle"), own_delivery.ASKS),
+            ("the tab in front", "after_type", 2, lambda: setattr(room, "front", True), lambda: setattr(room, "front", False), own_delivery.IN_FRONT),
+        ):
+            with self.subTest(name):
+                room.__init__()
+
+                def act(after=after, begins=begins):
+                    if len(room.pieces) == after:
+                        begins()
+
+                setattr(room, step, act)
+                task = self.asks()
+                self.answers(task)
+                self.until(own_delivery.STANDS_THERE.format(why=why), task)
+                count = len(room.pieces)
+                time.sleep(0.1)
+                self.assertEqual((room.entered, len(room.pieces), self.bringer.waiting()), ([], count, 1))
+                ends()
+                self.is_sent(task)
+                self.assertEqual((len(room.entered), room.entered[0].count("my own answer to your task")), (1, 1))
+
+    def test_a_turn_that_starts_directly_before_the_enter_holds_it_back(self):
+        def moves():
+            self.room.before_enter = lambda: None
+            self.room.becomes("busy")
+            self.room.shift = 1
+
+        self.room.before_enter = moves
+        task = self.asks()
+        self.answers(task)
+        self.until(own_delivery.WORKS, task)
+        self.assertEqual(self.room.entered, [])
+        self.room.shift = 0
+        self.room.becomes("idle")
+        self.is_sent(task)
+        self.assertEqual(len(self.room.entered), 1)
+
+    def test_what_the_person_does_with_the_text_during_that_turn_ends_the_answer(self):
+        room = self.room
+        for name, line in (("adds words", lambda line: line + "mine"), ("clears it", lambda _: ""), ("writes a text of their own", lambda _: "mine")):
+            with self.subTest(name):
+                room.__init__()
+                room.after_type = lambda: room.becomes("busy") if len(room.pieces) == 2 else None
+                task = self.asks()
+                self.answers(task)
+                self.until(own_delivery.WORKS, task)
+                room.line = left = line(room.line)
+                room.becomes("idle")
+                self.until(own_delivery.NOT_SURE, task)
+                time.sleep(0.1)
+                self.assertEqual((room.entered, len(room.pieces), room.line), ([], 2, left))
+                self.assertIn("It is not certain that it arrived", self.ask("--list"))
+
+    def test_a_cockpit_that_ends_during_that_turn_leaves_it_as_not_certain(self):
+        self.room.after_type = lambda: self.room.becomes("busy") if len(self.room.pieces) == 2 else None
+        task = self.asks()
+        self.answers(task)
+        self.until(own_delivery.WORKS, task)
+        self.bringer.end()
+        self.room.becomes("idle")
+        time.sleep(0.1)
+        later = own_delivery.Bringer(self.room, self.woken.set)
+        self.assertFalse(later.take_in([(task, person_answer.of(task))]))
+        self.assertEqual((later.says(task, person_answer.of(task)), self.room.entered), (own_delivery.NOT_SURE, []))
 
     def test_a_box_that_opens_before_the_first_sign_gets_nothing_and_the_answer_goes_out_later(self):
         self.room.before_type = lambda: setattr(self.room, "dialog", True)
@@ -385,6 +460,8 @@ class Once(Bringing):
         said = self.ask("--wait")
         self.assertIn(person_answer.COMES.format(number=task.number), said)
         self.assertNotIn("I chose", said)
+        [told] = json.loads(self.ask("--list", "--json"))["tasks"]
+        self.assertEqual(told["comes"], person_answer.COMES.format(number=task.number))
         self.assertEqual(self.room.entered, [])
         self.room.becomes("idle")
         self.is_sent(task)

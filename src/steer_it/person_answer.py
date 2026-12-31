@@ -21,6 +21,7 @@ OWN_STEPS = (OWN_SENDS, OWN_GIVEN, OWN_WORKS)
 OWN_TOOL = "claude-"
 COMES = "The person answered your task {number} in STEER-IT. STEER-IT gives the answer to this session as an own message of the person when the session rests. End your turn now. Do not wait for it with a command, and do not act before that message is here."
 CAME = "The answer of the person to your task {number} came to this session as an own message of the person at {at}."
+UNSURE = "STEER-IT started to give the answer of the person to your task {number} to this session as an own message at {at}. It is not certain that it arrived. If you got no such message, end your turn. If none comes then, ask the person again."
 TELLS_FOR = 600.0
 NOTICE = "This is a notice of STEER-IT and no message of another session. The person answered a task of this session. The answer is not in this notice. To read it, run exactly this command: {command}"
 
@@ -63,8 +64,8 @@ def came(name: str) -> list[str]:
     told = []
     for task in person_box.tasks(name):
         own, at = step(task) if task.answered else ("", 0.0)
-        if own in (OWN_GIVEN, OWN_WORKS) and 0 <= now() - at < TELLS_FOR:
-            told.append(CAME.format(number=task.number, at=f"{datetime.fromtimestamp(at):%H:%M}"))
+        if own and 0 <= now() - at < TELLS_FOR:
+            told.append((UNSURE if own == OWN_SENDS else CAME).format(number=task.number, at=f"{datetime.fromtimestamp(at):%H:%M}"))
     return told
 
 
