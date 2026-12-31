@@ -192,12 +192,12 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     tasks = person_page.Tasks(lambda: opener.hosting is not None and opening.of_an_agent(opener.hosting), opener.on_screen, opener.has_tab)
     above = above_page.Above(opener, tasks, _key_waits)
     presses = Presses()
-    tasks.pressed_at = presses.at
+    tasks.pressed_at = starter.pressed_at = sizing.pressed_at = presses.at
     reading = cockpit_load.restore(carried, view, tasks, mice) if carried else False
     sought = str(carried["chosen"]) if carried else ""
     seen_before = dict(carried["looked"]) if carried else {}
     hidden_rounds = 0
-    away, sight = False, opener.sight()
+    sight = Sight(opener)
     sys.stdout.write(mice.mode() + PASTE_ON + FOCUS_ON)
     aim, digits = Aim(), Digits()
     marked: set[str] = set()
@@ -387,10 +387,10 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         acting.drawn(view, shows)
         digits.paint(view.numbers_now(), time.monotonic())
         aim.paint(target.key if (target := view.asking() or view.selected()) else None, time.monotonic())
-        needs_yes = bool(starter.mode or sizing.text)
-        last_sight, sight = sight, opener.sight() if needs_yes else sight
-        hides = above.on or away or not sight
-        if hides or sight != last_sight:
+        needs_yes = starter.needs_yes or bool(sizing.text)
+        changed = needs_yes and sight.changed()
+        hides = above.on or sight.away or not sight.last
+        if hides or changed:
             starter.covered()
             sizing.covered()
         if gives and not hides:
@@ -409,8 +409,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         until = time.monotonic() + (min(wait, DOCK_REST) if docking and rest.moving else wait)
         while True:
             left = max(until - time.monotonic(), 0)
-            ready = presses.wait(woken, min(left, STATES_EVERY), above.on or tasks.open)
-            if ready or left <= STATES_EVERY or (folder_stamps(), person_box.stamp()) != saved_at or above.moved() or (needs_yes and opener.sight() != sight):
+            ready = presses.wait(woken, min(left, STATES_EVERY), above.on or tasks.open or needs_yes)
+            if ready or left <= STATES_EVERY or (folder_stamps(), person_box.stamp()) != saved_at or above.moved() or (needs_yes and sight.differs()):
                 break
             if watching:
                 drawn = _paint(picture().lines, columns, rows, colour, drawn)
@@ -423,12 +423,13 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 return None
             sought = ""
             digits.left(time.monotonic())
+            sight.looked = False
             for key in pressed:
-                if key in (LEFT, CAME) or away or (needs_yes and key in ANSWERS and opener.sight() != sight):
+                unread, reports = sight.pressed(key, needs_yes)
+                if unread:
                     starter.covered()
                     sizing.covered()
-                away = key == LEFT
-                if key in (LEFT, CAME):
+                if reports:
                     continue
                 if not acting.key(key):
                     continue
@@ -690,6 +691,28 @@ class Aim:
         return self.before if self.before is not None and now - self.since < SEEN_FOR else self.shown
 
 
+class Sight:
+    def __init__(self, opener: opening.Opener) -> None:
+        self.opener = opener
+        self.away = self.looked = False
+        self.last = opener.sight()
+
+    def differs(self) -> bool:
+        return self.opener.sight() != self.last
+
+    def changed(self) -> bool:
+        before, self.last = self.last, self.opener.sight()
+        return self.last != before
+
+    def pressed(self, key: str, needs_yes: bool) -> tuple[bool, bool]:
+        reports = key in (LEFT, CAME)
+        looks = needs_yes and key in ANSWERS and not self.looked
+        self.looked = self.looked or looks
+        unread = reports or self.away or (looks and self.differs())
+        self.away = key == LEFT
+        return unread, reports
+
+
 class Digits:
     def __init__(self) -> None:
         self.shown: dict[int, cockpit.Key] = {}
@@ -851,12 +874,14 @@ class Pasting:
         for token in tokens:
             if token == start_panel.PASTED:
                 self.open, text = True, []
+            elif token in (LEFT, CAME):
+                keys.append(token)
             elif self.open and token == start_panel.PASTE_END:
                 keys.append(start_panel.PASTED + start_panel.pasted_lines("".join(text)))
                 self.open, ended = False, True
             elif self.open:
                 text.append(token)
-            elif token in (LEFT, CAME) or (token != start_panel.PASTE_END and not ended):
+            elif token != start_panel.PASTE_END and not ended:
                 keys.append(token)
         if self.open:
             keys.append(start_panel.PASTED + start_panel.pasted_lines("".join(text)))
@@ -1130,6 +1155,7 @@ class Starter:
         self.stopping_id = ""
         self.asked_at = 0.0
         self.seen_at: float | None = None
+        self.pressed_at: Callable[[], float] = time.monotonic
         self.again = False
         self.closed_at = float("-inf")
         self.closed_told = ""
@@ -1155,6 +1181,10 @@ class Starter:
         if self.form is not None:
             return "goal-question" if self.form.asks else "goal"
         return "panel" if self.panel is not None else "stop" if self.stopping is not None else ""
+
+    @property
+    def needs_yes(self) -> bool:
+        return self.mode in ("stop", "goal-question")
 
     @property
     def starts(self) -> bool:
@@ -1220,7 +1250,7 @@ class Starter:
         asked = form.asks
         done = form.press(key)
         self.seen_at = self.seen_at if asked and form.asks else None
-        if done in goal_form.AGAIN and (not form.is_shown or self.seen_at is None or time.monotonic() - self.seen_at < SEEN_FOR):
+        if done in goal_form.AGAIN and (not form.is_shown or self.seen_at is None or self.pressed_at() - self.seen_at < SEEN_FOR):
             form.said = goal_form.AGAIN[done]
         elif done == goal_form.CLOSE:
             if form.proposal and self.proposals is not None:
@@ -1310,7 +1340,7 @@ class Starter:
     def _too_soon(self) -> bool:
         if self.opener is not None and not self.opener.cockpit_shown():
             return False
-        return self.seen_at is None or time.monotonic() - self.seen_at < SEEN_FOR
+        return self.seen_at is None or self.pressed_at() - self.seen_at < SEEN_FOR
 
     def _decide(self, plan: start_panel.Plan) -> None:
         if plan.held:

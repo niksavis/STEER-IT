@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import engine, opening, outer_tmux
+from steer_it import engine, opening, outer_tmux, start_panel, watch
 
 
 class WhoSeesATerminal(unittest.TestCase):
@@ -70,6 +70,45 @@ class WhoSeesATerminal(unittest.TestCase):
         began = time.monotonic()
         self.assertEqual({pid for pid, _, _ in opener.sight()}, {apart.pid})
         self.assertLess(time.monotonic() - began, outer_tmux.QUICK + 1)
+
+    def test_a_machine_that_can_never_tell_who_looks_counts_as_seen(self):
+        for name, broken in {"no tmux program": mock.patch.dict(os.environ, {"PATH": str(self.root)}), "no table of processes": mock.patch.object(outer_tmux.Path, "readlink", side_effect=OSError)}.items():
+            with self.subTest(name):
+                self.assertEqual(outer_tmux.eyes(self.program), frozenset())
+                with broken:
+                    self.assertEqual(outer_tmux.eyes(self.program), {self.program})
+
+    def test_a_terminal_in_a_silent_tmux_does_not_hide_the_other_terminal(self):
+        first, second = self.looks_on(), self.looks_on()
+        ask = subprocess.run
+
+        def one_is_silent(words, **more):
+            if words[2] == "/silent":
+                raise subprocess.TimeoutExpired(words, outer_tmux.QUICK)
+            return ask(words, **more)
+
+        around = outer_tmux.tmux_of
+        self.enterContext(mock.patch.object(outer_tmux, "tmux_of", side_effect=lambda pid: ("/silent", "%0") if pid == second.pid else ("", "") if pid == first.pid else around(pid)))
+        self.enterContext(mock.patch.object(outer_tmux.lifecycle, "ancestors", return_value=[]))
+        self.enterContext(mock.patch.object(outer_tmux.subprocess, "run", side_effect=one_is_silent))
+        self.assertEqual(outer_tmux.eyes(self.program), {first.pid})
+
+    def test_keys_ask_who_looks_once_in_a_read_and_only_while_a_question_waits(self):
+        opener = mock.create_autospec(opening.Opener, instance=True)
+        opener.sight.side_effect = lambda: seen[0]
+        seen = [frozenset({(1, "", frozenset({1}))})]
+        sight = watch.Sight(opener)
+        opener.sight.reset_mock()
+        self.assertEqual([sight.pressed(key, False) for key in "yny"], [(False, False)] * 3)
+        opener.sight.assert_not_called()
+        self.assertEqual([sight.pressed(key, True) for key in "ayny"], [(False, False)] * 4)
+        opener.sight.assert_called_once()
+        sight.looked, seen[0] = False, frozenset()
+        self.assertEqual(sight.pressed("y", True), (True, False))
+
+    def test_a_report_of_the_terminal_in_a_paste_is_no_part_of_the_text(self):
+        for report in (watch.LEFT, watch.CAME):
+            self.assertEqual(watch.Pasting().grouped([start_panel.PASTED, "a", report, "b", start_panel.PASTE_END]), [report, f"{start_panel.PASTED}ab"])
 
     def test_nobody_sees_the_cockpit_behind_a_tab_or_when_its_own_tmux_gives_no_answer(self):
         hosting = mock.create_autospec(engine.TmuxEngine, instance=True)

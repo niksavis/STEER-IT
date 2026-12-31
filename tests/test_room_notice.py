@@ -100,6 +100,18 @@ class Question(Cockpit):
         asking.drawn()
         return asking
 
+    def test_a_yes_from_before_the_question_was_read_gives_nothing_also_when_it_is_handled_late(self) -> None:
+        asking = room_notice.Asking(0.4)
+        asking.open("CHIEF")
+        asking.drawn()
+        read = asking.seen_at or 0.0
+        asking.pressed_at = lambda: read + 0.3
+        with self.later(60):
+            self.assertEqual(asking.press("y"), "")
+        self.assertEqual((bool(asking.text), room_notice.running()), (True, None))
+        asking.pressed_at = lambda: read + 0.5
+        self.assertIn("CHIEF has room", asking.press("y"))
+
     def test_yes_gives_the_size_that_the_question_shows(self) -> None:
         for presses, hours, messages in ((0, 8, 200), (1, 4, 100), (2, 12, 400), (3, 8, 200)):
             with self.subTest(presses):

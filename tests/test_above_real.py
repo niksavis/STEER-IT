@@ -1,6 +1,7 @@
 import json
 import os
 import shlex
+import shutil
 import signal
 import socket
 import subprocess
@@ -449,17 +450,38 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.press("y")
         self.sees("steer exited 0", without=(YES[0][2],))
 
-    def test_a_yes_in_a_cockpit_without_tabs_waits_for_the_time_of_reading(self):
-        self.enterContext(mock.patch.object(watch, "SEEN_FOR", 3.0))
+    def opens_without_tabs(self, program):
         self.view = self.root / "view"
         self.addCleanup(self.on_the_view, "kill-server")
         self.addCleanup(self.on_the_outer, "kill-server")
-        plain = [sys.executable, "-P", "-c", WITH_TIMES.format(let_go=above.LET_GO_FOR, clicks=above.CLICKS_AGAIN, seen=watch.SEEN_FOR), "--plain"]
-        self.assertEqual(self.on_the_outer("new-session", "-d", "-s", "outer", "-x", "120", "-y", "56", "-c", str(self.root), "--", *plain).returncode, 0)
+        self.assertEqual(self.on_the_outer("new-session", "-d", "-s", "outer", "-x", "120", "-y", "56", "-c", str(self.root), "--", sys.executable, "-P", "-c", program, "--plain").returncode, 0)
         self.looks_on()
         self.sees("atlas", "is taken. Stop that program")
         self.press("Escape")
         self.sees("atlas", "[Enter] go to it", without=("is taken. Stop that program",))
+
+    def test_a_yes_does_not_count_the_time_in_which_a_slow_tmux_answers(self):
+        slow, slower = self.root / "slow", self.root / "bin/tmux"
+        slower.write_text(f"""#!/bin/sh
+case "$*" in *pane_tty*) [ ! -e {slow} ] || sleep 2.5;; esac
+exec {shutil.which("tmux", path=os.defpath)} "$@"
+""")
+        slower.chmod(0o755)
+        times = WITH_TIMES.format(let_go=above.LET_GO_FOR, clicks=above.CLICKS_AGAIN, seen=2.0)
+        self.opens_without_tabs(times.replace("runpy.run_module", "from steer_it import outer_tmux\nouter_tmux.QUICK = 9.0\nrunpy.run_module"))
+        slow.touch()
+        self.press("x")
+        self.sees("stop atlas? y/n")
+        self.press("y")
+        self.sees("press y again to stop atlas? y/n")
+        slow.unlink()
+        time.sleep(5)
+        self.press("y")
+        self.sees("steer exited 0", without=("stop atlas? y/n",))
+
+    def test_a_yes_in_a_cockpit_without_tabs_waits_for_the_time_of_reading(self):
+        self.enterContext(mock.patch.object(watch, "SEEN_FOR", 3.0))
+        self.opens_without_tabs(WITH_TIMES.format(let_go=above.LET_GO_FOR, clicks=above.CLICKS_AGAIN, seen=watch.SEEN_FOR))
         self.press("x")
         self.sees("stop atlas? y/n")
         time.sleep(watch.SEEN_FOR + 0.3)

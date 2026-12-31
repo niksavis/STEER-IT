@@ -23,11 +23,13 @@ def tmux_of(pid: int) -> tuple[str, str]:
     return known.get("TMUX", "").rsplit(",", 2)[0], known.get("TMUX_PANE", "")
 
 
-def eyes(pid: int) -> frozenset[int]:
+def eyes(pid: int, asked: tuple[str, ...] = ()) -> frozenset[int]:
     try:
-        return _eyes(pid, ())
-    except (OSError, subprocess.SubprocessError, ValueError):
+        return _eyes(pid, asked)
+    except subprocess.TimeoutExpired:
         return frozenset()
+    except (OSError, ValueError):
+        return frozenset({pid})
 
 
 def _eyes(pid: int, asked: tuple[str, ...]) -> frozenset[int]:
@@ -41,4 +43,4 @@ def _eyes(pid: int, asked: tuple[str, ...]) -> frozenset[int]:
     if said.returncode != 0 or len(here) != 3 or here[0] != str(Path(f"/proc/{pid}/fd/0").readlink()):
         return frozenset({pid})
     shows = [int(client) for client, control, window in clients if control == "1" or (window == here[1] and here[2] != "1")]
-    return frozenset[int]().union(*(_eyes(client, (*asked, socket)) for client in shows))
+    return frozenset[int]().union(*(eyes(client, (*asked, socket)) for client in shows))
