@@ -66,7 +66,7 @@ class Enter(Stubbed):
         self.assertEqual(len(windows), 1)
         self.assertEqual(self.hosting.shown(), windows[0].handle)
         wait_until(lambda: self._shows(windows[0].handle, f"HOSTED attach {ATTACH_ID}"), "the hosted claude attach line")
-        self.assertIn("F12", told)
+        self.assertIn("Alt+H", told)
 
     def test_enter_again_shows_the_same_window_also_from_a_cockpit_that_started_again(self):
         self._cockpit()
@@ -335,7 +335,8 @@ class KeyLine(Folder):
         text = "\n".join(line.text for line in shown(view, [one("fig", attach_id=ATTACH_ID)]).lines)
         self.assertIn(("Enter", "full screen"), team.keys(view))
         self.assertIn("[Enter] open", text)
-        self.assertNotIn("F12", text.splitlines()[-1])
+        for key in ("F12", "Alt+H"):
+            self.assertNotIn(key, text.splitlines()[-1])
 
     def test_outside_host_mode_enter_runs_the_attach_command_in_this_window_as_before(self):
         view = cockpit.View()

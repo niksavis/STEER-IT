@@ -36,7 +36,7 @@ STEER-IT brings its tracker with it, which stores goals and tasks. You install n
 2. For Claude Code, run `claude` once in `mission` and once in `launch`. Sign in when it asks, answer yes when it asks if you trust the folder, then type `/exit`. Claude Code starts no background session in a folder that you have not trusted. It then says `Workspace not trusted`.
 3. In `mission`, run `steer`. When the cockpit asks about activity, press `a` to show more detail or `n` to skip it.
 4. Press `s`. In the field `Folder`, select the project. The panel starts with the project that you used last. Then select an installed tool. Use `Tab` to move between fields and the arrow keys to change a choice. Choose a model and reasoning effort or leave both at `default`. You can type a model name. Press `Ctrl+R` to show the role and tracker record.
-5. For the first message, try “List the files here without changing anything.” Press `Enter` to start. Press `F12` to see the list again.
+5. For the first message, try “List the files here without changing anything.” Press `Enter` to start. Press `Alt+H` or `F12` to see the list again.
 
 If the list says `did not start`, press `Enter` to read the reason in the tab and `x` to close it. If the tab is empty or shows only `Pane is dead`, run the same start in a plain terminal to read the reason, for example `steer start try --tool claude` in the folder of the project.
 
@@ -54,21 +54,22 @@ Changing the tool clears both choices. Changing the model resets effort. A tool 
 
 ## Cockpit keys
 
-The table is for the newest state of the repository. Version 0.0.3 has no `F6`: there, `w` selects the first session that needs you, and `1` to `9` also switch tabs.
+The table is for the newest state of the repository. The keys with `Alt` and a letter, `Home`, `End`, `PgUp` or `PgDn` are not in version 0.0.29 or older. Version 0.0.3 has no `F6`: there, `w` selects the first session that needs you, and `1` to `9` also switch tabs.
 
 | Key | What it does |
 | --- | --- |
-| `↑` `↓` | Select a session |
+| `↑` `↓` or `k` `j` | Select a session |
 | `PgUp` `PgDn` | Go one page up or down |
 | `1` to `99` | Type the number of a session to select it. The number stays with the session |
 | `Space` | Change between the cards and the board while one of them shows, in a window that has room for them. With the details, the last changes or the ended sessions, and in a smaller window, the same as `l` |
 | `l` | Look at the screen of the selected session. Your keys do not go to the session |
 | `Tab` | Type into the selected session right here. Works for a session that has a tab |
-| `Esc` | Close what is open. With nothing open, go back from the board, the details, the last changes or the ended sessions to the front page. While you type into a session, `Esc` goes to that session: press `F12` |
+| `Esc` | Close what is open. With nothing open, go back from the board, the details, the last changes or the ended sessions to the front page. While you type into a session, `Esc` goes to that session: press `Alt+H` or `F12` |
 | `Enter` | Show the selected session full screen. A Claude Code background session gets a tab first. A second or held `Enter` does not reach the session |
-| `F12` | From a session you type into, back to the list. Otherwise, switch between the cockpit and the last session shown |
-| `F6` | Go to the session that has waited longest, except the one you look at. It works from the list and from a tab. Pressed again, it goes on to the next one that waits. The key line names it only while another session waits |
-| `F9` `F10` | The previous or next tab. These keys do not reach the session: in a Codex tab, `F9` does not mute the voice |
+| `Alt+H`, `Alt+Home` or `F12` | From a session you type into, back to the list. Otherwise, switch between the cockpit and the last session shown |
+| `Alt+I`, `Alt+End` or `F6` | Go to the session that has waited longest, except the one you look at. It works from the list and from a tab. Pressed again, it goes on to the next one that waits. The key line names it only while another session waits |
+| `Alt+K`, `Alt+PgUp` or `F9` | The previous tab. In a Codex tab, `F9` does not mute the voice |
+| `Alt+J`, `Alt+PgDn` or `F10` | The next tab. The keys for the tabs do not reach the session |
 | `f` `F8` | Answer [the questions and tasks that sessions have for you](#tasks-for-you). On the front page, `[f] answer here` opens the question or the task that the red box shows. Without one there and on the selected session, it opens the list, and the bottom line names `f` with the number of tasks. `F8` works from a tab too, so it does not reach the session: in a Codex tab, it does not turn the voice on or off |
 | `Alt+1` to `Alt+4`, `Alt+0` | While [a question stands above a session](#a-question-above-its-session): answer it, or hide it. In the 3 seconds after the question went away, these keys do nothing. At every other time they go to the session. While [the end of the last answer](#a-question-in-the-last-answer) stands there, only `Alt+0` belongs to STEER-IT |
 | `F7` or the wheel | In a tab: show the earlier output. See [Scroll back and copy](#scroll-back-and-copy) |
@@ -89,6 +90,34 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `?` | Show all keys |
 | `c` | Load the installed version of STEER-IT, when the last lines name one that is newer than this cockpit. See [change the cockpit to a newer version](usage.md#change-the-cockpit-to-a-newer-version) |
 | `q` | Quit the cockpit. The sessions in the tabs keep running, and `steer` brings them back, after `steer update` to a newer version in the cockpit of that version. After a restart of the computer it opens the tabs again: see [tabs after a restart](usage.md#tabs-after-a-restart) |
+
+### The keys for the tabs
+
+Four actions work from each tab, also from the tab of the cockpit. Each has a key for a full keyboard, a key for a small keyboard without `Home`, `End`, `PgUp` and `PgDn`, and its F key:
+
+| Action | Full keyboard | Small keyboard | F key | Name in the settings |
+| --- | --- | --- | --- | --- |
+| The cockpit, and back | `Alt+Home` | `Alt+H` | `F12` | `cockpit` |
+| The previous tab | `Alt+PgUp` | `Alt+K` | `F9` | `previous_tab` |
+| The next tab | `Alt+PgDn` | `Alt+J` | `F10` | `next_tab` |
+| The session that waits longest | `Alt+End` | `Alt+I` | `F6` | `waiting` |
+
+- `Home`, `End`, `PgUp` and `PgDn` without `Alt` go to the program in the tab, as before.
+- A key for the cockpit that you hold down acts once. The keys for the tabs and for the waiting session repeat while you hold them.
+- The keys with `Alt` work only in a cockpit with tabs. In `steer --plain`, only `F6` works.
+- In a terminal tab with zsh, `Alt+H` no longer opens the help of zsh. Set another key when you use that help.
+- A terminal sends a key with `Alt` as `Esc` and the letter. STEER-IT tells the two apart by the time between them. Over a slow connection, such as `ssh`, an `Esc` and an `h`, `i`, `j` or `k` that you press right after it can arrive together. The same can happen for at most 5 seconds after the start, or after a change of the window size or of the colour theme, when your terminal does not answer every question that tmux asks it: two keys less than half a second apart then count as together. STEER-IT then takes them as the key with `Alt` and changes the tab. The text in the input line stays. The program gets neither the `Esc` nor the letter. When this happens to you, turn off the keys with a letter, as shown below.
+
+To change the keys, add a table to `~/.config/steer-it/config.toml`. An action that you leave out keeps its keys:
+
+```toml
+[keys]
+cockpit = ["Alt+Home", "Alt+Q"]
+waiting = ["Alt+End"]
+next_tab = []
+```
+
+Each action takes a list of up to four keys: `Alt+` and a letter; `Alt+`, `Ctrl+` or `Shift+` and one of `Home`, `End`, `PgUp`, `PgDn`; or one of `F1` to `F5` and `F11`. An empty list turns off the keys of that action. The F key in the table always works. A key that you turn off goes to the program in the tab again. An open cockpit takes the change after a few seconds, and the bottom line and `?` show the new key. When STEER-IT cannot use a key, it says so and the action keeps the keys from the table above.
 
 ### Tasks for you
 
@@ -130,7 +159,7 @@ When you go to the tab of a session that has an open question for you, the quest
 | `F8` | Open the question on the page of the tasks, to answer in your own words. In the minute after an answer, it opens that answer when no other question stands there. Else press `Esc` for the list and open the answer there. `u` takes it back until the session read it. The page also says how the session hears it. While a form that you did not finish is open in the cockpit, `F8` opens nothing, and the last row says that you close the form first |
 | `Alt+0` | Show the session in the whole window until you change the tab |
 | The wheel on the question | Scroll a question that is longer than its place |
-| `F12` | Go to the list of the sessions |
+| `Alt+H` or `F12` | Go to the list of the sessions |
 
 The session keeps at least 8 rows. In a window that is too low for that and the question, the session shows alone, and the question waits in the list. When a session has more than one open question, they come one after the other.
 
@@ -157,7 +186,7 @@ For a Claude Code session this needs your yes to the second level of [the activi
 2. In the field `Tool`, select `terminal` with `←` and `→`. It is the last choice. Change the name if you like.
 3. Press `Enter`. Your shell opens in that folder, in a tab of its own.
 
-To close the tab, type `exit`. After a restart of the computer, the tab opens again in the same folder, not in the folder that you changed to with `cd`. The programs that ran in it and their output are gone. A session that you start by hand in this tab does not go on after a restart: start it with `s` instead. A terminal tab is not a session, so it is not in the list. `F9`, `F10` or a click on its tab shows it. `steer` typed in it shows the cockpit, also inside a tmux that you open there. Do not type `steer` in a popup of that tmux, in a screen or over ssh to the same computer: STEER-IT can then open inside itself. No tab is lost. Press `F12` and then `q` to end it. `steer --plain` has no tabs, so it opens no terminal.
+To close the tab, type `exit`. After a restart of the computer, the tab opens again in the same folder, not in the folder that you changed to with `cd`. The programs that ran in it and their output are gone. A session that you start by hand in this tab does not go on after a restart: start it with `s` instead. A terminal tab is not a session, so it is not in the list. `Alt+K`, `Alt+J`, `F9`, `F10` or a click on its tab shows it. `steer` typed in it shows the cockpit, also inside a tmux that you open there. Do not type `steer` in a popup of that tmux, in a screen or over ssh to the same computer: STEER-IT can then open inside itself. No tab is lost. Press `Alt+H` or `F12` and then `q` to end it. `steer --plain` has no tabs, so it opens no terminal.
 
 ### Scroll back and copy
 
@@ -200,7 +229,7 @@ An Orchestrator that leads workers for hours needs more than 20 messages from on
 
 First prepare the sessions. A session gets messages by itself only when it is in the list of sessions of STEER-IT and open in a tab of STEER-IT, with nothing typed in it. A Herdr tab does not count. Without such a tab, messages wait until the session runs `steer mail read`. Close each `claude agents` view, also in other terminals: messages can wait while one is open, and STEER-IT cannot read text that you typed there.
 
-- **The Orchestrator:** start it new with `steer start Orchestrator --role orchestrator`. This begins a new conversation. When one runs already, end it first: run `steer stop Orchestrator`, or type `/exit` when it runs in a window of its own. An Orchestrator that `steer move` made, or that a version before 0.0.22 started, is not in the list. Select the new one in the cockpit, press `Enter` and leave the tab open. `F12` brings you back to the list.
+- **The Orchestrator:** start it new with `steer start Orchestrator --role orchestrator`. This begins a new conversation. When one runs already, end it first: run `steer stop Orchestrator`, or type `/exit` when it runs in a window of its own. An Orchestrator that `steer move` made, or that a version before 0.0.22 started, is not in the list. Select the new one in the cockpit, press `Enter` and leave the tab open. `Alt+H` or `F12` brings you back to the list.
 - **Each Claude Code worker:** start it with `steer start NAME --role worker`, or press `s` in the cockpit and give it a name. Then it is in the list. Select it in the cockpit, press `Enter` and leave the tab open.
 - **A Claude Code worker that is not in the list,** because a version before 0.0.24 started it, or because you started it without `--role`: give it a first message and let it rest. Run `steer move NAME --role worker` in a terminal: it refuses and prints a command. Run that command in an empty shell tab of STEER-IT. It opens the conversation without the other options of its start. Then run `steer move NAME --role worker` again in another terminal, read what can get lost and answer `y`. Leave that tab open.
 - **A Claude Code worker that the Orchestrator starts while you are away** can write to it with `steer mail`. A message to this worker is stored and does not start its work, because the worker is open in no tab: it reads the message when it runs `steer mail read`. So for a whole day alone, start the workers before you leave, and leave each one open in a tab as above.
@@ -298,7 +327,7 @@ These reads happen only after your yes:
 
 | Folder | What it holds |
 | --- | --- |
-| `~/.config/steer-it/` | `config.toml` with your answer and the page port, and your registered passkeys |
+| `~/.config/steer-it/` | `config.toml` with your answer, the page port and [your own keys](#the-keys-for-the-tabs), and your registered passkeys |
 | `~/.local/state/steer-it/` | each `yes` to a goal until the task store has it; the goals that agents propose, and which of them you refused; the sessions that STEER-IT saw, with name, folder, process id, state times and the path of the Claude conversation file; the history of the live view; the notes that sessions share; the memory of each project, in `memory`, with an index of the lines of its code in `code.sqlite` and the empty file `code.lock`, and the notes that wait for you, in `memory-waiting`; usage stops; the gate log; the tracker folders; the messages between sessions with their text, in `mail`; for each Claude Code session with the message hooks, and for each of its conversations, its session id, the names of the senders, the ids of messages, times, counts and the hashes of scheduled prompts; the place of the cockpit; for each workspace the project that you used last in the New session panel; the build caches of Codex and Copilot sessions and the cleaned copies of your settings for them |
 | `~/.local/state/basicly-briefs/` | the briefs of sessions that STEER-IT started |
 | `$XDG_RUNTIME_DIR/steer-it/` and `$XDG_RUNTIME_DIR/steer-it-verifier/` | open permission requests with the tool input, the server socket and the socket of the cockpit. These folders are in memory, and they are gone after you log out |

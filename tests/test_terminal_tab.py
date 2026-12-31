@@ -26,7 +26,7 @@ class Tab(Kept):
     def _terminal(self, opener: opening.Opener, name: str = "orchard-terminal") -> engine.Handle:
         starter = watch.Starter(self.workspace, opener, installed("claude"), lambda *_: start_panel.Verdict())
         self._type(starter, "s", RIGHT, TAB, LEFT, ENTER)
-        self.assertEqual(starter.told, f"starting {name} in a window of STEER-IT; to come back here, press F12")
+        self.assertEqual(starter.told, f"starting {name} in a window of STEER-IT; to come back here, press Alt+H")
         [window] = [window for window in self.hosting.windows() if window.name == name]
         self._wait_shows(window.handle, "SHELL")
         self._refresh(opener)

@@ -3,7 +3,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
-from steer_it import attention, away, board, cockpit, frames, listing, live, lower, packing, signs, spotlight, stage, team
+from steer_it import attention, away, board, cockpit, frames, keys, listing, live, lower, packing, signs, spotlight, stage, team
 from steer_it.cockpit import ASKED, BOLD, GREY, GUESSED, SELECTED_LINE, STATES, Bar, Line, Screen, View, asked, clip, width_of
 from steer_it.frames import HOT, Piece, laid
 from steer_it.guess import MAY_ASK
@@ -267,7 +267,7 @@ def _edge(canvas: frames.Canvas, at: int, opened: Opened, stand: stage.Stage) ->
     row, right, typing = stand.chosen, canvas.columns - 1, stand.mode == stage.TYPE
     canvas.across(at, 0, right, frames.PICK if typing else frames.FRAME, 2 if typing else 1)
     number = stage.number(row) if row else ""
-    title = f"YOU TYPE INTO {number} - F12 comes back" if typing else f"SCREEN OF {number}"
+    title = f"YOU TYPE INTO {number} - {keys.now().short(keys.COCKPIT)} comes back" if typing else f"SCREEN OF {number}"
     about = [(team.called(row), frames.strong(frames.WHITE)), (attention.place_of(row), frames.TEXT)] if row else []
     canvas.title(at, 0, right, [(title, frames.strong(frames.PICK)), *about, *([(opened.way_out, frames.strong(frames.WHITE))] if opened.way_out else [])])
 
