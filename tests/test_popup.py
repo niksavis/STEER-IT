@@ -5,6 +5,7 @@ from unittest import mock
 
 from steer_it import frames, mouse, openings, room_notice, scene, team, watch
 from steer_it.session import Group
+from tests.test_front_task import OPTIONS, QUESTION, front
 from tests.test_team import NOW, crowd, feed_of, view_of
 
 SIZES = ((80, 24), (100, 30), (160, 45))
@@ -90,6 +91,21 @@ class Popup(unittest.TestCase):
                 self.assertFalse(line.row or line.places)
                 for start, end, _ in line.keys:
                     self.assertTrue(place == bottom and left < start < end <= right)
+
+    def test_a_question_of_the_front_page_stays_behind_the_box_dim_and_dead(self):
+        for columns, rows in self.each():
+            self.view, _ = front([(QUESTION, "herb-garden")], count=8)
+            self.feed = feed_of(self.view)
+            self.opened()[self.title]()
+            page = self.page(columns, rows)
+            self.assertIn(OPTIONS[0], " ".join(line.text for line in page.lines))
+            screen = self.drawn(columns, rows)
+            top, bottom, left, right = self.box(screen)
+            for place, (behind, line) in enumerate(zip(page.lines, screen.lines, strict=True)):
+                if place < top or place > bottom:
+                    self.assertEqual(line.text.rstrip(), behind.text.rstrip())
+                    self.assertEqual((line.row, line.places, line.keys), (0, (), ()))
+                    self.assertTrue(all(style.endswith((frames.BEHIND, frames.NEED_BEHIND)) or not style for _, _, style in line.marks))
 
     def test_the_box_is_as_large_as_its_text(self):
         for (columns, rows), words in ((size, words) for size in SIZES for words in ("Short text.", "A text that is a good deal longer than that.")):
