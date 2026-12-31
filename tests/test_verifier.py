@@ -253,5 +253,28 @@ class VerifierTest(unittest.TestCase):
             self.assertEqual(verifier.start(), 1)
         self.assertEqual(said.getvalue(), f"STEER-IT server did not answer within 10 s; see {self.place / 'server.log'}\n")
 
+    def told_at_start(self, codes: list[int | None], own: bool) -> str:
+        said, left = io.StringIO(), list(codes)
+        child = mock.Mock(poll=lambda: left.pop(0) if len(left) > 1 else left[0])
+        with (
+            mock.patch.object(verifier.subprocess, "Popen", return_value=child),
+            mock.patch.object(verifier, "_alive", return_value=False),
+            mock.patch.object(verifier, "_port", return_value=9123),
+            mock.patch.object(verifier, "_own_server", return_value=own),
+            contextlib.redirect_stderr(said),
+        ):
+            self.assertEqual(verifier.start(), 1)
+        return said.getvalue()
+
+    def test_a_server_that_ends_between_two_looks_gives_the_message_of_its_code(self):
+        own = "a STEER-IT server runs already on port 9123\n"
+        other = "STEER-IT server: port 9123 is taken. Stop that program, then run steer server start\n"
+        stopped = f"STEER-IT server stopped at start; see {self.place / 'server.log'}\n"
+        for before in range(4):
+            for code, is_own, message in ((verifier.PORT_TAKEN, True, own), (verifier.PORT_TAKEN, False, other), (1, True, stopped), (0, True, stopped)):
+                with self.subTest(before=before, code=code, own=is_own):
+                    self.assertEqual(self.told_at_start([None] * before + [code], is_own), message)
+
+
 if __name__ == "__main__":
     unittest.main()
