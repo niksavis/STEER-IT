@@ -403,7 +403,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         if gives and not hides:
             sizing.drawn()
         if not hides:
-            if starter.stopping is None or any(_begins(starter, over, columns) in line.text for line in lines):
+            starter.fits = starter.stopping is None or any(_begins(starter, over, columns) in line.text for line in lines)
+            if starter.fits:
                 starter.seen()
             else:
                 starter.covered()
@@ -1247,6 +1248,7 @@ class Starter:
         self.proposals: goal_propose.Notice | None = None
         self.stopping: Session | None = None
         self.stopping_as = ""
+        self.fits = True
         self.stopped: set[str] = set()
         self.sessions: list[Session] = []
         self.told_at: float | None = None
@@ -1282,7 +1284,8 @@ class Starter:
                 self._close("")
             else:
                 self._close("the stop question was cancelled; nothing changed")
-                self.told, self.acted = self.closed_told, True
+                if self.fits:
+                    self.told, self.acted = self.closed_told, True
             return True
         if self.form is not None:
             self._fill(self.form, key)
@@ -1481,7 +1484,7 @@ class Starter:
             self._ask(session, target)
 
     def _ask(self, session: Session, target: str) -> None:
-        self.stopping = session
+        self.stopping, self.fits = session, True
         self.stopping_as = target
         self.stopping_id = session.id
         self.asked_at = time.monotonic()
