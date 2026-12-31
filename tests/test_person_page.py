@@ -6,10 +6,10 @@ from dataclasses import replace
 from datetime import timedelta
 from unittest import mock
 
-from steer_it import bring_kept, cockpit, live, mouse, person_answer, person_box, person_give, person_page, seen, watch
+from steer_it import bring_kept, cockpit, live, mouse, own_delivery, person_answer, person_box, person_give, person_page, seen, watch
 from steer_it.person_answer import CHOSEN, DONE, REMOVED, WORDS
 from steer_it.person_box import ANSWER, DECIDE, DO, Task
-from steer_it.session import Group, Session
+from steer_it.session import Group, Kind, Session
 from steer_it.start_panel import PASTED
 from tests.test_caller import STEER
 from tests.test_cockpit_state import Cockpit, InAWorkspace
@@ -826,3 +826,80 @@ class InTheCockpit(InAWorkspace):
         running.press(ESCAPE)
         self.seen_by_a_person(lambda screen: screen["page"] != "tasks")
         self.assertEqual(running.quit(), 0)
+
+
+class OwnPrompt(Page):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.object(own_delivery.Bringer, "_works", lambda _: None))
+        self.view = view_of(Session(Group.WORKING, "claude", "plum", "/tmp", "reads the plan", self.wall - 60, id="plum-1", pid=os.getpid(), kind=Kind.BACKGROUND))
+        self.brings = self.page.brings = own_delivery.Bringer(mock.Mock(), lambda: None)
+        self.key = self.add(PLUM, RELEASE)
+        self.opens()
+
+    def picture(self, *size):
+        self.page.refresh()
+        self.page.given(self.view)
+        return super().picture(*size)
+
+    def answers(self):
+        self.press("1")
+        if not self.page.open:
+            self.opens()
+        return self.text()
+
+    def one(self):
+        [found] = self.brings.brought
+        return found
+
+    def test_one_press_and_the_page_tells_each_step_and_never_read_as_the_last_word(self):
+        self.assertIn("types this answer into the tab", self.text())
+        said = self.answers()
+        self.assertIn("Goes out in 5 s", said)
+        self.assertIn("[u]", said)
+        self.later()
+        self.one().why = own_delivery.WORKS
+        said = self.text()
+        self.assertIn("waits: the session works", said.lower())
+        self.assertIn("take it back", said)
+        at = time.mktime((2026, 12, 31, 18, 49, 0, 0, 0, -1))
+        for step, words in ((person_answer.OWN_GIVEN, "given to the session at 18:49"), (person_answer.OWN_WORKS, "the session works on it since 18:49")):
+            with self.subTest(step=step):
+                if step == person_answer.OWN_GIVEN:
+                    person_give.begin_own(self.key, self.one().answer)
+                person_give.own_step(self.key, self.one().answer, step, at)
+                said = self.text()
+                self.assertIn(words, " ".join(said.lower().split()))
+                for gone in ("take it back", "has read it", "read it at"):
+                    self.assertNotIn(gone, said)
+
+    def test_the_answer_comes_back_with_u_also_while_it_waits(self):
+        self.answers()
+        self.later()
+        self.one().why = own_delivery.IN_FRONT
+        self.press("u")
+        self.assertEqual((self.brings.brought, person_answer.of(self.key), self.brings.waiting()), ([], None, 0))
+        self.assertIn(RELEASE.text, self.text())
+
+    def test_an_answer_that_may_have_arrived_tells_the_person_to_look(self):
+        self.answers()
+        self.later()
+        person_give.begin_own(self.key, self.one().answer)
+        said = " ".join(self.text().split())
+        self.assertIn("not certain", said)
+        self.assertIn("Look into its tab", said)
+        self.assertNotIn("take it back", said)
+
+    def test_an_answer_that_a_closed_cockpit_left_is_a_question_again(self):
+        self.answers()
+        self.later()
+        self.brings.brought.clear()
+        said = " ".join(self.text().split())
+        self.assertIn(person_page.RETURNED[:40], said)
+        self.assertIsNone(person_answer.of(self.key))
+
+    def test_without_the_tabs_of_steer_it_the_answer_takes_the_old_way(self):
+        self.brings.hosting = None
+        self.assertNotIn("types this answer", self.answers())
+        self.later()
+        self.assertEqual(self.given(PLUM), [(CHOSEN, 1, "The small one")])

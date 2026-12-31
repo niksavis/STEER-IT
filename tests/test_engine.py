@@ -727,6 +727,57 @@ class Live(Hosting):
         self.assertEqual([line for line in self._cockpit_states() if line.endswith(" cockpit")], [f"{cockpit} 0 cockpit"])
 
 
+INPUT = r"""
+import os, sys, tty
+tty.setraw(0)
+os.write(1, b"\x1b[2J\x1b[3;1H> ")
+while True:
+    read = os.read(0, 4096)
+    with open(sys.argv[1], "ab") as file:
+        file.write(read)
+    os.write(1, read.replace(b"\r", b""))
+"""
+
+
+class OnlyWhereItStood(Hosting):
+    def setUp(self):
+        super().setUp()
+        self._cockpit()
+        self.took = self.root / "took"
+        self.took.touch()
+        handle = self.hosting.open("input", [sys.executable, "-B", "-c", INPUT, str(self.took)], {})
+        self.pane = self._engine("display-message", "-p", "-t", handle, "#{pane_id}")
+        wait_until(lambda: self.hosting.drawn(self.pane)[1:] == (2, 2), "the input line")
+
+    def _took(self, text: str) -> None:
+        wait_until(lambda: self.took.read_bytes().decode() == text, f"{text!r}, it took {self.took.read_bytes().decode()!r}")
+
+    def test_text_goes_in_letter_by_letter_only_at_the_place_that_was_read(self):
+        text = "\u2811\u2822 a;b \\; #{pane_id} $HOME 'x' \"y\" -l ;"
+        for across, down, seen in ((3, 2, ""), (2, 1, ""), (2, 2, "\u28ff")):
+            with self.subTest(across=across, down=down, seen=seen):
+                self.assertFalse(self.hosting.type_at(self.pane, text, across, down, seen))
+        self.assertTrue(self.hosting.type_at(self.pane, text, 2, 2))
+        self._took(text)
+        self.assertEqual(self._engine("list-buffers"), "")
+
+    def test_enter_goes_in_only_while_the_mark_and_the_cursor_stand_there(self):
+        self.hosting.type_at(self.pane, "\u2811\u2822", 2, 2)
+        self._took("\u2811\u2822")
+        wait_until(lambda: self.hosting.drawn(self.pane)[1] == 4, "the mark")
+        self.assertEqual([self.hosting.enter_at(self.pane, *at) for at in ((3, 2, "\u2811\u2822"), (4, 2, "\u2811\u2833"))], [False, False])
+        self._engine("copy-mode", "-t", self.pane)
+        self.assertFalse(self.hosting.enter_at(self.pane, 4, 2, "\u2811\u2822"))
+        self._engine("send-keys", "-t", self.pane, "-X", "cancel")
+        self.assertTrue(self.hosting.enter_at(self.pane, 4, 2, "\u2811\u2822"))
+        self._took("\u2811\u2822\r")
+
+    def test_a_mark_or_a_pane_that_is_not_one_reaches_no_command_of_the_engine(self):
+        for pane, seen in ((self.pane, "}},1}"), (self.pane, "a"), ("%0 ; kill-server", "\u2811")):
+            with self.subTest(pane=pane, seen=seen), self.assertRaises(engine.EngineError):
+                self.hosting.enter_at(pane, 2, 2, seen)
+
+
 class Viewers(Hosting):
     def setUp(self):
         super().setUp()

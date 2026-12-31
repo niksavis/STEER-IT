@@ -3,7 +3,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from steer_it import bring_kept, cockpit, front_task, person_answer, person_box, person_give, team
+from steer_it import bring_kept, cockpit, front_task, own_delivery, person_answer, person_box, person_give, team
 from steer_it.cockpit import BOLD, GREY, NEEDS_YOU, RUNS, SELECTED_LINE, Bar, Line, Row, View, clip, width_of
 from steer_it.goal_form import Field
 from steer_it.needs import age, visible
@@ -37,7 +37,7 @@ READ_AGAIN = "Read the task again first, with PgUp and PgDn"
 TOO_NARROW = "Make the window wider, then answer"
 CHANGED = "The session changed this task. Read it again, then answer"
 NOT_HERE = "The keyboard is not in this window now. Click into it, then answer"
-IS_SENT = "You answered this task already. [u] takes the answer back until the session reads it"
+IS_SENT = "You answered this task already. [u] takes the answer back until it is with the session"
 NOT_SENT = "This task has no answer that you can take back"
 IS_CLOSED = "The session closed this task, so it takes no answer"
 NO_GOOD = "The session recommends no option. Press the number of your choice, or select it with ↑ ↓"
@@ -54,6 +54,8 @@ LOOKS = "This session reads your answer when it waits for it or looks for it. It
 CLOSED_CLAUDE = "This session does not run now. When you open it again, it hears your answer by itself only with the message hooks of STEER-IT."
 CLOSED = "This session does not run now. When you open it again with steer attach, its first message says that an answer waits."
 UNSEEN = "STEER-IT does not see which session in its list asked this. That session reads your answer when it looks for it."
+OWN_WAY = "STEER-IT types this answer into the tab of the session as your own message and sends it, when the session rests and its input line is empty. You do nothing."
+RETURNED = "Your answer to this task did not go out before STEER-IT closed. Answer again."
 TAKEN_BACK = "Your answer is taken back. The task is open again"
 NO_TAB = "STEER-IT cannot prove which tab it is, so it opens none. Copy the text above into the session"
 TO_COPY = "If your answer stays unread, copy this text into the session:"
@@ -101,8 +103,13 @@ class Tasks:
         self._read_at: tuple[str, float] = ("", 0.0)
         self._marked: tuple[str, int] = ("", 0)
         self.behind = False
+        self.brings: own_delivery.Bringer | None = None
+        self._sessions: dict[str, Session] = {}
+        self._own: list[tuple[Task, Answer]] = []
 
     def refresh(self) -> None:
+        if self.brings and self._own and self.brings.take_in(self._own):
+            self._stamp = None
         if (stamp := person_box.stamp()) == self._stamp:
             return
         self._stamp = stamp
@@ -113,6 +120,7 @@ class Tasks:
         recent = sorted((one for one in answered if not person_answer.is_read(one[0]) or person_answer.now() - one[1].at < SENT_FOR), key=lambda one: -one[1].at)
         self.answers = {_id(task): answer for task, answer in recent}
         self.sent = tuple(task for task, _ in recent)
+        self._own = [(task, answer) for task, answer in recent if answer.own and not person_answer.is_read(task)]
         self._keep_drafts()
         self._keep_chosen()
 
@@ -161,6 +169,7 @@ class Tasks:
 
     def given(self, view: View) -> tuple[cockpit.Given, ...]:
         askers = [(task, self.asker(task, view)) for task in self.asked]
+        self._sessions = {task.key: asker.row.session for task, asker in askers if asker.row}
         return tuple(cockpit.Given(task, asker.row.key if asker.row else None, asker.name) for task, asker in askers)
 
     def typed(self) -> dict[str, object]:
@@ -348,14 +357,22 @@ class Tasks:
             self.told = NO_WORDS
             return
         try:
-            person_give.give(task, how, option, text)
+            told = self._gives(task, how, option, text)
         except (SourceError, OSError) as error:
             self.told = _said(error)
             return
         self._show(ABOVE if self._stands == ABOVE else PAGE, self.chosen, stays=True)
-        self.told, self.scroll = "", BOTTOM
+        self.told, self.scroll = told, BOTTOM
         self._drop(_id(task))
         self._again()
+
+    def _gives(self, task: Task, how: str, option: int | None, text: str) -> str:
+        session = self._sessions.get(task.key)
+        can = self.brings is not None and session is not None and self.brings.can(session)
+        if can and self.brings.give(task, how, option, text, session):
+            return ""
+        person_give.give(task, how, option, text)
+        return own_delivery.TOO_LONG if can else ""
 
     def _to_the_session(self, task: Task) -> None:
         if _id(task) in self.answers and not person_answer.is_read(task):
@@ -414,6 +431,8 @@ class Tasks:
             return
         try:
             person_give.take_back(task)
+            if self.brings:
+                self.brings.forget(task)
             self.told, self.scroll = TAKEN_BACK, 0
         except (SourceError, OSError) as error:
             self.told = _said(error)
@@ -608,7 +627,15 @@ class Tasks:
     def _from(self, asker: Asker, task: Task, now: float) -> str:
         return ", ".join(part for part in (TOOLS.get(asker.tool, ""), f"{age(task.at(), now)} ago" if task.at() else "") if part)
 
+    def _own_state(self, task: Task) -> str:
+        answer = self.answers.get(_id(task))
+        if answer is None or not answer.own:
+            return ""
+        return self.brings.says(task, answer) if self.brings else own_delivery.WAITS.format(why=own_delivery.OTHER_COCKPIT)
+
     def _heard(self, task: Task) -> str:
+        if own := self._own_state(task):
+            return own
         found = person_box.read(person_box.root() / task.key / person_box.READ / task.file) if person_answer.is_read(task) else {}
         at = person_box.moment_of(str(found.get("at", "")))
         return f"read {at.astimezone():%H:%M}" if at else "read" if found else "not read yet"
@@ -626,11 +653,18 @@ class Tasks:
             return [*lines, Line(""), *self._answered(task, answer, asker, width)], end
         if self.typing or _id(task) in self.drafts:
             return [*lines, Line(""), *self._written(self.drafts[_id(task)], width)], end
-        return [*lines, Line(""), *team.wrapped(_way(asker), width, 3, GREY)], end
+        if self.brings and _id(task) in self.brings.returned:
+            return [*lines, Line(""), *team.wrapped(RETURNED, width, 3, NEEDS_YOU)], end
+        way = OWN_WAY if self.brings and asker.row and self.brings.can(asker.row.session) else _way(asker)
+        return [*lines, Line(""), *team.wrapped(way, width, 4, GREY)], end
 
     def _answered(self, task: Task, answer: Answer, asker: Asker, width: int) -> list[Line]:
         rows = team.wrapped(f"SENT {datetime.fromtimestamp(answer.at):%H:%M}: {_in_short(answer)}", max(width - len(QUOTE), 1), MOST_LINES)
         said = [Line(f"{QUOTE if place else ''}{row.text}", RUNS) for place, row in enumerate(rows)]
+        if own := self._own_state(task):
+            sure = own_delivery.LOOK_THERE if own == own_delivery.NOT_SURE else f"{own[:1].upper()}{own[1:]}."
+            more = [] if person_answer.is_read(task) else [*team.wrapped("[u] takes it back.", width, 2), *team.wrapped(OWN_WAY, width, 4, GREY)]
+            return [*said, *team.wrapped(sure, width, 5), *more]
         if person_answer.is_read(task):
             return [*said, *team.wrapped(f"The session has {self._heard(task).replace('read', 'read it at', 1)}.", width, 2)]
         return [*said, *team.wrapped("Not read yet. [u] takes it back.", width, 2), *team.wrapped(_way(asker), width, 3, GREY), Line(""), *team.wrapped(TO_COPY, width, 2), *team.wrapped(_to_copy(task, answer), width, MOST_LINES, BOLD)]

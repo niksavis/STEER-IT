@@ -126,7 +126,7 @@ class Read(Answers):
                 asked = person_box.add(FIG, task)
                 person_give.give(asked, how, text=said)
                 self.later()
-                self.assertIn(words, question._answered(person_answer._told(*person_answer.unread(FIG)[0])))
+                self.assertIn(words, question._answered(person_answer.told(*person_answer.unread(FIG)[0])))
                 found = json.loads(self.ask("--list", "--json"))["tasks"]
                 self.assertEqual([(one["closed"]["how"], one["closed"]["answer"], one["closed"]["text"]) for one in found], [("answered", how, said.strip())])
                 self.assertEqual(self.task(asked.number).how, "answered")

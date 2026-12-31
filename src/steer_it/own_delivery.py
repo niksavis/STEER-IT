@@ -1,0 +1,310 @@
+import contextlib
+import math
+import os
+import subprocess
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from datetime import datetime
+
+from steer_it import bring_wait, claude, engine, host_tab, own_prompt, person_answer, person_box, person_give, processes, up_tab
+from steer_it.person_answer import OWN_GIVEN, OWN_SENDS, OWN_WORKS, Answer
+from steer_it.person_box import Task
+from steer_it.session import Kind, Session, SourceError
+
+FAILED = (engine.EngineError, SourceError, OSError, subprocess.SubprocessError, ValueError)
+LOOK_EVERY, HEAVY_EVERY = 0.2, 1.0
+PIECE = 300
+DRAWN_WITHIN, TAKEN_WITHIN, ENDS_WITHIN = 2.0, 5.0, 12.0
+WORKS_WITHIN, NEXT_AFTER = 60.0, 10.0
+LEAST_SHOWN = 20
+ENDED = "this session does not run now"
+WORKS = "the session works"
+ASKS = "the session asks something in its own tab"
+NOT_KNOWN = "STEER-IT cannot tell if the session rests"
+OPENS = "the tab of the session opens"
+SEVERAL = "more than one tab shows this session. Close all but one"
+IN_FRONT = "the tab of the session is in front of you"
+ELSEWHERE = "another terminal shows this session too. Close it there"
+NOT_FREE = "its input line is not free: {why}"
+NO_TABS = "the tabs of STEER-IT do not answer now"
+FAULT = "STEER-IT met a fault of its own ({kind})"
+CHANGES = "its tab changes now"
+ANOTHER_FIRST = "another answer goes to this session first"
+OTHER_COCKPIT = "another open cockpit of STEER-IT brings it"
+STARTS_SOON = "goes out in {seconds} s"
+WAITS = "waits: {why}"
+IS_ON_ITS_WAY = "goes to the session now"
+NOT_SURE = "not certain that it arrived"
+LOOK_THERE = "It is not certain that the session got this answer. Look into its tab. If the text stands in the input line, send or clear it there. STEER-IT does not send it again by itself."
+GIVEN_AT = "given to the session at {at}"
+WORKS_SINCE = "the session works on it since {at}"
+TOO_LONG = "This answer and its task are too long for one message to the session."
+
+
+@dataclass
+class Bringing:
+    task: Task
+    answer: Answer
+    session: Session
+    prompt: str
+    mark: str
+    why: str = ""
+    on_its_way: bool = False
+    given: float = 0.0
+    looks_at: float = 0.0
+
+    @property
+    def id(self) -> tuple[str, int]:
+        return self.task.key, self.task.number
+
+
+def of(by_agent: bool, hosting: engine.Engine | None, wake: Callable[[], None]) -> "Bringer | None":
+    return None if by_agent else Bringer(hosting, wake)
+
+
+class Bringer:
+    def __init__(self, hosting: engine.Engine | None, wake: Callable[[], None]) -> None:
+        self.hosting, self.wake = hosting, wake
+        me = processes.every().get(os.getpid())
+        self.me = (me.pid, me.began) if me else None
+        self.brought: list[Bringing] = []
+        self.returned: set[tuple[str, int]] = set()
+        self._guard = threading.Lock()
+        self._worker: threading.Thread | None = None
+        self._ends = threading.Event()
+
+    def can(self, session: Session | None) -> bool:
+        return self.hosting is not None and self.me is not None and session is not None and session.tool == "claude" and session.kind is Kind.BACKGROUND and bool(session.id and session.pid)
+
+    def give(self, task: Task, how: str, option: int | None, text: str, session: Session) -> bool:
+        mark = own_prompt.new_mark()
+        prompt = own_prompt.of(task, person_give.fitting(task, how, option, text), mark)
+        if not prompt:
+            return False
+        answer = person_give.give(task, how, option, text, self.me)
+        self.returned.discard((task.key, task.number))
+        with self._guard:
+            self.brought.append(Bringing(task, answer, session, prompt, mark))
+            if self._worker is None or not self._worker.is_alive():
+                self._worker = threading.Thread(target=self._works, daemon=True)
+                self._worker.start()
+        return True
+
+    def forget(self, task: Task) -> None:
+        with self._guard:
+            self.brought = [one for one in self.brought if one.id != (task.key, task.number)]
+
+    def waiting(self) -> int:
+        with self._guard:
+            return sum(not one.given for one in self.brought)
+
+    def warns(self, knows: bool) -> bool:
+        return bool(self.waiting()) and not knows
+
+    def says(self, task: Task, answer: Answer) -> str:
+        step, at = person_answer.step(task)
+        one = self._of(task)
+        if step == OWN_SENDS:
+            return IS_ON_ITS_WAY if one and one.on_its_way else NOT_SURE
+        if step:
+            return {OWN_GIVEN: GIVEN_AT, OWN_WORKS: WORKS_SINCE}[step].format(at=f"{datetime.fromtimestamp(at):%H:%M}")
+        if one is None:
+            return WAITS.format(why=OTHER_COCKPIT)
+        if not answer.is_ready():
+            return STARTS_SOON.format(seconds=math.ceil(answer.ready_in()))
+        return WAITS.format(why=one.why) if one.why else IS_ON_ITS_WAY
+
+    def take_in(self, tasks: list[tuple[Task, Answer]]) -> bool:
+        with contextlib.suppress(SourceError, OSError):
+            person_give.only_a_person()
+            left = [task for task, answer in tasks if answer.own and not person_answer.is_read(task) and self._is_left(task, answer.own)]
+            for task in left:
+                person_give.take_back(task)
+                self.returned.add((task.key, task.number))
+            return bool(left)
+        return False
+
+    def end(self) -> None:
+        self._ends.set()
+        if self._worker and self._worker.is_alive():
+            self._worker.join(ENDS_WITHIN)
+
+    def _of(self, task: Task) -> Bringing | None:
+        with self._guard:
+            return next((one for one in self.brought if one.id == (task.key, task.number)), None)
+
+    def _is_left(self, task: Task, own: tuple[int, int]) -> bool:
+        if own == self.me:
+            return self._of(task) is None
+        there = processes.every().get(own[0])
+        return there is None or there.began != own[1]
+
+    def _works(self) -> None:
+        before = ""
+        while not self._ends.is_set():
+            with self._guard:
+                self.brought = [one for one in self.brought if not self._is_over(one)]
+                now = list(self.brought)
+                if not now:
+                    self._worker = None
+                    break
+            first: set[tuple[str, int]] = set()
+            for one in now:
+                if self._ends.is_set():
+                    break
+                self._look(one, first)
+            shown = "\n".join(self.says(one.task, one.answer) for one in now)
+            if shown != before:
+                self.wake()
+            before = shown
+            self._ends.wait(LOOK_EVERY)
+        self.wake()
+
+    def _is_over(self, one: Bringing) -> bool:
+        if one.given:
+            return person_answer.step(one.task)[0] != OWN_GIVEN or time.time() - one.given > WORKS_WITHIN
+        return bool(person_answer.step(one.task)[0]) or person_answer.of(one.task) != one.answer
+
+    def _look(self, one: Bringing, first: set[tuple[str, int]]) -> None:
+        whose = (one.task.key, one.session.pid or 0)
+        if one.given:
+            self._follow(one)
+            if time.time() - one.given < NEXT_AFTER and person_answer.step(one.task)[0] == OWN_GIVEN:
+                first.add(whose)
+            return
+        if whose in first:
+            one.why = ANOTHER_FIRST
+            return
+        first.add(whose)
+        if not one.answer.is_ready() or time.monotonic() < one.looks_at:
+            return
+        try:
+            one.why = self._bring(one)
+        except host_tab.SeveralTabs:
+            one.why = SEVERAL
+        except FAILED:
+            one.why = NO_TABS
+        except Exception as fault:
+            one.why = FAULT.format(kind=type(fault).__name__)
+        finally:
+            one.on_its_way = False
+        if one.why not in (WORKS, ""):
+            one.looks_at = time.monotonic() + HEAVY_EVERY
+
+    def _follow(self, one: Bringing) -> None:
+        about = self._about(one)
+        at = about.get("statusUpdatedAt")
+        since = at / 1000 if isinstance(at, int | float) else 0.0
+        if since >= one.given - 1 and (about.get("status") == claude.BUSY or since > one.given + 1):
+            with contextlib.suppress(OSError, SourceError):
+                person_give.own_step(one.task, one.answer, OWN_WORKS, max(min(since, time.time()), one.given))
+
+    def _about(self, one: Bringing) -> dict:
+        known = processes.every().get(one.session.pid or 0)
+        if known and (about := claude.of_process(known.pid, known.began)).get("sessionId") == one.session.id:
+            return about
+        for each in dict.fromkeys((one.session.id, *person_box.conversations(one.task.key))):
+            if len(found := claude.in_background_as(each)) == 1:
+                one.session = replace(one.session, id=each, pid=found[0][0])
+                return found[0][2]
+        return {}
+
+    def _rests(self, one: Bringing) -> str:
+        about = self._about(one)
+        if not about:
+            return ENDED
+        status = about.get("status")
+        return "" if status in claude.RESTS else {claude.BUSY: WORKS, claude.OPEN_BOX: ASKS}.get(status, NOT_KNOWN)
+
+    def _bring(self, one: Bringing) -> str:
+        about = self._about(one)
+        name, attached = about.get("name"), about.get("jobId")
+        if why := self._rests(one):
+            return why
+        if not isinstance(name, str) or not name or not isinstance(attached, str) or not attached:
+            return NOT_KNOWN
+        tab = host_tab.of(one.session.id, attached, name, one.session.pid or 0)
+        if tab is None:
+            return OPENS if up_tab.Tabs(self.hosting).show(name) else NO_TABS
+        if tab.waits or tab.unclear:
+            return OPENS if tab.waits else NOT_FREE.format(why=tab.unclear)
+        if bring_wait._is_seen_elsewhere(tab.program, name, one.session.id):
+            return ELSEWHERE
+        if self._is_in_front(tab):
+            return IN_FRONT
+        if why := host_tab.quiet(tab, name):
+            return NOT_FREE.format(why=why)
+        host_tab.unlock(tab)
+        return self._types(one, tab, name)
+
+    def _types(self, one: Bringing, tab: host_tab.Tab, name: str) -> str:
+        at = self._empty(tab, name)
+        if at is None or self._is_in_front(tab):
+            return CHANGES
+        one.on_its_way = True
+        if why := self._rests(one):
+            return why
+        person_give.begin_own(one.task, one.answer)
+        done = seen = ""
+        rest = one.prompt.removeprefix(one.mark)
+        for piece in (one.mark, *(rest[start : start + PIECE] for start in range(0, len(rest), PIECE))):
+            typed = self.hosting.type_at(tab.pane, piece, *at, seen)
+            if not typed and not done:
+                person_give.not_begun(one.task)
+                return CHANGES
+            done += piece
+            if not typed or (found := self._written(tab, name, done)) is None or self._rests(one) or self._is_in_front(tab):
+                return ""
+            text, *at = found
+            seen = one.mark if one.mark in text else ""
+        if not seen or not self.hosting.enter_at(tab.pane, *at, seen):
+            return ""
+        pressed = time.time()
+        if _within(TAKEN_WITHIN, lambda: self._is_taken(one, tab, name, pressed)):
+            one.given = time.time()
+            person_give.own_step(one.task, one.answer, OWN_GIVEN, one.given)
+        return ""
+
+    def _is_in_front(self, tab: host_tab.Tab) -> bool:
+        return self.hosting.attached() and (tab.window == self.hosting.shown() or (tab.window == self.hosting.docked() and self.hosting.typing()))
+
+    def _is_taken(self, one: Bringing, tab: host_tab.Tab, name: str, pressed: float) -> bool:
+        screen = host_tab.read(tab, name)
+        if screen.typed or screen.doubt == host_tab.SILENT:
+            return False
+        at = self._about(one).get("statusUpdatedAt")
+        return not screen.doubt or screen.doubt == host_tab.QUEUED or (isinstance(at, int | float) and at / 1000 >= pressed)
+
+    def _empty(self, tab: host_tab.Tab, name: str) -> tuple[int, int] | None:
+        before = self.hosting.drawn(tab.pane)
+        screen = host_tab.read(tab, name)
+        if screen.typed or screen.doubt or before != self.hosting.drawn(tab.pane):
+            return None
+        return before[1], before[2]
+
+    def _written(self, tab: host_tab.Tab, name: str, done: str) -> tuple[str, int, int] | None:
+        def look() -> tuple[str, int, int] | None:
+            found = self.hosting.drawn(tab.pane)
+            return found if holds(found[0], name, done) else None
+
+        return _within(DRAWN_WITHIN, look)
+
+
+def holds(text: str, name: str, done: str) -> bool:
+    plain, top, frame, _ = host_tab._frame(text, name)
+    if frame is None or "↓" in plain[-1]:
+        return False
+    first, *others = plain[top + 1 : -1]
+    shown, wanted = own_prompt.shown(" ".join((first.removeprefix("❯"), *others))), own_prompt.shown(done)
+    return shown == wanted or (bool(frame["mark"]) and len(shown) >= LEAST_SHOWN and wanted.endswith(shown.removeprefix("❯")))
+
+
+def _within[Found](limit: float, look: Callable[[], Found | None]) -> Found | None:
+    until = time.monotonic() + limit
+    while not (found := look()):
+        if time.monotonic() > until:
+            return None
+        time.sleep(LOOK_EVERY / 2)
+    return found

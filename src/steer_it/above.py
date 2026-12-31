@@ -11,7 +11,7 @@ from steer_it.person_box import Task
 LEAST_SESSION, LEAST_QUESTION = 8, 4
 WHOLE = engine.alt(0)
 NUMBERS = tuple(engine.alt(number) for number in range(1, 5))
-SENT = "You answered {name}. Under F8 you can take it back until it is read"
+SENT = "You answered {name}. Under F8 you can take it back until the session has it"
 CLOSE_FIRST = "Close the open form in the cockpit first"
 SHOWS_FOR = 60
 LET_GO_FOR = 2.2

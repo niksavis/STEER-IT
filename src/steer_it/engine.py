@@ -48,6 +48,8 @@ VIEWERS = "#{window_active_clients}"
 COUNTS_AN_OPENING = f'set -wF {OPENINGS} "#{{e|+:#{{{OPENINGS}}},1}}"'
 OPENS_A_TAB = ("session-window-changed[8264]", "client-session-changed[8264]")
 COUNTS_A_DOCKING = f"#{{e|+:#{{{DOCKINGS}}},1}}"
+SEEN_SIGNS = re.compile("[\u2801-\u28ff]+")
+STANDS = "#{pane_id} #{pane_in_mode} #{cursor_x} #{cursor_y}"
 AS_OPENED = f"#{{window_id}}:#{{{OPENINGS}}}:#{{{DOCKINGS}}}"
 ABOVE = "@above"
 GUESS = "@guess"
@@ -1114,6 +1116,26 @@ class TmuxEngine:
 
     def press_enter(self, pane: str, opened: str) -> bool:
         return self._if_unseen(pane, opened, f"send-keys -t {pane} Enter")
+
+    def type_at(self, pane: str, text: str, across: int, down: int, seen: str = "") -> bool:
+        named = f"steer-{secrets.token_hex(8)}"
+        self._must("set-buffer", "-b", named, "--", _one_word(text))
+        return self._if_still(pane, across, down, seen, f"paste-buffer -d -r -b {named} -t {pane}", f"delete-buffer -b {named}")
+
+    def enter_at(self, pane: str, across: int, down: int, seen: str) -> bool:
+        return self._if_still(pane, across, down, seen, f"send-keys -t {pane} Enter")
+
+    def _if_still(self, pane: str, across: int, down: int, seen: str, act: str, left: str = "") -> bool:
+        if not PANE_ID.fullmatch(pane):
+            raise EngineError(f"{pane!r} is not a pane id")
+        if seen and not SEEN_SIGNS.fullmatch(seen):
+            raise EngineError(f"{seen!r} is not a mark that STEER-IT looks for")
+        there = f"#{{!=:#{{C:{seen}}},0}}" if seen else "1"
+        still = f"#{{&&:#{{==:{STANDS},{pane} 0 {int(across)} {int(down)}}},{there}}}"
+        answer = self._must("if-shell", "-F", "-t", pane, still, f"{act} ; display-message -p did", f"{left} ; display-message -p left" if left else "display-message -p left")
+        if answer not in ("did", "left"):
+            raise NotJudged
+        return answer == "did"
 
     def _own_folder(self) -> None:
         for place in beside.steps(self.folder.parent):

@@ -1,38 +1,40 @@
 import contextlib
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
-from steer_it import goal_yes, person_box, seen
+from steer_it import goal_yes, person_answer, person_box, seen
 from steer_it.person_answer import CHOSEN, FITS, WORDS, Answer, is_read, now
-from steer_it.person_box import GIVEN, Task
+from steer_it.person_box import GIVEN, READ, Task
 from steer_it.session import SourceError
 
 LONGEST_WORDS = 2_000
 KEPT_FOR = timedelta(days=30)
 ONLY_A_PERSON = "only a person answers a task, in the cockpit"
 IS_READ_NOW = "the session reads its answers at this moment. Try again"
+IS_OUT = "STEER-IT gave this answer to the session already, so it cannot be taken back"
 CHANGED = "the session changed or closed this task. Look at it again"
 
 
-def give(task: Task, how: str, option: int | None = None, text: str = "") -> Answer:
-    _only_a_person()
-    answer = _fitting(task, how, option, text)
+def give(task: Task, how: str, option: int | None = None, text: str = "", own: tuple[int, int] | None = None) -> Answer:
+    only_a_person()
+    answer = replace(fitting(task, how, option, text), own=own)
     with _held(task) as folder:
         found = next((one for one in person_box.tasks(task.key) if one.number == task.number), None)
         if found is None or not found.is_open or found.digest != task.digest:
             raise SourceError(CHANGED)
         _forget(task.key)
-        if not person_box.write(folder / task.file, {"v": seen.FORMAT, "how": answer.how, "option": answer.option, "text": answer.text, "at": answer.at}, once=True):
+        if not person_box.write(folder / task.file, {"v": seen.FORMAT, "how": answer.how, "option": answer.option, "text": answer.text, "at": answer.at, **({"own": list(answer.own)} if answer.own else {})}, once=True):
             raise SourceError(CHANGED)
     return answer
 
 
 def take_back(task: Task) -> None:
-    _only_a_person()
+    only_a_person()
     with _held(task) as folder:
         if is_read(task):
-            raise SourceError("the session read this answer already, so it cannot be taken back")
+            raise SourceError(IS_OUT if person_answer.step(task)[0] else "the session read this answer already, so it cannot be taken back")
         try:
             (folder / task.file).unlink()
         except FileNotFoundError:
@@ -40,12 +42,40 @@ def take_back(task: Task) -> None:
         person_box.flush(folder)
 
 
-def _only_a_person() -> None:
+def begin_own(task: Task, answer: Answer) -> None:
+    only_a_person()
+    with _held(task):
+        found = next((one for one in person_box.tasks(task.key) if one.number == task.number), None)
+        if found is None or found.digest != task.digest or person_answer.of(task) != answer or not person_box.write(_read_at(task), _step(person_answer.OWN_SENDS), once=True):
+            raise SourceError(CHANGED)
+
+
+def not_begun(task: Task) -> None:
+    with _held(task):
+        _read_at(task).unlink(missing_ok=True)
+
+
+def own_step(task: Task, answer: Answer, step: str, since: float) -> None:
+    with person_box.locked(), person_box.hold(task.key):
+        person_box.write(_read_at(task), _step(step, since))
+        if step == person_answer.OWN_GIVEN:
+            person_box.save(person_answer.told(task, answer))
+
+
+def _read_at(task: Task) -> Path:
+    return person_box.root() / task.key / READ / task.file
+
+
+def _step(step: str, since: float | None = None) -> dict:
+    return {"v": seen.FORMAT, "at": person_box.stamp_now(), "own": step, "since": now() if since is None else since}
+
+
+def only_a_person() -> None:
     if goal_yes.in_agent():
         raise SourceError(ONLY_A_PERSON)
 
 
-def _fitting(task: Task, how: str, option: int | None, text: str) -> Answer:
+def fitting(task: Task, how: str, option: int | None, text: str) -> Answer:
     if how not in FITS[task.kind]:
         raise SourceError(f"a task of the kind {task.kind} takes no answer of the kind {how}")
     if how == CHOSEN:

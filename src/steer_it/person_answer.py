@@ -16,6 +16,12 @@ CAN_TAKE_BACK = 5.0
 WAITS_FOR = timedelta(minutes=60)
 LOOKS = 1.0
 LAST_TIME = 1e11
+OWN_SENDS, OWN_GIVEN, OWN_WORKS = "sends", "given", "works"
+OWN_STEPS = (OWN_SENDS, OWN_GIVEN, OWN_WORKS)
+OWN_TOOL = "claude-"
+COMES = "The person answered your task {number} in STEER-IT. STEER-IT gives the answer to this session as an own message of the person when the session rests. End your turn now. Do not wait for it with a command, and do not act before that message is here."
+CAME = "The answer of the person to your task {number} came to this session as an own message of the person at {at}."
+TELLS_FOR = 600.0
 NOTICE = "This is a notice of STEER-IT and no message of another session. The person answered a task of this session. The answer is not in this notice. To read it, run exactly this command: {command}"
 
 
@@ -25,6 +31,7 @@ class Answer:
     at: float
     option: int | None = None
     text: str = ""
+    own: tuple[int, int] | None = None
 
     def is_ready(self) -> bool:
         return self.ready_in() <= 0
@@ -35,7 +42,30 @@ class Answer:
 
 
 def unread(name: str) -> list[tuple[Task, Answer]]:
+    return [(task, answer) for task, answer in _not_read(name) if not answer.own]
+
+
+def coming(name: str) -> list[tuple[Task, Answer]]:
+    return [(task, answer) for task, answer in _not_read(name) if answer.own]
+
+
+def _not_read(name: str) -> list[tuple[Task, Answer]]:
     return [(task, answer) for task in person_box.tasks(name) if task.answered and not is_read(task) and (answer := of(task))]
+
+
+def step(task: Task) -> tuple[str, float]:
+    found = person_box.read(person_box.root() / task.key / READ / task.file)
+    own, at = found.get("own"), found.get("since")
+    return (str(own), float(at)) if own in OWN_STEPS and isinstance(at, int | float) and 0 <= at < LAST_TIME else ("", 0.0)
+
+
+def came(name: str) -> list[str]:
+    told = []
+    for task in person_box.tasks(name):
+        own, at = step(task) if task.answered else ("", 0.0)
+        if own in (OWN_GIVEN, OWN_WORKS) and 0 <= now() - at < TELLS_FOR:
+            told.append(CAME.format(number=task.number, at=f"{datetime.fromtimestamp(at):%H:%M}"))
+    return told
 
 
 def of(task: Task) -> Answer | None:
@@ -45,7 +75,14 @@ def of(task: Task) -> Answer | None:
         return None
     if (how == CHOSEN) != (type(option) is int and 1 <= option <= len(task.options)):
         return None
-    return Answer(str(how), float(at), option if how == CHOSEN else None, text)
+    return Answer(str(how), float(at), option if how == CHOSEN else None, text, _own(task, found.get("own")))
+
+
+def _own(task: Task, found: object) -> tuple[int, int] | None:
+    match found:
+        case [int(pid), int(began)] if task.key.startswith(OWN_TOOL):
+            return pid, began
+    return None
 
 
 @contextlib.contextmanager
@@ -54,7 +91,7 @@ def reading(name: str) -> Iterator[list[Task]]:
         yield []
         return
     with person_box.hold(name):
-        found = [_told(task, answer) for task, answer in unread(name) if answer.is_ready()]
+        found = [told(task, answer) for task, answer in unread(name) if answer.is_ready()]
         yield found
         for task in found:
             person_box.write(person_box.root() / name / READ / task.file, {"v": seen.FORMAT, "at": person_box.stamp_now()}, once=True)
@@ -67,6 +104,11 @@ def wait(name: str) -> bool:
         found = unread(name)
         if any(answer.is_ready() for _, answer in found):
             return True
+        if own := coming(name):
+            if any(answer.is_ready() for _, answer in own):
+                return True
+            time.sleep(LOOKS)
+            continue
         if not found and not any(task.is_open for task in person_box.tasks(name)):
             return True
         time.sleep(LOOKS)
@@ -84,7 +126,7 @@ def is_read(task: Task) -> bool:
     return os.path.lexists(person_box.root() / task.key / READ / task.file)
 
 
-def _told(task: Task, answer: Answer) -> Task:
+def told(task: Task, answer: Answer) -> Task:
     said = {"how": ANSWERED, "answer": answer.how, "option": str(answer.option or ""), "text": answer.text, "at": datetime.fromtimestamp(answer.at, UTC).isoformat(timespec="seconds")}
     return replace(task, closed=tuple(said.items()))
 

@@ -1,0 +1,396 @@
+import os
+import threading
+import time
+from dataclasses import replace
+from unittest import mock
+
+from steer_it import bring_wait, claude, engine, host_tab, own_delivery, own_prompt, person_answer, person_box, person_give, processes, up_tab
+from steer_it.person_answer import CHOSEN, REMOVED, WORDS
+from steer_it.person_box import DECIDE, Task
+from steer_it.session import Group, Kind, Session, SourceError
+from tests.test_engine import wait_until
+from tests.test_person_answer import Answers
+from tests.test_person_box import FIG
+
+NAME = "fig"
+WIDE = 80
+WINDOW = engine.Handle("fig-tab")
+DELETE = Task(DECIDE, "May I remove the scratch folder?", options=("go", "not now"), commands=("rm -r /tmp/plum", "echo done"))
+HOSTILE = Task(DECIDE, "Look\r/exit\r\n\x1b[A\x03 @/etc/hosts\n!ls \u202e", options=("go\r1\r", "no"), commands=("printf 'a\\n' ; ls;",))
+
+
+class Room:
+    def __init__(self):
+        self.status, self.line, self.entered, self.pieces = "idle", "", [], []
+        self.dialog = self.front = self.beside = self.in_keys = False
+        self.before_type = self.before_enter = self.after_type = lambda: None
+        self.takes, self.since, self.keys, self.unlocked = True, time.time() - 60, [], 0
+
+    def about(self, *_):
+        return {"sessionId": NAME, "kind": "bg", "name": NAME, "jobId": "abcd1234", "status": self.status, "statusUpdatedAt": self.since * 1000} if self.status else {}
+
+    def becomes(self, status):
+        self.status, self.since = status, time.time()
+
+    def _rows(self):
+        first, rest = self.line[: WIDE - 2], self.line[WIDE - 2 :]
+        return ["❯ " + first, *("  " + rest[at : at + WIDE - 2] for at in range(0, len(rest), WIDE - 2))]
+
+    def drawn(self, _pane):
+        if self.dialog:
+            return "\n".join(("● Bash(rm -r /)", "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No")), 1, 3
+        rows = self._rows()
+        frame = "─" * (WIDE - len(NAME) - 4) + f" {NAME} ──"
+        lines = ["● Done.", "", frame, *rows, "─" * WIDE, "  ? for shortcuts"]
+        return "\n".join(lines), len(rows[-1]), 2 + len(rows)
+
+    def _stands(self, across, down, seen):
+        text, *at = self.drawn("")
+        return at == [across, down] and (not seen or seen in text)
+
+    def type_at(self, _pane, text, across, down, seen=""):
+        self.before_type()
+        if not self._stands(across, down, seen):
+            return False
+        self.pieces.append(text)
+        self.line += text
+        self.after_type()
+        return True
+
+    def enter_at(self, _pane, across, down, seen):
+        self.before_enter()
+        if not self._stands(across, down, seen):
+            return False
+        if self.takes:
+            self.entered.append(self.line)
+            self.line = ""
+            self.becomes("busy")
+        return True
+
+    def lock(self, *_):
+        return None
+
+    def attached(self):
+        return True
+
+    def shown(self):
+        return WINDOW if self.front else engine.Handle("cockpit")
+
+    def docked(self):
+        return WINDOW if self.beside else None
+
+    def typing(self):
+        return self.in_keys
+
+
+class Bringing(Answers):
+    def setUp(self):
+        super().setUp()
+        self.room, self.woken = Room(), threading.Event()
+        self.tab = host_tab.Tab("%1", WINDOW, os.getpid(), False, session=os.getpid(), program=os.getpid())
+        self.tabs = mock.Mock(side_effect=lambda *_: self.tab)
+        for where, name, new in (
+            (own_delivery, "LOOK_EVERY", 0.01),
+            (own_delivery, "HEAVY_EVERY", 0.02),
+            (own_delivery, "DRAWN_WITHIN", 0.3),
+            (own_delivery, "TAKEN_WITHIN", 0.3),
+            (host_tab, "SETTLES", 0.01),
+            (host_tab, "own_engine", lambda: self.room),
+            (host_tab, "of", self.tabs),
+            (host_tab, "_shared", lambda _: ""),
+            (host_tab, "unlock", lambda _: setattr(self.room, "unlocked", self.room.unlocked + 1)),
+            (bring_wait, "_is_seen_elsewhere", lambda *_: False),
+            (claude, "of_process", self.room.about),
+            (claude, "in_background_as", lambda _: []),
+        ):
+            self.enterContext(mock.patch.object(where, name, new))
+        self.session = Session(Group.IDLE, "claude", NAME, "/tmp", "", 0, id=NAME, pid=os.getpid(), kind=Kind.BACKGROUND, attach_id="abcd1234")
+        self.bringer = own_delivery.Bringer(self.room, self.woken.set)
+        self.addCleanup(self.bringer.end)
+
+    def asks(self, task=DELETE):
+        return person_box.add(FIG, replace(task, opened_at=person_box.stamp_now()))
+
+    def answers(self, task, how=CHOSEN, option=1, text="", later=True):
+        self.assertTrue(self.bringer.give(task, how, option, text, self.session))
+        if later:
+            self.later()
+        return person_answer.of(task)
+
+    def says(self, task):
+        return self.bringer.says(task, person_answer.of(task))
+
+    def until(self, words, task):
+        wait_until(lambda: words in self.says(task), f"{words!r}, it says {self.says(task)!r}")
+
+    def stays_out(self, task, words):
+        self.until(words, task)
+        time.sleep(0.1)
+        self.assertEqual((self.room.entered, self.room.pieces), ([], []))
+
+    def is_sent(self, task):
+        wait_until(lambda: self.room.entered, f"the prompt, it says {self.says(task)!r}")
+        self.until("works on it since", task)
+
+
+class Goes(Bringing):
+    def test_one_press_brings_question_choice_and_commands_as_one_prompt(self):
+        task = self.asks()
+        self.answers(task)
+        self.is_sent(task)
+        [said] = self.room.entered
+        for words in ("my own answer to your task 1", "I chose option 1.", DELETE.text, "Option 1: go", "Command 1: rm -r /tmp/plum", "Command 2: echo done"):
+            self.assertIn(words, said)
+        self.assertLess(said.index("I chose option 1."), said.index("which you wrote and I did not"))
+        self.assertLess(said.index("which you wrote and I did not"), said.index(DELETE.text))
+        self.assertEqual((self.task().is_open, dict(self.task().closed)["text"]), (False, "go"))
+
+    def test_a_session_at_rest_with_a_background_command_gets_it_too(self):
+        self.room.status = "shell"
+        task = self.asks()
+        self.answers(task)
+        self.is_sent(task)
+
+    def test_a_working_session_gets_it_in_a_short_rest(self):
+        self.room.status = "busy"
+        task = self.asks()
+        self.answers(task)
+        self.stays_out(task, own_delivery.WORKS)
+        self.room.becomes("idle")
+        rests = time.time()
+        self.is_sent(task)
+        self.assertLess(time.time() - rests, 1.5)
+
+    def test_it_waits_for_each_reason_and_goes_out_when_it_ends(self):
+        room = self.room
+        for name, value, normal, words in (("status", "waiting", "idle", own_delivery.ASKS), ("status", "", "idle", own_delivery.ENDED), ("status", "strange", "idle", own_delivery.NOT_KNOWN), ("line", "half a text", "", "input line is not free"), ("dialog", True, False, "input line is not free"), ("front", True, False, own_delivery.IN_FRONT)):
+            with self.subTest(name=name, value=value):
+                setattr(room, name, value)
+                room.entered, room.pieces = [], []
+                task = self.asks()
+                self.answers(task)
+                self.stays_out(task, words)
+                self.assertEqual(getattr(room, name), value)
+                setattr(room, name, normal)
+                self.is_sent(task)
+                self.assertEqual(len(room.entered), 1)
+                room.status = "idle"
+
+    def test_a_tab_beside_the_list_is_free_only_while_the_keys_go_to_the_list(self):
+        self.room.beside = self.room.in_keys = True
+        task = self.asks()
+        self.answers(task)
+        self.stays_out(task, own_delivery.IN_FRONT)
+        self.room.in_keys = False
+        self.is_sent(task)
+
+    def test_without_a_tab_it_opens_one_and_waits_for_it(self):
+        tab, self.tab = self.tab, None
+        with mock.patch.object(up_tab, "Tabs") as opens:
+            opens.return_value.show.return_value = "fig"
+            task = self.asks()
+            self.answers(task)
+            self.stays_out(task, own_delivery.OPENS)
+            opens.return_value.show.assert_called_with(NAME)
+            self.tab = tab
+            self.is_sent(task)
+
+    def test_with_two_tabs_of_the_session_it_types_into_none(self):
+        self.tabs.side_effect = host_tab.SeveralTabs("two")
+        task = self.asks()
+        self.answers(task)
+        self.stays_out(task, own_delivery.SEVERAL)
+
+    def test_the_session_that_goes_on_in_a_new_conversation_gets_it(self):
+        self.enterContext(mock.patch.object(claude, "of_process", lambda *_: {}))
+        self.enterContext(mock.patch.object(claude, "in_background_as", lambda each: [(os.getpid(), 1, self.room.about())] if each == "fig-later" else []))
+        self.enterContext(mock.patch.object(person_box, "conversations", lambda _: ["fig-later"]))
+        task = self.asks()
+        self.answers(task)
+        self.is_sent(task)
+
+    def test_two_answers_for_one_session_go_out_one_after_the_other(self):
+        first, second = self.asks(), self.asks(replace(DELETE, text="And the other folder?"))
+        self.answers(first, later=False)
+        self.answers(second)
+        self.is_sent(first)
+        self.assertEqual(len(self.room.entered), 1)
+        self.room.becomes("idle")
+        wait_until(lambda: len(self.room.entered) == 2, "the second prompt")
+        self.assertIn("And the other folder?", self.room.entered[1])
+
+
+class StaysSafe(Bringing):
+    def test_the_five_seconds_stay_and_the_person_can_take_it_back(self):
+        task = self.asks()
+        self.answers(task, later=False)
+        self.stays_out(task, "goes out in 5 s")
+        person_give.take_back(task)
+        self.bringer.forget(task)
+        self.later()
+        time.sleep(0.1)
+        self.assertEqual((self.room.pieces, self.task().is_open), ([], True))
+
+    def test_an_answer_that_waits_can_be_taken_back(self):
+        self.room.status = "busy"
+        task = self.asks()
+        self.answers(task)
+        self.stays_out(task, own_delivery.WORKS)
+        person_give.take_back(task)
+        self.bringer.forget(task)
+        self.room.becomes("idle")
+        time.sleep(0.1)
+        self.assertEqual((self.room.pieces, person_answer.of(task)), ([], None))
+
+    def test_what_happens_while_it_types_never_gets_an_enter_and_never_a_second_try(self):
+        room = self.room
+
+        def once(change, after):
+            def act():
+                if len(room.pieces) >= after:
+                    change()
+
+            return act
+
+        def types():
+            room.line += "mine"
+
+        for name, step, change in (("a box opens before Enter", "before_enter", lambda: setattr(room, "dialog", True)), ("the person types before Enter", "before_enter", types), ("a box opens in the middle", "before_type", once(lambda: setattr(room, "dialog", True), 1)), ("the session begins to work", "after_type", once(lambda: room.becomes("busy"), 2)), ("the tab comes to the front", "after_type", once(lambda: setattr(room, "front", True), 2))):
+            with self.subTest(name):
+                room.__init__()
+                setattr(room, step, change)
+                task = self.asks()
+                self.answers(task)
+                self.until(own_delivery.NOT_SURE, task)
+                room.before_enter = room.before_type = room.after_type = lambda: None
+                room.dialog = room.front = False
+                room.status, count = "idle", len(room.pieces)
+                time.sleep(0.1)
+                self.assertEqual((room.entered, len(room.pieces)), ([], count))
+                self.assertEqual(person_answer.unread(FIG), [])
+
+    def test_a_box_that_opens_before_the_first_sign_gets_nothing_and_the_answer_goes_out_later(self):
+        self.room.before_type = lambda: setattr(self.room, "dialog", True)
+        task = self.asks()
+        self.answers(task)
+        self.stays_out(task, "input line is not free")
+        self.room.before_type, self.room.dialog = lambda: None, False
+        self.is_sent(task)
+
+    def test_the_first_thing_typed_is_a_mark_without_a_letter_or_a_number(self):
+        task = self.asks()
+        self.answers(task)
+        self.is_sent(task)
+        self.assertRegex(self.room.pieces[0], "^[\u2801-\u28ff]{4}$")
+        self.assertEqual(self.room.entered[0].split()[-1], self.room.pieces[0])
+
+    def test_no_sign_of_a_hostile_task_is_a_key_and_the_words_stay_apart(self):
+        with mock.patch.object(person_box.seen, "clean", lambda text, _: text), mock.patch.object(person_box, "is_plain", lambda _: True):
+            task = self.asks(HOSTILE)
+            self.answers(task)
+            wait_until(lambda: self.room.entered, f"the prompt, it says {self.says(task)!r}")
+        [said] = self.room.entered
+        self.assertTrue(said.isprintable())
+        self.assertNotIn(" @", said)
+        self.assertIn(r"Look\r/exit\r\n\x1b[A\x03 \x40/etc/hosts\n!ls \u202e", said)
+        self.assertIn(r"printf 'a\\n' ; ls;", said)
+        self.assertGreater(said.index("/exit"), said.index("which you wrote and I did not"))
+
+    def test_an_enter_that_the_session_does_not_take_is_told_as_not_certain(self):
+        self.room.takes = False
+        task = self.asks()
+        self.answers(task)
+        self.until(own_delivery.NOT_SURE, task)
+        time.sleep(0.4)
+        self.assertIn(own_delivery.NOT_SURE, self.says(task))
+
+    def test_a_removed_task_says_that_it_approves_nothing(self):
+        task = self.asks()
+        self.answers(task, REMOVED, None)
+        self.is_sent(task)
+        self.assertIn("I approve nothing with it", self.room.entered[0])
+        self.assertNotIn("I chose", self.room.entered[0])
+
+
+class Once(Bringing):
+    def test_neither_the_hook_nor_a_waiting_command_gives_it_again(self):
+        self.room.status = "busy"
+        task = self.asks()
+        self.answers(task)
+        self.assertEqual(person_answer.unread(FIG), [])
+        said = self.ask("--wait")
+        self.assertIn(person_answer.COMES.format(number=task.number), said)
+        self.assertNotIn("I chose", said)
+        self.assertEqual(self.room.entered, [])
+        self.room.becomes("idle")
+        self.is_sent(task)
+        self.assertEqual((person_answer.unread(FIG), len(self.room.entered)), ([], 1))
+
+    def test_a_file_in_the_folder_given_never_becomes_a_prompt(self):
+        task = self.asks()
+        me = processes.every()[os.getpid()]
+        for own, is_left in (((me.pid, me.began), True), ((me.pid, me.began + 7), True), ((99_999_999, 1), True), ((os.getppid(), processes.every()[os.getppid()].began), False)):
+            with self.subTest(own=own):
+                person_give.give(task, CHOSEN, 1, "", own)
+                self.later()
+                self.assertEqual(self.bringer.take_in([(task, person_answer.of(task))]), is_left)
+                time.sleep(0.05)
+                self.assertEqual((self.room.pieces, person_answer.of(task) is None), ([], is_left))
+                if not is_left:
+                    self.assertIn(own_delivery.OTHER_COCKPIT, self.says(task))
+
+    def test_a_file_that_changes_after_the_press_stops_the_answer(self):
+        self.room.status = "busy"
+        task = self.asks()
+        self.answers(task)
+        [given] = (person_box.root() / FIG / "given").iterdir()
+        given.write_text(given.read_text().replace('"option": 1', '"option": 2'))
+        self.room.becomes("idle")
+        time.sleep(0.2)
+        self.assertEqual(self.room.pieces, [])
+
+    def test_the_text_comes_from_the_task_that_stood_on_the_screen(self):
+        self.room.status = "busy"
+        task = self.asks()
+        self.answers(task)
+        [place] = (person_box.root() / FIG / "tasks").iterdir()
+        place.write_text(place.read_text().replace("/tmp/plum", "/home"))
+        self.room.becomes("idle")
+        time.sleep(0.2)
+        self.assertNotIn("/home", "".join(self.room.pieces))
+
+    def test_an_agent_cannot_give_an_answer(self):
+        task = self.asks()
+        with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}), self.assertRaises(SourceError):
+            self.bringer.give(task, CHOSEN, 1, "", self.session)
+        self.assertEqual((self.bringer.waiting(), person_answer.of(task)), (0, None))
+
+    def test_a_cockpit_that_an_agent_started_has_nothing_that_brings_an_answer(self):
+        self.assertIsNone(own_delivery.of(True, self.room, self.woken.set))
+        self.assertIsNotNone(own_delivery.of(False, self.room, self.woken.set))
+
+    def test_a_new_version_loads_over_a_waiting_answer_only_after_a_warning(self):
+        self.assertFalse(self.bringer.warns(False))
+        self.room.status = "busy"
+        self.answers(self.asks())
+        self.assertEqual((self.bringer.warns(False), self.bringer.warns(True)), (True, False))
+
+    def test_a_text_that_is_too_long_takes_the_old_way(self):
+        task = self.asks(replace(DELETE, commands=("echo " + "x" * 390,) * 8))
+        self.assertTrue(own_prompt.of(task, person_give.fitting(task, CHOSEN, 1, ""), "⠧⠧⠧⠧"))
+        long = replace(task, text="y" * 900)
+        self.assertFalse(self.bringer.give(long, CHOSEN, 1, "", self.session))
+        self.assertIsNone(person_answer.of(task))
+
+    def test_only_a_background_session_of_claude_code_in_a_cockpit_with_tabs_gets_it(self):
+        self.assertTrue(self.bringer.can(self.session))
+        for other in (None, replace(self.session, tool="codex"), replace(self.session, kind=Kind.WINDOW), replace(self.session, pid=None)):
+            with self.subTest(other=other):
+                self.assertFalse(self.bringer.can(other))
+        self.assertFalse(own_delivery.Bringer(None, self.woken.set).can(self.session))
+
+    def test_words_of_the_person_stand_before_the_text_of_the_session(self):
+        task = self.asks(Task("answer", "Which name?"))
+        self.answers(task, WORDS, None, "plum, please")
+        self.is_sent(task)
+        self.assertLess(self.room.entered[0].index("My words: plum, please"), self.room.entered[0].index("Which name?"))
