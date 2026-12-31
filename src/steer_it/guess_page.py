@@ -14,6 +14,7 @@ HEAD = "may ask you"
 PLACE = "Type your answer below"
 WHEEL, HIDE = ("wheel", "what it said before"), ("Alt+0", "hide it")
 DOWN, ALL = ("wheel", "down to the question"), ("wheel", "read it all")
+MORE = ("wheel", "more")
 CUT = "…"
 
 
@@ -135,7 +136,7 @@ def above(found: Guess, now: float, columns: int, room: int, back: int = 0) -> t
 
 def _bar(columns: int, first: int, starts: int, below: int) -> Line:
     wheel = [ALL] if first >= starts and below > 0 else [WHEEL] if first > 0 else [DOWN] if starts > 0 else []
-    ways: tuple[tuple[str, Bar], ...] = ((PLACE, [*wheel, HIDE]), ("", [*wheel, HIDE]), ("", [HIDE]))
+    ways: tuple[tuple[str, Bar], ...] = ((PLACE, [*wheel, HIDE]), ("", [*wheel, HIDE]), ("", [*([MORE] if wheel else []), HIDE]), ("", [HIDE]))
     for words, keys in ways:
         line = cockpit.key_lines(keys, max(columns - len(words), 1), 1)[0]
         needs = sum(len(f" [{key}] {word} ") for key, word in keys) + len(words) + 3

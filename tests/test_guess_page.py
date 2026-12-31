@@ -124,6 +124,14 @@ class TheBlock(unittest.TestCase):
                 seen = "\n".join(line for back in range(-80, 10) for line in drawn(f"{LONG}\n\n1. Yes\n2. No", columns, room, back))
                 self.assertEqual([part for part in ("I read the notes first.", "Reason 1 ", "Reason 39", "2. No") if part not in seen], [])
 
+    def test_the_wheel_is_named_in_a_narrow_window_too(self):
+        for columns in range(34, 56):
+            with self.subTest(columns=columns):
+                last = drawn(WHOLE, columns, 8)[-1]
+                self.assertIn("[wheel] ", last)
+                self.assertIn("[Alt+0] hide it", last)
+                self.assertLessEqual(len(last), columns)
+
     def test_each_hidden_line_is_named_whether_it_stands_before_or_after_the_question(self):
         many = "\n".join(f"{number}. Bed {number}" for number in range(1, 6))
         for message, room, words, marked in (

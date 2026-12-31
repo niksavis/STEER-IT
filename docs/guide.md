@@ -138,7 +138,7 @@ Type your answer into the session right below, as always. STEER-IT types nothing
 
 | Key | What it does |
 | --- | --- |
-| `Alt+0` | Hide the text until the next answer of this session |
+| `Alt+0` | Hide the text until the next answer of this session, or until you press `Enter` on its page in the cockpit |
 | The wheel on the text | Show the rest of the text: what the answer said before, and what stands below the question |
 
 The text goes away when the session works again and when it asks for a permission. When the session has a question of `steer ask`, that question stands there and not the text. The text takes at most half of the window, and more only for a long question. The session keeps at least 8 rows. When a question is longer than its place, you see its end, `…` marks the cut, and the last row names the wheel for the rest. In a very low window, the session shows alone.

@@ -194,6 +194,10 @@ class Above:
         else:
             self.back_by += step
 
+    def opens(self, key: str, from_its_page: bool) -> None:
+        if from_its_page:
+            self.hidden.pop(key, None)
+
     def _hide(self, guess: Guess) -> None:
         self.hidden[guess.key] = guess.identity
         if self.opener.hosting is not None:

@@ -344,6 +344,22 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.until(lambda: (self.root / "typed").read_text(), "the session read no line")
         self.assertEqual((self.root / "typed").read_text(), "ok\n")
 
+    def test_enter_on_the_page_shows_a_hidden_text_again_and_enter_in_the_list_does_not(self):
+        self.guesses(80, 24)
+        self.takes_keys()
+        self.press("M-0")
+        self.sees("atlas is at work", without=("atlas may ask you", ASKED))
+        self.press("F12")
+        self.sees("SESSION", "idle", without=("atlas is at work",))
+        self.press("Enter")
+        self.sees("atlas is at work", without=("atlas may ask you", ASKED))
+        self.press("F12")
+        self.sees("SESSION", "idle", without=("atlas is at work",))
+        self.press("d")
+        self.sees("┃", ASKED)
+        self.press("Enter")
+        self.shows(self.sees("atlas may ask you", ASKED, "atlas is at work"))
+
     def given(self):
         return sorted(place for place in self.root.rglob("given/*") if place.is_file())
 

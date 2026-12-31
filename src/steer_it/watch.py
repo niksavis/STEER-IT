@@ -613,6 +613,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     key = "\r"
                 if not goals.open and _opens(key, view):
                     if chosen := view.selected():
+                        above.opens(chosen.key, view.details and not view.changes)
                         starter.take(_open(opener, chosen.session, before, mice.mode()))
                         _draw(drawn, [])
                         size, collected_at = None, None
