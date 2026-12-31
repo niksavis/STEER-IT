@@ -583,7 +583,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     if docking:
                         opener.undock()
                         size, collected_at = None, None
-                    asked_now = above.to_the_page() or front_task.meant(view)
+                    answered, boxed = above.to_the_page(), front_task.meant(view)
+                    asked_now = (answered or boxed) if key == cockpit.FOR_YOU else (boxed or answered)
                     goals.open = docking = False
                     tasks.turn(view, asked_now)
                     break

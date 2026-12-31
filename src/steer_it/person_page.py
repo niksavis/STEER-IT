@@ -645,7 +645,7 @@ class Tasks:
             return []
         way, count = f"[{KEY}] {front_task.HERE if front_task.answers_here(view) else 'open'}", f" FOR YOU {len(self.asked)}"
         if columns < LEAST_FRAME[0] or rows < LEAST_FRAME[1]:
-            first = self.asked[0]
+            first = front_task.meant(view) or self.asked[0]
             words = f"{self.asker(first, view).name} {_verb(first)}: {visible(first.text)}"
             return [_clickable(laid(columns, [(0, count, NEEDS_YOU), (len(count) + 3, clip(words, columns - len(count) - len(way) - 6), ""), (columns - len(way) - 1, way, BOLD)]), way)]
         shown = self.asked[:MOST_ROWS]

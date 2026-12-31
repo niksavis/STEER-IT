@@ -114,6 +114,24 @@ class TheRedBox(unittest.TestCase):
         self.assertEqual("".join(text for text, _ in front_task.content(TO_DO, 200, 3)[-1]), "2 more lines")
         self.assertEqual("".join(text for text, _ in front_task.content(replace(QUESTION, options=OPTIONS[:1] * 2), 60, 5)[-1]), "2 more lines of the reason")
 
+    def test_a_kept_task_shows_its_note_and_its_record_or_counts_them(self):
+        note, record = "The herbs came, the trees did not.", "garden-4k2"
+        for task in (QUESTION, TO_DO):
+            kept = replace(task, kept=note, record=record)
+            view, _ = front([(kept, "herb-garden")])
+            for columns, rows in ((100, 40), (120, 40), (160, 45)):
+                with self.subTest(kind=task.kind, columns=columns, rows=rows):
+                    text = said(box(view, columns, rows)[0])
+                    self.assertIn(f"Why: {task.why} Still open: {note} Record {record}", text)
+                    self.assertNotIn("more line", text)
+            whole = front_task.content(kept, 60, 99)
+            self.assertEqual(len(whole), len(front_task.content(task, 60, 99)) + 2)
+            for most in range(1, len(whole)):
+                *lines, last = ["".join(text for text, _ in line) for line in front_task.content(kept, 60, most)]
+                with self.subTest(kind=task.kind, most=most):
+                    left = int(re.match(r"(\d+) more lines?$", last)[1])
+                    self.assertEqual(left + sum(bool(line) for line in lines), len(whole))
+
     def test_a_task_to_do_shows_its_text_and_its_exact_commands(self):
         for columns, rows in SIZES:
             view, _ = front([(TO_DO, "herb-garden")])
@@ -236,6 +254,21 @@ class OneSource(unittest.TestCase):
                     self.assertTrue(head.text.rstrip().endswith("[f] answer here"), head.text)
                     start, stop, pressed = head.keys[0]
                     self.assertEqual((head.text[start:stop], pressed), ("[f] answer here", "f"))
+
+    def test_the_small_line_for_you_names_the_task_that_its_key_opens(self):
+        first, second = replace(QUESTION, text="Which pond?", number=1), replace(QUESTION, text="Which gate?", number=2)
+        to_do = replace(TO_DO, number=3)
+        given = [(first, "herb-garden"), (second, "tree-garden"), (to_do, "herb-garden")]
+        cases = ((given, "tree-garden", second), (given, "herb-garden", first), ([given[2], given[1]], None, second), ([given[2], (replace(TO_DO, text="Close the gate"), "tree-garden")], "tree-garden", None))
+        for tasks, chosen, wanted in cases:
+            view, _ = front(tasks, chosen=chosen, names=("herb-garden", "tree-garden"))
+            opened = front_task.meant(view)
+            with self.subTest(chosen=chosen, wanted=wanted):
+                if wanted:
+                    self.assertEqual(opened, wanted)
+                self.assertIn(opened.text[:10], listed(view, 80, 24)[0].text)
+        view.over = ("tasks",)
+        self.assertIn(tasks[0][0].text[:10], listed(view, 80, 24)[0].text)
 
     def test_the_answer_page_never_gives_a_key_two_meanings(self):
         for count, waiting, chosen in ((1, 0, None), (1, 0, "herb-garden"), (3, 2, None), (3, 2, "herb-garden"), (9, 6, "herb-garden")):

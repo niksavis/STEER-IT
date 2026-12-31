@@ -94,9 +94,9 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 
 A session can give you a task with [`steer ask`](usage.md#give-the-person-a-task). While one is open, the cockpit shows `FOR YOU` and the number of tasks above the key line. In a window of at least 120 columns and 40 rows, it shows up to 5 of them.
 
-The red box at the top of the front page shows the open question of a session whole: its text, the reason and each option with its number. `recommended` stands behind the option that the session recommends. When several sessions wait, the box shows the question of the selected session, or else the one that waits longest. When no session waits for you, it shows a task to do with its commands. What has no room is counted, as in `2 more lines`. When a session waits with a prompt of its own tool, that prompt keeps its line in the box.
+The red box at the top of the front page shows the open question of a session whole: its text, the reason and each option with its number. The note of a task that stays open and its record show there too. `recommended` stands behind the option that the session recommends. When several sessions wait, the box shows the question of the selected session, or else the one that waits longest. When no session waits for you, it shows a task to do with its commands. What has no room is counted, as in `2 more lines`. When a session waits with a prompt of its own tool, that prompt keeps its line in the box.
 
-Two presses answer: `f` opens this question, and its number chooses the option. On the front page, `1` to `9` only select a session. When you selected another session that has an open task, `f` opens that task.
+Two presses answer: `f` opens this question, and its number chooses the option. On the front page, `1` to `9` only select a session. When the box shows no question and no task, `f` opens the task of the selected session.
 
 Press `f`, or `F8` from a tab. Without a question on the front page, the list opens. The list has the open tasks of all sessions, also of sessions that do not run now. Under them, `SENT` holds your 5 newest answers that no session has read yet or that are from the last 24 hours. In a window of at least 100 columns, the selected task shows beside the list. When the session closes the task that you look at, no key answers another task until you select one.
 

@@ -91,7 +91,8 @@ def _option(number: int, option: str, good: bool, width: int) -> list[Pieces]:
 
 def _parts(task: Task, width: int) -> tuple[list[Pieces], list[Pieces], list[Pieces]]:
     asks: list[Pieces] = [[(text, strong(WHITE))] for text in folded(visible(task.text), width)]
-    why: list[Pieces] = [[(text, TEXT)] for text in folded(f"Why: {visible(task.why)}", width)] if task.why else []
+    told = [(name, words) for name, words in (("Why:", task.why), ("Still open:", task.kept), ("Record", task.record)) if words]
+    why: list[Pieces] = [[(text, TEXT)] for name, words in told for text in folded(f"{name} {visible(words)}", width)]
     below = [line for number, option in enumerate(task.options, 1) for line in _option(number, option, number == task.recommended, width)]
     for command in task.commands:
         below += [[("$ " if place == 0 else "  ", TEXT), (part, strong(WHITE))] for place, part in enumerate(parts_of(command, max(width - 2, 1)))]
@@ -114,6 +115,6 @@ def content(task: Task, width: int, most: int) -> list[Pieces]:
         return []
     short = [*asks, *below]
     if len(short) < most:
-        return [*short, _more(len(why), " of the reason")]
+        return [*short, _more(len(why), "" if task.kept or task.record else " of the reason")]
     return [*short[: most - 1], _more(len(short) - most + 1 + len(why))]
 
