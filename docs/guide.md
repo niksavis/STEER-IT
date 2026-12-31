@@ -108,15 +108,29 @@ Press `f`, or `F8` from a tab. Without a question on the front page, the list op
 | `1` to `4` or a click on the option | Send this option |
 | `c` | Type an answer in your own words, for each kind of task. `Enter` sends it. `Esc` stops, and the text stays there until you send it or the cockpit closes. When the session closes the task first, the page shows your text once more, so that you can copy it |
 | `x` | Remove the task without an answer. The session reads that you removed it |
-| `u` | Take your answer back, until the session has read it |
+| `u` | Take your answer back, until STEER-IT gives it to the session or the session has read it |
 | `Tab` | Go to the session that gave you the task |
 | `Esc` | Back to the list, then back to the sessions. `f` closes both |
 
 An open task shows the whole question with all its options. The recommended option is highlighted and selected, so `Enter` sends it. When the session asks for an approval, the task shows each exact command under `You decide on exactly this:`. Each row of text that the session wrote starts with a thin line. In an option, this starts with its second row. So the text of a session cannot look like a command or an option of the page.
 
-An answer counts only when the end of the task was on the screen for half a second, with the cockpit in front of you. When the session changes the task while you read it, the page says so, and the first key that answers does nothing. The page tells you when the window is too narrow for an answer. A second `Enter` counts only after one second, so an `Enter` that you hold down answers nothing. So a key that you meant for something else answers nothing. After you answer, the task shows what was sent, and `not read yet` or the time when the session read it.
+An answer counts only when the end of the task was on the screen for half a second, with the cockpit in front of you. When the session changes the task while you read it, the page says so, and the first key that answers does nothing. The page tells you when the window is too narrow for an answer. A second `Enter` counts only after one second, so an `Enter` that you hold down answers nothing. So a key that you meant for something else answers nothing. After you answer, the task shows what was sent and where it is now.
 
-Before and after your answer, the page says how this session hears it. A session without the message hooks of STEER-IT gets no notice, and neither does Codex or Copilot: see [how the answer arrives](usage.md#give-the-person-a-task). STEER-IT types nothing into a session. While the answer is not read, the page shows one line of text that you can copy into the session. For an option it holds only the number, and else your own words. It ends with the command that gives the session the whole answer, `steer ask --wait`. The line cuts an answer of more than 400 characters.
+**A Claude Code session in the background gets your answer as your own message.** You press once and type nothing. This also works for a session that started before STEER-IT had message hooks. The message starts with 4 Braille signs that STEER-IT uses to find its own text. Then come your answer, and after it the question, the option and the commands, named as the text of the session. The page says what happens:
+
+| The page says | What it means |
+| --- | --- |
+| `Goes out in 5 s` | You have 5 seconds to take the answer back with `u`. |
+| `Waits:` and a reason | The session works, its input line holds text, it asks something in its own tab, or you look at that tab now. STEER-IT looks again each second and sends the answer when the reason is gone. It never sends or deletes the text in the input line. A background command that still runs does not hold the answer back. `u` still takes the answer back. |
+| `Given to the session at` a time | The input line took the message. |
+| `The session works on it since` a time | A turn started with it. |
+| `It is not certain that the session got this answer` | The screen changed while STEER-IT typed or pressed `Enter`. Look into the tab of the session. STEER-IT does not send the answer again by itself. |
+
+STEER-IT types only into its own tab of that session, and opens this tab when there is none. It presses `Enter` only while its own text stands on the screen with the cursor behind it. So a permission prompt that opens in between gets no `Enter`. While `claude attach` shows the session in another terminal, the answer waits. While an answer waits, `c` for a new version asks for a second press. When the cockpit closes before the answer went out, the task is open again and the page asks you to answer once more. A task that is too long for one message, 4,000 characters with your answer, goes the way of the other sessions.
+
+Only a key or a click in a cockpit that a person started sends such a message. No command, message or file of an agent does. STEER-IT cannot keep out another program that runs under your user name: such a program can send keys to each terminal of yours, also without STEER-IT.
+
+Before and after your answer, the page says how this session hears it. For a session that does not get your answer as a message, the rest of this section holds. A session without the message hooks of STEER-IT gets no notice, and neither does Codex or Copilot: see [how the answer arrives](usage.md#give-the-person-a-task). Then the page shows one line of text that you can copy into the session. For an option it holds only the number, and else your own words. It ends with the command that gives the session the whole answer, `steer ask --wait`. The line cuts an answer of more than 400 characters.
 
 `Enter` on that page goes to the tab of the session. When STEER-IT cannot prove which tab belongs to the session, or two running sessions have the same name, it says so and opens nothing.
 

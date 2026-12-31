@@ -793,11 +793,12 @@ A session reads your answer with `steer ask --list` or `steer ask --wait`. The o
 
 | Tool | How the answer arrives |
 | --- | --- |
+| Claude Code in the background, answered in the open cockpit | STEER-IT gives it to the session [as your own message](guide.md#tasks-for-you) when the session rests. A `steer ask --wait` that runs then ends and says so. It needs no hooks. The next rows hold for each other session, and for a task that is too long for one message. |
 | Claude Code with the message hooks of STEER-IT, in a tab of STEER-IT or in the background, while no other window or tab can show the session. Such a window or tab is Herdr, `claude attach` or an open `claude agents`, also in a tab of STEER-IT | The hook that brings messages starts a turn with a notice. STEER-IT adds the hooks to each Claude Code session that it starts new, and to a session that you take over with `steer move NAME --role worker`. A session that a version before 0.0.24 started new has them only when it is the Orchestrator and has a name. It waits while you type, or while a question is open in that session. The notice comes again after 1 minute, then after longer times up to 1 hour, until the session has read the answer. |
 | Claude Code without these hooks, or while another window or tab can show the session | The session gets no notice. It reads the answer with `steer ask --wait` or `steer ask --list`. |
 | Codex and Copilot | The session waits with `steer ask --wait`, at most 60 minutes for each command. When you open the session again with `steer attach`, its first message says that an answer waits. |
 
-A session reads an answer 5 seconds after you gave it, or later. You can take an answer back until the session has read it. While an unread answer waits, the session cannot change or close that task.
+A session reads an answer 5 seconds after you gave it, or later. You can take an answer back until the session has read it or STEER-IT gives it to the session. While an unread answer waits, the session cannot change or close that task.
 
 `steer status` starts with the number of questions that wait for you and names them, and it has a line of its own for the tasks to do. In a session it names only the tasks of that session, and gives the number of the others.
 
