@@ -1,7 +1,7 @@
 import time
 from dataclasses import dataclass
 
-from steer_it import attention, board, cockpit, guess_page, letters, live, lower, scrolling, signs, team, timeline
+from steer_it import attention, board, cockpit, front_task, guess_page, letters, live, lower, scrolling, signs, team, timeline
 from steer_it.board import lasts
 from steer_it.cells import coloured, width_of
 from steer_it.cockpit import ASKED, BUSY, GUESSED, Key, Row, asked, clip, middle, tool_of, works_on
@@ -18,7 +18,7 @@ LEAST_COLUMNS, LEAST_ROWS, LEAST_BESIDE = 150, 46, 36
 CARDS, CARD, TALL, LOW = 12, 16, 18, 8
 FEW, FULL, SPLIT, BODY, ROOMY, LONG_BAR = 3, 46, 110, 14, 18, 48
 STAGE, LONG_LEAD, EASE = 10, 13, 6
-SIGN, LEAST_BESIDE_SIGN, ROOM_TO_NAME = 4, 22, 24
+SIGN, LEAST_BESIDE_SIGN, ROOM_TO_NAME, FACTS = 4, 22, 24, 5
 NO_RECORD = "no task known: the session holds no record. [b] shows the tasks"
 NO_TRACKER = "{missing}: this folder has no work tracker. This makes a folder that has one: steer workspace init FOLDER"
 SEE_GOALS = "{words}. [b] opens the page of goals"
@@ -52,22 +52,25 @@ def fits(columns: int, rows: int) -> bool:
 def draw(canvas: Canvas, bottom: int, stage: Stage) -> list[str]:
     rows, end = board._ordered(stage), bottom - 2
     head(canvas, stage, board._today(stage).total())
+    least, found = _least(canvas, end, stage), attention.focus(stage)
     if not rows:
         if stage.view.asks:
             _steer_it(canvas, STAGE, stage)
-        _welcome(canvas, end, stage, STAGE + 2 if stage.view.asks else 3)
+        elif found:
+            _task(canvas, least, found, stage)
+        _welcome(canvas, end, stage, least + 2 if stage.view.asks or found else 3)
         if not stage.view.usage:
             _usage(canvas, bottom - 1, stage)
         return []
     under = _under(rows, canvas.columns, stage)
-    if under and _plan(rows, canvas.columns, end) and not _plan(rows, canvas.columns, end - under):
+    if under and _plan(rows, canvas.columns, end, least) and not _plan(rows, canvas.columns, end - under, least):
         under = 0
     _task_and_goal(canvas, end - under + 2, end, stage)
     end -= under
-    plan = _plan(rows, canvas.columns, end)
+    plan = _plan(rows, canvas.columns, end, least)
     if not _shows_meters(plan, stage):
         _usage(canvas, bottom - 1, stage)
-    shown = _with_cards(canvas, plan, rows, end, stage) if plan else _with_table(canvas, rows, end, stage)
+    shown = _with_cards(canvas, plan, rows, end, stage) if plan else _with_table(canvas, rows, end, stage, least)
     stage.view.up, stage.view.down = 0, 0
     return shown
 
@@ -122,24 +125,31 @@ def _welcome(canvas: Canvas, end: int, stage: Stage, top: int = 3) -> None:
 
 
 def _shows_meters(plan: Plan | None, stage: Stage) -> bool:
-    return plan is not None and plan.full and stage.view.usage and not stage.waiting and not stage.view.asks
+    return plan is not None and plan.full and stage.view.usage and not stage.waiting and not stage.view.asks and attention.focus(stage) is None
 
 
-def _plan(rows: list[Row], columns: int, end: int) -> Plan | None:
+def _least(canvas: Canvas, end: int, stage: Stage) -> int:
+    found = attention.focus(stage)
+    if found is None:
+        return STAGE
+    return max(STAGE, min(FACTS + 2 + front_task.wants(found.task, _shape(canvas, STAGE)[1]), end * 3 // 5))
+
+
+def _plan(rows: list[Row], columns: int, end: int, least: int = STAGE) -> Plan | None:
     count, boxes = len(rows), _boxes(rows)
     if count > CARDS:
         return None
     wide = _width(count, len(boxes), columns)
     for pitch, groups in ((2, False), (1, True), (1, False)):
-        room = end - STAGE - 4 - (_places(rows, 0, pitch, groups)[-1])
+        room = end - least - 4 - (_places(rows, 0, pitch, groups)[-1])
         if wide >= CARD and room >= TALL:
-            return Plan(min(STAGE + max(room - 26, 0), LONG_LEAD if count > FEW else STAGE), pitch, groups, [boxes], count <= FEW and wide >= FULL)
+            return Plan(min(least + max(room - 26, 0), max(LONG_LEAD, least) if count > FEW else least), pitch, groups, [boxes], count <= FEW and wide >= FULL)
         if len(boxes) > 1 and room >= 2 * LOW + EASE * (pitch > 1):
             sizes = [len(rows) for _, rows in boxes]
             first = min(range(1, len(boxes)), key=lambda place: (max(sum(sizes[:place]), sum(sizes[place:])), -place))
             bands = [boxes[:first], boxes[first:]]
             if all(_width(sum(len(rows) for _, rows in band), len(band), columns) >= CARD for band in bands):
-                return Plan(min(STAGE + max(room - 24, 0), LONG_LEAD), pitch, groups, bands)
+                return Plan(min(least + max(room - 24, 0), max(LONG_LEAD, least)), pitch, groups, bands)
     return None
 
 
@@ -215,8 +225,11 @@ def _pieces(limits: list[tuple[str, str, live.Meter | str]], long: int, resets: 
 
 def _with_cards(canvas: Canvas, plan: Plan, rows: list[Row], end: int, stage: Stage) -> list[str]:
     stage.view.order, stage.view.tucked, stage.view.folds = tuple(row.key for row in rows), frozenset[Key](), False
-    shown = _stage(canvas, plan.lead, stage) if stage.waiting else []
-    if stage.view.asks and not stage.waiting:
+    found = attention.focus(stage)
+    shown = [] if found or not stage.waiting else _stage(canvas, plan.lead, stage)
+    if found:
+        _task(canvas, plan.lead, found, stage)
+    elif stage.view.asks and not stage.waiting:
         _steer_it(canvas, plan.lead, stage)
     elif not stage.waiting:
         _calm(canvas, plan.lead, stage, _shows_meters(plan, stage))
@@ -511,6 +524,28 @@ def _steer_it(canvas: Canvas, high: int, stage: Stage) -> None:
     if room != wide:
         canvas.down(side - 3, 2, high - 1, HALF)
         _after(canvas, high, side, [], stage)
+
+
+def _task(canvas: Canvas, high: int, found: front_task.Focus, stage: Stage) -> None:
+    side, room, _ = _shape(canvas, high)
+    row, who = found.row, attention.whose(found, stage)
+    others = [one for one in stage.waiting if row is None or one.key != row.key]
+    canvas.box(1, 1, canvas.columns - 1, high, HOT, 2)
+    if row is not None:
+        for line in range(2, high):
+            canvas.places[line].append((1, side - 3, row.number))
+    beside, _, named = _sign(canvas, room, 1, stage)
+    facts = ["   ".join(text for text, _ in who[1 : 2 + bool(found.one_of)]), *([attention.place_of(row)] if row is not None else [])]
+    top = FACTS
+    if row is None or not _beside(canvas, beside, side - 4, row, 1, facts, named, True):
+        at = canvas.put(FACTS, SIGN, who[0][0], strong(HOT), room) + 3
+        canvas.put(FACTS, at, "   ".join(facts), strong(WHITE), max(SIGN + room - at, 0))
+        top += 1
+    for line, pieces in enumerate(front_task.content(found.task, room, high - 1 - top), top):
+        attention.write(canvas, line, SIGN, pieces)
+    attention.said(canvas, high - 1, SIGN, room, attention.task_ways(found, stage, []), strong(WHITE))
+    canvas.down(side - 3, 2, high - 1, HALF)
+    _after(canvas, high, side, others, stage)
 
 
 def _after(canvas: Canvas, high: int, at: int, others: list[Row], stage: Stage) -> None:
@@ -1071,15 +1106,15 @@ def _low_card(canvas: Canvas, at: int, top: int, room: int, bottom: int, row: Ro
         line += 1
 
 
-def _with_table(canvas: Canvas, rows: list[Row], end: int, stage: Stage) -> list[str]:
-    waiting = stage.waiting
+def _with_table(canvas: Canvas, rows: list[Row], end: int, stage: Stage, least: int = STAGE) -> list[str]:
+    waiting, task = stage.waiting, attention.focus(stage)
     idle = [row for row in rows if board._is_idle(row)]
     busy = [row for row in rows if not board._is_idle(row)]
     along = (canvas.columns - 4) // 41
     natural = -(-len(idle) // along) + 2 if idle else 0
     known = [(name, found) for name, found in _boxes(rows) if name != "ended"]
     boxes = [(name, found) for name, found in known if _counts(stage, name, found)[1]]
-    strip, lead = 3 if boxes else 0, STAGE
+    strip, lead = 3 if boxes else 0, least
     folded = min(natural, max(end - lead - strip - 3 - min(len(busy), 3), 3))
     gaps = sum(box_of(one) != box_of(other) for one, other in zip(busy, busy[1:], strict=False))
     spare = end - lead - strip - folded - 3 - len(busy)
@@ -1099,8 +1134,10 @@ def _with_table(canvas: Canvas, rows: list[Row], end: int, stage: Stage) -> list
         joint = int(spare - more >= 3)
         strip, lead = strip + more, lead + spare - more - 3 * joint
     stage.view.order, stage.view.tucked, stage.view.folds = tuple(row.key for row in [*busy, *idle]), frozenset[Key](), False
-    held = _stage(canvas, lead, stage) if waiting else []
-    if stage.view.asks and not waiting:
+    held = [] if task or not waiting else _stage(canvas, lead, stage)
+    if task:
+        _task(canvas, lead, task, stage)
+    elif stage.view.asks and not waiting:
         _steer_it(canvas, lead, stage)
     elif not waiting:
         _calm(canvas, lead, stage)

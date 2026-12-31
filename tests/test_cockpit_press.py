@@ -3,7 +3,8 @@ import json
 from functools import partial
 from unittest import mock
 
-from steer_it import cells, cockpit, cockpit_log, cockpit_press, cockpit_reach, cockpit_rules, cockpit_turn, cockpit_words as words, controls, engine, opening, scene
+from steer_it import cells, cockpit, cockpit_log, cockpit_press, cockpit_reach, cockpit_rules, cockpit_turn, cockpit_words as words, controls, engine, front_task, opening, scene
+from steer_it.person_box import DECIDE, Task
 from tests import test_cockpit_act, test_cockpit_change, test_cockpit_state, test_cockpit_tab
 from tests.test_caller import STEER
 from tests.test_cockpit import NOW, one, shown, texts
@@ -102,6 +103,32 @@ class Pressing(test_cockpit_act.Choosing):
                 self.assertNotIsInstance(planned, cockpit_turn.Turn)
                 self.assertIsNotNone(planned)
             self.page.reading = False
+
+    def test_a_question_for_the_person_gets_no_answer_from_f_or_a_number(self):
+        answered = {"tasks": "tasks-answer", "docked": "above-answer"}
+        for waits in (False, True):
+            self.sessions = [one("fig"), one("lime", test_cockpit_act.Group.WAITING if waits else test_cockpit_act.Group.WORKING)]
+            self.draw()
+            question = Task(DECIDE, "Which seed first?", options=("the herbs", "the trees"))
+            self.view.tasks = (cockpit.Given(question, next(row.key for row in self.view.rows if row.session.name == "fig"), "fig"),)
+            self.view.for_you = self.view.questions = 1
+            self.assertEqual(front_task.meant(self.view), question)
+            for page in ("cards", "board", "tasks", "docked"):
+                self.page.page = page
+                for name in ("f", *(str(number) for number in range(10))):
+                    with self.subTest(waits=waits, page=page, name=name):
+                        before = self.state()
+                        planned = cockpit_press.plan({"op": "press", "key": name}, self.page, self.others)
+                        self.assertNotIsInstance(planned, cockpit_turn.Turn)
+                        self.assertIsNotNone(planned)
+                        if name == "f" and page in ("cards", "board"):
+                            self.assertEqual(planned, cockpit_rules.Refusal(words.ONLY_PERSON, row="tasks-open"))
+                        elif name in ("1", "2") and page in answered:
+                            self.assertEqual(planned.code, words.ONLY_PERSON)
+                        elif name in ("1", "2"):
+                            self.assertEqual(planned, cockpit_rules.Refusal(words.NOT_BY_PRESS, row="choose-number"))
+                        self.assertEqual(self.state(), before)
+        self.keeps("f", words.ONLY_PERSON, "docked-write")
 
     def test_a_session_that_begins_to_wait_after_the_call_and_before_the_step_gets_no_key(self):
         self.asked.clear()

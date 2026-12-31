@@ -153,6 +153,7 @@ def told(lines: list[cockpit.Line], screen: dict) -> list[str] | None:
 def public(view: cockpit.View) -> cockpit.View:
     shown = copy.copy(view)
     shown.scroll = copy.copy(view.scroll)
+    shown.tasks = ()
     shown.rows, shown.hidden, shown.beyond = ([_public(row) for row in rows] for rows in (view.rows, view.hidden, view.beyond))
     return shown
 

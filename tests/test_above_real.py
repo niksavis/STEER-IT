@@ -212,6 +212,17 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.answered(f"Answer: option 1, {OPTIONS[0]}")
         self.until(lambda: "Answer: option 3, Ask me in May" in self.ask(*STEER, "ask", "--list"), "the second answer", 12)
 
+    def test_f_on_the_front_page_opens_the_question_of_the_box_right_after_an_answer_above_the_tab(self):
+        self.in_the_tab()
+        self.press("M-1")
+        self.sees("You answered atlas")
+        self.press("F12")
+        self.sees(LIST, without=("atlas is at work",))
+        self.ask(*STEER, "ask", "--json", "--question", "Delete the old backups?", "--options", "Delete all of them|Keep them", "--why", WHY)
+        self.sees("Delete the old backups?", "[f] answer here")
+        self.press("f")
+        self.shows(self.sees("Delete the old backups?", "Keep them", "[c]", without=("[f] answer here", "[u] takes it back")))
+
     def test_a_first_answer_can_be_taken_back_and_own_words_go_over_f8_after_the_tab_was_closed(self):
         self.in_the_tab()
         self.press("M-1")
@@ -238,7 +249,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
     def test_f12_goes_back_and_an_open_question_outlives_a_restart_of_the_cockpit(self):
         self.in_the_tab()
         self.press("F12")
-        self.sees("atlas asks you, 1 task for you", without=("atlas is at work",))
+        self.sees("atlas asks you", "[f] answer here", without=("atlas is at work", "1 task for you"))
         self.until(self.kept_conversations, "the conversation of the tab to be saved")
         self.ends()
         self.on_the_outer("kill-server")
@@ -261,9 +272,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.press("F12")
         self.sees("Start the export again")
         self.press("f")
-        self.shows(self.sees("Start the export again", "FOR YOU: 1"))
-        self.press("Enter")
-        self.shows(self.sees("make export", WHY))
+        self.shows(self.sees("ATLAS ASKS YOU TO DO", "Start the export again", "make export", WHY))
         time.sleep(person_page.HELD_FOR + 0.2)
         self.press("Enter")
         self.answered("Answer: done.")

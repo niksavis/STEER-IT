@@ -769,6 +769,34 @@ class InTheCockpit(InAWorkspace):
     def by_an_agent(self, *words):
         return self.by_a_person("/usr/bin/env", "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=fig-1", *STEER, *words)
 
+    def test_two_presses_answer_the_question_that_the_front_page_shows(self):
+        for number in (1, 2):
+            self.ask("ask", "--question", f"Which zebra of pen {number}?", "--options", "The grey one|The brown one", "--recommend", "2")
+        running = Cockpit(self, 24, 80)
+        given = lambda: [json.loads(path.read_text()) for path in self.box().glob("claude-fig-1/given/*.json")]
+        self.until(lambda: b"Show what each agent is doing?" in running.shown, "no first question")
+        running.press("n")
+        self.until(lambda: b"[any key] close" in re.sub(rb"\x1b\[[0-9;]*m", b"", running.shown), "no note after the first question")
+        running.press(ESCAPE)
+        for number, key in ((1, "f"), (2, F8)):
+            self.until(lambda: b"The brown one" in running.shown, "the front page does not show the options")
+            self.assertIn(f"Which zebra of pen {number}?".encode(), running.shown)
+            running.press("2")
+            time.sleep(0.6)
+            self.assertEqual(len(given()), number - 1)
+            running.press(key)
+            self.seen_by_a_person(lambda screen: screen["page"] == "tasks")
+            time.sleep(0.6)
+            running.press("2")
+            self.until(lambda number=number: len(given()) == number, "no answer")
+            self.assertEqual([one["option"] for one in given()], [2] * number)
+            running.press(ESCAPE)
+            time.sleep(0.2)
+            del running.shown[:]
+            running.press(ESCAPE)
+            self.seen_by_a_person(lambda screen: screen["page"] != "tasks")
+        self.assertEqual(running.quit(), 0)
+
     def test_a_person_answers_by_key_and_click_and_the_state_tells_no_text(self):
         self.ask("ask", "--question", "Which zebra?", "--options", "The grey one|The brown one", "--recommend", "2")
         running = Cockpit(self, 24, 80)

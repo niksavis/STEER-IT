@@ -122,6 +122,7 @@ BRANCHES = {
     ("cockpit_rules.Rules.key", "now - self.drawn_at < HOLD_BACK_FOR / return key in STILL_WORK"): "front-page quit",
     ("cockpit_rules.Rules.key", "now - self.drawn_at < HOLD_BACK_FOR / self.held_back = self.held_back or key not in STILL_WORK"): "front-page quit",
     ("watch._watch", "key in (person_page.KEY, cockpit.FOR_YOU)"): "tasks-open goals-others tab-tasks",
+    ("watch._watch", "key in (person_page.KEY, cockpit.FOR_YOU) / key == cockpit.FOR_YOU"): "tasks-open goals-others tab-tasks",
     ("watch._watch", "tasks.open / key == DOCK_KEY"): "tasks-session task-session",
     ("watch._watch", "tasks.open / key not in (mouse.KEY, team.ALL_KEYS, 'q')"): "tasks-others task-others",
     ("watch._watch", "above.on / key == cockpit.FOR_YOU and starter.mode"): "above-open",

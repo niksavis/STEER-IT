@@ -1,4 +1,4 @@
-from steer_it import away, letters, team
+from steer_it import away, front_task, letters, team
 from steer_it.cells import width_of
 from steer_it.cockpit import ASKED, Row, View, answer_not_read, middle
 from steer_it.frames import HOT, SOFT, WHITE
@@ -13,6 +13,11 @@ LEAST_NAME = 6
 
 def waiting(view: View) -> list[Row]:
     return [row for row in view.rows if row.waits]
+
+
+def beside_the_waits(view: View) -> int:
+    asked_in = {given.key for given in view.tasks if given.task.asks}
+    return max(view.for_you - sum(row.key in asked_in and not front_task.asks_itself(row) for row in waiting(view)), 0)
 
 
 def words(view: View, room: int | None = None) -> str:
@@ -80,15 +85,16 @@ def _ways(view: View) -> list[str]:
     there = [view.in_another()] if view.waits_elsewhere else []
     first = [" ".join(single)] if single else [f"{here} waiting"] if here else []
     total = [f"{known(view)} waiting"] if known(view) else []
-    tasks = [f"{view.for_you} task{'' if view.for_you == 1 else 's'} for you"] if view.for_you else []
+    more = beside_the_waits(view)
+    tasks = [f"{more} task{'' if more == 1 else 's'} for you"] if more else []
     ways = [[*first, *there, *tasks, *_unread(view)], [*total, *tasks, *_unread(view)]]
-    ways += [[f"{known(view) + view.for_you} waiting", *_unread(view)]] if tasks else []
+    ways += [[f"{known(view) + more} waiting", *_unread(view)]] if tasks else []
     return [", ".join(parts) for parts in ways]
 
 
 def _shorter(view: View, room: int) -> str:
     single = one(view)
-    if single is None or view.waits_elsewhere or view.for_you:
+    if single is None or view.waits_elsewhere or beside_the_waits(view):
         return ""
     name, verb = single
     left = room - width_of(verb) - 1
