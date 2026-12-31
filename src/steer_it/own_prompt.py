@@ -1,6 +1,7 @@
 import re
 import secrets
 
+from steer_it import seen
 from steer_it.person_answer import CHOSEN, DONE, REMOVED, WORDS, Answer
 from steer_it.person_box import Task
 
@@ -45,7 +46,7 @@ def _one_line(text: str) -> str:
 
 
 def _is_shown(sign: str) -> bool:
-    return sign.isprintable() and sign != FRAME
+    return seen.shows(sign) and sign != FRAME
 
 
 def shown(text: str) -> str:

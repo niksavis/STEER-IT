@@ -25,6 +25,7 @@ WORKS = "the session works"
 ASKS = "the session asks something in its own tab"
 NOT_KNOWN = "STEER-IT cannot tell if the session rests"
 OPENS = "the tab of the session opens"
+SAME_NAME = "another session has the same name, so STEER-IT cannot tell their tabs apart. Give one of them another name"
 SEVERAL = "more than one tab shows this session. Close all but one"
 IN_FRONT = "the tab of the session is in front of you"
 ELSEWHERE = "another terminal shows this session too. Close it there"
@@ -51,6 +52,7 @@ class Bringing:
     session: Session
     prompt: str
     mark: str
+    began: int = 0
     why: str = ""
     on_its_way: bool = False
     given: float = 0.0
@@ -93,8 +95,9 @@ class Bringer:
             return False
         answer = person_give.give(task, how, option, text, self.me)
         self.returned.discard((task.key, task.number))
+        known = processes.every().get(session.pid or 0)
         with self._guard:
-            self.brought.append(Bringing(task, answer, session, prompt, mark))
+            self.brought.append(Bringing(task, answer, session, prompt, mark, known.began if known else 0))
             if self._worker is None or not self._worker.is_alive():
                 self._worker = threading.Thread(target=self._works, daemon=True)
                 self._worker.start()
@@ -211,12 +214,18 @@ class Bringer:
 
     def _about(self, one: Bringing) -> dict:
         known = processes.every().get(one.session.pid or 0)
-        if known and (about := claude.of_process(known.pid, known.began)).get("sessionId") == one.session.id:
+        if known and known.began == one.began and (about := claude.of_process(known.pid, known.began)):
+            now = about.get("sessionId")
+            if now == one.session.id:
+                return about
+            if isinstance(now, str) and now in person_box.conversations(one.task.key):
+                one.session = replace(one.session, id=now)
+                return about
+            return {}
+        if len(found := claude.in_background_as(one.session.id)) == 1:
+            pid, one.began, about = found[0]
+            one.session = replace(one.session, pid=pid)
             return about
-        for each in dict.fromkeys((one.session.id, *person_box.conversations(one.task.key))):
-            if len(found := claude.in_background_as(each)) == 1:
-                one.session = replace(one.session, id=each, pid=found[0][0])
-                return found[0][2]
         return {}
 
     def _rests(self, one: Bringing) -> str:
@@ -224,7 +233,9 @@ class Bringer:
         if not about:
             return ENDED
         status = about.get("status")
-        return "" if status in claude.RESTS else {claude.BUSY: WORKS, claude.OPEN_BOX: ASKS}.get(status, NOT_KNOWN)
+        if status not in claude.RESTS:
+            return {claude.BUSY: WORKS, claude.OPEN_BOX: ASKS}.get(status, NOT_KNOWN)
+        return SAME_NAME if claude.shares_name(one.session.id, str(about.get("name"))) else ""
 
     def _steps(self, one: Bringing) -> Steps:
         return Steps(partial(person_give.begin_own, one.task, one.answer), partial(person_give.not_begun, one.task), partial(person_give.own_step, one.task, one.answer, OWN_GIVEN))

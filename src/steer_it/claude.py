@@ -305,6 +305,13 @@ def in_background_as(session_id: str) -> list[tuple[int, int, dict]]:
     return [(pid, known[pid].began, about) for pid, about in found if pid in known and of_process(pid, known[pid].began)]
 
 
+def shares_name(session_id: str, name: str) -> bool:
+    known, wanted = processes.every(), name.split()
+    saved = ((int(path.stem), _saved(path.stem)) for path in (_config() / "sessions").glob("*.json") if path.stem.isdecimal())
+    others = [pid for pid, about in saved if about.get("sessionId") != session_id and str(about.get("name") or "").split() == wanted]
+    return any(pid in known and of_process(pid, known[pid].began) for pid in others)
+
+
 def running(session_id: str) -> dict | None:
     for path in (_config() / "sessions").glob("*.json"):
         try:
