@@ -117,7 +117,7 @@ set -s set-clipboard external
 set -s terminal-features[90] "*:clipboard"
 """
 BAR = """\
-set -g status-format[0] "#[align=left fg=colour238]#{?#{client_utf8},""" + "\\u2500" * WIDEST + "," + "-" * WIDEST + """}"
+set -g status-format[0] "#[align=left fg=colour245]#{?#{client_utf8},""" + "\\u2500" * WIDEST + "," + "-" * WIDEST + """}"
 set -g status-format[1] "#[align=left range=left]#{E:status-left}#[norange default]#[list=on align=left]#[list=left-marker]<#[list=right-marker]>#[list=on]#{W:#[range=window|#{window_index} #{E:window-status-style}#{?window_bell_flag, #{E:window-status-bell-style},}]#[push-default]#{E:window-status-format}#[pop-default]#[norange default],#[range=window|#{window_index} list=focus #{E:window-status-current-style}#{?window_bell_flag, #{E:window-status-bell-style},}]#[push-default]#{E:window-status-current-format}#[pop-default]#[norange list=on default]}#[nolist align=right range=right #{E:status-right-style}]#[push-default]#{E:status-right}#[pop-default]#[norange default]"
 set -gq message-line 1
 set -g status 2

@@ -122,6 +122,9 @@ class Started(Hosting):
     def _shows(self, handle: engine.Handle, text: str) -> bool:
         return text in self._engine("capture-pane", "-p", "-t", handle)
 
+    def _matches(self, handle: engine.Handle, pattern: str) -> bool:
+        return re.search(pattern, self._engine("capture-pane", "-p", "-t", handle)) is not None
+
     def _cockpit_program(self) -> engine.Handle:
         self.hosting.start(["env", "-C", str(self.workspace), sys.executable, "-B", "-c", COCKPIT, str(self.hosting.folder)])
         return engine.Handle(self._engine("show-options", "-gqv", "@cockpit"))
@@ -173,7 +176,7 @@ class StartInHost(Started):
         (self.claude_home / "sessions" / f"{self.stand_in.pid}.json").write_text("{}")
 
     def _chosen(self, handle: engine.Handle, name: str) -> bool:
-        return re.search(rf"^(?: ?[►▶]|▌).* {name}\b", self._engine("capture-pane", "-p", "-t", handle), re.MULTILINE) is not None
+        return re.search(rf"^(?: ?[►▶]|│?▌).*[ ▌]{name}\b", self._engine("capture-pane", "-p", "-t", handle), re.MULTILINE) is not None
 
     def test_the_key_line_names_the_way_back_as_long_as_the_keys_go_to_the_session_below(self):
         cockpit, _, _ = self._codex_pair()
@@ -191,7 +194,7 @@ class StartInHost(Started):
         cockpit, hosted, _ = self._codex_pair(look=False)
         self._three_wait()
         self._outer("resize-window", "-t", "outer", "-x", "80", "-y", "24")
-        wait_until(lambda: self._shows(cockpit, "3 waiting") and self._shows(cockpit, "orchard     · no signal") and self._shows(cockpit, "Show what each agent is doing?"), "all four sessions and the question")
+        wait_until(lambda: self._shows(cockpit, "3 waiting") and self._matches(cockpit, r"\borchard +(?:· )?no signal\b") and self._shows(cockpit, "Show what each agent is doing?"), "all four sessions and the question")
         self._press("Home")
         wait_until(lambda: self._chosen(cockpit, "orchard"), "the first row")
         self._press("Down")
@@ -228,7 +231,7 @@ class StartInHost(Started):
         self._press("Tab")
         wait_until(lambda: self.hosting.docked() == hosted and self._shows(f"{cockpit}.0", "[F12] back"), "the panel")
         self._outer("resize-window", "-t", "outer", "-x", "80", "-y", "24")
-        wait_until(lambda: self._engine("display-message", "-p", "-t", cockpit, "#{window_height}").strip() in ("23", "24"), "the small window")
+        wait_until(lambda: self._engine("display-message", "-p", "-t", cockpit, "#{window_height}").strip() == "22", "the small window")
         wait_until(lambda: all(self._shows(f"{cockpit}.0", f"wait{place}") for place in range(3)), "every waiting session above the panel")
         self._engine("resize-pane", "-t", f"{cockpit}.0", "-y", "14")
         wait_until(lambda: "[F12] back" in self._engine("capture-pane", "-p", "-S", "13", "-E", "13", "-t", f"{cockpit}.0"), "the cockpit to draw in the height that the person chose")

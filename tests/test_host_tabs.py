@@ -24,7 +24,7 @@ from tests.test_host_start import ORCHESTRATOR_PRESSED, SESSION_ID, STATE_LIMIT,
 BAR_LIMIT = 1.0
 COCKPIT_TICK = watch.CHECK_EVERY
 SGR = re.compile(r"\x1b\[([0-9;]*)m")
-LINE = "38;5;238"
+LINE = "38;5;245"
 SHOWN = {"1", "38;5;221"}
 WAITING = "38;5;209"
 CODE = re.compile(r"[34]8;5;\d+|\d+")
