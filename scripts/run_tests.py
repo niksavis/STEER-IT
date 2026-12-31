@@ -50,7 +50,7 @@ class Result:
     skipped: int
     seconds: float
     output: str
-    peak: int = 0
+    peak: int | None = None
 
 
 class OneShare(unittest.TestLoader):
@@ -157,7 +157,7 @@ def main(folder: Path, only: Sequence[str] = (), mine: Job = Job()) -> int:
         for result in pool.map(lambda part: run(folder, part), todo):
             results.append(result)
             ran.update(result.ran)
-            print(f"{'ok' if result.passed else 'FAILED'} {result.part}: {len(result.ran)} tests in {result.seconds:.1f} s, {result.peak} MB{f', {result.skipped} skipped' if result.skipped else ''}", flush=True)
+            print(f"{'ok' if result.passed else 'FAILED'} {result.part}: {len(result.ran)} tests in {result.seconds:.1f} s, {_size(result.peak)}{f', {result.skipped} skipped' if result.skipped else ''}", flush=True)
             if not result.passed or result.seconds > LONG:
                 print(result.output if not result.passed else result.output[result.output.rfind("Slowest test durations") :], flush=True)
     failed = [str(result.part) for result in results if not result.passed]
@@ -175,8 +175,12 @@ def main(folder: Path, only: Sequence[str] = (), mine: Job = Job()) -> int:
         print(fault, file=sys.stderr)
     if mine.total > 1:
         print("::group::names of the tests that ran", *sorted(ran.elements()), "::endgroup::", sep="\n")
-    print(f"{ran.total()} of {known.total()} tests ran, {sum(result.skipped for result in results)} of them skipped, the largest process took {max((result.peak for result in results), default=0)} MB")
+    print(f"{ran.total()} of {known.total()} tests ran, {sum(result.skipped for result in results)} of them skipped, the largest process took {_size(max((result.peak for result in results if result.peak), default=None))}")
     return 1 if any(faults) else 0
+
+
+def _size(peak: int | None) -> str:
+    return "unknown memory" if peak is None else f"{peak} MB"
 
 
 def _peak() -> int:
