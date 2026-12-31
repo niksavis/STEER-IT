@@ -175,7 +175,7 @@ def main(folder: Path, only: Sequence[str] = (), mine: Job = Job()) -> int:
         print(fault, file=sys.stderr)
     if mine.total > 1:
         print("::group::names of the tests that ran", *sorted(ran.elements()), "::endgroup::", sep="\n")
-    print(f"{ran.total()} of {known.total()} tests ran, {sum(result.skipped for result in results)} of them skipped, the largest process took {_size(max((result.peak for result in results if result.peak), default=None))}")
+    print(f"{ran.total()} of {known.total()} tests ran, {sum(result.skipped for result in results)} of them skipped, the largest process with a result took {_size(max((result.peak for result in results if result.peak), default=None))}")
     return 1 if any(faults) else 0
 
 

@@ -12,7 +12,7 @@ PYTHONPATH=src python3 -B scripts/run_tests.py
 
 This runs each test file in its own process. For one file, use `PYTHONPATH=src python3 -B -m unittest tests.test_NAME`. The tests get throwaway state and runtime folders. A test that reaches for your real ones fails at once.
 
-One process of a test run gets at most 2 GB of memory, so that a list without an end fails its own test and does not take the memory of the computer. The limit stands in `tests/process_memory.py`. When a test passed the limit and its memory stays in use, for example in a list of the module, the tests after it get 512 MB more, so that they still run. `scripts/run_tests.py` prints the memory of the largest process in each part.
+One process of a test run gets at most 2 GB of memory, so that a list without an end does not take the memory of the computer. The limit stands in `tests/process_memory.py`. A bare `MemoryError`, or a part that ends without a result, can mean that a test passed this limit; the rest of that part then did not run. `scripts/run_tests.py` prints the memory of the largest process in each part.
 
 On GitHub six jobs share the tests: `STEER_IT_TESTS_JOB=0/6` runs the first sixth.
 
