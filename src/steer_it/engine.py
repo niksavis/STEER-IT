@@ -490,11 +490,14 @@ class TmuxEngine:
         return self._must("display-message", "-p", "-t", f"{self._cockpit()}.0", "#{pane_dead}") == "0"
 
     def cockpit(self) -> Cockpit | None:
+        return self._read_cockpit("#{pane_dead}")
+
+    def _read_cockpit(self, gone: str) -> Cockpit | None:
         self._own_folder()
         window = self._option("@cockpit") if self.running() else ""
         if not WINDOW_ID.fullmatch(window):
             return None
-        said = self.tmux("display-message", "-p", "-t", f"{window}.0", "#{pane_dead} #{pane_pid}")
+        said = self.tmux("display-message", "-p", "-t", f"{window}.0", f"{gone} #{{pane_pid}}")
         dead, _, pid = said.stdout.strip().partition(" ")
         if said.returncode != 0 or dead != "0" or not PROCESS_ID.fullmatch(pid):
             return None
@@ -588,7 +591,7 @@ class TmuxEngine:
         return ended in ("", "1:0")
 
     def proven(self) -> Cockpit | None:
-        return None if self._option(PROVES) else self.cockpit()
+        return self._read_cockpit(f"#{{?{PROVES},1,#{{pane_dead}}}}")
 
     def took_over(self, behind: Behind) -> bool:
         with contextlib.suppress(EngineError):

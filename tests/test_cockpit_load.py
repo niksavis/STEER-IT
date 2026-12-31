@@ -199,6 +199,25 @@ class Loads(Started):
         self.assertTrue(self.hosting.attached())
         self.nothing_is_left()
 
+    def test_a_look_during_the_change_never_names_a_new_cockpit_that_still_has_to_prove_itself(self):
+        behind = self.hosting.start_behind(["sh", "-c", "exec sleep 600"])
+        real, taken = engine.TmuxEngine.tmux, []
+
+        def changes_after(hosting: engine.TmuxEngine, *words: str, **how: bool):
+            said = real(hosting, *words, **how)
+            if engine.PROVES in " ".join(words) and not taken:
+                taken.append(None)
+                taken[0] = self.hosting.take_over(behind, "0.0.25")
+            return said
+
+        with mock.patch.object(engine.TmuxEngine, "tmux", changes_after):
+            found = self.hosting.proven()
+        self.assertEqual((found.pid, self.hosting.cockpit().pid), (self.old.pid, behind.pid))
+        self.assertIsNone(self.hosting.proven())
+        with mock.patch.object(engine, "PROVES_FOR", 0.1):
+            self.assertTrue(self.hosting.proves(behind, taken[0]))
+        self.assertEqual(self.hosting.proven(), engine.Cockpit(behind.pid, "0.0.25"))
+
     def test_the_terminal_stays_when_the_new_cockpit_fails_after_it_took_the_place(self):
         self._attach_client()
         for program, why in (("sleep 0.5; echo 'ValueError: late'; exit 1", "ValueError: late"), ("sleep 0.5; kill -9 $$", cockpit_load.ENDED_SOON)):
