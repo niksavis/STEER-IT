@@ -18,6 +18,11 @@ from tests.test_cockpit_state import Agent
 ASK = (*STEER, "ask", "--json", "--question", "Which names do we use?", "--options", "|".join(OPTIONS), "--recommend", "2", "--why", WHY)
 SHOW = os.environ.get("STEER_SHOW")
 LIST = "[Enter] open  [Tab]"
+YES = (
+    ("stop", ("x",), "stop atlas? y/n", "press y again to stop atlas? y/n"),
+    ("room", ("r",), "Give atlas room for", "Give atlas room for"),
+    ("goal", ("b", "a", "t", "Tab", "g", "Enter"), "yes, store it", "yes, store it"),
+)
 UNDER = (
     ("the list", (), LIST, False),
     ("a typed number", ("1",), "Number: 1_", False),
@@ -329,6 +334,42 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         time.sleep(watch.SEEN_FOR + 0.2)
         self.press("y")
         self.sees("steer exited 0", without=("stop atlas?",))
+
+    def test_a_yes_counts_only_after_the_cockpit_was_on_the_screen_again(self):
+        self.enterContext(mock.patch.object(watch, "SEEN_FOR", 3.0))
+        self.questions(rows=56)
+        self.press("Enter")
+        self.sees("atlas is at work")
+        self.press("F12")
+        self.sees(LIST)
+        ways = {
+            "answered": lambda: self.press("M-3"),
+            "withdrawn": lambda: self.ask(*STEER, "ask", "--close", str(self.asked), "--note", "done"),
+        }
+        for name, keys, words, held in YES:
+            for way in ways if name == "stop" else ("no question",):
+                with self.subTest(name, way=way):
+                    question = self.asks() if way in ways else ""
+                    if name == "room":
+                        entries.enter(*entries.add("atlas", tool="claude", folder=str(self.root)))
+                    for key in keys:
+                        self.press(key)
+                    self.sees(words)
+                    self.press("F12")
+                    self.sees("atlas is at work", question, without=(words,))
+                    if way in ways:
+                        time.sleep(person_page.SEEN_FOR + 0.2)
+                        ways[way]()
+                        self.sees("atlas is at work", without=(question,))
+                    time.sleep(watch.SEEN_FOR + 0.2)
+                    self.press("F12")
+                    self.sees(words, without=("atlas is at work",))
+                    self.press("y")
+                    time.sleep(0.5)
+                    self.shows(self.sees(held))
+                    self.press("n")
+                    self.sees("NEW GOAL" if name == "goal" else LIST, without=(held,))
+                    self.let_go()
 
     def test_whatever_is_open_in_the_cockpit_each_key_goes_where_the_person_looks(self):
         self.questions(rows=56)

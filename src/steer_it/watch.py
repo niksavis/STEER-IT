@@ -386,8 +386,11 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         acting.drawn(view, shows)
         digits.paint(view.numbers_now(), time.monotonic())
         aim.paint(target.key if (target := view.asking() or view.selected()) else None, time.monotonic())
-        if above.on:
+        needs_yes = bool(starter.mode or sizing.text)
+        in_sight = not needs_yes or opener.cockpit_shown()
+        if above.on or not in_sight:
             starter.covered()
+            sizing.covered()
         elif starter.stopping is None or any(starter.asked(columns - 4)[:12] in line.text for line in lines):
             starter.seen()
         prompts.shown_now(seen, marked)
@@ -403,7 +406,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         while True:
             left = max(until - time.monotonic(), 0)
             ready = presses.wait(woken, min(left, STATES_EVERY), above.on or tasks.open)
-            if ready or left <= STATES_EVERY or (folder_stamps(), person_box.stamp()) != saved_at or above.moved():
+            if ready or left <= STATES_EVERY or (folder_stamps(), person_box.stamp()) != saved_at or above.moved() or (needs_yes and opener.cockpit_shown() != in_sight):
                 break
             if watching:
                 drawn = _paint(picture().lines, columns, rows, colour, drawn)
