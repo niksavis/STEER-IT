@@ -1219,6 +1219,8 @@ class Stop(Workspace):
                         starter.poll()
                     else:
                         self.press(starter, close, sessions=[live("plum")])
+                        self.assertEqual(starter.told, told)
+                        self.assertTrue(starter.take_acted())
                 with mock.patch.object(watch.time, "monotonic", return_value=closed + 1.9):
                     self.assertTrue(starter.swallows("y"))
                     self.assertEqual(starter.told, told)
@@ -1352,7 +1354,7 @@ class Pasted(Workspace):
         keys = self.keys("\x1b[200~hello\n", "x\ny\x1b[201~", "q")
         self.assertEqual(keys, [start_panel.PASTED + "hello\n", start_panel.PASTED + "x\ny", "q"])
 
-    def read(self, *reads: bytes, pasting: watch.Pasting | None = None) -> list[str] | None:
+    def read(self, *reads: bytes, pasting: watch.Pasting | None = None, asks_to_stop: bool = False) -> list[str] | None:
         stdin = mock.Mock()
         stdin.fileno.return_value = 0
         with (
@@ -1360,7 +1362,13 @@ class Pasted(Workspace):
             mock.patch.object(watch.os, "read", side_effect=list(reads)),
             mock.patch.object(watch.select, "select", return_value=([], [], [])),
         ):
-            return watch._pressed(watch.mouse.Mouse(), pasting or watch.Pasting())
+            return watch._pressed(watch.mouse.Mouse(), pasting or watch.Pasting(), asks_to_stop)
+
+    def test_alt_and_a_character_is_no_escape_for_an_open_stop_question(self):
+        for sent, left in ((b"\x1b3", []), (b"\x1b0y", ["y"]), (b"\x1by", []), (b"\x1b", ["\x1b"]), (b"n", ["n"]), (b"\x1b[B", ["\x1b[B"]), (b"\x1b[51;3u", ["\x1b[51;3u"])):
+            with self.subTest(sent=sent):
+                self.assertEqual(self.read(sent, asks_to_stop=True), left)
+        self.assertEqual(self.read(b"\x1b3"), ["\x1b", "3"])
 
     def test_a_stray_paste_end_is_no_end_of_input(self):
         self.assertEqual(self.read(b"\x1b[201~"), [])

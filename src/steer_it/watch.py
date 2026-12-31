@@ -52,6 +52,7 @@ WORKER_PROMPT = (
     "with the refusal as REASON, and wait for an order."
 )
 OVERSEER_PROMPT = "Your first step: run steer-it state set --state working --item {record}."
+ALT_AND_A_CHARACTER = re.compile(r"\x1b[^\x1b\[O]")
 PART_OF_A_KEY = re.compile(rb"\x1b[\[O]?[0-9;?<]*\Z")
 REST_OF_A_KEY = 0.05
 REST_OF_A_CLICK = 1.0
@@ -402,7 +403,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         if gives and not hides:
             sizing.drawn()
         if not hides:
-            if starter.stopping is None or any(_begins(starter, over, columns) in line.text for line in lines):
+            starter.fits = starter.stopping is None or any(_begins(starter, over, columns) in line.text for line in lines)
+            if starter.fits:
                 starter.seen()
             else:
                 starter.covered()
@@ -427,7 +429,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             with contextlib.suppress(BlockingIOError):
                 os.read(woken, 1024)
         if sys.stdin in ready:
-            pressed = _pressed(mice, pasting)
+            pressed = _pressed(mice, pasting, starter.stopping is not None)
             if pressed is None:
                 return None
             sought = ""
@@ -450,6 +452,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     continue
                 digits.pressed(key)
                 if mouse.is_event(key) and above.clicks_again():
+                    continue
+                if not above.on and key in (above_page.WHOLE, *above_page.NUMBERS):
                     continue
                 if above.on:
                     if mouse.is_event(key):
@@ -858,7 +862,7 @@ class Presses:
                 return ready
 
 
-def _pressed(mice: mouse.Mouse, pasting: Pasting) -> list[str] | None:
+def _pressed(mice: mouse.Mouse, pasting: Pasting, asks_to_stop: bool = False) -> list[str] | None:
     read = os.read(sys.stdin.fileno(), 1024)
     if not read:
         return None
@@ -867,7 +871,8 @@ def _pressed(mice: mouse.Mouse, pasting: Pasting) -> list[str] | None:
         if not more:
             break
         read += more
-    return pasting.grouped(cockpit.tokens(mice.clean(read, True).decode(errors="replace")))
+    text = mice.clean(read, True).decode(errors="replace")
+    return pasting.grouped(cockpit.tokens(ALT_AND_A_CHARACTER.sub("", text) if asks_to_stop else text))
 
 
 def _unfinished(read: bytes) -> bool:
@@ -1243,6 +1248,7 @@ class Starter:
         self.proposals: goal_propose.Notice | None = None
         self.stopping: Session | None = None
         self.stopping_as = ""
+        self.fits = True
         self.stopped: set[str] = set()
         self.sessions: list[Session] = []
         self.told_at: float | None = None
@@ -1278,6 +1284,8 @@ class Starter:
                 self._close("")
             else:
                 self._close("the stop question was cancelled; nothing changed")
+                if self.fits:
+                    self.told, self.acted = self.closed_told, True
             return True
         if self.form is not None:
             self._fill(self.form, key)
@@ -1476,7 +1484,7 @@ class Starter:
             self._ask(session, target)
 
     def _ask(self, session: Session, target: str) -> None:
-        self.stopping = session
+        self.stopping, self.fits = session, True
         self.stopping_as = target
         self.stopping_id = session.id
         self.asked_at = time.monotonic()
