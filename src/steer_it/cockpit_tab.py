@@ -13,6 +13,7 @@ JSON_VERSION = 1
 LONGEST = 2000
 COMMANDS = ("/", "!", "#", "@", "&")
 FROM = "Message of the Orchestrator through STEER-IT, not of the person: {text}"
+SAW = "the person opened the tab, so STEER-IT pressed no Enter"
 DRAWN_WITHIN, TAKEN_WITHIN, LOOK_EVERY = 2.0, 5.0, 0.1
 FORGOTTEN_WITHIN = kept_tabs.GONE_AFTER + 3
 LISTENS_WITHIN = 10.0
@@ -131,7 +132,8 @@ def _send(name: str, text: str) -> dict:
     hosting.type_text(shown.pane, line)
     if not _within(DRAWN_WITHIN, lambda: bool(host_tab.read(shown.tab, name).typed)) or not _is_idle(name) or _in_front(hosting, shown.window.handle):
         raise Refused(words.TYPED)
-    hosting.press_enter(shown.pane)
+    if not _unseen(words.TYPED, lambda: hosting.press_enter(shown.pane)):
+        raise Refused(words.TYPED, SAW)
     if not _within(TAKEN_WITHIN, lambda: not host_tab.read(shown.tab, name).typed):
         raise Refused(words.TYPED)
     return {}
@@ -142,7 +144,8 @@ def _close_tab(name: str) -> dict:
     shown = _free(hosting, name)
     try:
         _log("close", name)
-        hosting.close(shown.window.handle)
+        if not _unseen(words.NO_TABS, lambda: hosting.close_unseen(shown.window.handle, shown.pane)):
+            raise Refused(words.IN_FRONT)
     except BaseException:
         host_tab.unlock(shown.tab)
         raise
@@ -211,6 +214,7 @@ def _free(hosting: engine.TmuxEngine, name: str) -> Shown:
     shown = _shown(hosting, name)
     if shown.tab is None or shown.tab.waits:
         raise Refused(words.OPENS)
+    hosting.nobody_sees(shown.pane)
     if _in_front(hosting, shown.window.handle):
         raise Refused(words.IN_FRONT)
     if why := host_tab.quiet(shown.tab, name):
@@ -223,6 +227,13 @@ def _free(hosting: engine.TmuxEngine, name: str) -> Shown:
 
 def _in_front(hosting: engine.TmuxEngine, handle: engine.Handle) -> bool:
     return hosting.attached() and handle in (hosting.shown(), hosting.docked())
+
+
+def _unseen(code: str, act: Callable[[], bool]) -> bool:
+    try:
+        return act()
+    except engine.NotJudged as error:
+        raise Refused(code, f"{error}, so nothing was done") from None
 
 
 def _is_idle(name: str) -> bool:

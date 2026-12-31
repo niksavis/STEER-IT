@@ -43,6 +43,11 @@ KEY_OPTION = "@steer_key"
 RESTARTS = "@steer_restarts"
 LOCKS = "@steer_locks"
 DOCKED = "@docked"
+UNSEEN, OPENINGS = "@unseen", "@openings"
+VIEWERS = "#{window_active_clients}"
+COUNTS_AN_OPENING = f'set -wF {OPENINGS} "#{{e|+:#{{{OPENINGS}}},1}}"'
+OPENS_A_TAB = ("session-window-changed", "client-session-changed")
+AS_OPENED = f"#{{window_id}}:#{{{OPENINGS}}}"
 ABOVE = "@above"
 GUESS = "@guess"
 ANSWERED = "@answered"
@@ -65,6 +70,8 @@ DOCK_SHARE = "60%"
 HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP; exec tail -f /dev/null")
 PANE_FIELDS = "#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
 WINDOW_FIELDS = f"#{{window_id}}\t{PANE_FIELDS}\t#{{{KEY_OPTION}}}\t#{{pane_pid}}\t#{{window_name}}"
+IN_COCKPIT = f"docked #{{{DOCKED}}}"
+STATES = f"#{{pane_id}}\t{PANE_FIELDS}\t#{{pane_pid}}"
 PANES = f"#{{pane_id}}\t#{{window_id}}\t#{{{RESTARTS}}}\t#{{pane_dead}}\t#{{pane_pid}}"
 WAITING_STYLE = "fg=colour209,bold"
 WIDEST = 1000
@@ -219,11 +226,16 @@ RELEASED_AFTER = 1.1
 TRIES = 30
 WINDOW_ID = re.compile(r"@[0-9]+")
 PANE_ID = re.compile(r"%[0-9]+")
+LEFT_ALONE = re.compile(r"left [0-9]+")
 KEY = re.compile(r"[A-Za-z0-9._:-]{1,120}")
 ROW = re.compile(r"(@[0-9]+)\t([01])\t([0-9]*)\t([0-9]*)\t([A-Za-z0-9._:-]*)\t([0-9]*)\t(.*)")
 
 
 class EngineError(Exception):
+    pass
+
+
+class NotJudged(EngineError):
     pass
 
 
@@ -443,6 +455,11 @@ def _private(place: Path) -> Path:
     if stat.S_IMODE(found.st_mode) != 0o700:
         raise EngineError(f"{place} has mode {stat.S_IMODE(found.st_mode):o}, so other users can reach it. Run: chmod 700 {place}")
     return place
+
+
+def _in_cockpit(lines: list[str]) -> list[str]:
+    parts = next((line.split()[1:] for line in lines if line.startswith("docked")), [])
+    return parts if len(parts) == 4 and WINDOW_ID.fullmatch(parts[0]) else []
 
 
 class TmuxEngine:
@@ -762,7 +779,29 @@ class TmuxEngine:
             self.undock()
         self._must("kill-window", "-t", handle)
 
+    def close_unseen(self, handle: Handle, pane: str) -> bool:
+        if not WINDOW_ID.fullmatch(handle):
+            raise EngineError(f"{handle!r} is not a window id")
+        return self._if_unseen(pane, f"kill-window -t {handle}", f"#{{==:#{{window_id}},{handle}}}")
+
+    def nobody_sees(self, pane: str) -> None:
+        counted = [word for event in OPENS_A_TAB for word in ("set-hook", "-g", event, COUNTS_AN_OPENING, ";")]
+        self._must(*counted, "set", "-pF", "-t", pane, UNSEEN, AS_OPENED)
+
+    def _comes_to_view(self, handle: Handle) -> None:
+        self.tmux("set", "-pu", "-t", self._pane_of(handle), UNSEEN)
+
+    def _if_unseen(self, pane: str, act: str, also: str = "1") -> bool:
+        if not PANE_ID.fullmatch(pane):
+            raise EngineError(f"{pane!r} is not a pane id")
+        unseen = f"#{{&&:#{{==:#{{pane_id}} {VIEWERS} #{{{UNSEEN}}},{pane} 0 {AS_OPENED}}},{also}}}"
+        answer = self._must("if-shell", "-F", "-t", pane, unseen, f"{act} ; display-message -p did", f"display-message -p -t {pane} 'left {VIEWERS}'")
+        if answer != "did" and not LEFT_ALONE.fullmatch(answer):
+            raise NotJudged("tmux does not say who sees a tab")
+        return answer == "did"
+
     def show(self, handle: Handle) -> None:
+        self._comes_to_view(handle)
         self.undock()
         self._hold_keys()
         self._leave_scrolling(self._pane_of(handle))
@@ -816,6 +855,7 @@ class TmuxEngine:
     def dock(self, handle: Handle, typing: bool = True, share: int = 0) -> None:
         if not WINDOW_ID.fullmatch(handle):
             raise EngineError(f"{handle!r} is not a window id")
+        self._comes_to_view(handle)
         if typing:
             self._hold_keys()
         if self.docked() == handle:
@@ -825,11 +865,10 @@ class TmuxEngine:
             return
         self.undock()
         pane, holder = self._with_holder(handle, share)
-        swapped = self.tmux("swap-pane", "-d", "-s", pane, "-t", holder)
+        swapped = self.tmux("swap-pane", "-d", "-s", pane, "-t", holder, ";", "set", "-g", DOCKED, self._docking(handle, pane, holder))
         if swapped.returncode != 0:
             self.tmux("kill-pane", "-t", holder)
             raise EngineError(f"tmux swap-pane failed: {swapped.stderr.strip() or swapped.stdout.strip()}")
-        self._must("set", "-g", DOCKED, self._docking(handle, pane, holder))
         self._must("select-window", "-t", self._cockpit())
         self._leave_scrolling(pane)
         if typing:
@@ -912,9 +951,8 @@ class TmuxEngine:
         if self._option(ABOVE):
             self._must(*self._no_question())
         _, pane, holder, key = parts
-        if self.tmux("swap-pane", "-d", "-s", holder, "-t", pane).returncode == 0:
-            self.tmux("kill-pane", "-t", holder)
-        elif self.tmux("display-message", "-p", "-t", pane, "#{pane_id}").returncode == 0:
+        self.tmux("swap-pane", "-d", "-s", holder, "-t", pane, ";", "set", "-gu", DOCKED, ";", "kill-pane", "-t", holder)
+        if self._option(DOCKED) and self.tmux("display-message", "-p", "-t", pane, "#{pane_id}").returncode == 0:
             moved = self._window_id(self._must("break-pane", "-d", "-s", pane, "-P", "-F", "#{window_id}"))
             self._must("set", "-ag", "@panes", f" {pane}={moved}")
             if KEY.fullmatch(key):
@@ -992,20 +1030,20 @@ class TmuxEngine:
         return parts[1] if len(parts) == 4 and parts[0] == handle else f"{handle}.0"
 
     def _rows(self) -> list[Window]:
-        said = self.tmux("list-windows", "-t", f"={SESSION}", "-F", WINDOW_FIELDS)
+        said = self.tmux("list-windows", "-t", f"={SESSION}", "-F", WINDOW_FIELDS, ";", "display-message", "-p", "-t", f"={SESSION}:", IN_COCKPIT, ";", "list-panes", "-s", "-t", f"={SESSION}", "-F", STATES)
         if said.returncode != 0:
             raise EngineError(f"tmux list-windows failed: {said.stderr.strip() or said.stdout.strip()}")
-        rows = [ROW.fullmatch(line) for line in said.stdout.splitlines()]
+        lines = said.stdout.splitlines()
+        rows = [ROW.fullmatch(line) for line in lines]
         found = [
             Window(Handle(row[1]), row[7], row[2] == "1", _number(row[3]), _number(row[4]), row[5], _number(row[6]) if row[2] == "0" else None)
             for row in rows if row
         ]
-        docked = self._option(DOCKED).split()
-        if len(docked) != 4:
+        docked = _in_cockpit(lines)
+        if not docked:
             return found
-        state = self.tmux("display-message", "-p", "-t", docked[1], PANE_FIELDS + "\t#{pane_pid}")
-        values = state.stdout.rstrip("\n").split("\t")
-        dead, code, signal, pid = values if state.returncode == 0 and len(values) == 4 else ("1", "", "", "")
+        states = {pane: values for pane, *values in (line.split("\t") for line in lines if line.startswith("%"))}
+        dead, code, signal, pid = states.get(docked[1], ("1", "", "", ""))
         return [
             replace(window, ended=dead == "1", exit_code=_number(code), signal=_number(signal), pane_pid=_number(pid) if dead == "0" else None)
             if window.handle == docked[0] else window for window in found
@@ -1022,11 +1060,12 @@ class TmuxEngine:
         self._seen = len(ended)
 
     def panes(self) -> list[Pane]:
-        docked, home = self._docked_pane(), self.docked()
+        first, *lines = self._must("display-message", "-p", "-t", f"={SESSION}:", IN_COCKPIT, ";", "list-panes", "-a", "-F", PANES).splitlines()
+        docked = _in_cockpit([first])
         found = []
-        for line in self._must("list-panes", "-a", "-F", PANES).splitlines():
+        for line in lines:
             pane, window, mark, dead, pid = line.split("\t")
-            found.append(Pane(pane, home if home and pane == docked else Handle(window), None if dead == "1" else _number(pid), mark))
+            found.append(Pane(pane, Handle(docked[0]) if docked and pane == docked[1] else Handle(window), None if dead == "1" else _number(pid), mark))
         return found
 
     def screen(self, pane: str) -> str:
@@ -1067,8 +1106,8 @@ class TmuxEngine:
     def type_text(self, pane: str, text: str) -> None:
         self._must("send-keys", "-l", "-t", pane, "--", _one_word(text))
 
-    def press_enter(self, pane: str) -> None:
-        self._must("send-keys", "-t", pane, "Enter")
+    def press_enter(self, pane: str) -> bool:
+        return self._if_unseen(pane, f"send-keys -t {pane} Enter")
 
     def _own_folder(self) -> None:
         for place in beside.steps(self.folder.parent):
