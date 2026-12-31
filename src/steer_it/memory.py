@@ -1,13 +1,14 @@
 import json
 import sqlite3
 import sys
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from steer_it import facts, memory_door, memory_entries, memory_place, memory_sources, resolver
+from steer_it import facts, memory_door, memory_entries, memory_index, memory_place, memory_sources, resolver
 from steer_it.memory_entries import ENTRIES
+from steer_it.memory_index import CODE, phrase, storable
 from steer_it.memory_sources import COMMITS, GOALS, LESSONS, NOTES, RECORDS, Item, NotThere, Passage
 from steer_it.session import SourceError
 
@@ -20,6 +21,7 @@ CLOSED = "Codex and Copilot never get them"
 NOT_ASKED = f"{memory_sources.PERSONAL}. When the person asks for them, add --private"
 SMALL = frozenset("a an and are as at be been but by can did do does for from had has have how i if in into is it its of on or our should so that the their them then there these they this to was we were what when where which who why will with would you".split())
 TITLE_WEIGHT = 2.0
+EXCERPT, MOST_LINES, CODE_EVERY = 400, 6, 3
 
 
 @dataclass
@@ -63,14 +65,22 @@ class _Hit:
         title = {"title": item.title} if item.title else {}
         missing = {"words_missing": list(self.missing)} if self.missing else {}
         more = {name: value for name, value in item.more.items() if name != passage.kind}
-        return {"source": item.source, "id": item.id, "kind": passage.kind, "date": passage.date, "writer": passage.writer, **title, **more, **passage.more, "text": passage.text or item.title, **missing}
+        origin = {} if item.source == CODE else {"date": passage.date, "writer": passage.writer}
+        return {"source": item.source, "id": item.id, "kind": passage.kind, **origin, **title, **more, **passage.more, "text": passage.text or item.title, **missing}
 
 
-def ask(words: list[str], file: str | None = None, all_projects: bool = False, private: bool = False, most: int = MOST) -> int:
+def ask(words: list[str], file: str | None = None, all_projects: bool = False, private: bool = False, most: int = MOST, code: bool = False) -> int:
     try:
         wanted = _wanted(words)
-        read = _read(file, all_projects, private)
-        hits = _ranked(read.items, wanted)
+        read = _Read()
+        if code and (file is not None or private):
+            raise SourceError("--code searches only the code, so it goes with neither --file nor --private")
+        refused = facts._codex_or_copilot() is not None
+        wide = not refused and bool(read.reached(CODE if code else RECORDS, memory_sources.in_workspace_folder))
+        in_code = _code(read, wanted, refused, wide or all_projects and not refused)
+        if not code:
+            _read(read, file, all_projects, private, refused, wide)
+        hits = _joined(_ranked(read.items, wanted), in_code)
     except SourceError as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
@@ -88,21 +98,18 @@ def _wanted(words: list[str]) -> list[str]:
     return wanted
 
 
-def _read(file: str | None, every: bool, private: bool) -> _Read:
-    read = _Read()
-    refused = facts._codex_or_copilot() is not None
+def _read(read: _Read, file: str | None, every: bool, private: bool, refused: bool, wide: bool) -> None:
     closed = CLOSED if refused else "" if private else NOT_ASKED
     for store in facts.NOT_PRIVATE if closed else facts.MOST:
         read.take(NOTES, lambda store=store: _notes(read, store))
     if closed:
-        read.left_out = {"private notes": closed, LESSONS: closed}
+        read.left_out |= {"private notes": closed, LESSONS: closed}
     else:
         read.take(LESSONS, memory_sources.open_lessons)
     held = {}
     if refused:
         read.left_out |= {GOALS: CLOSED} | {"records of other projects": CLOSED}
-    wide = not refused and read.reached(RECORDS, memory_sources.in_workspace_folder)
-    _entries(read, refused, not refused and bool(wide or every))
+    _entries(read, refused, not refused and (wide or every))
     asked = read.reached(RECORDS, memory_sources.of_workspace if wide else memory_sources.of_folder) or []
     if every and asked and not refused and not wide and (others := memory_sources.with_another_tracker(asked)):
         read.left_out["records of projects with another tracker"] = f"{', '.join(others)}. Ask in the folder of the workspace to search them"
@@ -132,18 +139,77 @@ def _read(file: str | None, every: bool, private: bool) -> _Read:
         read.take(GOALS, goals)
     if file is not None:
         read.take(COMMITS, lambda: memory_sources.commits(file))
-    return read
 
 
-def _entries(read: _Read, refused: bool, every: bool) -> None:
-    folders = [Path.cwd()]
+def _code(read: _Read, wanted: list[str], refused: bool, every: bool) -> list[_Hit]:
+    hits, seen, left_out, not_read = [], set(), 0, 0
+
+    def ask_one(folder: Path) -> int:
+        nonlocal left_out, not_read
+        try:
+            project = memory_place.of(folder)
+        except NotThere:
+            if every:
+                return 0
+            raise
+        if project.key in seen:
+            return 0
+        seen.add(project.key)
+        answer = memory_index.ask(project, wanted, refused)
+        left_out += answer.left_out
+        not_read += answer.not_read
+        if answer.unsure:
+            read.fail(CODE, f"{project.name}: {answer.unsure}")
+        hits.extend((one, project.name if every else "") for one in answer.hits)
+        return answer.files
+
+    for folder in _folders(read, CODE, every):
+        if (files := read.reached(CODE, lambda folder=folder: ask_one(folder), f"{folder.name}: " if every else "")) is not None:
+            read.searched[CODE] = read.searched.get(CODE, 0) + files
+    if left_out:
+        read.left_out[CODE] = f"{left_out} lines and passages that can hold something private. Open the file to see them"
+    if not_read:
+        read.fail(CODE, f"{not_read} files, because the index takes at most {memory_index.MOST_FILES} files of one project")
+    return [_code_hit(one, project) for one, project in sorted(hits, key=lambda hit: hit[0].rank)]
+
+
+def _code_hit(found: memory_index.Found, project: str) -> _Hit:
+    text = _excerpt(found)
+    item = Item(CODE, f"{found.path}:{found.first}-{found.last}", (Passage(found.kind, "", "", text),), found.name, {"project": project} if project else {})
+    return _Hit(item, item.passages[0], found.missing, True)
+
+
+def _excerpt(found: memory_index.Found) -> str:
+    lines = {number: line for number, line in enumerate(found.text.split("\n"), found.first) if line}
+    plain = dict(zip(range(found.first, found.last + 1), found.plain.split("\n")))
+    marked = {number: len({word.partition(memory_index.END)[0].lower() for word in line.split(memory_index.BEGIN)[1:]}) for number, line in lines.items()}
+    first = [number for number in lines if not plain[number].lstrip().startswith("@")][:1]
+    shown, room = [], EXCERPT
+    for number in dict.fromkeys([*first, *sorted((number for number in marked if marked[number]), key=lambda number: -marked[number])]):
+        room -= len(plain[number])
+        if len(shown) == MOST_LINES or room < 0 and shown:
+            break
+        shown.append(number)
+    return "\n".join(f"{number}: {plain[number][:EXCERPT]}" for number in sorted(shown))
+
+
+def _joined(others: list[_Hit], in_code: list[_Hit]) -> list[_Hit]:
+    placed = [(place, hit) for place, hit in enumerate(others)] + [(CODE_EVERY * place + CODE_EVERY - 1.5, hit) for place, hit in enumerate(in_code)]
+    return [hit for _, hit in sorted(placed, key=lambda one: one[0])]
+
+
+def _folders(read: _Read, source: str, every: bool) -> list[Path]:
     if every:
         try:
-            folders = [folder for folder in memory_sources._workspace_folders() if folder.is_dir()]
+            return [folder for folder in memory_sources._workspace_folders() if folder.is_dir()]
         except resolver.NoWorkspace, resolver.OldWorkspace:
             pass
         except SourceError as error:
-            read.fail(ENTRIES, f"only this project, {error}")
+            read.fail(source, f"only this project, {error}")
+    return [Path.cwd()]
+
+
+def _entries(read: _Read, refused: bool, every: bool) -> None:
     waiting, seen = 0, set()
 
     def entries(folder: Path) -> list[Item]:
@@ -165,7 +231,7 @@ def _entries(read: _Read, refused: bool, every: bool) -> None:
             read.fail(ENTRIES, f"{project.name}: {', '.join(held.failing)} left out, because the text holds {memory_door.DENIED}. steer memory check takes it out of the project memory")
         return held.items
 
-    for folder in folders:
+    for folder in _folders(read, ENTRIES, every):
         read.take(ENTRIES, lambda folder=folder: entries(folder), f"{folder.name}: " if every else "")
     if waiting:
         read.left_out["waiting notes"] = f"{waiting}. Only the person can read them, with steer memory release"
@@ -180,30 +246,22 @@ def _notes(read: _Read, store: str) -> list[Item]:
 
 
 def _ranked(items: list[Item], wanted: list[str]) -> list[_Hit]:
-    rows = [(number, place, _storable(f"{item.id} {item.title}"), _storable(passage.text)) for number, item in enumerate(items) for place, passage in enumerate(item.passages)]
+    rows = [(number, place, storable(f"{item.id} {item.title}"), storable(passage.text)) for number, item in enumerate(items) for place, passage in enumerate(item.passages)]
     linked = {item.more.get("record") for item in items if item.source == COMMITS}
     try:
         with closing(sqlite3.connect(":memory:")) as base:
             base.execute("PRAGMA temp_store = MEMORY")
             base.execute("CREATE VIRTUAL TABLE passages USING fts5(item UNINDEXED, place UNINDEXED, title, text, tokenize = 'porter unicode61')")
             base.executemany("INSERT INTO passages VALUES (?, ?, ?, ?)", rows)
-            holding = {word: {number for (number,) in base.execute("SELECT DISTINCT item FROM passages WHERE passages MATCH ?", (_phrase([word]),))} for word in wanted}
+            holding = {word: {number for (number,) in base.execute("SELECT DISTINCT item FROM passages WHERE passages MATCH ?", (phrase([word]),))} for word in wanted}
             best: dict[int, tuple[int, bool]] = {}
             for joint in (" AND ", " OR "):
-                for number, place in base.execute("SELECT item, place FROM passages WHERE passages MATCH ? ORDER BY bm25(passages, 0, 0, ?, 1.0), item, place", (_phrase(wanted, joint), TITLE_WEIGHT)):
+                for number, place in base.execute("SELECT item, place FROM passages WHERE passages MATCH ? ORDER BY bm25(passages, 0, 0, ?, 1.0), item, place", (phrase(wanted, joint), TITLE_WEIGHT)):
                     best.setdefault(number, (place, joint == " OR "))
     except sqlite3.Error:
         raise SourceError("the text search of SQLite does not run in this Python") from None
     hits = [_Hit(items[number], items[number].passages[place], tuple(word for word in wanted if number not in holding[word]), spread) for number, (place, spread) in best.items()]
     return sorted(hits, key=lambda hit: (bool(hit.missing), hit.item.source != RECORDS or hit.item.id not in linked, hit.spread))
-
-
-def _phrase(words: Iterable[str], joint: str = " OR ") -> str:
-    return joint.join('"' + _storable(word).replace('"', '""') + '"' for word in words)
-
-
-def _storable(text: str) -> str:
-    return text.encode(errors="replace").decode()
 
 
 def _head(wanted: list[str], hits: list[_Hit], read: _Read) -> dict[str, object]:

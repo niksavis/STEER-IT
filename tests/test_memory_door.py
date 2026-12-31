@@ -159,6 +159,24 @@ class WhatTheProjectKnows(unittest.TestCase):
             subprocess.run(["git", "-c", f"user.name={name}", "-c", f"user.email={mail}", "commit", "-q", "--allow-empty", "-m", "plant"], cwd=self.top, env=OWN_GIT, check=True)
         self.assertFalse({name for name in memory_door.known(self.top).authors if "git" in name.lower() or "bot" in name})
 
+    def test_a_pattern_that_is_skipped_could_not_fit(self):
+        examples = json.loads(Path(__file__).with_name("memory_examples.json").read_text())
+        given = [text for held in (REFUSED, DOUBTED) for texts in held.values() for text in texts]
+        given += [*FREE, *(each["text"] for listed in examples.values() for each in listed), "abcdefab-abcd-abcd-abcd-abcdefabcdef", "ab:cd:ef:ab:cd:ef", "fe::ab", "plum AT orchard DOT se"]
+        for name, sparing in vars(memory_door).items():
+            for text in given if isinstance(sparing, memory_door.Sparing) else ():
+                with self.subTest(name, text=text):
+                    self.assertEqual([found.span() for found in sparing.finditer(text)], [found.span() for found in sparing.pattern.finditer(text)])
+
+    def test_a_text_that_passed_names_each_known_word_that_it_needs(self):
+        noted = memory_door.noted(KNOWN)
+        self.assertEqual(judge("The Orchard writer is at https://github.com/fruit/orchard/issues/4", noted), judge("The Orchard writer is at https://github.com/fruit/orchard/issues/4", KNOWN))
+        self.assertLessEqual({"word orchard", "host github.com", "link https://github.com/fruit/orchard/issues/4"}, noted.used)
+        self.assertFalse(KNOWN.lacks(noted.used))
+        for less in ({"words": KNOWN.words - {"orchard"}}, {"hosts": frozenset()}, {"links": ()}):
+            with self.subTest(less):
+                self.assertTrue(dataclasses.replace(KNOWN, **less).lacks(noted.used))
+
     def test_the_id_of_a_commit_of_the_project_is_no_random_word(self):
         self.commit(guide="the commit is open")
         known, own = memory_door.known(self.top), subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.top, env=OWN_GIT, text=True).strip()

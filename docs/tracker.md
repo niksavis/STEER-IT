@@ -18,7 +18,7 @@ Codex and Copilot sessions in a project cannot see the files of the workspace. T
 | --- | --- |
 | `steer ledger ready` | lists the records that can start now |
 | `steer ledger show ID` | prints one record with its comments |
-| `steer memory ask WORDS` | searches the project memory, records, notes, lessons and goals and prints one JSON answer |
+| `steer memory ask WORDS` | searches the code, the project memory, records, notes, lessons and goals and prints one JSON answer |
 | `steer ledger start --title TEXT --why TEXT --check TEXT` | makes one task and claims it |
 | `steer ledger finish ID --result TEXT -- COMMAND` | keeps the check that passed and closes the task |
 | `steer ledger comment ID --text TEXT` | adds a comment |
