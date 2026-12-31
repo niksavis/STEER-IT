@@ -236,6 +236,7 @@ class Settings(NewKeys):
             ('[keys]\ncockpitt = ["Alt+Q"]\n', "[keys] has no setting 'cockpitt'"),
             ("keys = 3\n", "keys is 3"),
             ("[keys\n", "cannot read"),
+            (f"x = {'[' * 3000}\n", "cannot read"),
         ):
             with self.subTest(text):
                 self._sets(text)

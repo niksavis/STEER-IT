@@ -106,7 +106,7 @@ Four actions work from each tab, also from the tab of the cockpit. Each has a ke
 - A key for the cockpit that you hold down acts once. The keys for the tabs and for the waiting session repeat while you hold them.
 - The keys with `Alt` work only in a cockpit with tabs. In `steer --plain`, only `F6` works.
 - In a terminal tab with zsh, `Alt+H` no longer opens the help of zsh. Set another key when you use that help.
-- A terminal sends a key with `Alt` as `Esc` and the letter. STEER-IT tells the two apart by the time between them. Over a slow connection, such as `ssh`, an `Esc` and an `h`, `i`, `j` or `k` that you press right after it can arrive together. STEER-IT then takes them as the key with `Alt` and changes the tab. The text that you typed stays in the session. The program does not get that `Esc` and that letter. When this happens to you, turn off the keys with a letter, as shown below.
+- A terminal sends a key with `Alt` as `Esc` and the letter. STEER-IT tells the two apart by the time between them. Over a slow connection, such as `ssh`, an `Esc` and an `h`, `i`, `j` or `k` that you press right after it can arrive together. The same can happen for at most 5 seconds after the start, and possibly after a change of the window size or of the colour theme, when your terminal does not answer every question that tmux asks it: two keys less than half a second apart then count as together. STEER-IT then takes them as the key with `Alt` and changes the tab. The text in the input line stays. The program gets neither the `Esc` nor the letter. When this happens to you, turn off the keys with a letter, as shown below.
 
 To change the keys, add a table to `~/.config/steer-it/config.toml`. An action that you leave out keeps its keys:
 

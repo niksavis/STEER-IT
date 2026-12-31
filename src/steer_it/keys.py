@@ -55,7 +55,7 @@ def _read(path: str, stamp: tuple[int, ...]) -> Keys:
         return Keys()
     try:
         found = consent.found(TABLE)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         return Keys(wrong=(f"cannot read {path}: {error}. The keys stay as they are without it",))
     return Keys() if found is None else _checked(path, found)
 
