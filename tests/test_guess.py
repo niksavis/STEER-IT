@@ -48,16 +48,20 @@ class TwoWords(unittest.TestCase):
             ("a permission prompt", session("fig", Group.WAITING, text="permission prompt"), {}),
             ("a permission prompt below a question", session("fig", Group.WAITING, text=REAL), {}),
             ("an open question box", session("fig", Group.WAITING, text="input needed"), {}),
-            ("a permission prompt after a steer ask", session("fig", Group.WAITING, text="permission prompt"), {guess.USES_ASK: True}),
+            ("a permission prompt after a steer ask", session("fig", Group.WAITING, text="permission prompt"), {guess.HAS_TASK: True}),
         ):
             with self.subTest(case=case):
                 view = seen(View(), [one], told)
                 self.assertEqual((words_of(view), signs.words(view)), (["asks you"], "fig asks you"))
                 self.assertEqual(guess.word(one, told), "asks you")
 
-    def test_a_conversation_that_used_steer_ask_is_not_guessed(self):
-        view = seen(View(), [claude_said(REAL)], {guess.USES_ASK: True})
-        self.assertEqual((words_of(view), signs.words(view)), (["idle"], signs.NOTHING))
+    def test_only_an_open_task_of_steer_ask_stops_the_guess_and_not_one_that_was_answered(self):
+        for open_task, words, called in ((True, "idle", ""), (False, "may ask", REAL)):
+            with self.subTest(open_task=open_task):
+                view = seen(View(), [claude_said(REAL, level_two=True)], {guess.HAS_TASK: open_task})
+                self.assertEqual((words_of(view), signs.words(view)), ([words], signs.NOTHING))
+                found = guess.whole(view.rows[0].session, view.rows[0].told)
+                self.assertEqual(found.question if found else "", called)
 
     def test_an_answer_without_a_question_in_the_part_that_is_read_is_no_guess(self):
         for case, one in (("no question", rests()), ("only the last line is read", claude_said(ABOVE_A_LIST))):
@@ -134,20 +138,23 @@ class ForAgents(Ask):
         rows = {row["name"]: (row["asks"], row["waits"]) for row in json.loads(self.listed(waiting, guessed, rests("lime"), as_json=True))["sessions"]}
         self.assertEqual(rows, {"plum": ("asks you", True), "fig": ("may ask", False), "lime": (None, False)})
 
-    def test_steer_needs_shows_an_open_task_of_a_session_and_guesses_no_more_after_it(self):
+    def test_steer_needs_shows_an_open_task_of_a_session_and_guesses_again_after_it(self):
         find, inside = self.agent("fig-1")
         with find, inside:
             self.run_ask("--question", "Which lane?", "--options", "north|south")
-        self.assertEqual(question.asked_before(), {"fig-1"})
+        self.assertEqual(question.with_a_task(), {"fig-1"})
         for busy in (False, True):
             one = replace(claude_said(JOKE), group=Group.WORKING) if busy else claude_said(JOKE)
             with self.subTest(busy=busy):
                 self.assertRegex(self.listed(one), r"^ASKS YOU\n[^\n]*fig")
         with mock.patch.object(question, "open_by", return_value={}):
             self.assertNotRegex(self.listed(claude_said(JOKE)), "ASKS YOU|MAY ASK")
+        person_box.close(person_box.every()[0], "not_needed", note="The lane is known")
+        self.assertEqual(question.with_a_task(), frozenset())
+        self.assertRegex(self.listed(claude_said(JOKE)), r"(?s)^No session is known[^\n]*\n\nMAY ASK[^\n]*\n[^\n]*fig")
 
-    def test_a_conversation_without_a_task_is_not_in_the_list_of_those_that_asked(self):
-        self.assertEqual((question.asked_before(), person_box.every()), (frozenset(), []))
+    def test_a_conversation_without_a_task_is_not_in_the_list_of_those_with_an_open_one(self):
+        self.assertEqual((question.with_a_task(), person_box.every()), (frozenset(), []))
 
 
 class StartText(unittest.TestCase):

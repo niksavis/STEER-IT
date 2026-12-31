@@ -1,7 +1,7 @@
 import unicodedata
-from itertools import groupby
+from itertools import accumulate, groupby
 
-from steer_it.cockpit import BOLD, Line, Row, clip, width_of
+from steer_it.cockpit import BOLD, THIN, Line, Row, clip, width_of
 
 FRAME, RULE, HOUR, HALF, USED = "38;5;67", "38;5;238", "38;5;67", "38;5;60", "38;5;111"
 WHITE, TEXT, SOFT, DIM, IDLE = "38;5;255", "38;5;252", "38;5;248", "38;5;246", "38;5;245"
@@ -13,6 +13,8 @@ BLOCKS = " ▁▂▃▄▅▆▇█"
 ARMS = {"UP": "u", "DOWN": "d", "LEFT": "l", "RIGHT": "r", "VERTICAL": "ud", "HORIZONTAL": "lr"}
 SEGMENTS = {"0": "abcdef", "1": "bc", "2": "abged", "3": "abgcd", "4": "fgbc", "5": "afgcd", "6": "afgedc", "7": "abc", "8": "abcdefg", "9": "abcdfg"}
 ONE = ("..##..", ".###..", "..##..", "..##..", "..##..", "..##..", "..##..", ".####.")
+
+Piece = tuple[int, str | Line, str]
 
 
 def strong(style: str) -> str:
@@ -192,3 +194,22 @@ class Canvas:
             place = end
         spots = [tuple((starts[left], starts[min(right, self.columns)], value) for left, right, value in found[row]) for found in (self.keys, self.places)]
         return Line(text, "", tuple(marks), self.numbers[row], spots[0], spots[1])
+
+
+def laid(columns: int, pieces: list[Piece], row: int = 0, style: str = "") -> Line:
+    text, marks = "", []
+    ends = list(accumulate((at for at, _, _ in reversed(pieces[1:])), min, initial=columns))[::-1]
+    for (at, piece, colour), end in zip(pieces, ends, strict=False):
+        room = end - at
+        if room <= 0:
+            continue
+        words = piece if isinstance(piece, str) else piece.text
+        words = words[:room] if words[:1] == THIN and not words.strip(THIN) else clip(words, room)
+        text += " " * (at - width_of(text))
+        start = len(text)
+        text += words
+        if isinstance(piece, Line):
+            marks += [(start + first, min(start + last, len(text)), inner) for first, last, inner in piece.marks if start + first < len(text)]
+        elif colour and words:
+            marks.append((start, len(text), colour))
+    return Line(text, style, tuple(marks), row)

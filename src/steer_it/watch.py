@@ -19,9 +19,9 @@ from typing import Protocol
 
 from steer_it import above as above_page, asked, cells, claude, cockpit, cockpit_act, cockpit_load, cockpit_state, cockpit_turn, codex, consent, copilot, engine, exchange_notice, goal, goal_form, goal_page, goal_propose, goal_yes, goals as goal_records, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, person_box, person_page, privacy, progress, prompts, resolver, room_notice, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, version, version_notice, visibility
 from steer_it.cockpit_rules import Place
-from steer_it.guess import USES_ASK
+from steer_it.guess import HAS_TASK
 from steer_it.needs import collect, visible
-from steer_it.question import asked_before, open_by, stamp
+from steer_it.question import with_a_task, open_by, stamp
 from steer_it.session import COULD_NOT_START, NAME, NOT_ON_PATH, Group, Session, SourceError, installed_program, not_started
 from steer_it.start_steps import RECORD_PREFIX
 from steer_it.state import as_saved, folder_stamps, stamps, still_open
@@ -446,7 +446,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     if mouse.is_event(key):
                         kind, value = mice.act(key, lines, time.monotonic()) or ("", "")
                         if kind == "wheel":
-                            tasks.wheel(int(value))
+                            above.wheel(int(value))
                         elif kind == "key" and value in person_page.CHOICES:
                             above.answer(int(value), view)
                         continue
@@ -624,6 +624,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     key = "\r"
                 if not goals.open and _opens(key, view):
                     if chosen := view.selected():
+                        above.opens(chosen.key, view.details and not view.changes)
                         starter.take(_open(opener, chosen.session, before, mice.mode()))
                         _draw(drawn, [])
                         size, collected_at = None, None
@@ -1613,7 +1614,7 @@ class Known:
         self.told: dict[tuple[str, str], dict] = {}
         self.asked_stamp: tuple[tuple[str, int], ...] | None = None
         self.asked: dict[str, tuple[str, float | None]] = {}
-        self.asked_before: frozenset[str] = frozenset()
+        self.with_a_task: frozenset[str] = frozenset()
 
     def read(self, sessions: list[Session], again: bool = False) -> needs.Context:
         self.goals.refresh()
@@ -1628,7 +1629,7 @@ class Known:
             self.stamps, self.saved = now, as_saved()
         self.told = still_open(self.saved)
         if (changed := stamp()) != self.asked_stamp:
-            self.asked_stamp, self.asked, self.asked_before = changed, open_by(), asked_before()
+            self.asked_stamp, self.asked, self.with_a_task = changed, open_by(), with_a_task()
         self.claims.live = {name for one in sessions if one.group is not Group.STOPPED for name in (one.name, one.id) if name}
         self.claims.refresh()
         if self.claims.records is not None and led is not None:
@@ -1645,7 +1646,7 @@ class Known:
         waits_for_goals = self.goals_unread and told["role"] == needs.ORCHESTRATOR
         question, at = self.asked.get(session.id, ("", None))
         saved = {"question": question, "asked_at": at, "open": True} if question else {"question": needs.question_of(session, found), "asked_at": needs.asked_at(session, found.told, time.time())}
-        return {**told, **saved, USES_ASK: session.id in self.asked_before, "now": needs.now_of(session, found), "now_at": needs.told_at(session, found), "task": self._task(session, found, told["task"], waits_for_goals)}
+        return {**told, **saved, HAS_TASK: session.id in self.with_a_task, "now": needs.now_of(session, found), "now_at": needs.told_at(session, found), "task": self._task(session, found, told["task"], waits_for_goals)}
 
     def _task(self, session: Session, found: needs.Context, task: str | None, waits_for_goals: bool) -> str | None:
         if self.claims.undated():

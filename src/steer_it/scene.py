@@ -2,11 +2,10 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from itertools import accumulate
 
 from steer_it import attention, away, board, cockpit, frames, listing, live, lower, packing, signs, spotlight, stage, team
 from steer_it.cockpit import ASKED, BOLD, GREY, GUESSED, SELECTED_LINE, STATES, Line, Screen, View, asked, clip, width_of
-from steer_it.frames import HOT
+from steer_it.frames import HOT, Piece, laid
 from steer_it.guess import MAY_ASK
 from steer_it.mouse import letter_at
 from steer_it.needs import visible
@@ -16,7 +15,6 @@ CALL, CALL_EDGE, FAINT, STRONG = "1;38;5;209", "38;5;209", "38;5;238", "1;39"
 LEAST, LOWEST, BOXES = 4, 8, 6
 LEAST_WORDS = 30
 
-Piece = tuple[int, str | Line, str]
 
 
 @dataclass(frozen=True)
@@ -271,25 +269,6 @@ def _noted(notes: list[str], columns: int, rows: int, failed: bool, bottom: list
     more = f"  (+{len(notes) - 1} more: [?])" if len(notes) > 1 else ""
     text = clip(f" {clip(visible(notes[0]), columns - len(more) - 2)}{more}", columns)
     return [Line(text, GREY, keys=((len(text) - 4, len(text) - 1, "?"),) if text.endswith("[?])") else ()), *bottom]
-
-
-def laid(columns: int, pieces: list[Piece], row: int = 0, style: str = "") -> Line:
-    text, marks = "", []
-    ends = list(accumulate((at for at, _, _ in reversed(pieces[1:])), min, initial=columns))[::-1]
-    for (at, piece, colour), end in zip(pieces, ends, strict=False):
-        room = end - at
-        if room <= 0:
-            continue
-        words = piece if isinstance(piece, str) else piece.text
-        words = words[:room] if words[:1] == cockpit.THIN and not words.strip(cockpit.THIN) else clip(words, room)
-        text += " " * (at - width_of(text))
-        start = len(text)
-        text += words
-        if isinstance(piece, Line):
-            marks += [(start + first, min(start + last, len(text)), inner) for first, last, inner in piece.marks if start + first < len(text)]
-        elif colour and words:
-            marks.append((start, len(text), colour))
-    return Line(text, style, tuple(marks), row)
 
 
 def _corner(view: View, now: float, columns: int) -> list[tuple[str, str]]:

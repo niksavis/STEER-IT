@@ -11,7 +11,7 @@ from pathlib import Path
 
 from steer_it import ask_box, consent, facts, herdr, lifecycle, memory_place, person_answer, person_box, repository, tracker, wall
 from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, WrongUse, not_started, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder, tokens
-from steer_it.transcript import TAIL_BYTES, newest_records, part, shown_line, time_of
+from steer_it.transcript import TAIL_BYTES, Answer, asked_as, ends_with_a_question, newest_records, part, shown_line, time_of
 
 LOCKS = Path("/proc/locks")
 SANDBOX = "workspace-write"
@@ -335,7 +335,7 @@ def _session(home: Path, thread: str, process: int) -> Session | None:
     if name == thread and isinstance(nickname, str) and nickname:
         name = nickname
     kind, parent = _kind(home, start)
-    return Session(group, "codex", name, Path(place).name, text, since, id=thread, place=place, kind=kind, parent=parent, active=active)
+    return Session(group, "codex", name, Path(place).name, text, since, id=thread, place=place, kind=kind, parent=parent, active=active, answer=_asked(path, text) if path and group is Group.IDLE and ends_with_a_question(text) else None)
 
 
 def _kind(home: Path, start: dict) -> tuple[Kind, str]:
@@ -367,6 +367,11 @@ def _state(path: Path) -> tuple[Group, str, float | None, float | None]:
             return Group.UNKNOWN, "", time_of(record), active
     unused = path.stat().st_size <= TAIL_BYTES
     return Group.IDLE if unused else Group.UNKNOWN, "", None, active
+
+
+def _asked(path: Path, said: str) -> Answer | None:
+    ended = (event for record in newest_records(path) if record.get("type") == "event_msg" and (event := part(record, "payload")).get("type") in ("task_complete", "turn_aborted"))
+    return asked_as(said, next(ended, {}).get("last_agent_message"))
 
 
 def _thread(name: str) -> str:

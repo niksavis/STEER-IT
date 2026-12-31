@@ -14,7 +14,7 @@ OPTIONS = ("Keep both names for a month", "Rename all files now", "Do nothing")
 TYPED = 'cat -v > "$1/$0"'
 
 
-class Stands(Hosting):
+class Tabs(Hosting):
     def setUp(self):
         super().setUp()
         saved = {name: value for name, value in os.environ.items() if name not in goal_yes.MARKERS} | {"XDG_STATE_HOME": str(self.root / "state")}
@@ -49,6 +49,13 @@ class Stands(Hosting):
     def where(self) -> tuple[bool, str]:
         return self.hosting.shown() is None, self._engine("display-message", "-p", "-t", "=steer-it:", "#{pane_id}")
 
+    def goes(self, *names: str) -> None:
+        for name in names:
+            self.hosting.show(self.tabs[name])
+            self.look()
+
+
+class Stands(Tabs):
     def test_the_whole_question_stands_above_the_session_each_time_its_tab_opens(self):
         self.asks()
         pane = self._engine("display-message", "-p", "-t", self.tabs["atlas"], "#{pane_id}")
@@ -381,11 +388,6 @@ class Stands(Hosting):
         self.assertIn("option 1 | To take it over", shown)
         self.tasks.leave()
         self.assertIsNone(self.above.just_answered())
-
-    def goes(self, *names: str) -> None:
-        for name in names:
-            self.hosting.show(self.tabs[name])
-            self.look()
 
     def low(self, rows: int) -> None:
         self.assertEqual(self._outer("resize-window", "-t", "outer", "-x", "100", "-y", str(rows)).returncode, 0)

@@ -1,8 +1,8 @@
 from steer_it.session import Group, Session, visible
-from steer_it.transcript import ends_with_a_question
+from steer_it.transcript import Answer, ends_with_a_question
 
 ASKS_YOU, MAY_ASK = "asks you", "may ask"
-LOOKED, USES_ASK = "looked", "uses_ask"
+LOOKED, HAS_TASK = "looked", "has_task"
 
 
 def waits(session: Session, told: dict) -> bool:
@@ -24,8 +24,18 @@ def in_text(session: Session, told: dict) -> str:
     return said if ends_with_a_question(said) else ""
 
 
+def stands(session: Session, told: dict) -> str:
+    return "" if told.get(HAS_TASK) else in_text(session, told)
+
+
+def whole(session: Session, told: dict) -> Answer | None:
+    if not stands(session, told):
+        return None
+    return session.answer or (Answer(session.question, question=session.question) if session.question else None)
+
+
 def may_ask(session: Session, told: dict) -> str:
-    return "" if told.get(LOOKED) or told.get(USES_ASK) else in_text(session, told)
+    return "" if told.get(LOOKED) else stands(session, told)
 
 
 def word(session: Session, told: dict) -> str | None:

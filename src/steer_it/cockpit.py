@@ -481,7 +481,7 @@ def answer_not_read(row: Row) -> bool:
 
 def _is_read(row: Row) -> bool:
     said = visible(row.session.text)
-    return is_classed(said) or bool(said.strip()) and bool(row.told.get(guess.USES_ASK) or guess.in_text(row.session, row.told))
+    return is_classed(said) or bool(said.strip()) and bool(row.told.get(guess.HAS_TASK) or guess.in_text(row.session, row.told))
 
 
 def works_on(row: Row) -> bool:

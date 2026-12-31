@@ -32,7 +32,7 @@ Use `steer` or `steer-it` for the cockpit and `steer-it-gate` for the gate. [Nam
 
   With `NO_COLOR` the signs stay, and the timeline shows a wait as `!!!` and a guess as `???`.
 - **A session that may ask you** shows `? may ask` when its last answer ended with a question. For a Claude Code session, after your yes to the second level of the activity question, the question stays open until your next prompt to that session. For every other session the sign shows only while the session is idle and its last answer ends with the question. When STEER-IT reads no answer, the text of `steer state set --now` counts in its place. In a Claude Code session with your yes, a turn that another session, a schedule, a hook or a notification starts does not close it: the session shows that it works, and after that turn the sign comes back. A text that STEER-IT types into the session itself does not close it either: an order of `steer send`, a ping of `steer keepalive` and the wake of the Overseer. STEER-IT knows these texts by their words, so an order that you paste counts as one too, also with words of yours below it. When STEER-IT cannot tell who sent a prompt, it takes the prompt as yours and closes the question. A cockpit that you start again reads only the last 1 MB of a session file: when the session wrote more than that after its question, the question no longer shows. For a question that the session saved with `steer state set`, it reads back to the time of that question, to find out if you typed a message since then.
-- **The selected session** has its details below: its task, its last answer or step, and when it worked. The usage of each tool stands beside or below them.
+- **The selected session** has its details below: its task, its last answer or step, and when it worked. With `d`, a session that asked in its last answer shows [the whole question](guide.md#a-question-in-the-last-answer) there. The usage of each tool stands beside or below them.
 
 #### Asks you and may ask
 
@@ -45,7 +45,9 @@ STEER-IT uses two different words, because it knows one of them and guesses the 
 
 `may ask` stays until you looked at the session or the session works again. You looked at it when its tab of STEER-IT was in front, when you opened it from the cockpit, when it was open beside the list, or when you read its page in the cockpit. A new question shows again. A cockpit that you start again does not know what you looked at before.
 
-A Claude Code, Codex or Copilot session that used `steer ask` once in its conversation, also for a task with `--do`, gets no `may ask`. STEER-IT expects its next questions as tasks too. When it writes a question only in its answer, it looks idle. STEER-IT tells each session that it starts with a first message to use `steer ask` for a question to you.
+When you go to the tab of the session, the whole question [stands above it](guide.md#a-question-in-the-last-answer), with the text before it. It stays there after the sign went away, until the session works again or you press `Alt+0`.
+
+While a session has an open task of `steer ask`, also one with `--do`, only that task shows, and the session gets no `may ask`. After you answered it, a question in the text of the session shows `may ask` again. STEER-IT tells each session that it starts with a first message to use `steer ask` for a question to you.
 
 STEER-IT can miss a question in the text, for example when one more sentence stands behind it. A question that must reach you belongs in `steer ask`.
 

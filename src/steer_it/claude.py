@@ -236,8 +236,9 @@ def _with_question(entry: dict, session: Session) -> Session:
     if not consent.read_answers() or not entry.get("sessionId"):
         return session
     path = conversation(_config(), str(entry["sessionId"]))
-    question, at = OPEN.of(path, session.group is Group.IDLE) if path else ("", None)
-    return replace(session, question=question, question_at=at, question_read=path is not None)
+    idle = session.group is Group.IDLE
+    question, at = OPEN.of(path, idle) if path else ("", None)
+    return replace(session, answer=OPEN.whole(path, idle) if path else None, question=question, question_at=at, question_read=path is not None)
 
 
 def _build(entry: dict, group: Group, text: str, since: float | None, about: dict) -> Session:

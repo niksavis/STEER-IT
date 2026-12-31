@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from steer_it import brief, claude, codex, copilot, goal, half_way, present, privacy, question, resolver, state
-from steer_it.guess import ASKS_YOU, MAY_ASK, USES_ASK, waits, word
+from steer_it.guess import ASKS_YOU, HAS_TASK, MAY_ASK, waits, word
 from steer_it.masking import masked_lines
 from steer_it.session import Group, Session, SourceError, newest_first, visible
 
@@ -68,7 +68,7 @@ class Context:
     record: str | None = None
     worked: dict[str, float] = field(default_factory=dict)
     open_tasks: dict[str, tuple[str, float | None]] = field(default_factory=dict)
-    asked_before: frozenset[str] = frozenset()
+    with_a_task: frozenset[str] = frozenset()
 
 
 type Led = tuple[str | None, dict[str, str], list[str]]
@@ -83,12 +83,12 @@ def context(start: Path, sessions: list[Session] | None = None, led: Led | None 
 
 
 def _with_tasks(known: Context) -> Context:
-    return replace(known, open_tasks=question.open_by(moves=False), asked_before=question.asked_before())
+    return replace(known, open_tasks=question.open_by(moves=False), with_a_task=question.with_a_task())
 
 
 def _told(session: Session, known: Context) -> dict:
     asks = known.open_tasks.get(session.id) if session.id else None
-    return {"question": asks[0] if asks else question_of(session, known), "open": bool(asks), "now": now_of(session, known), USES_ASK: session.id in known.asked_before}
+    return {"question": asks[0] if asks else question_of(session, known), "open": bool(asks), "now": now_of(session, known), HAS_TASK: session.id in known.with_a_task}
 
 
 def unreported(sessions: list[Session], told: dict[tuple[str, str], dict]) -> bool:

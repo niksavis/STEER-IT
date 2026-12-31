@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from steer_it import own_text
-from steer_it.transcript import TAIL_BYTES, claude_folder, conversation, newest_records, part, shown_question, time_of
+from steer_it.transcript import TAIL_BYTES, Answer, asked_in, claude_folder, conversation, newest_records, part, time_of
 
 OTHERS = ("peer", "task-notification", "auto-continuation")
 NO_MESSAGE = ("<command-", "<local-command-", "<bash-", "[Request interrupted by user")
@@ -15,7 +15,9 @@ class _Read:
     until: int
     question: str = ""
     asked_at: float | None = None
+    asked: Answer | None = None
     last: str = ""
+    whole: Answer | None = None
     last_at: float | None = None
     typed_at: float | None = None
     searched: float | None = None
@@ -34,6 +36,12 @@ class OpenQuestions:
         except OSError:
             return "", None
         return (read.last, read.last_at) if idle and read.last else (read.question, read.asked_at)
+
+    def whole(self, path: Path, idle: bool) -> Answer | None:
+        read = self.reads.get(path)
+        if read is None or not idle:
+            return None
+        return read.whole if read.last else read.asked
 
     def standing(self, path: Path) -> str:
         try:
@@ -103,20 +111,21 @@ def _follow(read: _Read, record: dict) -> None:
         read.stands = False
         for block in blocks:
             if block.get("type") == "tool_use":
-                read.last, read.last_at = "", None
+                read.last, read.last_at, read.whole = "", None, None
             elif isinstance(block.get("text"), str) and block["text"].strip():
-                read.last, read.last_at = shown_question(block["text"]), time_of(record)
+                read.whole = asked_in(block["text"])
+                read.last, read.last_at = read.whole.line if read.whole else "", time_of(record)
         return
     queued = part(record, "attachment")
     if record.get("type") == "user" and any(block.get("type") == "tool_result" for block in blocks):
-        read.last, read.last_at = "", None
+        read.last, read.last_at, read.whole = "", None, None
     elif record.get("type") == "user" or (record.get("type") == "attachment" and queued.get("type") == "queued_command"):
         if _typed(record):
-            read.question, read.asked_at = "", None
+            read.question, read.asked_at, read.asked = "", None, None
             read.typed_at = max(time_of(record) or 0, read.typed_at or 0) or None
         elif read.last:
-            read.question, read.asked_at, read.stands = read.last, read.last_at, True
-        read.last, read.last_at = "", None
+            read.question, read.asked_at, read.asked, read.stands = read.last, read.last_at, read.whole, True
+        read.last, read.last_at, read.whole = "", None, None
 
 
 def _said(prompt: object) -> str:

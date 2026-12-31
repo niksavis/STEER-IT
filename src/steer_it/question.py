@@ -139,8 +139,8 @@ def open_by(moves: bool = True) -> dict[str, tuple[str, float | None]]:
     return {session: _oldest(each) for session, each in asked.items()}
 
 
-def asked_before() -> frozenset[str]:
-    return frozenset(conversation for name in {task.key for task in person_box.every()} for conversation in person_box.conversations(name))
+def with_a_task() -> frozenset[str]:
+    return frozenset(conversation for name in {task.key for task in person_box.every() if task.is_open} for conversation in person_box.conversations(name))
 
 
 def stamp() -> tuple[tuple[str, int], ...]:
