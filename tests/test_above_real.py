@@ -204,7 +204,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         time.sleep(person_page.SEEN_FOR + 0.2)
         self.press("M-1")
         begun = time.monotonic()
-        self.shows(self.sees("Delete the old backups?", "Delete all of them", "You answered atlas", without=("Which names do we use?",)))
+        self.shows(self.sees("Delete the old backups?", "Delete all of them", "Your answer to atlas is not sent yet", without=("Which names do we use?",)))
         self.assertLess(time.monotonic() - begun, engine.TOLD_FOR / 2)
         for _ in range(12):
             self.press("M-1")
@@ -219,7 +219,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
     def test_f_on_the_front_page_opens_the_question_of_the_box_right_after_an_answer_above_the_tab(self):
         self.in_the_tab()
         self.press("M-1")
-        self.sees("You answered atlas")
+        self.sees("Your answer to atlas is not sent yet")
         self.press("F12")
         self.sees(LIST, without=("atlas is at work",))
         self.ask(*STEER, "ask", "--json", "--question", "Delete the old backups?", "--options", "Delete all of them|Keep them", "--why", WHY)
@@ -230,7 +230,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
     def test_a_first_answer_can_be_taken_back_and_own_words_go_over_f8_after_the_tab_was_closed(self):
         self.in_the_tab()
         self.press("M-1")
-        self.sees("You answered atlas")
+        self.sees("Your answer to atlas is not sent yet")
         self.press("F8")
         self.shows(self.sees("Which names do we use?", OPTIONS[0], "[u] takes it back"))
         self.press("u")
@@ -637,7 +637,7 @@ exec {shutil.which("tmux", path=os.defpath)} "$@"
                 if name != "the session below the list":
                     self.press("F12")
                 self.sees(question, *OPTIONS, "atlas is at work", without=() if words == "atlas is at work" else (words,))
-                self.reads("\\x1bhi", "Escape", "h", "i")
+                self.reads("\\x1bon", "Escape", "o", "n")
                 self.press("F8", "Enter")
                 if form:
                     self.shows(self.sees(question, above.CLOSE_FIRST, "atlas is at work"))
@@ -725,7 +725,7 @@ exec {shutil.which("tmux", path=os.defpath)} "$@"
             time.sleep(above.LET_GO_FOR)
             self.press("M-1")
             self.until(lambda: len(self.given()) == 2, "the answer")
-            self.sees("You answered atlas", without=(question,))
+            self.sees("Your answer to atlas is not sent yet", without=(question,))
             self.takes_keys()
             self.press("Escape")
             self.until(lambda: "1" not in self.hosting.tmux("list-panes", "-a", "-F", "#{pane_in_mode}").stdout, "the end of the earlier output")

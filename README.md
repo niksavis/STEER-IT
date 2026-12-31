@@ -49,10 +49,11 @@ If the tab says `Workspace not trusted`, run `claude` in that folder once and ac
 | --- | --- |
 | `s` | Start a session |
 | `Tab` | Type into the selected session |
-| `F12` | Go back to the list, and from the list to the last tab |
+| `Alt+H` or `F12` | Go back to the list, and from the list to the last tab |
+| `Alt+K` `Alt+J` | Go to the previous or next tab |
 | `q` | Leave the cockpit. The sessions in the tabs keep running |
 
-`?` in the cockpit shows all keys.
+`?` in the cockpit shows all keys. You can [change the keys for the tabs](docs/guide.md#the-keys-for-the-tabs).
 
 **Before you start Codex or Copilot:** STEER-IT hides most of your home folder from them, but [some files stay open](docs/session-view.md#what-stays-open).
 

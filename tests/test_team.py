@@ -819,7 +819,7 @@ class Openings(unittest.TestCase):
         view = view_of(crowd(3, 1))
         for width in (72, 100, 120, 170):
             shown = "\n".join(line.text for line in openings.keys(view, "turn off", "let the mouse mark text", [], width).fill(width, 40))
-            for key in ("Space", "Tab", "F12", "x Del", "PgUp PgDn"):
+            for key in ("Space", "Tab", "Alt+I", "Alt+H", "Alt+K", "Alt+J", "x Del", "PgUp PgDn"):
                 self.assertEqual(len(re.findall(rf"(?m)(?:^|  ){re.escape(key)}  ", shown)), 1, (width, key))
 
 
@@ -880,9 +880,9 @@ class NextWait(unittest.TestCase):
     def test_f6_stays_out_of_the_bar_when_only_the_selected_session_waits(self):
         view = view_of(crowd(12, 1))
         view.choose(view.rows[0].number)
-        self.assertRegex(texts(drawn(view, 120, 30))[-1], r"\[(?:w|F6)\]")
+        self.assertRegex(texts(drawn(view, 120, 30))[-1], r"\[(?:w|F6|Alt\+I)\]")
         view.choose(view.urgent()[0].number)
-        self.assertNotRegex(texts(drawn(view, 120, 30))[-1], r"\[(?:w|F6)\]")
+        self.assertNotRegex(texts(drawn(view, 120, 30))[-1], r"\[(?:w|F6|Alt\+I)\]")
 
 
 
@@ -1040,7 +1040,7 @@ class Targets(unittest.TestCase):
                     view.choose(typed.number)
                     feed = feed_of(view)
                     top = tall - 1 - watch._share_of(view, feed, columns, tall)
-                    shown = texts(scene.draw(view, [], NOW, columns, top, cockpit.key_lines(watch.TYPING_BAR, columns, 1), feed, opened=openings.docked(typed, True)))
+                    shown = texts(scene.draw(view, [], NOW, columns, top, cockpit.key_lines(watch.typing_bar(), columns, 1), feed, opened=openings.docked(typed, True)))
                     with self.subTest(waiting=waiting, tall=tall, columns=columns):
                         in_view = [row.name for row in view.rows if row.waits and any(row.name in line for line in shown[1:])]
                         self.assertTrue(in_view)

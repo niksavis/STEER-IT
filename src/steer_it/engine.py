@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import NewType, Protocol
 
-from steer_it import beside, cells, privacy, terminal
+from steer_it import beside, cells, keys, own_scope, privacy, terminal
 from steer_it.session import environment
 
 Handle = NewType("Handle", str)
@@ -112,10 +112,10 @@ set -g @next "#{e|>:#{@waits},#{?#{||:#{@waits_here},#{&&:#{@above},#{!=:#{@gues
 set -g @tight "#{&&:#{&&:#{!=:#{E:@told},},#{E:@next}},#{e|<:#{client_width},110}}"
 set -g @scroll "#{?#{&&:#{&&:#{!=:#{window_id},#{@cockpit}},#{!=:#{alternate_on},1}},#{&&:#{&&:#{==:#{E:@told},},#{!=:#{E:@next},1}},#{e|>=:#{client_width},110}}}, F7: scroll back ,}"
 set -g @back "#{?#{E:@tight}, Esc: back , Space: mark  Enter: copy  Esc: back }"
-set -g @bar "#{?#{!=:#{E:@told},}, #{E:@told} ,}#{?#{E:@next}, F6: next waiting ,}#{?#{pane_in_mode},#{E:@back},#{?#{E:@tight}, F12: cockpit ,#{@steer}#{E:@scroll}}}"
+set -g @bar "#{?#{!=:#{E:@told},}, #{E:@told} ,}#{?#{E:@next}, WAITING_KEY: next waiting ,}#{?#{pane_in_mode},#{E:@back},#{?#{E:@tight}, COCKPIT_KEY: cockpit ,#{@steer}#{E:@scroll}}}"
 set -g status-right "#{?#{!=:#{@answered},}, #{@answered} ,#{E:@bar}}"
 set -g status-right-style default
-set -g @steer " F9 F10: tabs  F12: cockpit "
+set -g @steer " PREVIOUS_KEY NEXT_KEY: tabs  COCKPIT_KEY: cockpit "
 set -g status-right-length 110
 set -g window-status-separator ""
 set -g window-status-format "#{?#{==:#{@above},#{window_id}},#[fg=colour221#,bold],} #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#{?#{@waits_here},! ,}#W} "
@@ -149,9 +149,11 @@ WAITS_FOR_THE_RELEASE = f'set -gF {LET_GO} "{RELEASED_AT}"'
 RELEASED_AFTER_A_TASK = f"#{{?#{{{GUESS}}},#{{{LET_GO}}},{RELEASED_AT}}}"
 GONE = f'set -gu {ABOVE} ; set -gF {LET_GO} "{RELEASED_AFTER_A_TASK}" ; set -gu {GUESS}'
 BECOMES_A_GUESS = f'set -gF {LET_GO} "#{{?#{{&&:#{{{ABOVE}}},#{{!=:#{{{GUESS}}},1}}}},{RELEASED_AT},#{{{LET_GO}}}}}" ; set -g {GUESS} 1'
+TAB_KEY = """\
+bind {table} {key} {{ if -F '#{{@above}}' {{ run-shell -C '{gone} ; select-window -t #{{@above}} ; {moves}' }} {{ if -F '#{{!=:#{{session_windows}},1}}' {moves} }} {stay} }}
+"""
+MOVES = {keys.NEXT: "next-window", keys.PREVIOUS: "previous-window"}
 KEY_TABLES = """\
-bind {table} F10 {{ if -F '#{{@above}}' {{ run-shell -C '{gone} ; select-window -t #{{@above}} ; next-window' }} {{ if -F '#{{!=:#{{session_windows}},1}}' next-window }} {stay} }}
-bind {table} F9 {{ if -F '#{{@above}}' {{ run-shell -C '{gone} ; select-window -t #{{@above}} ; previous-window' }} {{ if -F '#{{!=:#{{session_windows}},1}}' previous-window }} {stay} }}
 bind {table} MouseDown1Status {{ if -F '#{{@above}}' {{ {gone} }} ; select-window -t = {stay} }}
 bind {table} DoubleClick1Status {{ if -F '#{{@above}}' {{ {gone} }} ; select-window -t = {stay} }}
 bind {table} TripleClick1Status {{ if -F '#{{@above}}' {{ {gone} }} ; select-window -t = {stay} }}
@@ -208,11 +210,20 @@ set -w -t {cockpit} remain-on-exit on
 set -gu @steer_proves
 set-hook -w -t {cockpit} pane-died {{ if -F '#{{&&:#{{session_attached}},#{{==:#{{pane_index}}#{{@steer_proves}},0}}}}' {{ detach-client -s ={session} }} }}
 """
+KEPT_KEYS = "@steer_keys"
+NEXT_WAITING = "bind {table} {key} {{ send-keys -t {cockpit}.0 F6 {stay} }}\n"
 TOGGLE = """\
-bind {table} F6 {{ send-keys -t {cockpit}.0 F6 {stay} }}
 bind {table} F8 {{ select-window -t {cockpit} ; select-pane -t {cockpit}.0 ; send-keys -t {cockpit}.0 F8 }}
-bind {table} F12 {{ set -g {left} 1 ; if -F '#{{==:#{{window_id}},{cockpit}}}' {{ if -F '#{{!=:#{{@docked}},}}' {{ select-pane -t {cockpit}.0 ; send-keys -t {cockpit}.0 F12 }} {{ if -F '#{{W:#{{?window_last_flag,1,}}}}' {{ last-window }} }} }} {{ select-window -t {cockpit} }} }}
+bind {table} F12 {{ {goes} }}
 """
+GOES = "@steer_goes"
+CHANGES_VIEW = """\
+set -g {left} 1 ; if -F '#{{==:#{{window_id}},{cockpit}}}' {{ if -F '#{{!=:#{{@docked}},}}' {{ select-pane -t {cockpit}.0 ; send-keys -t {cockpit}.0 F12 }} {{ if -F '#{{W:#{{?window_last_flag,1,}}}}' {{ last-window }} }} }} {{ select-window -t {cockpit} }}"""
+GOES_BACK_AFTER, NOT_HELD_AFTER = 0.15, 1.1
+HOLDABLE = """\
+bind {table} {key} {{ set -gF @beat '#{{e|+:0#{{@beat}},1}}' ; if -F '#{{@streak}}' {{ set -gF @streak '#{{?#{{==:#{{@streak}},1}},2,3}}' }} {{ set -g @streak 1 ; {goes} }} ; run-shell -b -d {soon} -C 'if -F "##{{==:##{{@beat}},#{{@beat}}}}" {{ if -F "##{{==:##{{@streak}},2}}" {{ #{{{option}}} }} ; set -g @streak 1 }}' ; run-shell -b -d {later} -C 'if -F "##{{==:##{{@beat}},#{{@beat}}}}" {{ set -gu @streak }}' }}
+"""
+LET_THROUGH = "bind {table} {key} {{ if -F '{own}' {{ }} {{ send-keys }} {stay} }}\n"
 PRESSED = "@pressed"
 TAKES_ALL, TAKES_A_NUMBER = f"#{{{ABOVE}}}", f"#{{&&:#{{{ABOVE}}},#{{!=:#{{{GUESS}}},1}}}}"
 IS_HELD = f"#{{e|<:#{{T:@now}},#{{{LET_GO}}}}}"
@@ -406,7 +417,7 @@ def _launched(argv: list[str], place: Path | None) -> list[str]:
     folder = _moved_to(place) if place is not None else []
     known = environment() if argv[0] == "claude" else None
     first = ["-u", beside.VARIABLE, f"PATH={known['PATH']}"] if known else []
-    return [*folder, *LAUNCHER, *first, *argv]
+    return own_scope.start([*folder, *LAUNCHER, *first, *argv])
 
 
 def _kind(guess: bool) -> str:
@@ -465,6 +476,29 @@ def _private(place: Path) -> Path:
 def _in_cockpit(lines: list[str]) -> list[str]:
     parts = next((line.split()[1:] for line in lines if line.startswith("docked")), [])
     return parts if len(parts) == 4 and WINDOW_ID.fullmatch(parts[0]) else []
+
+
+def _named(text: str, bound: keys.Keys) -> str:
+    for name, action in (("WAITING_KEY", keys.WAITING), ("COCKPIT_KEY", keys.COCKPIT), ("PREVIOUS_KEY", keys.PREVIOUS), ("NEXT_KEY", keys.NEXT)):
+        text = text.replace(name, bound.short(action))
+    return text
+
+
+def _tab_keys(bound: keys.Keys) -> str:
+    return "".join(TAB_KEY.format(table=table, key=keys.in_tmux(key), moves=moves, stay=stay, gone=GONE) for table, stay in TABLES.items() for action, moves in MOVES.items() for key in (keys.ALWAYS[action], *bound.own[action]))
+
+
+def _view_keys(bound: keys.Keys, cockpit: Handle, before: list[str]) -> str:
+    goes = CHANGES_VIEW.format(cockpit=cockpit, left=LEFT)
+    lines = [f'set -g {GOES} "{goes}"\n']
+    taken = [keys.in_tmux(key) for own in bound.own.values() for key in own]
+    known = [keys.in_tmux(key) for own in keys.DEFAULTS.values() for key in own] + [key for key in before if keys.BOUND.fullmatch(key)]
+    for table, stay in TABLES.items():
+        lines.append(TOGGLE.format(table=table, cockpit=cockpit, goes=goes))
+        lines += [NEXT_WAITING.format(table=table, key=keys.in_tmux(key), cockpit=cockpit, stay=stay) for key in (keys.ALWAYS[keys.WAITING], *bound.own[keys.WAITING])]
+        lines += [HOLDABLE.format(table=table, key=keys.in_tmux(key), goes=goes, option=GOES, soon=GOES_BACK_AFTER, later=NOT_HELD_AFTER) for key in bound.own[keys.COCKPIT]]
+        lines += [LET_THROUGH.format(table=table, key=key, own=OWN, stay=stay) for key in dict.fromkeys(known) if key not in taken]
+    return "".join([*lines, f'set -g {KEPT_KEYS} "{" ".join(taken)}"\n'])
 
 
 class TmuxEngine:
@@ -1175,11 +1209,11 @@ class TmuxEngine:
         return self._window_id(window), dead[window]
 
     def _toggle(self, cockpit: Handle) -> None:
-        tabs = self.folder / "tabs.conf"
-        self._write(tabs, TABS + BAR + (LINE.format(line=self.line) if self.line else "") + HELD_KEYS + "".join(KEY_TABLES.format(table=table, stay=stay, gone=GONE, own=OWN, fills=FILLS, nothing=NOTHING_EARLIER) for table, stay in TABLES.items()) + "".join(SCROLL_KEYS.format(table=table, stay=stay, passes=PASSES, wheel=WHEEL) for table, stay in TABLES.items() if table != "-T opened") + COPY_KEYS.replace("COPIED", COPIED))
+        tabs, bound = self.folder / "tabs.conf", keys.now()
+        self._write(tabs, _named(TABS, bound) + BAR + (LINE.format(line=self.line) if self.line else "") + HELD_KEYS + _tab_keys(bound) + "".join(KEY_TABLES.format(table=table, stay=stay, gone=GONE, own=OWN, fills=FILLS, nothing=NOTHING_EARLIER) for table, stay in TABLES.items()) + "".join(SCROLL_KEYS.format(table=table, stay=stay, passes=PASSES, wheel=WHEEL) for table, stay in TABLES.items() if table != "-T opened") + COPY_KEYS.replace("COPIED", COPIED))
         self._must("source-file", str(tabs))
         place = self.folder / "toggle.conf"
-        self._write(place, MARKED.format(cockpit=cockpit, session=SESSION) + "".join(TOGGLE.format(cockpit=cockpit, left=LEFT, table=table, stay=stay) for table, stay in TABLES.items()) + "".join(ALT_NUMBER.format(table=table, number=number, takes=TAKES_ALL if number == 0 else TAKES_A_NUMBER, cockpit=cockpit, sent=alt(number).encode().hex(" "), stay=stay, other=PASSED[table], is_held=IS_HELD, pressed=PRESSED, waits=WAITS_FOR_THE_RELEASE) for table, stay in TABLES.items() for number in range(5)) + CLICKS)
+        self._write(place, MARKED.format(cockpit=cockpit, session=SESSION) + _view_keys(bound, cockpit, self._option(KEPT_KEYS).split()) + "".join(ALT_NUMBER.format(table=table, number=number, takes=TAKES_ALL if number == 0 else TAKES_A_NUMBER, cockpit=cockpit, sent=alt(number).encode().hex(" "), stay=stay, other=PASSED[table], is_held=IS_HELD, pressed=PRESSED, waits=WAITS_FOR_THE_RELEASE) for table, stay in TABLES.items() for number in range(5)) + CLICKS)
         self._must("source-file", str(place))
 
     def _cockpit(self) -> Handle:

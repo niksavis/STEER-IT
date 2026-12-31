@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, clean, cockpit_change, cockpit_choose, cockpit_page, cockpit_print, cockpit_state, cockpit_tab, cockpit_turn, consent, control, controls, coordinator, decision, doctor, engine, facts, goal_propose, goal_set, goal_start, goals, guard, health, home, hook, idle, json_answer, keepalive, kept_tabs, ledger, lessons, mail_command, memory, memory_about, memory_entries, migration, move, needs, note_command, overseer, own_tab, pace, pace_report, prompts, question, ready, report, restart, room, room_command, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
+from steer_it import answer, aside, beside, beside_build, beside_run, brief, bring, bring_wait, clean, cockpit_change, cockpit_choose, cockpit_page, cockpit_print, cockpit_state, cockpit_tab, cockpit_turn, consent, control, controls, coordinator, decision, doctor, engine, facts, goal_propose, goal_set, goal_start, goals, guard, health, home, hook, idle, json_answer, keepalive, keys, kept_tabs, ledger, lessons, mail_command, memory, memory_about, memory_entries, migration, move, needs, note_command, overseer, own_tab, pace, pace_report, prompts, question, ready, report, restart, room, room_command, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -38,7 +38,8 @@ def main() -> int:
     if home.plain():
         return home.run()
     prog = Path(sys.argv[0]).name if Path(sys.argv[0]).name in NAMES else "steer"
-    parser = _Titled(prog=prog, description=f"{prog} alone opens the cockpit on your workspace, in a tmux of its own with a tab for each session. {prog} --plain opens it without tabs, and then tmux is not needed. In the tabs, F12 switches between the cockpit and a session, F9 and F10 show the previous and next tab, F6 goes to the session that has waited longest for you, and a click on a tab shows it.")
+    bound = keys.now()
+    parser = _Titled(prog=prog, description=f"{prog} alone opens the cockpit on your workspace, in a tmux of its own with a tab for each session. {prog} --plain opens it without tabs, and then tmux is not needed. In the tabs, {bound.either(keys.COCKPIT)} switches between the cockpit and a session, {bound.either(keys.PREVIOUS)} shows the previous tab and {bound.either(keys.NEXT)} the next one, {bound.either(keys.WAITING)} goes to the session that has waited longest for you, and a click on a tab shows it.")
     parser.add_argument("--version", action="version", version=_version(), help="print the version and end")
     if sys.argv[1:] in ([], [home.HOST], [home.PLAIN]):
         print(f"{prog}: the cockpit needs a terminal. To see your sessions here, run: {prog} needs. For all commands, run: {prog} --help", file=sys.stderr)

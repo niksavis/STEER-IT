@@ -276,12 +276,12 @@ class Scrolling(Tabs):
         wait_until(lambda: "Space: mark  Enter: copy  Esc: back" in self._bar_text(), "the keys")
         self._press("Escape")
         self._back(alpha)
-        wait_until(lambda: "F9 F10: tabs  F12: cockpit" in self._bar_text(), "the keys of the tabs")
+        wait_until(lambda: "Alt+K Alt+J: tabs  Alt+H: cockpit" in self._bar_text(), "the keys of the tabs")
 
     def test_a_wide_bar_names_f7_in_a_tab_and_not_in_the_cockpit(self):
         self._shown(self._long())
         self.assertNotIn("F7", self._bar_text())
         self._outer("resize-window", "-t", "outer", "-x", "120", "-y", "30")
-        wait_until(lambda: "F12: cockpit  F7: scroll back" in self._bar_text(), "the key in the wide bar")
+        wait_until(lambda: "Alt+H: cockpit  F7: scroll back" in self._bar_text(), "the key in the wide bar")
         self.hosting.show_cockpit()
-        wait_until(lambda: "F12: cockpit" in self._bar_text() and "F7" not in self._bar_text(), "the bar of the cockpit")
+        wait_until(lambda: "Alt+H: cockpit" in self._bar_text() and "F7" not in self._bar_text(), "the bar of the cockpit")
