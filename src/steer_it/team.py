@@ -2,7 +2,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
-from steer_it import cockpit
+from steer_it import cockpit, front_task
 from steer_it.cockpit import BOLD, GREY, LEADS, NEEDS_LINE, NO_REASON, SELECTED_LINE, STATES, Bar, Line, Row, View, asked, clip, fit, middle, question, state_of, width_of
 from steer_it.needs import age, visible
 from steer_it.opening import why_not
@@ -290,7 +290,7 @@ def keys(view: View, reading: bool = False) -> Bar:
     bar += [("F6", "next waiting")] if view.next_wait() else []
     bar += [("↑↓", "choose")] if len(view.rows) > 1 else []
     bar += [("Enter", (f"{name} in full" if named else "full screen") if way.hosted else f"go to {name if named else 'it'}")] if way else []
-    return [*bar, ("b", cockpit.GOALS), cockpit.for_you(view), ("s", "new session"), *([] if reading else [("u", "usage"), ("t", "changes")]), (ALL_KEYS, "all keys")]
+    return [*bar, ("b", cockpit.GOALS), cockpit.for_you(view) if reading else front_task.key(view), ("s", "new session"), *([] if reading else [("u", "usage"), ("t", "changes")]), (ALL_KEYS, "all keys")]
 
 
 def facts_line(row: Row) -> str:
