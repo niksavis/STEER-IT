@@ -357,7 +357,7 @@ class Up(Workspace):
 
     def test_a_role_in_the_list_reaches_the_start_with_its_options(self):
         started = self.up('[[session]]\nname = "Orchestrator"\nrole = "orchestrator"\neffort = "high"\nautocompact = "200k"\n')
-        self.assertEqual(started, [("Orchestrator", "claude", {"role": "orchestrator", "effort": "high", "autocompact": "200k"})])
+        self.assertEqual(started, [("Orchestrator", "claude", {"needs_herdr": True, "role": "orchestrator", "effort": "high", "autocompact": "200k"})])
 
     def test_a_list_without_a_tool_takes_the_saved_one(self):
         role_choice.save("orchestrator", {"tool": "copilot"})

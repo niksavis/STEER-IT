@@ -28,9 +28,14 @@ PASSED_ON = ("XDG_STATE_HOME", "COPILOT_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR"
 TRACKER_SESSION = "BASICLY_TRACKER_SESSION"
 SOCKETS = ("HERDR_SOCKET_PATH", "HERDR_CLIENT_SOCKET_PATH")
 NESTED = {"TMUX", "STY", "ZELLIJ"}
+NO_SERVER = '"code":"server_not_running"'
 
 
 class NotStarted(SourceError):
+    pass
+
+
+class Closed(SourceError):
     pass
 
 
@@ -381,6 +386,8 @@ def _call(*arguments: str, both: bool = False, within: float = TIMEOUT_SECONDS, 
         raise NotStarted(f"herdr {asked} could not start: {error}") from None
     SILENT_UNTIL.pop(target, None)
     if result.returncode != 0:
+        if NO_SERVER in f"{result.stderr}{result.stdout}".replace(" ", ""):
+            raise Closed("Herdr is closed.")
         told = f"{result.stderr}\n{result.stdout}" if both else (result.stderr or result.stdout)
         raise SourceError(told.strip() or f"herdr {arguments[0]} {arguments[1]} failed.")
     return result.stdout

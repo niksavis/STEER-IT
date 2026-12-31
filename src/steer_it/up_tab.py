@@ -23,11 +23,14 @@ class Tabs:
             return self._has(key(name, tool, folder)) or self._came_back(name, tool, folder)
 
     def by_hand(self, folder: Path) -> bool:
+        first = opening.codex_key(folder)
         with _told():
-            return self._has(opening.codex_key(folder))
+            return any(not window.ended and (window.key == first or window.key.startswith(f"{first[:-1]}.") and window.key.endswith(":")) for window in self.hosting.windows())
 
-    def start(self, name: str, tool: str, argv: list[str], approves: bool = False) -> bool:
-        return self._open(name, key(name, tool, Path.cwd()), argv, {engine.HOSTED: "1"}, codex.APPROVES_HERE if approves else "")
+    def start(self, name: str, tool: str, argv: list[str], approves: bool = False, by_hand: bool = False) -> bool:
+        several = by_hand and tool == "codex"
+        wanted = opening.codex_key(Path.cwd()) if several else key(name, tool, Path.cwd())
+        return self._open(name, wanted, argv, {engine.HOSTED: "1"}, codex.APPROVES_HERE if approves else "", several)
 
     def attach(self, name: str, tool: str, argv: list[str]) -> bool:
         return self._open(name, key(name, tool, Path.cwd()), argv, {})
@@ -46,9 +49,12 @@ class Tabs:
             return False
         return self._open(name, f"claude:{attached}", ["claude", "attach", attached], {})
 
-    def _open(self, name: str, wanted: str, argv: list[str], env: dict[str, str], note: str = "") -> bool:
+    def _open(self, name: str, wanted: str, argv: list[str], env: dict[str, str], note: str = "", several: bool = False) -> bool:
         with _told(), self.hosting.turn():
-            if self._has(wanted):
+            if several:
+                taken = {window.key for window in self.hosting.windows() if not window.ended}
+                wanted = next(key for number in range(1, len(taken) + 2) if (key := f"{wanted[:-1]}.{number}:" if number > 1 else wanted) not in taken)
+            elif self._has(wanted):
                 return False
             handle = self.hosting.open(name, argv, env, wanted, Path.cwd())
             if note:
@@ -65,7 +71,7 @@ class Tabs:
         return any(window.key in wanted and not window.ended for window in self.hosting.windows())
 
 
-def of_steer_it() -> tuple[Tabs | None, str]:
+def of_steer_it(without_herdr: bool = False) -> tuple[Tabs | None, str]:
     try:
         hosting = engine.TmuxEngine(engine.folder())
     except FAILED as error:
@@ -73,7 +79,7 @@ def of_steer_it() -> tuple[Tabs | None, str]:
     try:
         if not hosting.socket.exists() or not hosting.running():
             return None, ""
-        if herdr.inside() and os.getsid(0) not in {window.pane_pid for window in hosting.windows()}:
+        if not without_herdr and herdr.inside() and os.getsid(0) not in {window.pane_pid for window in hosting.windows()}:
             return None, ""
         others = other_folders(hosting)
     except FAILED as error:
