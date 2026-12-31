@@ -54,7 +54,7 @@ BRANCHES = {
     ("cockpit.View.press", "key in (*HOME, *END) and rows / key in HOME"): "choose-end",
     ("cockpit.View.press", "key == 'i'"): "idle",
     ("cockpit.View.press", "key == 'h'"): "helpers",
-    ("cockpit.View.press", "key == 'u'"): "usage",
+    ("cockpit.View.press", "key == 'z'"): "usage",
     ("cockpit.View.press", "key == 'd'"): "details",
     ("cockpit.View.press", "key == 't'"): "changes",
     ("cockpit.View.press", "key == ESCAPE"): "front-page",
@@ -109,7 +109,7 @@ BRANCHES = {
     ("watch._watch", "not goals.open and key == cockpit.ORCHESTRATOR_KEY and (view.leads('orchestrator') is None)"): "start-orchestrator",
     ("watch._watch", "not goals.open and key in DIGITS"): "choose-number",
     ("watch._box_closed", "return first_look and key == consent.KEY"): "note-activity-off",
-    ("watch._keep", "key == 'u'"): "usage",
+    ("watch._keep", "key == 'z'"): "usage",
     ("watch._keep", "key == 't'"): "changes",
     ("watch._keep", "key == 'd'"): "details",
     ("watch._keep", "key == ESCAPE and was_away"): "front-page",
@@ -349,25 +349,25 @@ class TestEachKeyHasAnEntry(unittest.TestCase):
         quits = '                if key == "q":\n'
         self.assertEqual(code.count(quits), 1)
         for lines, told in (
-            ('if key == "z":\n    continue', "'z'"),
+            ('if key == "x":\n    continue', "'x'"),
             ('if docking:\n    if key == "q":\n        continue', "'q'"),
             ('if key == " " and docking:\n    continue', "' '"),
-            ('if key.startswith("z"):\n    continue', "key.startswith"),
-            ('if key in {"z": 1}:\n    continue', "{'z': 1}"),
-            ('if act := {"z": 1}.get(key):\n    continue', "{'z': 1}.get(key)"),
+            ('if key.startswith("x"):\n    continue', "key.startswith"),
+            ('if key in {"x": 1}:\n    continue', "{'x': 1}"),
+            ('if act := {"x": 1}.get(key):\n    continue', "{'x': 1}.get(key)"),
             ("match (key, docking):\n    case _:\n        pass", "(key, docking)"),
-            ("if _other(key):\n    continue", "'z'"),
+            ("if _other(key):\n    continue", "'x'"),
             ('if docking:\n    pass\nelif key == "q":\n    continue', "'q'"),
             ('if docking:\n    pass\nelse:\n    if key == "q":\n        continue', "'q'"),
             ('match docking:\n    case True:\n        if key == "q":\n            continue', "'q'"),
             ('while docking:\n    if key == "q":\n        break', "'q'"),
-            ('if "z" in pressed:\n    continue', "'z' in pressed"),
-            ('if pressed == ["z"]:\n    continue', "pressed == ['z']"),
-            ('for token in pressed:\n    if token == "z":\n        break', "'z'"),
-            ('for letter in _pressed(mice, pasting) or []:\n    if letter == "z":\n        break', "_pressed(mice, pasting) or []"),
-            ('for letter in _pressed(mice, pasting):\n    if letter == "z":\n        break', "'z'"),
+            ('if "x" in pressed:\n    continue', "'x' in pressed"),
+            ('if pressed == ["x"]:\n    continue', "pressed == ['x']"),
+            ('for token in pressed:\n    if token == "x":\n        break', "'x'"),
+            ('for letter in _pressed(mice, pasting) or []:\n    if letter == "x":\n        break', "_pressed(mice, pasting) or []"),
+            ('for letter in _pressed(mice, pasting):\n    if letter == "x":\n        break', "'x'"),
         ):
-            changed = code.replace(quits, textwrap.indent(lines, " " * 16) + "\n" + quits) + '\n\ndef _other(letter: str) -> bool:\n    return letter == "z"\n'
+            changed = code.replace(quits, textwrap.indent(lines, " " * 16) + "\n" + quits) + '\n\ndef _other(letter: str) -> bool:\n    return letter == "x"\n'
             found, unread = read([*(one for one in self.source if not one.name.startswith("watch.")), *functions("watch", changed, vars(watch))])
             with self.subTest(lines):
                 (fault,) = [*faults(found), *(unread - READ_ANOTHER_WAY)]

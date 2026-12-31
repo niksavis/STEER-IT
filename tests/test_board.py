@@ -123,62 +123,18 @@ class Board(unittest.TestCase):
                         self.assertNotIn("nobody", first.lower())
                         self.assertEqual("sessions not checked" in first, change == "failed", first)
 
-    def test_a_session_that_ended_while_it_waited_was_not_answered(self):
-        stage = staged(2, 0, 170, 56)
-        seen = [lanes.Event(stage.now - 60, ("claude", name, "", 1), name, state, "waits", 300.0) for name, state in (("fig", Group.STOPPED), ("lime", Group.WORKING))]
-        with mock.patch.object(stage.feed.lanes, "events", return_value=seen):
-            self.assertEqual([name for _, _, name in board.questions(stage)], ["lime"])
-
-    def test_a_prompt_that_went_away_is_closed_and_never_called_answered(self):
+    def test_a_prompt_that_went_away_leaves_no_line_and_is_never_called_answered(self):
         for as_board in (False, True):
             stage = staged(5, 0, 170, 56)
             seen = [lanes.Event(stage.now - 60, ("claude", "lime", "", 1), "lime", Group.WORKING, "waits", 300.0)]
             with mock.patch.object(stage.feed.lanes, "events", return_value=seen):
                 stage.view.board = as_board
                 text = " ".join("\n".join(line.text for line in scene.draw(stage.view, [], stage.now, 170, 56, [cockpit.Line("")], stage.feed).lines).split())
-            self.assertIn("ast question closed at ", text, as_board)
-            self.assertIn("lime waited 5 min", text, as_board)
+            self.assertNotIn("question closed", text, as_board)
+            self.assertNotIn("lime waited", text, as_board)
             self.assertNotIn("answered", text, as_board)
 
-    def test_a_closed_question_stands_behind_the_word_that_nothing_waits_for_an_answer(self):
-        for (columns, rows), as_board in product(((150, 46), (170, 56), (250, 80)), (False, True)):
-            stage = staged(5, 0, columns, rows)
-            test_team.all_read(stage.view)
-            stage.view.board = as_board
-            seen = [lanes.Event(stage.now - 60, ("claude", "lime", "", 1), "lime", Group.WORKING, "waits", 300.0)]
-            with self.subTest(size=(columns, rows), board=as_board), mock.patch.object(stage.feed.lanes, "events", return_value=seen):
-                lines = scene.draw(stage.view, [], stage.now, columns, rows, [cockpit.Line("")], stage.feed).lines
-                closed = time.strftime("%H:%M", time.localtime(stage.now - 60))
-                first = next(place for place, line in enumerate(lines) if "othing to answer" in line.text)
-                then = next(place for place, line in enumerate(lines) if f"ast question closed at {closed}" in line.text)
-                self.assertLess(first, then)
-                self.assertIn("lime waited 5 min", " ".join(line.text for line in lines[then : then + 2]))
-                self.assertFalse([line.text for line in lines[:first] if re.search("question|lime waited", line.text)])
-                self.assertFalse([line.text for line in lines[1 : first + 1] if "5 sessions" in line.text])
-
-    def test_a_long_name_never_takes_the_place_of_the_time_that_it_waited(self):
-        name = "the-session-that-waters-the-long-old-hedges"
-        for columns, as_board in product((150, 155, 170), (False, True)):
-            stage = staged(5, 0, columns, 46)
-            test_team.all_read(stage.view)
-            stage.view.board = as_board
-            seen = [lanes.Event(stage.now - 60, ("claude", name, "", 1), name, Group.WORKING, "waits", 300.0)]
-            with self.subTest(columns=columns, board=as_board), mock.patch.object(stage.feed.lanes, "events", return_value=seen):
-                text = " ".join(line.text for line in scene.draw(stage.view, [], stage.now, columns, 46, [cockpit.Line("")], stage.feed).lines)
-                self.assertRegex(text, r"the-\S*…\S*es waited 5 min")
-
-    def test_the_last_question_is_the_one_that_closed_last(self):
-        for as_board in (False, True):
-            stage = staged(5, 0, 170, 56)
-            test_team.all_read(stage.view)
-            stage.view.board = as_board
-            seen = [lanes.Event(stage.now - ago, ("claude", name, "", 1), name, Group.WORKING, "waits", lasted) for name, ago, lasted in (("lime", 60, 1800.0), ("fig", 600, 120.0))]
-            with self.subTest(board=as_board), mock.patch.object(stage.feed.lanes, "events", return_value=seen):
-                text = " ".join(line.text for line in scene.draw(stage.view, [], stage.now, 170, 56, [cockpit.Line("")], stage.feed).lines)
-                self.assertIn("lime waited 30 min", text)
-                self.assertNotIn("fig waited", text)
-
-    def test_a_closed_question_does_not_say_that_nothing_waits_when_a_session_asks_or_was_not_read(self):
+    def test_after_a_closed_question_the_first_row_says_what_waits_what_may_ask_and_what_was_not_read(self):
         for change, as_board in product(("asks", "not read", "waits"), (False, True)):
             stage = staged(5, int(change == "waits"), 170, 56)
             test_team.all_read(stage.view)
@@ -189,7 +145,9 @@ class Board(unittest.TestCase):
             seen = [lanes.Event(stage.now - 60, ("claude", "lime", "", 1), "lime", Group.WORKING, "waits", 300.0)]
             with self.subTest(change=change, board=as_board), mock.patch.object(stage.feed.lanes, "events", return_value=seen):
                 text = "\n".join(line.text for line in scene.draw(stage.view, [], stage.now, 170, 56, [cockpit.Line("")], stage.feed).lines)
-                self.assertNotIn("nothing to answer", text.lower())
+                self.assertNotIn("question closed", text)
+                self.assertEqual("nothing waits" in text.lower(), change == "asks")
+                self.assertEqual("? 1 may ask" in text.partition("\n")[0], change == "asks")
 
     def test_a_note_stands_once(self):
         for rows in (34, 56):
@@ -231,7 +189,7 @@ class Board(unittest.TestCase):
         top = "\n".join(drawn(stage)[: board.PANEL + 2])
         self.assertRegex(top, rf"{re.escape(row.session.name)}  may ask: ")
         self.assertIn("Shall I go on with the pages?", top)
-        self.assertIn("NOTHING WAITING", top)
+        self.assertIn("nothing waits for you", top)
 
     def test_a_guess_ends_when_its_session_works_again(self):
         for columns, rows, as_board in ((170, 56, True), (170, 56, False), (150, 40, True), (120, 40, False), (80, 24, False)):
@@ -244,7 +202,7 @@ class Board(unittest.TestCase):
             text = " ".join("\n".join(line.text for line in scene.draw(stage.view, [], stage.now, columns, rows, [cockpit.Line("")], stage.feed).lines).split())
             with self.subTest(size=(columns, rows), board=as_board):
                 self.assertRegex(text, rf"\b{working} work")
-                self.assertIn("NOTHING WAITING", text)
+                self.assertIn("nothing waits for you", text)
                 self.assertNotRegex(text, r"(?i)\b(?:may ask|asks you)\b")
 
     def test_the_bars_of_the_usage_never_touch(self):

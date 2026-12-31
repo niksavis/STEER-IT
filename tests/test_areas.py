@@ -94,8 +94,7 @@ class Areas(unittest.TestCase):
                 stage = staged(count, projects, 168, 59, 1)
                 canvas = frames.Canvas(stage.columns, stage.rows)
                 spotlight.draw(canvas, stage.rows - 2, stage)
-                head = next(line for line, drawn in enumerate(canvas.lines()) if "THE LAST" in drawn.text)
-                walls = {at for (line, at), (up, down, *_) in canvas.links.items() if line > head + count and up == down == 2}
+                walls = {at for (line, at), (up, down, *_) in canvas.links.items() if line > spotlight.STAGE + count and up == down == 2}
                 self.assertEqual(len(walls), 2)
 
 
@@ -147,7 +146,7 @@ class OtherSteerIt(unittest.TestCase):
         counts.head(canvas, Stage(view, crowds.feed_of(View()), crowds.NOW, 170, 56, LIST), 0)
         first = canvas.lines()[0].text
         self.assertIn("1 in another STEER-IT", first)
-        self.assertIn("2 sessions in 1 project", first)
+        self.assertIn("● 2 work", first)
 
     def test_a_question_in_another_steer_it_is_never_said_to_be_nobody(self):
         saved = {"question": "north or south?", "asked_at": crowds.NOW - 60, "open": True}

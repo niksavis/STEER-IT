@@ -105,7 +105,7 @@ def groups(view: View, activity: str, mouse: str, width: int) -> list[tuple[str,
         ("Move", [("1 to 99", "choose by its number"), ("↑ ↓ k j", "session before, next"), ("PgUp PgDn", "a page up, down"), _bound(WAITING, "next waiting") if tabs else ("F6", "next one waiting")]),
         ("Open and write", [("f" if tabs else "f F8", "answer here: the questions"), *([("F8", "the same as f, from a tab"), ("Alt+1-4", "answer above a tab")] if tabs else []), ("l", "look at its screen, below"), *([("Tab", "write to it"), _bound(COCKPIT, "to the lanes")] if tabs else []), ("Enter", "full screen, or its window"), *([_bound(PREVIOUS, "tab before"), _bound(NEXT, "tab after"), ("F7", "scroll back in a tab")] if tabs else [])]),
         ("Sessions", [("s", "start a new one"), ("x Del", "stop it, asks first"), ("e", "show or hide ended ones"), ("h", "show or hide idle helpers"), ("r", "room for more messages")]),
-        ("View", [("Space", space), ("b", cockpit.GOALS), ("u", "show or hide the usage"), ("d", "details of each session"), ("i", "show or fold idle sessions"), ("t", "last changes, in words"), ("a", f"last commands: {activity}"), ("m", mouse)]),
+        ("View", [("Space", space), ("b", cockpit.GOALS), ("z", "show or hide the usage"), ("d", "details of each session"), ("i", "show or fold idle sessions"), ("t", "last changes, in words"), ("a", f"last commands: {activity}"), ("m", mouse)]),
         (SIGNS, [("!", "it asks you, it waits"), ("?", "it may ask, a guess"), ("●", "it works"), ("○", "it is idle"), ("▲", "it stopped with an error"), (team.LEAD, "it leads the others"), ("+4", "holds 4 more tasks")]),
         ("Leave", [("Esc", "close, then the front page"), ("q", "quit; sessions run on" if tabs else "quit")]),
     ]

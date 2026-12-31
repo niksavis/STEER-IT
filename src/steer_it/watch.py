@@ -1003,7 +1003,7 @@ def _over(starter: Starter, tasks: bool, goals: bool, docking: bool, reading: bo
 
 
 def _keep(key: str, view: cockpit.View, was_away: bool) -> None:
-    if key == "u":
+    if key == "z":
         live.keep(usage=view.usage)
     elif key == "t":
         live.keep(changes=view.changes)

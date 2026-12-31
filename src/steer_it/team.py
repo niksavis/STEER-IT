@@ -291,7 +291,7 @@ def keys(view: View, reading: bool = False) -> Bar:
     bar += [(bound_keys().short(WAITING) if view.tabs else ALWAYS[WAITING], "next waiting")] if view.next_wait() else []
     bar += [("↑↓", "choose")] if len(view.rows) > 1 else []
     bar += [("Enter", (f"{name} in full" if named else "full screen") if way.hosted else f"go to {name if named else 'it'}")] if way else []
-    return [*bar, ("b", cockpit.GOALS), cockpit.for_you(view) if reading else front_task.key(view), ("s", "new session"), *([] if reading else [("u", "usage"), ("t", "changes")]), (ALL_KEYS, "all keys")]
+    return [*bar, ("b", cockpit.GOALS), cockpit.for_you(view) if reading else front_task.key(view), ("s", "new session"), *([] if reading else [("z", "usage"), ("t", "changes")]), (ALL_KEYS, "all keys")]
 
 
 def facts_line(row: Row) -> str:

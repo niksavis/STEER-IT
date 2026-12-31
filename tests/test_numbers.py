@@ -63,7 +63,7 @@ class Typing(unittest.TestCase):
         self.assertEqual(typed(self.digits, "1", 200.2), KEYS[0])
 
     def test_the_old_number_holds_for_less_than_four_tenths_of_a_second_after_any_other_key(self):
-        for keys in ((), ("\x1b[B",), ("\x1b[A", "w"), ("u",), ("e",), ("d", "h")):
+        for keys in ((), ("\x1b[B",), ("\x1b[A", "w"), ("z",), ("e",), ("d", "h")):
             for after, place in ((0.39, 0), (0.41, 20)):
                 with self.subTest(keys=keys, after=after):
                     digits = watch.Digits()

@@ -362,10 +362,10 @@ def note_room(view: View, columns: int, rows: int) -> int:
 
 def _head(view: View, feed: live.Feed, now: float, columns: int, note: str) -> Line:
     chip, said = _chip(view, columns), _beside_note(view, columns) if note else _words(view, columns)
-    left: list[tuple[str, str]] = [(chip, CALL)] if chip else [(said, f"1;{tone}" if (tone := signs.tone(view)) == ASKED else BOLD)] if said else []
+    left: list[tuple[str, str]] = [(chip, CALL)] if chip else [(said, signs.look(view))] if said else []
     left += [(view.in_another(), GREY)] if view.elsewhere and not view.waits_elsewhere else []
     gone = _gone(view, feed, now)
-    page = [(view.page(), BOLD)] if view.page() and not note else []
+    page = [(view.page(), BOLD)] if view.page() not in ("", cockpit.FRONT) and not note else []
     ended = [(f"× {gone} ended", GREY)] if gone else []
     if not view.rows:
         left += [] if said else [("no session runs", BOLD)]

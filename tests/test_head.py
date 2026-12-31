@@ -1,10 +1,10 @@
+import re
 import unittest
 from dataclasses import replace
 from itertools import product
 from unittest import mock
 
-from steer_it import frames, letters, spotlight, team
-from steer_it.cockpit import Row
+from steer_it import frames, letters, signs, spotlight, team
 from steer_it.needs import Context, about
 from steer_it.session import Group, Session
 from steer_it.stage import Stage
@@ -51,19 +51,22 @@ def words_in(canvas: frames.Canvas, words: str, style: str, cut_out: bool = True
 
 
 def head_of(canvas: frames.Canvas) -> int:
-    return next(line for line in range(canvas.rows) if "THE LAST" in text_of(canvas, line))
+    return next(place for place, line in enumerate(canvas.lines()) if place > 1 and re.match(r" [┌┏] \S", line.text))
 
 
 class Heads(unittest.TestCase):
-    def test_with_no_known_wait_the_words_stand_large_and_without_a_signal_colour(self):
+    def test_with_no_known_wait_the_words_stand_in_one_line_and_without_a_signal_colour(self):
         for (count, projects), read in product(SIZES, (True, False)):
             with self.subTest(sessions=count, read=read):
                 stage = test_areas.staged(count, projects, 168, 59)
                 if read:
                     test_team.all_read(stage.view)
                 canvas = picture(stage)
-                said, colour = ("NOTHING WAITING", frames.SOFT) if read else (f"{len(stage.view.unchecked())} NOT CHECKED", frames.WHITE.removeprefix("1;"))
-                self.assertTrue(words_in(canvas, said, colour, cut_out=read))
+                said, colour = (signs.NOTHING, frames.SOFT) if read else (f"{len(stage.view.unchecked())} not checked", frames.WHITE.removeprefix("1;"))
+                at = text_of(canvas, 0).index(said)
+                self.assertEqual({style.removeprefix("1;") for style in canvas.styles[0][at : at + len(said)]}, {colour})
+                self.assertFalse(words_in(canvas, said.upper(), colour, cut_out=read))
+                self.assertNotIn(said, "".join(text_of(canvas, line) for line in range(1, canvas.rows)))
                 self.assertFalse({*GREENS, frames.HOT} & set(solid(canvas, head_of(canvas))))
 
     def test_a_failed_read_never_claims_that_nothing_waits(self):
@@ -103,12 +106,12 @@ class Heads(unittest.TestCase):
                 rows = letters.SHAPES[one].split()
                 self.assertEqual((len(rows), len({len(row) for row in rows})), (5, 1))
 
-    def test_what_comes_next_uses_the_free_place_beside_the_words(self):
+    def test_what_comes_next_stands_under_the_cards_with_a_title_for_each_project(self):
         stage = test_areas.staged(7, 5, 168, 59)
         titles = {name: f"Write the {name} part of the plan so that each reader finds the date, the owner and the check of it" for name in test_areas.PROJECTS[:5]}
         stage.view.progress = replace(stage.view.progress, following=titles)
         canvas = picture(stage)
-        top = [text_of(canvas, line) for line in range(head_of(canvas))]
+        top = [text_of(canvas, line) for line in range(head_of(canvas), canvas.rows)]
         found = [name for name in titles if any(f"{name}  " in line and "Write the" in line for line in top)]
         self.assertEqual((found, "more, [b]" in "".join(top)), (list(titles), False))
 

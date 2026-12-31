@@ -361,7 +361,7 @@ def _calls(stage: Stage, lead: Pieces) -> tuple[Pieces, Pieces, Pieces]:
 
 def _first_line(stage: Stage, page: Pieces, calls: tuple[Pieces, Pieces, Pieces], calm: Pieces, clock: Pieces, room: int) -> Pieces:
     long, brief, fewest = calls
-    sign, counts = [("…", SOFT)] if calm else [], _without_the_total(stage, calm)
+    sign, counts = [("…", SOFT)] if calm else [], calm
     forms = [[*page, *long, *calm, *clock]]
     for lead, kept in product(([*page, *long], [*page, *brief], [*page, *fewest], long, brief, fewest), range(len(counts), -1, -1)):
         gone = counts[kept:]
@@ -394,17 +394,8 @@ def _counts(stage: Stage, ended: int) -> Pieces:
     groups = [row.session.group for row in rows if not row.session.fault]
     faults = sum(bool(row.session.fault) for row in rows)
     works, idle, unknown = groups.count(Group.WORKING) - still, groups.count(Group.IDLE) - sum(row.session.group is Group.IDLE for row in asking), groups.count(Group.UNKNOWN)
-    found = [(view.elsewhere and not view.waits_elsewhere, view.in_another(), SOFT), (any(row.session.group is not Group.STOPPED for row in stage.view.rows), _sum(stage), TEXT), (works, f"● {works} work", strong(NOW)), (still, f"◐ {still} quiet", TEXT), (idle, f"○ {idle} idle", IDLE), (faults, f"▲ {faults} with an error", cockpit.ASKED), (ended, f"× {ended} ended", SOFT), (unknown, f"· {unknown} no signal", SOFT)]
+    found = [(view.elsewhere and not view.waits_elsewhere, view.in_another(), SOFT), (works, f"● {works} work", strong(NOW)), (still, f"◐ {still} quiet", TEXT), (idle, f"○ {idle} idle", IDLE), (faults, f"▲ {faults} with an error", cockpit.ASKED), (ended, f"× {ended} ended", SOFT), (unknown, f"· {unknown} no signal", SOFT)]
     return [(text, style) for count, text, style in found if count]
-
-
-def _without_the_total(stage: Stage, calm: Pieces) -> Pieces:
-    return [piece for piece in calm if piece[0] != _sum(stage)]
-
-
-def _sum(stage: Stage) -> str:
-    count = sum(row.session.group is not Group.STOPPED for row in stage.view.rows)
-    return f"{count} session{'' if count == 1 else 's'}"
 
 
 def _asks(asking: list[Row], room: int) -> str:
@@ -417,7 +408,7 @@ def _asks(asking: list[Row], room: int) -> str:
 
 
 def _page(stage: Stage) -> Pieces:
-    return [(page, strong(WHITE))] if (page := stage.view.page()) else []
+    return [(page, strong(WHITE))] if (page := stage.view.page()) not in ("", cockpit.FRONT) else []
 
 
 def _clock(stage: Stage) -> tuple[str, str]:
@@ -428,16 +419,14 @@ def _calm(canvas: Canvas, top: int, right: int, stage: Stage, ended: int) -> Non
     text, style = _clock(stage)
     canvas.put(top, right - width_of(text), text, style)
     brand, page, room = [] if stage.view.tabs else [("STEER-IT!", strong(PICK))], _page(stage), right - width_of(text) - 4
-    lead = signs.words(stage.view, room)
-    calls, calm = _calls(stage, [(lead, strong(signs.tone(stage.view)))] if lead else []), _counts(stage, ended)
+    ways = [[(said, signs.look(stage.view))] for said in signs.leads(stage.view, room)] or [[]]
+    lead, calm = ways[-1], _counts(stage, ended)
+    calls = _calls(stage, lead)
     if not any(row.session.group is not Group.STOPPED for row in stage.view.rows):
         calm = [(stage.view.in_another(), SOFT)] if lead and stage.view.elsewhere and not stage.view.waits_elsewhere else []
         words = team.nobody(stage.view).strip()
         fits = next((form for form in (words, words.removesuffix(" [s] starts one.")) if _size([*page, (form, TEXT)]) <= room), words)
         calls = calls if lead else ([(fits, TEXT)],) * 3
-    forms = [[*brand, *page, *calls[0], *calm], [*page, *calls[0], *calm]]
-    if stage.view.page() == cockpit.FRONT:
-        parts = [*calls[0], *_without_the_total(stage, calm), ("…", SOFT)]
-        forms += [[*page, *parts], [*calls[0], *calm], parts]
+    forms = [[*before, *page, *way, *calls[0][len(lead) :], *calm] for way in ways for before in ([brand, []] if brand else [[]])]
     pieces = next((form for form in forms if _size(form) <= room), None) or _first_line(stage, page, calls, calm, [], room) or calls[2]
     _place(canvas, top, 1, right - width_of(text) - 3, pieces)

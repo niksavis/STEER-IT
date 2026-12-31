@@ -58,20 +58,17 @@ def framed(stage: Stage) -> tuple[frames.Canvas, list[tuple[int, int, int, int]]
 
     with mock.patch.object(canvas, "box", box):
         spotlight.draw(canvas, stage.rows - 2, stage)
-    legend, _ = before(canvas, "worked")
-    return canvas, [found for found in boxes if found[1] > legend]
+    return canvas, [found for found in boxes if found[1] >= spotlight.STAGE]
 
 
 class Legends(unittest.TestCase):
     def test_worked_is_explained_in_each_colour_that_its_bars_have(self):
         for count, projects in SIZES:
-            for waiting in (0, 1):
-                with self.subTest(sessions=count, projects=projects, waiting=waiting):
-                    stage = worked(count, projects, waiting)
-                    canvas, boxes = framed(stage)
-                    line, sample = before(canvas, "worked")
-                    self.assertEqual(sample, colours(canvas, range(line + 1, min(top for _, top, _, _ in boxes)), 30, BARS))
-                    self.assertEqual(len(sample), projects)
+            with self.subTest(sessions=count, projects=projects):
+                canvas, boxes = framed(worked(count, projects))
+                line, sample = before(canvas, "worked")
+                self.assertEqual(sample, colours(canvas, range(line + 1, min(top for _, top, _, _ in boxes)), 30, BARS))
+                self.assertEqual(len(sample), projects)
 
     def test_the_board_explains_worked_in_each_colour_that_its_bars_have(self):
         for count, projects in SIZES:

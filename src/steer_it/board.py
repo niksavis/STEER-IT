@@ -2,12 +2,11 @@ import time
 from collections import Counter
 from dataclasses import dataclass
 
-from steer_it import attention, letters, listing, live, lower, scrolling, signs, team, timeline
+from steer_it import attention, letters, listing, lower, scrolling, signs, team, timeline
 from steer_it.cockpit import ASKED, GUESSED, OTHER, TOOL_COLOURS, Key, Row, asked, clip, middle, state_of, tool_of, width_of
 from steer_it.counts import head
 from steer_it.frames import FRAME, HALF, HOT, NOW, PICK, SOFT, TEXT, USED, WHITE, Canvas, strong
 from steer_it.guess import ASKS_YOU, MAY_ASK
-from steer_it.lanes import LONGEST
 from steer_it.live import Meter
 from steer_it.needs import visible
 from steer_it.phrases import cut, wrap
@@ -15,14 +14,13 @@ from steer_it.progress import midnight
 from steer_it.session import Group
 from steer_it.stage import Stage, box_of, named, number, project_tint
 
-PANEL, PANEL_FROM = 6, 46
+PANEL, PANEL_FROM, QUIET = 6, 46, 2
 LEAST_COLUMNS, LEAST_ROWS = 150, 34
 STATE, NUMBER = 14, 6
 USAGE, BAR = 60, 11
 LEAST_BELOW, LOOSE_BELOW = 6, 9
 LEAST_BESIDE_SIGN = 44
 NAME_ROOM = 24
-NOTHING_TO_ANSWER = "Nothing to answer."
 DAY = 86400
 
 
@@ -54,10 +52,17 @@ def fits(columns: int, rows: int) -> bool:
 def draw(canvas: Canvas, bottom: int, stage: Stage) -> list[str]:
     tall = stage.rows >= PANEL_FROM
     asks = bool(stage.view.asks) and not stage.waiting or attention.focus(stage) is not None
-    high = attention.height(stage) + 1 if tall and asks else PANEL + 1 if tall else attention.height(stage)
+    quiet = tall and not asks and signs.calm(stage.view) and not any(asked(row) for row in stage.view.rows)
+    high = attention.height(stage) + (1 if tall else 0) if asks or not tall else QUIET if quiet else PANEL + 1
+    shown: list[str] = []
     if tall:
         head(canvas, stage, _today(stage).total())
-    shown = attention.draw(canvas, 1, high - 1, stage) if tall and asks else _waits(canvas, canvas.columns - 1, stage) if tall else attention.draw(canvas, 0, high, stage, listing.ended(stage))
+    if not tall:
+        shown = attention.draw(canvas, 0, high, stage, listing.ended(stage))
+    elif asks:
+        shown = attention.draw(canvas, 1, high - 1, stage)
+    elif not quiet:
+        shown = _waits(canvas, canvas.columns - 1, stage)
     plan = _plan(stage, bottom - high - 1)
     end = _lines(canvas, high, plan, stage) if plan.cell < 3 else _cells(canvas, high, plan, stage)
     if plan.below:
@@ -110,11 +115,6 @@ def _grid(stage: Stage) -> Grid:
     return Grid(0, project, project + NUMBER, lane - STATE, lane, right)
 
 
-def running(stage: Stage) -> str:
-    count = sum(row.session.group is not Group.STOPPED for row in stage.view.rows)
-    return f"{count} session{'' if count == 1 else 's'}" if count else "No session runs"
-
-
 def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
     waiting = stage.waiting
     asking = [row for row in stage.view.rows if asked(row)]
@@ -122,12 +122,11 @@ def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
         canvas.box(0, 1, right, PANEL, FRAME)
         said, size, _ = signs.large(stage.view, right - LEAST_BESIDE_SIGN)
         at = letters.draw(canvas, 2, 3, said, signs.tone(stage.view), size) + 4 if said else 3
-        calm = signs.calm(stage.view)
-        if asking and calm:
+        if asking and signs.calm(stage.view):
             _listed(canvas, at, right, sorted(asking, key=lambda row: -(stage.lasted(row) or 0)), stage)
             return []
-        for line, text in enumerate([*_history(stage), running(stage)] if calm else wrap(signs.why(stage.view), right - 2 - at, PANEL - 2), 2):
-            canvas.put(line, at, clip(text, right - 2 - at), strong(TEXT) if text == NOTHING_TO_ANSWER else SOFT)
+        for line, text in enumerate(wrap(signs.why(stage.view), right - 2 - at, PANEL - 2), 2):
+            canvas.put(line, at, clip(text, right - 2 - at), TEXT)
         return []
     canvas.box(0, 1, right, PANEL, HOT, 2)
     canvas.title(1, 0, right, [(f"! {signs.words(stage.view, right - 8)}", strong(HOT))])
@@ -178,20 +177,6 @@ def _one(canvas: Canvas, at: int, right: int, row: Row, stage: Stage) -> list[st
         canvas.put(3 + line, at, text, strong(WHITE))
     attention.said(canvas, PANEL - 1, at, room, attention.ways(row, stage))
     return attention.held(row) if " ".join(lines) == asks or "".join(lines) == asks else []
-
-
-def questions(stage: Stage) -> list[tuple[float, float, str]]:
-    return [(event.at - lasted, event.at, event.name) for event in stage.feed.lanes.events(stage.now) if event.at > stage.now - LONGEST and event.before == "waits" and event.state in (Group.WORKING, Group.IDLE) and (lasted := event.lasted) is not None]
-
-
-def _history(stage: Stage) -> list[str]:
-    found = questions(stage)
-    if not found:
-        return []
-    asked_at, closed, name = max(found, key=lambda one: one[1])
-    total = sum(end - start for start, end, _ in found)
-    count = len(found)
-    return [NOTHING_TO_ANSWER, f"Last question closed at {time.strftime('%H:%M', time.localtime(closed))}, {middle(visible(name), NAME_ROOM)} waited {lasts(closed - asked_at)}.", f"The last 3 hours: {count} question{'' if count == 1 else 's'}, {lasts(total)} of waiting in all."]
 
 
 def _tone(stage: Stage, row: Row) -> str:
