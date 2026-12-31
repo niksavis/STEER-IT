@@ -391,7 +391,7 @@ def _meter(canvas: Canvas, line: int, at: int, right: int, name: str, meter: Met
 
 
 def _usage_line(canvas: Canvas, row: int, stage: Stage) -> None:
-    at, end = 1, canvas.columns - 5
+    at, end = 1, canvas.columns - 2
     tools: list[list[tuple[str, str]]] = []
     for words in (RESETS, USED_WORD, WARNING, HIGH, NO_WORD):
         tools = [_short(stage, tool, _windows(tool), cells, words) for tool, *cells in stage.feed.tools(stage.columns, stage.now)]
@@ -404,8 +404,6 @@ def _usage_line(canvas: Canvas, row: int, stage: Stage) -> None:
             at = canvas.put(row, at, "│", RULE) + 1
         for text, style in pieces:
             at = canvas.put(row, at, text, style) + 1
-    if stage.mode == LIST:
-        canvas.cap(row, canvas.columns - 4, "u", pressed="u")
 
 
 def _short(stage: Stage, tool: str, names: tuple[str, str], cells: list[Meter | str], words: int) -> list[tuple[str, str]]:
@@ -474,7 +472,7 @@ def note_room(columns: int) -> int:
     return max(columns - 17, 0)
 
 
-def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -> None:
+def last_line(canvas: Canvas, row: int, stage: Stage) -> None:
     chosen, view = stage.chosen, stage.view
     if stage.mode == TYPE:
         said, style = (stage.note, WARM) if stage.note else (f"All keys go to {number(chosen)}." if chosen else "All keys go to it.", strong(WHITE))
@@ -490,7 +488,7 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
         back = f" Back on {number(chosen)}." if chosen else ""
         at = canvas.put(row, 1, f"No session has the number {stage.wrong}.{back}", strong(WARM), canvas.columns - 2) + 2
     elif stage.note:
-        at = canvas.put(row, 1, clip(stage.note, note_room(canvas.columns if ends is None else ends)), WARM, canvas.columns - 2) + 2
+        at = canvas.put(row, 1, clip(stage.note, note_room(canvas.columns)), WARM, canvas.columns - 2) + 2
     works = {key for key, _ in team.keys(view, stage.mode == READ)}
     wide, following = canvas.columns >= 110, view.next_wait()
     way = view.way_of(chosen.session) if chosen else None
@@ -515,7 +513,7 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
     if chosen is None or chosen.told.get("role") != "orchestrator":
         bar.append(("o", "Orchestrator" if wide else "lead"))
     bar.append(("t", "changes"))
-    ends = ends or canvas.columns + 0
+    ends = canvas.columns
     if stage.mode == LIST and view.away:
         back = "front page" if at + 18 <= ends - 15 else "back"
         at = canvas.put(row, _cap(canvas, row, at, "Esc") + 1, back, TEXT) + 2

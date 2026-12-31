@@ -133,11 +133,7 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
         lit = view.big and not (view.board and view.rows)
         shown = (spotlight if lit else board).draw(canvas, end, stand)
         told = bool(stand.note) and stand.note in canvas.lines()[0].text
-        ends = None if lit else board.legend(canvas, last, stand)
-        if ends is not None and not told and width_of(stand.note) > lower.note_room(ends):
-            canvas.put(last, ends, " " * (columns - ends))
-            ends = None
-        lower.last_line(canvas, last, replace(stand, note="") if told else stand, ends)
+        lower.last_line(canvas, last, replace(stand, note="") if told else stand)
         lines = canvas.lines()
         lines[end : end + len(warned)] = warned
         return Screen(lines, list(dict.fromkeys(shown)), page="cards" if lit else "board")
@@ -362,10 +358,10 @@ def note_room(view: View, columns: int, rows: int) -> int:
 
 def _head(view: View, feed: live.Feed, now: float, columns: int, note: str) -> Line:
     chip, said = _chip(view, columns), _beside_note(view, columns) if note else _words(view, columns)
-    left: list[tuple[str, str]] = [(chip, CALL)] if chip else [(said, f"1;{tone}" if (tone := signs.tone(view)) == ASKED else BOLD)] if said else []
+    left: list[tuple[str, str]] = [(chip, CALL)] if chip else [(said, signs.look(view))] if said else []
     left += [(view.in_another(), GREY)] if view.elsewhere and not view.waits_elsewhere else []
     gone = _gone(view, feed, now)
-    page = [(view.page(), BOLD)] if view.page() and not note else []
+    page = [(view.page(), BOLD)] if view.page() not in ("", cockpit.FRONT) and not note else []
     ended = [(f"× {gone} ended", GREY)] if gone else []
     if not view.rows:
         left += [] if said else [("no session runs", BOLD)]

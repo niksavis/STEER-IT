@@ -90,20 +90,20 @@ class Spotlight(unittest.TestCase):
         self.assertIn("3 waiting", text)
         self.assertIn("python3 tools/prices.py --apply", text)
         self.assertIn(f"[{number(first)}] choose", text)
-        after = "\n".join(line[126:] for line in lines[: lines.index(next(line for line in lines if "THE LAST" in line))])
+        after = "\n".join(line[126:] for line in lines[1 : spotlight.STAGE])
         for row in others:
             self.assertRegex(after, rf"!  ?{number(row)} ")
         self.assertEqual(shown, ["3"])
 
     def test_a_question_that_has_room_beside_the_name_stands_there_and_a_longer_one_stands_whole_below(self):
-        for (columns, rows), read, tops in (((160, 48), True, (2, 6)), ((170, 56), True, (2, 6)), ((160, 48), False, (7, 7)), ((170, 56), False, (3, 6))):
+        for (columns, rows), read, tops in (((160, 48), True, (2, 6)), ((170, 56), True, (2, 6)), ((160, 48), False, (3, 6)), ((170, 56), False, (3, 6))):
             for command, top in zip(("ls", "git push origin main " * 5 + "now"), tops, strict=True):
                 with self.subTest(size=(columns, rows), command=command[:20], read=read):
                     stage = staged(3, 1, columns, rows)
                     if read:
                         test_team.all_read(stage.view)
                     _, lines, shown = painted(held(stage, command))
-                    self.assertEqual(next(place for place, line in enumerate(lines) if command[:20] in line), top)
+                    self.assertEqual(next(place for place, line in enumerate(lines) if f"Bash: {command[:20]}" in line), top)
                     self.assertEqual(shown, ["3"])
                     self.assertEqual(sum(line.count("since") for line in lines[:12]), 1)
 
@@ -164,8 +164,9 @@ class Spotlight(unittest.TestCase):
             places = []
             for waiting in (0, 1):
                 lines = painted(staged(count, waiting, 170, 56))[1]
-                axis = next(place for place, line in enumerate(lines) if "THE LAST" in line)
-                places.append(next(place for place, line in enumerate(lines) if place > axis and line.strip()[:1] in ("┌", "┏")))
+                self.assertEqual("THE LAST" in "\n".join(lines), not waiting)
+                self.assertEqual("asks you" in lines[0] or "waiting" in lines[0], bool(waiting))
+                places.append(next(place for place, line in enumerate(lines) if place > 1 and line.strip()[:1] in ("┌", "┏")))
             self.assertEqual(places[0], places[1], count)
 
     def test_a_finish_of_another_day_says_the_day(self):
@@ -189,7 +190,7 @@ class Spotlight(unittest.TestCase):
         row = stage.view.rows[place]
         stage.view.rows[place] = replace(row, session=replace(row.session, text="Shall I also write the text for the export?"))
         lines = painted(stage)[1]
-        lines = lines[: next(line for line, text in enumerate(lines) if "THE LAST" in text)]
+        lines = lines[next(line for line, text in enumerate(lines) if "NEXT TASKS" in text) :]
         shown = sum(f"Plan {name}" in line for line in lines for name in test_areas.PROJECTS)
         hidden = [int(count) for line in lines for count in re.findall(r"NEXT TASKS +\+(\d+) more", line)]
         self.assertEqual(shown + sum(hidden), len(test_areas.PROJECTS))
@@ -204,14 +205,14 @@ class Spotlight(unittest.TestCase):
                     names = test_areas.PROJECTS[:projects]
                     stage.view.progress = replace(stage.view.progress, following={name: f"{title} {name}" for name in names})
                     lines = painted(stage)[1]
-                    lines = lines[: next(line for line, text in enumerate(lines) if "THE LAST" in text)]
-                    self.assertEqual(sum(line.count("NEXT") for line in lines), 1)
+                    self.assertEqual(sum(line.count("NEXT TASKS") for line in lines), 1)
+                    lines = lines[next(line for line, text in enumerate(lines) if "NEXT TASKS" in text) :]
                     hidden = [int(count) for line in lines for count in re.findall(r"NEXT TASKS +\+(\d+) more", line)]
                     shown = sum(line.count("Plan the harvest") for line in lines)
                     self.assertEqual(shown + sum(hidden), projects)
                     head = next(line for line in lines if "NEXT TASKS" in line)
                     at = head.index("NEXT TASKS")
-                    under = " ".join(" ".join(line[at:].split("│")[0].split()) for line in lines[lines.index(head) + 1 :])
+                    under = " ".join(" ".join(line[at : head.index("JUST FINISHED")].split()) for line in lines[1:])
                     self.assertIn(names[0], under)
                     self.assertIn("with the team of", under)
 
@@ -360,7 +361,7 @@ class Truth(unittest.TestCase):
             hidden, states = next((found.groups() for line in lines if (found := re.search(r"(\d+) hidden: ([^━─╸\[]+)", line))), ("0", ""))
             seen = {place for line in screen.lines for _, _, place in line.places}
             with self.subTest(count=count):
-                self.assertRegex(lines[0], r"^ front page   \d+ not checked   ")
+                self.assertRegex(lines[0], r"^ \d+ not checked   ")
                 self.assertIn(f"? {number(row)} {row.session.name} may ask", lines[0])
                 self.assertEqual(int(hidden), count - len(seen))
                 self.assertEqual(sum(int(one) for one in re.findall(r"\d+", states)), int(hidden))
@@ -408,7 +409,7 @@ class Runs(unittest.TestCase):
 
 class Switch(unittest.TestCase):
     def test_space_changes_between_the_two_views_and_l_opens_the_screen(self):
-        stage = staged(9, 1, 170, 56)
+        stage = staged(9, 0, 170, 56)
         for on_board, word in ((False, "[Space] board"), (True, "[Esc] front page")):
             stage.view.board, stage.view.roomy = on_board, True
             lines = [line.text for line in scene.draw(stage.view, [], stage.now, 170, 56, [cockpit.Line("")], stage.feed, "").lines]

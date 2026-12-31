@@ -11,7 +11,7 @@ from tests.test_calm import rests, session, shown, view_first, viewed
 
 SIZES = ((170, 48), (80, 24))
 EVERY = ((60, 20), (72, 18), (80, 24), (120, 40), (150, 46), (170, 48))
-NOTHING = "NOTHING WAITING"
+NOTHING = "nothing waits for you"
 OWN_QUESTION = "May STEER-IT read the sessions? It reads the last answer.  [y] yes  [n] no"
 LONG = "the-session-that-plants-each-tree-of-the-large-orchard"
 
@@ -46,13 +46,16 @@ class Words(unittest.TestCase):
             with self.subTest(size=(columns, rows), board=as_board), mock.patch.object(letters, "draw", wraps=letters.draw) as drawn, mock.patch.object(letters, "cut_out", wraps=letters.cut_out) as cut:
                 text = shown(view, columns, rows, as_board)
                 self.assertIn(words, view_first(view, columns, rows))
+                self.assertLessEqual(text.lower().count(NOTHING), 1, text)
                 large = {call.args[3] for call in drawn.call_args_list} | {call.args[4] for call in cut.call_args_list}
-                if columns >= 150 and not as_board:
+                if words == NOTHING:
+                    self.assertFalse(large, text)
+                elif columns >= 150 and not as_board and (view.asks or signs.waiting(view)):
                     self.assertIn(words.upper(), large)
                 for sign in large - {f"{row.number} {row.name}".upper() for row in view.rows}:
                     self.assertTrue(sign == words.upper() or re.match(r"\d+ WAITING", sign), large)
                     self.assertEqual("NOT CHECKED" in sign, "not checked" in words, large)
-                self.assertEqual(NOTHING in text or NOTHING in large, words == NOTHING, text)
+                self.assertEqual(NOTHING in text, words == NOTHING, text)
                 for old in ("NEEDS YOU", "ASKED YOU"):
                     self.assertNotIn(old, large)
                 self.assertNotIn(cockpit.visible("asked you"), text)
@@ -150,20 +153,21 @@ class Words(unittest.TestCase):
         self.assertIn("Answer not read: lime.", shown(view, 170, 48, True))
         self.check(with_helpers([session("plum"), replace(helper, text="The trees stand.")]), NOTHING)
 
-    def test_the_total_gives_way_only_for_a_count(self):
+    def test_the_first_row_gives_no_total_and_marks_a_count_that_has_no_room(self):
         calm = [session("plum"), session("pear"), rests(), rests("kiwi"), silent("lime")]
         first = view_first(viewed([asks(), *calm]), 80, 24)
-        self.assertRegex(first, r"━ 1 waiting, 1 not checked ━+ front page   ● 2 work   ○ 2 idle   … ")
-        self.assertRegex(view_first(viewed([asks(), silent("fig"), silent("lime"), session("plum")]), 80, 24), r"━ front page   4 sessions   ● 1 work   … ")
+        self.assertRegex(first, r"━ 1 waiting, 1 not checked ━+ ● 2 work   ○ 2 idle   · 1 no signal   \d\d:\d\d ━")
+        self.assertRegex(view_first(viewed([asks(), silent("fig"), silent("lime"), session("plum")]), 80, 24), r"━ 1 waiting, 2 not checked ━+ ● 1 work   · 2 no signal   \d\d:\d\d ━")
         long = [asked("orchard-planner"), asked("apple-press"), asks(), session("plum"), rests()]
-        self.assertRegex(view_first(viewed(long), 80, 24), r"━ Orchestrator asks you ━+ front page   \? sessions 2, 3 may ask   …   \d\d:\d\d ━")
+        self.assertRegex(view_first(viewed(long), 80, 24), r"━ Orchestrator asks you ━+ \? 2 orchard-planner and 1 more may ask   …   \d\d:\d\d ━")
         many = [*(asked(name) for name in ("fig", "lime", "pear", "kiwi")), asks(), session("plum"), rests(), silent("nut")]
-        self.assertRegex(view_first(viewed(many), 80, 24), r"━ front page   ● 1 work   ○ 1 idle   …   \d\d:\d\d ━")
+        self.assertRegex(view_first(viewed(many), 80, 24), r"━ 1 waiting, 1 not checked ━+ \? sessions 2, 3, 4, 5 may ask   …   \d\d:\d\d ━")
         for page in ("details", "changes"):
             view = viewed(calm)
             setattr(view, page, True)
             with self.subTest(page=page):
-                self.assertRegex(view_first(view, 80, 24), r"1 not checked   ● 2 work   ○ 2 idle   · 1 no signal   … ")
+                self.assertNotIn("5 sessions", view_first(view, 80, 24))
+                self.assertRegex(view_first(view, 80, 24), r"1 not checked(?:: lime)?   ● 2 work   ○ 2 idle   · 1 no signal   ")
 
     def test_a_count_that_has_no_room_leaves_a_mark(self):
         view = viewed([session("plum"), session("pear"), rests(), rests("kiwi"), silent("lime")])
