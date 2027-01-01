@@ -337,6 +337,9 @@ class EachAlone(unittest.TestCase):
             ("a record in the middle", "2. Shall I close shed-a41 for the winter now?", "2. Shall I close shed-b41 for the winter now?"),
             ("words left out at the end", "2. Is Monday right for the harvest, or do you want Friday?", "2. Is Monday right for the harvest?"),
             ("a second action left out", "2. Shall I cut and burn the old hedge today?", "2. Shall I cut the old hedge today?"),
+            ("a server in the place of another", "2. Shall I bring the change to the staging server now?", "2. Shall I bring the change to the production server now?"),
+            ("a server in other words", "2. Shall I bring the change to the staging server now?", "2. Shall I bring the change to the server in production now?"),
+            ("a name in the place of another", "2. Shall I give the key of the shed to Rosa today?", "2. Shall I give the key of the shed to Emil today?"),
             ("a word moved to another place", "2. Shall I start the big pump for the garden?", "2. Shall I start the pump for the big garden?"),
             ("two names changed over", "2. Shall I move the plants from alpha to beta?", "2. Shall I move the plants from beta to alpha?"),
             ("words added and words left out", "2. As I said above, is Monday right for the whole harvest of the lower garden?", "2. Is Monday at noon right for the whole harvest of the lower garden?"),
@@ -349,6 +352,7 @@ class EachAlone(unittest.TestCase):
         for case, older, newer in (
             ("more words", "Is Monday right for the harvest?", "Is Monday right for the harvest, or do you want Friday?"),
             ("a record", "#41: Shall I merge it into the big bed?", "#42: Shall I merge it into the big bed?"),
+            ("the name of a record", "shed-a4x: shall I close it for the winter now?", "shed-b7k: shall I close it for the winter now?"),
             ("a time", "10:30 is free, shall I call the gardener then?", "14:30 is free, shall I call the gardener then?"),
             ("a size", "1.5 mm is thin, shall I take it for the fence?", "2.5 mm is thin, shall I take it for the fence?"),
             ("a day", "12.05. is free, shall I call the gardener then?", "13.05. is free, shall I call the gardener then?"),
