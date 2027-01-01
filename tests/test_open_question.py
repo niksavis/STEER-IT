@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -280,6 +281,7 @@ OTHER_QUESTIONS = (
     ("Shall I rotate the token *** now?", "Shall I rotate the token now?"),
     ("The page is built. Shall I publish the page now?", "Shall I publish the page now?"),
 )
+NUMBERED = re.compile(r"^\d+\. ")
 LIST = "I need two answers:\n\n1. Shall the old gate stay?\n2. Is Monday right for the harvest?"
 
 
@@ -306,6 +308,55 @@ class EachAlone(unittest.TestCase):
 
     def two(self, **about: object) -> cockpit.Row:
         return self.row(says(ASKS, 10), NOT_THE_PERSON["a notification"], says(SHED, 30), **about)
+
+    def again(self, *answers: str, **about: object) -> tuple[str, ...]:
+        return self.asks(self.row(*(one for place, text in enumerate(answers) for one in (says(text, 10 + place), NOT_THE_PERSON["a notification"])), **about))
+
+    def test_a_question_asked_again_stands_once_in_its_newest_wording(self):
+        other = "1. Shall the old gate stay?"
+        for case, older, newer in (
+            ("equal words", "2. Is Monday right for the harvest?", "2. Is **Monday** right for the harvest?"),
+            ("equal words below another number", "3. Is Monday right for the harvest?", "2. Is Monday right for the harvest?"),
+            ("more words at the end", "2. Is Monday right for the harvest?", "2. Is Monday right for the harvest, or do you want Friday?"),
+            ("words added and words left out", "2. As I said above, is Monday right for the whole harvest of the lower garden?", "2. Is Monday at noon right for the whole harvest of the lower garden?"),
+        ):
+            with self.subTest(case):
+                self.assertEqual(self.again(f"{other}\n{older}", f"{other}\n{newer}"), (other, newer.replace("*", "")))
+
+    def test_a_question_that_may_be_another_one_stays_beside_the_newer_one(self):
+        gate = "1. Shall the old gate stay?"
+        for case, older, newer in (
+            ("another thing in the place of the first", "2. Shall I move the red bench behind the shed today?", "2. Shall I move the blue bench behind the shed today?"),
+            ("another number", "2. Shall I open bed 12 for the new plants?", "2. Shall I open bed 13 for the new plants?"),
+            ("a number left out", "2. Shall I open bed 12 for the new plants?", "2. Shall I open bed for the new plants?"),
+            ("a sign left out", "2. Shall I start the pump with -f for the new plants?", "2. Shall I start the pump with for the new plants?"),
+            ("a masked word left out", "2. Shall I use the key *** for the old shed?", "2. Shall I use the key for the old shed?"),
+            ("another place in the list", "2. Is Monday right for the harvest?", "2. Who has the key of the shed?\n3. Is Monday right for the harvest, or do you want Friday?"),
+            ("few words", "2. Sell it?", "2. Sell it now?"),
+            ("few words in common", "2. Is Monday right for the harvest?", "2. Is Monday the day on which the men come for the old rake and the harvest?"),
+        ):
+            with self.subTest(case):
+                self.assertEqual(self.again(f"{gate}\n{older}", f"{gate}\n{newer}"), (older, gate, *newer.split("\n")))
+        with self.subTest("no list"):
+            self.assertEqual(self.again("Is Monday right for the harvest?", "Is Monday right for the harvest, or do you want Friday?"), ("Is Monday right for the harvest?", "Is Monday right for the harvest, or do you want Friday?"))
+
+    def test_an_answer_that_was_taken_away_stays_away_when_one_of_its_questions_is_asked_again(self):
+        first = [says(LIST, 10), NOT_THE_PERSON["a notification"]]
+        row = self.row(*first)
+        self.press(row)
+        self.assertEqual(self.asks(row), ())
+        self.assertEqual(self.asks(self.row(*first, says("Is Monday right for the harvest?", 20))), ("Is Monday right for the harvest?",))
+
+    def test_an_older_wording_does_not_come_back_when_the_newest_one_goes(self):
+        older, newer = f"{LIST}", f"{LIST[:-1]}, or do you want Friday?"
+        records = (says(older, 10), NOT_THE_PERSON["a notification"], says(newer, 20))
+        row = self.row(*records)
+        self.assertEqual(len(self.asks(row)), 2)
+        self.press(row)
+        self.assertEqual(self.asks(row), ())
+        self.press(row)
+        gate, harvest = self.asks(row)
+        self.assertEqual(self.asks(self.row(*records, task_texts=[(NUMBERED.sub("", harvest), None)])), (gate,))
 
     def test_an_answered_task_stays_away_when_a_later_question_follows(self):
         self.assertEqual(self.asks(self.two(task_texts=[(FERNS, 20.0)])), (SHED,))

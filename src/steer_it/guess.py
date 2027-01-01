@@ -1,6 +1,7 @@
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
+from difflib import SequenceMatcher
 
 from steer_it import settled
 from steer_it.session import Group, Session, is_trial, visible
@@ -9,12 +10,12 @@ from steer_it.transcript import Answer, ends_with_a_question, together
 ASKS_YOU, MAY_ASK = "asks you", "may ask"
 HAS_TASK, TASKS = "has_task", "task_texts"
 MAY_STAND = (Group.IDLE, Group.WORKING, Group.WAITING)
-ENOUGH_WORDS, MOST_SENTENCES = 4, 12
+ENOUGH_WORDS, MOST_SENTENCES, MOST_WORDS = 4, 12, 0.8
 ASKING = ("?", "？")
 SENTENCE = re.compile(r"(?<=[.!?？])\s+")
 HIDDEN, DASHES = "***", "-–—"
 OPENS, CLOSES = "*`\"'“”„‘’«»([", "*`\"'“”‘’«»)],;:.!?？…"
-NUMBER = re.compile(r"^\W*(?:q|question\s)?\d{1,2}[.):]\s*", re.IGNORECASE)
+NUMBER = re.compile(r"^\W*(?:q|question\s)?(\d{1,2})[.):]\s*", re.IGNORECASE)
 MORE = re.compile(r" \(\+\d+ more\)$")
 
 
@@ -79,11 +80,39 @@ def _without_tasks(answer: Answer, at: float | None, told: dict) -> Answer | Non
 
 def without(answer: Answer, tasks: Iterable[str]) -> Answer | None:
     given = [*tasks]
-    every = answer.each or (answer.line,)
-    left = tuple(one for one in every if not any(is_same(one, task) for task in given))
-    if len(left) == len(every):
+    return _only(answer, [one for one in answer.each or (answer.line,) if not any(is_same(one, task) for task in given)])
+
+
+def newest_wording(every: Sequence[settled.Part]) -> list[settled.Part]:
+    found, newer = [], []
+    for answer, at in reversed(every):
+        lines = answer.each or (answer.line,)
+        if left := _only(answer, [one for one in lines if not any(_asked_again(one, later) for later in newer)]):
+            found.insert(0, (left, at))
+        newer.extend(lines)
+    return found
+
+
+def _only(answer: Answer, left: list[str]) -> Answer | None:
+    if len(left) == len(answer.each or (answer.line,)):
         return answer
-    return replace(answer, line=" ".join(left), question="\n".join(left), each=left) if left else None
+    return replace(answer, line=" ".join(left), question="\n".join(left), each=tuple(left)) if left else None
+
+
+def _asked_again(older: str, newer: str) -> bool:
+    before, after = _asked(older).split(), _asked(newer).split()
+    if before == after:
+        return bool(before)
+    numbers = [NUMBER.match(visible(one)) for one in (older, newer)]
+    if min(len(before), len(after)) < ENOUGH_WORDS or not all(numbers) or len({int(number[1]) for number in numbers if number}) > 1:
+        return False
+    changes = [change for change in SequenceMatcher(None, before, after, autojunk=False).get_opcodes() if change[0] != "equal"]
+    gone = [word for _, start, end, _, _ in changes for word in before[start:end]]
+    return all(kind != "replace" for kind, *_ in changes) and all(map(str.isalpha, gone)) and len(before) - len(gone) >= MOST_WORDS * min(len(before), len(after))
+
+
+def _asked(line: str) -> str:
+    return _plain(NUMBER.sub("", visible(line)))
 
 
 def is_same(asked: str, task: str) -> bool:

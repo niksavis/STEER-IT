@@ -91,7 +91,7 @@ class OpenQuestions:
 
 def _open(read: _Read, idle: bool) -> list[tuple[Answer, float | None]]:
     last = [read.last] if read.last and (idle or read.last.ended) else []
-    return [(one.answer, one.at) for one in [*(one for one in read.open if not last or one.answer.line != last[0].answer.line), *last]]
+    return guess.newest_wording([(one.answer, one.at) for one in (*read.open, *last)])
 
 
 def _begins(path: Path, size: int) -> int:
