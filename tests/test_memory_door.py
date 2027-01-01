@@ -181,7 +181,8 @@ class WhatTheProjectKnows(unittest.TestCase):
         self.commit(guide="the commit is open")
         known, own = memory_door.known(self.top), subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.top, env=OWN_GIT, text=True).strip()
         self.assertEqual(judge(f"the commit {own}", known), memory_door.Verdict())
-        self.assertEqual(judge(f"the commit {own[::-1]}", known).doubts, (RANDOM,))
+        self.assertEqual(judge("the commit 76543210fedcba9876543210fedcba9876543210", known).doubts, (RANDOM,))
+        self.assertEqual(judge("the commit cad40123456789012aaaaaaaaaaaaaaaaaaaaaaa", known).doubts, (RANDOM, "an amount of money"))
 
     def test_a_folder_without_a_commit_is_refused(self):
         with self.assertRaisesRegex(SourceError, "with a commit"):
