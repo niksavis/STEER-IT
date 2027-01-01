@@ -53,7 +53,7 @@ STANDS = "#{pane_id} #{pane_in_mode} #{cursor_x} #{cursor_y}"
 AS_OPENED = f"#{{window_id}}:#{{{OPENINGS}}}:#{{{DOCKINGS}}}"
 ABOVE = "@above"
 GUESS = "@guess"
-ANSWERED = "@answered"
+ANSWERED, TOLD_COUNT = "@answered", "@told_count"
 LET_GO = "@let_go"
 RUNS = "@steer_runs"
 LOADS = "@steer_loads"
@@ -139,10 +139,12 @@ set -gq message-line 1
 set -g status 2
 """
 TOLD_FOR = 6
-TELLS = f"set -g {ANSWERED} \"{{words}}\" ; run-shell -b -d {TOLD_FOR} -C 'set -gu {ANSWERED}'"
-FILLS = TELLS.format(words="This program shows its earlier output itself. To copy, hold Shift and drag")
-NOTHING_EARLIER = TELLS.format(words="This tab has no earlier output")
-COPIED = TELLS.format(words="Sent to the clipboard of your terminal")
+ONE_MORE = f"#{{e|+:0#{{{TOLD_COUNT}}},1}}"
+FORGETS = f'if -F "##{{==:##{{{TOLD_COUNT}}},#{{{TOLD_COUNT}}}}}" "set -gu {ANSWERED}"'
+TELLS = f"set -g {ANSWERED} \"WORDS\" ; set -gF {TOLD_COUNT} '{ONE_MORE}' ; run-shell -b -d {TOLD_FOR} -C '{FORGETS}'"
+FILLS = TELLS.replace("WORDS", "This program shows its earlier output itself. To copy, hold Shift and drag")
+NOTHING_EARLIER = TELLS.replace("WORDS", "This tab has no earlier output")
+COPIED = TELLS.replace("WORDS", "Sent to the clipboard of your terminal")
 LET_GO_FOR = 3
 RELEASED_AT = f"#{{e|+:#{{T:@now}},{LET_GO_FOR}}}"
 WAITS_FOR_THE_RELEASE = f'set -gF {LET_GO} "{RELEASED_AT}"'
@@ -988,8 +990,8 @@ class TmuxEngine:
         return ("set", "-gu", ABOVE, ";", "set", "-gF", LET_GO, RELEASED_AFTER_A_TASK, ";", "set", "-gu", GUESS)
 
     def tell(self, words: str) -> None:
-        self._must("set", "-g", ANSWERED, "".join(letter for letter in words if letter.isprintable() and letter != "#"))
-        self._must("run-shell", "-b", "-d", str(TOLD_FOR), "-C", f"set -gu {ANSWERED}")
+        plain = "".join(letter for letter in words if letter.isprintable() and letter != "#")
+        self._must("set", "-gF", TOLD_COUNT, ONE_MORE, ";", "run-shell", "-b", "-d", str(TOLD_FOR), "-C", FORGETS, ";", "set", "-g", ANSWERED, plain)
 
     def fit(self, share: int) -> None:
         if pane := self._docked_pane():
