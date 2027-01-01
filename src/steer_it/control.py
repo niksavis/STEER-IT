@@ -433,8 +433,8 @@ def _start_for_an_agent(
     *, in_cockpit: bool = False, unsaved: bool = False,
 ) -> None:
     if tool in NEED_WINDOW:
-        _start_in_own_tab(tabs, name or tool, tool, sandbox, task, folder, instead=_ask_the_person(name, tool, sandbox, task, folder, unsaved))
-        json_answer.found(name, None)
+        opened = _start_in_own_tab(tabs, name or "", tool, sandbox, task, folder, instead=_ask_the_person(name, tool, sandbox, task, folder, unsaved))
+        json_answer.found(opened, None)
         json_answer.also(WHERE, IN_A_TAB)
         return
     _start(name, tool, sandbox, task, folder, in_cockpit=in_cockpit)
@@ -461,9 +461,9 @@ def _ask_the_person(name: str | None, tool: str, sandbox: str | None, task: dict
 
 def _start_in_own_tab(
     tabs: up_tab.Tabs, name: str, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None, *, instead: str = "",
-) -> None:
-    given, argv = _for_a_tab(name, tool, sandbox, task)
-    opened = False
+) -> str:
+    given, argv = _for_a_tab(name or tool, tool, sandbox, task)
+    opened = ""
     try:
         opened = tabs.start(name, tool, [*argv, *(["--ends-worktree"] if folder else []), *_unsaved(given)], approves=tool == "codex" and sandbox != FULL_ACCESS, by_hand=bool(instead))
     except SourceError as error:
@@ -475,7 +475,8 @@ def _start_in_own_tab(
             _end_kept(given.get("prompt"))
     if instead and not opened:
         raise SourceError(f"{name} {HAS_A_TAB} {TAKEN}")
-    print(" ".join([f"{name} {OPENS}", *_hints(tool, given)]) if opened else f"{name} {HAS_A_TAB}")
+    print(" ".join([f"{opened} {OPENS}", *_hints(tool, given)]) if opened else f"{name} {HAS_A_TAB}")
+    return opened
 
 
 def _for_a_tab(name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], *where: str) -> tuple[dict[str, str | None], list[str]]:

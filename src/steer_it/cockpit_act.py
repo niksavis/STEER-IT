@@ -156,7 +156,7 @@ def _found(view: cockpit.View, action: dict) -> cockpit.Row | str:
 
 
 def _is(session: Session, name: str) -> bool:
-    return name == session.tab_name if _private(session) else name in (session.name, session.id)
+    return name == privacy.tab_name(session.tab_name) if _private(session) else name in (session.name, session.id)
 
 
 def _private(session: Session) -> bool:

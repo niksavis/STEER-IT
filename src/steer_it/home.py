@@ -129,7 +129,7 @@ def _of_an_agent(hosting: engine.TmuxEngine) -> str:
 
 
 def live(hosting: engine.TmuxEngine) -> list[str]:
-    return [engine.printable(window.name) for window in hosting.windows() if not window.ended]
+    return [engine.printable(privacy.tab_title(window.name)) for window in hosting.windows() if not window.ended]
 
 
 def end(hosting: engine.TmuxEngine) -> bool:

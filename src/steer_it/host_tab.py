@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import delivery, engine, herdr, other_list, processes, seen
+from steer_it import delivery, engine, herdr, other_list, privacy, processes, seen
 from steer_it.session import SourceError
 
 LOCKED_FOR = 10
@@ -326,7 +326,7 @@ def _named_tab(tab: Tab, why: str) -> str:
 
 def _title(tab: Tab) -> str:
     with contextlib.suppress(*FAILED):
-        titles = {window.handle: seen.clean(window.name, NAME_LIMIT) for window in own_engine().windows()}
+        titles = {window.handle: seen.clean(privacy.tab_title(window.name), NAME_LIMIT) for window in own_engine().windows()}
         title = titles.get(tab.window, "?")
         same = [handle for handle, each in titles.items() if each == title]
         return ONE_OF_SOME.format(title=f'"{title}"', number=same.index(tab.window) + 1, count=len(same)) if len(same) > 1 and tab.window in same else f'"{title}"'

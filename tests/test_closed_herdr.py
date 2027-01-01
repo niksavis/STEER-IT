@@ -6,7 +6,7 @@ import shlex
 import sys
 from unittest import mock
 
-from steer_it import claude, codex, control, copilot, engine, entries, herdr, json_answer, lifecycle, opening, seen, tracker, up, up_tab, wall
+from steer_it import claude, codex, control, copilot, engine, entries, herdr, json_answer, lifecycle, opening, seen, tab_name, tracker, up, up_tab, wall
 from steer_it.session import Group, Kind, Session
 from tests.test_engine import wait_until
 from tests.test_host_start import BACKGROUND_ID, Started
@@ -67,7 +67,7 @@ class ClosedHerdr(Closed):
             with self.subTest(tool):
                 self.log.unlink(missing_ok=True)
                 said = self._start(name, tool)
-                self.assertIn(f"{name or tool} opens in a tab of STEER-IT.", said)
+                self.assertIn(f"{name or tab_name.of(self.workspace)} opens in a tab of STEER-IT.", said)
                 self.assertNotIn("Herdr", said)
                 self.assertEqual(self._opened(), [f"{command}|1"])
         self.assertEqual(self.here, [])
@@ -124,7 +124,7 @@ class ClosedHerdr(Closed):
         message = self.root / "message.txt"
         for number in (1, 2, 3):
             message.write_text(f"tree {number}")
-            self.assertIn("codex opens in a tab of STEER-IT.", self._start(None, "codex", prompt=str(message)))
+            self.assertIn(f"{tab_name.of(self.workspace)}{f' {number}' if number > 1 else ''} opens in a tab of STEER-IT.", self._start(None, "codex", prompt=str(message)))
             self._opened(number)
         key = opening.codex_key(self.workspace)
         self.assertEqual([window.key for window in self.hosting.windows() if window.key], [key, f"{key[:-1]}.2:", f"{key[:-1]}.3:"])
@@ -137,6 +137,26 @@ class ClosedHerdr(Closed):
         self.assertFalse(tabs.by_hand(self.workspace))
         kept = (self.state_home / "steer-it" / control.FIRST_MESSAGES).glob("*")
         self.assertEqual(sorted(one.read_text() for one in kept), ["tree 1", "tree 2", "tree 3"])
+
+    def test_a_codex_start_with_a_name_gives_the_tab_that_name_and_codex_none(self):
+        self.hosting.start(["/bin/sleep", "600"])
+        os.environ["CLAUDECODE"] = "1"
+        self.assertIn("pear opens in a tab of STEER-IT.", self._start("pear", "codex"))
+        self.assertEqual(self._opened(), ["start --tool codex|1"])
+        self.assertEqual([window.name for window in self.hosting.windows() if window.key], ["pear"])
+
+    def test_a_start_with_the_name_of_an_open_tab_of_any_tool_is_refused_with_a_free_name(self):
+        self.hosting.start(["/bin/sleep", "600"])
+        os.environ["CLAUDECODE"] = "1"
+        self._start("fig", "copilot")
+        self._start("pear", "codex")
+        self._opened(2)
+        for name, tool in (("fig", "codex"), ("pear", "codex"), ("pear", "copilot")):
+            with self.subTest(name=name, tool=tool):
+                self.assertIn(f"The name {name} is in use: an open session has it. Nothing was started. A free name: {name}-2.", self._start(name, tool, 1))
+        self.assertEqual([window.name for window in self.hosting.windows() if window.key], ["fig", "pear"])
+        self._start("fig-2", "codex")
+        self.assertIn("A free name: fig-3.", self._start("fig", "codex", 1))
 
     def test_a_second_start_with_the_same_name_fails_and_says_that_nothing_started(self):
         self.hosting.start(["/bin/sleep", "600"])
@@ -266,7 +286,7 @@ class ByAnAgent(Closed):
         for name, tool in (("fig", "copilot"), (None, "codex"), ("plum", "claude")):
             with self.subTest(tool):
                 answer = self._json(name, tool)
-                self.assertEqual((answer["done"], answer["name"], answer["where"]), (True, name, "steer-it-tab"))
+                self.assertEqual((answer["done"], answer["name"], answer["where"]), (True, name or tab_name.of(self.workspace), "steer-it-tab"))
         self.assertEqual(len(self._keys()), 3)
 
     def test_claude_starts_in_the_background_without_steer_it_and_the_answer_names_no_tab(self):

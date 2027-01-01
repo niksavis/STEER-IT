@@ -4,7 +4,7 @@ import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
-from steer_it import caller, claude, codex, engine, herdr, host_tab, kept_tabs, opening, role_holder
+from steer_it import caller, claude, codex, engine, herdr, host_tab, kept_tabs, opening, role_holder, tab_name
 from steer_it.session import SourceError
 
 FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
@@ -28,13 +28,13 @@ class Tabs:
         with _told():
             return any(not window.ended and (window.key == first or window.key.startswith(f"{first[:-1]}.") and window.key.endswith(":")) for window in self.hosting.windows())
 
-    def start(self, name: str, tool: str, argv: list[str], approves: bool = False, by_hand: bool = False) -> bool:
+    def start(self, name: str, tool: str, argv: list[str], approves: bool = False, by_hand: bool = False) -> str:
         several = by_hand and tool == "codex"
         wanted = opening.codex_key(Path.cwd()) if several else key(name, tool, Path.cwd())
-        return self._open(name, wanted, argv, {engine.HOSTED: "1"}, codex.APPROVES_HERE if approves else "", several)
+        return self._open(name, wanted, argv, {engine.HOSTED: "1"}, codex.APPROVES_HERE if approves else "", several, refuses=by_hand)
 
     def attach(self, name: str, tool: str, argv: list[str]) -> bool:
-        return self._open(name, key(name, tool, Path.cwd()), argv, {}, began=tool != "claude")
+        return bool(self._open(name, key(name, tool, Path.cwd()), argv, {}, began=tool != "claude"))
 
     def show(self, name: str, began: bool = False) -> bool:
         if (known := claude.in_background(name)) is None:
@@ -48,15 +48,17 @@ class Tabs:
                 return False
         except host_tab.SeveralTabs:
             return False
-        return self._open(name, f"claude:{attached}", ["claude", "attach", attached], {}, began=began)
+        return bool(self._open(name, f"claude:{attached}", ["claude", "attach", attached], {}, began=began))
 
-    def _open(self, name: str, wanted: str, argv: list[str], env: dict[str, str], note: str = "", several: bool = False, began: bool = True) -> bool:
+    def _open(self, name: str, wanted: str, argv: list[str], env: dict[str, str], note: str = "", several: bool = False, began: bool = True, refuses: bool = False) -> str:
         with _told(), self.hosting.turn():
+            live = [window for window in self.hosting.windows() if not window.ended]
             if several:
-                taken = {window.key for window in self.hosting.windows() if not window.ended}
+                taken = {window.key for window in live}
                 wanted = next(key for number in range(1, len(taken) + 2) if (key := f"{wanted[:-1]}.{number}:" if number > 1 else wanted) not in taken)
             elif self._has(wanted):
-                return False
+                return ""
+            name = _unique(name, wanted, {window.name for window in live}, refuses)
             handle = self.hosting.open(name, argv, env, wanted, Path.cwd())
             if began and (by := _proven_session()):
                 with contextlib.suppress(*FAILED):
@@ -64,7 +66,7 @@ class Tabs:
             if note:
                 with contextlib.suppress(*FAILED):
                     self.hosting.note(handle, note)
-        return True
+        return name
 
     def _came_back(self, name: str, tool: str, folder: Path) -> bool:
         kept = kept_tabs.opened(kept_tabs.identity(self.hosting)) if kept_tabs.can_keep() else []
@@ -73,6 +75,19 @@ class Tabs:
 
     def _has(self, *wanted: str) -> bool:
         return any(window.key in wanted and not window.ended for window in self.hosting.windows())
+
+
+def _unique(name: str, wanted: str, taken: set[str], refuses: bool) -> str:
+    if not name:
+        return tab_name.free(tab_name.of(Path.cwd()), taken)
+    if refuses:
+        check_name(name, taken)
+    return tab_name.free(name, taken) if wanted.startswith(opening.CODEX_ENTRY) else name
+
+
+def check_name(name: str, taken: set[str]) -> None:
+    if engine.printable(name) in taken:
+        raise SourceError(tab_name.IN_USE.format(name=name, free=tab_name.free(engine.printable(name), taken)))
 
 
 def of_steer_it(without_herdr: bool = False, others_say: str = OTHER_FOLDERS) -> tuple[Tabs | None, str]:
