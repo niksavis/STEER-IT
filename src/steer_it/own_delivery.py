@@ -86,6 +86,8 @@ class Bringing:
     name: str = ""
     other: str = ""
     rested: object = None
+    opened: str = ""
+    entered: bool = False
     given: float = 0.0
     looks_at: float = 0.0
     job: str = ""
@@ -204,6 +206,8 @@ class Bringer:
 
     def opens_again(self, task: Task, answer: Answer) -> None:
         self.keeps(task, answer)
+        if second := own_proof.stopped(task, answer):
+            self.keeps(task, second)
         person_give.open_again(task, answer)
         self.forget(task)
 
@@ -380,6 +384,7 @@ class Bringer:
         return ""
 
     def _types(self, one: Bringing, steps: Steps, tab: host_tab.Tab, name: str) -> Generator[str, None, str]:
+        one.opened = self._opened(tab)
         at = self._empty(tab, name)
         if at is None or self._is_in_front(tab):
             return CHANGES
@@ -434,6 +439,8 @@ class Bringer:
                 one.broken = not one.stands
                 one.rested = about.get("statusUpdatedAt") if rests else one.rested
                 until = time.monotonic() + GONE_WITHIN
+                if one.opened and one.stands:
+                    self._presses(one, steps, tab, name)
             elif place == HIDDEN:
                 until = time.monotonic() + GONE_WITHIN
             elif late:
@@ -447,8 +454,23 @@ class Bringer:
         one.stands = one.broken = one.extra = False
         return ""
 
+    def _opened(self, tab: host_tab.Tab) -> str:
+        try:
+            return self.hosting.opened(tab.pane)
+        except engine.EngineError:
+            return ""
+
+    def _presses(self, one: Bringing, steps: Steps, tab: host_tab.Tab, name: str) -> None:
+        if self._opened(tab) != one.opened:
+            one.opened = ""
+            return
+        if self._holds_back(one, tab, name) or (found := self._whole(tab, name, one.prompt)) is None or steps.said():
+            return
+        opened, one.opened, one.entered = one.opened, "", True
+        one.entered = self.hosting.press_enter(tab.pane, opened, *found[1:], one.mark)
+
     def _is_removed(self, one: Bringing, about: dict) -> bool:
-        return about.get("status") in claude.RESTS and one.rested is not None and about.get("statusUpdatedAt") == one.rested
+        return not one.entered and about.get("status") in claude.RESTS and one.rested is not None and about.get("statusUpdatedAt") == one.rested
 
     def _opens(self, one: Bringing, steps: Steps) -> None:
         self.keeps(one.task, one.answer)
@@ -476,7 +498,9 @@ class Bringer:
     def _holds_back(self, one: Bringing, tab: host_tab.Tab, name: str) -> str:
         if why := self._rests(one):
             return why
-        return IN_FRONT if self._is_in_front(tab) else ELSEWHERE if _is_elsewhere(_others(tab.program), name, one) else ""
+        if why := IN_FRONT if self._is_in_front(tab) else ELSEWHERE if _is_elsewhere(_others(tab.program), name, one) else "":
+            one.opened = ""
+        return why
 
     def _is_by_id(self, tab: host_tab.Tab, job: str) -> bool:
         words = host_tab._of_claude(host_tab._words(tab.program))[1:]
@@ -497,11 +521,11 @@ class Bringer:
         return before[1], before[2]
 
     def _written(self, tab: host_tab.Tab, name: str, done: str) -> tuple[str, int, int] | None:
-        def look() -> tuple[str, int, int] | None:
-            found = self.hosting.drawn(tab.pane)
-            return found if is_whole(found[0], name, done) else None
+        return _within(DRAWN_WITHIN, partial(self._whole, tab, name, done))
 
-        return _within(DRAWN_WITHIN, look)
+    def _whole(self, tab: host_tab.Tab, name: str, done: str) -> tuple[str, int, int] | None:
+        found = self.hosting.drawn(tab.pane)
+        return found if is_whole(found[0], name, done) else None
 
 
 def _others(own: int) -> list[list[str]]:

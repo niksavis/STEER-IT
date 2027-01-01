@@ -41,6 +41,7 @@ IS_SENT = "You answered this task already. [u] takes the answer back until it is
 NOT_SENT = "This task has no answer that you can take back"
 OPEN_AGAIN = "The task is open again. Its first answer does not count any more, unless the session still reports it"
 STANDS_THERE = "A text stands in the input line of {name}. Clear it there first, or the session can get two answers. Press [u] once more to answer again all the same"
+NOT_THERE_YET = "A text stands in the input line of {name}, so your answer may not be sent yet. Send it there or clear it first. Press [x] once more to say all the same that it arrived"
 NOT_OUT = "Your second answer did not go out, because the session got the first one after all. It was: {answer}"
 NOT_PROVEN = "The session read your answer at {at}. STEER-IT does not see if it works with it. Look into its tab. [x] says that the answer arrived, and [u] opens the task again."
 YOUR_ANSWER, WAITS = "send", "waits"
@@ -59,7 +60,7 @@ LOOKS = "This session reads your answer when it waits for it or looks for it. It
 CLOSED_CLAUDE = "This session does not run now. When you open it again, it hears your answer by itself only with the message hooks of STEER-IT."
 CLOSED = "This session does not run now. When you open it again with steer attach, its first message says that an answer waits."
 UNSEEN = "STEER-IT does not see which session in its list asked this. That session reads your answer when it looks for it."
-OWN_WAY = "STEER-IT types this answer into the tab of the session as your own message, when the session rests and its input line is empty. It does not send it: this page tells you when Enter opens the tab, and Enter there sends the message."
+OWN_WAY = "STEER-IT sends this answer to the session as your own message, when the session rests and its input line is empty. When STEER-IT cannot prove that this is safe, the text stays in the input line, and this page tells you that you send it there."
 TAKEN_BACK = "Your answer is taken back. The task is open again"
 NO_TAB = "STEER-IT cannot prove which tab it is, so it opens none. Copy the text above into the session"
 NO_TAB_TO_SEND = "STEER-IT cannot prove which tab it is, so it opens none. Go to the tab of the session yourself"
@@ -453,7 +454,7 @@ class Tasks:
                 self._again()
                 return
             if self.brings and self._is_unsure(task):
-                if self._warns(task):
+                if self._warns(task, STANDS_THERE):
                     return
                 self.brings.opens_again(task, self.answers[_id(task)])
                 self.told, self.scroll = OPEN_AGAIN, 0
@@ -468,10 +469,10 @@ class Tasks:
             self.told = _said(error)
         self._again()
 
-    def _warns(self, task: Task) -> bool:
+    def _warns(self, task: Task, words: str) -> bool:
         name = self.brings.still_holds(self._sessions.get(task.key)) if self.brings else ""
         before, at = self._warned
-        warns = STANDS_THERE.format(name=name)
+        warns = words.format(name=name)
         if not name or (before == _id(task) and self.told == warns and self.pressed_at() - at >= HELD_FOR):
             self._warned = (None, 0.0)
             return False
@@ -491,6 +492,8 @@ class Tasks:
             if person_answer.is_unproven(task):
                 person_give.has_arrived(task)
             elif self.brings:
+                if self._warns(task, NOT_THERE_YET):
+                    return
                 self.brings.arrived(task, self.answers[_id(task)])
         except (SourceError, OSError) as error:
             self.told = _said(error)

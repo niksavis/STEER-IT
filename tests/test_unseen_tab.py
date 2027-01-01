@@ -187,6 +187,36 @@ class UnseenTab(test_cockpit_tab.TabOfASession):
             self.assertEqual(self.told(cockpit_tab.send, NAME, "pear")["code"], cockpit_words.TYPED)
         self.assertEqual(self.taken(), "")
 
+    def test_an_enter_for_a_mark_goes_out_only_while_the_tab_shows_that_mark(self):
+        self.away()
+        mark, other = "\u2801\u2802\u2803\u2804", "\u2801\u2802\u2803\u2805"
+        self.draws(mark)
+        wait_until(lambda: mark in self.text(self.handle), "the mark")
+        opened, at = self.hosting.opened(self.pane), self.hosting.drawn(self.pane)[1:]
+        self.assertFalse(self.hosting.press_enter(self.pane, opened, *at, other))
+        self.assertEqual(self.taken(), "")
+        self.assertTrue(self.hosting.press_enter(self.pane, opened, *at, mark))
+        wait_until(lambda: self.taken() == "\n", "one enter")
+        with self.assertRaises(engine.EngineError):
+            self.hosting.press_enter(self.pane, opened, *at, "a}")
+
+    def test_no_enter_goes_into_a_tab_that_stood_below_the_cockpit_and_then_got_the_keys(self):
+        ways = {
+            "dock": lambda: self.hosting.dock(self.handle),
+            "question": lambda: self.hosting.stand_above(self.handle, 10, coming=False),
+        }
+        for name, way in ways.items():
+            self.away()
+            self.hosting.dock(self.handle, typing=False)
+            opened = self.hosting.opened(self.pane)
+            self.assertEqual(self.hosting.opened(self.pane), opened)
+            way()
+            wait_until(lambda: self.hosting.place().typing, f"the keys in the tab with {name}, it has {self.hosting.place()}")
+            self.leaves()
+            self.assertFalse(self.hosting.press_enter(self.pane, opened, *self.hosting.drawn(self.pane)[1:]))
+            self.assertEqual(self.taken(), "")
+            self.joins()
+
     def test_a_hook_that_stood_there_before_still_runs_and_each_opening_counts_once(self):
         for event in ("session-window-changed", "client-session-changed"):
             self.hosting.tmux("set-hook", "-g", event, f"set -ag @before ' {event}'")
