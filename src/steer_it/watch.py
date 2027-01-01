@@ -19,10 +19,10 @@ from typing import Protocol
 
 from steer_it import above as above_page, asked, cells, claude, cockpit, cockpit_act, cockpit_load, cockpit_press, cockpit_state, cockpit_turn, codex, consent, copilot, engine, exchange_notice, front_task, goal, goal_form, goal_page, goal_propose, goal_yes, goals as goal_records, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, own_delivery, passkey_notice, person_box, person_page, privacy, progress, prompts, resolver, room_notice, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, version, version_notice, visibility
 from steer_it.cockpit_rules import Place
-from steer_it.guess import HAS_TASK, TASKS
+from steer_it.guess import HAS_TASK, NOT_CONFIRMED, TASKS
 from steer_it.keys import ALWAYS, COCKPIT, WAITING, Keys, now as bound_keys
 from steer_it.needs import collect, visible
-from steer_it.question import with_a_task, open_by, stamp, texts_by
+from steer_it.question import not_confirmed_by, open_by, stamp, texts_by, with_a_task
 from steer_it.session import COULD_NOT_START, NAME, NOT_ON_PATH, Group, Session, SourceError, installed_program, not_started
 from steer_it.start_steps import RECORD_PREFIX
 from steer_it.state import as_saved, folder_stamps, stamps, still_open
@@ -69,7 +69,7 @@ LISTS_OTHERS = frozenset("deh")
 SWALLOW_FOR = 2.0
 ASK = "? y/n"
 AGAIN = "press y again to stop"
-ANSWER_WAITS = "an answer of yours did not reach its session yet. When you press the key again, STEER-IT loads the new version, and you answer that task again"
+ANSWER_WAITS = "STEER-IT loads the new version as soon as it has written your answer"
 STARTS_NOW = "a session starts now, so nothing changed; press the key again in a moment"
 ANSWERS = ("y", "n")
 JOBS = {"Overseer": "the session that guards the workers", "Orchestrator": "the session that directs the projects"}
@@ -196,7 +196,6 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     signal.signal(signal.SIGWINCH, lambda *_: _wake(waker))
     goals = openings.Goals()
     tasks = person_page.Tasks(lambda: opener.hosting is not None and opening.of_an_agent(opener.hosting), opener.on_screen, opener.has_tab)
-    warned = 0.0
     brings = tasks.brings = starter.brings = own_delivery.of(opener.by_agent, opener.hosting, partial(_wake, waker))
     above = above_page.Above(opener, tasks, _key_waits)
     presses = Presses()
@@ -589,8 +588,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     if starter.starts:
                         starter.told = STARTS_NOW
                         break
-                    if brings and brings.warns(starter.told == ANSWER_WAITS and presses.at() - warned >= person_page.HELD_FOR):
-                        starter.told, warned = ANSWER_WAITS, presses.at()
+                    if brings and brings.waiting():
+                        starter.told = ANSWER_WAITS
+                        ordered.set()
                         break
                     return cockpit_load.carry(view, tasks, reading, mice)
                 if key in (person_page.KEY, cockpit.FOR_YOU):
@@ -1701,6 +1701,7 @@ class Known:
         self.asked: dict[str, tuple[str, float | None]] = {}
         self.with_a_task: frozenset[str] = frozenset()
         self.task_texts: dict[str, list[tuple[str, float | None]]] = {}
+        self.not_confirmed: dict[str, list[dict[str, object]]] = {}
 
     def read(self, sessions: list[Session], again: bool = False) -> needs.Context:
         self.goals.refresh()
@@ -1715,7 +1716,7 @@ class Known:
             self.stamps, self.saved = now, as_saved()
         self.told = still_open(self.saved)
         if (changed := stamp()) != self.asked_stamp:
-            self.asked_stamp, self.asked, self.with_a_task, self.task_texts = changed, open_by(moves=not self.only_reads), with_a_task(), texts_by()
+            self.asked_stamp, self.asked, self.with_a_task, self.task_texts, self.not_confirmed = changed, open_by(moves=not self.only_reads), with_a_task(), texts_by(), not_confirmed_by()
         self.claims.live = {name for one in sessions if one.group is not Group.STOPPED for name in (one.name, one.id) if name}
         self.claims.refresh()
         if self.claims.records is not None and led is not None:
@@ -1741,7 +1742,7 @@ class Known:
         waits_for_goals = self.goals_unread and told["role"] == needs.ORCHESTRATOR
         question, at = self.asked.get(session.id, ("", None))
         saved = {"question": question, "asked_at": at, "open": True} if question else {"question": needs.question_of(session, found), "asked_at": needs.asked_at(session, found.told, time.time())}
-        return {**told, **saved, HAS_TASK: session.id in self.with_a_task, TASKS: self.task_texts.get(session.id, ()), "now": needs.now_of(session, found), "now_at": needs.told_at(session, found), "task": self._task(session, found, told["task"], waits_for_goals)}
+        return {**told, **saved, HAS_TASK: session.id in self.with_a_task, TASKS: self.task_texts.get(session.id, ()), NOT_CONFIRMED: bool(session.id and self.not_confirmed.get(session.id)), "now": needs.now_of(session, found), "now_at": needs.told_at(session, found), "task": self._task(session, found, told["task"], waits_for_goals)}
 
     def _task(self, session: Session, found: needs.Context, task: str | None, waits_for_goals: bool) -> str | None:
         if self.claims.undated():

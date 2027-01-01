@@ -28,7 +28,6 @@ WORKS = "the count of messages and notices in a row for {name} is at {most} or m
 MOST_TEXT = 9_300
 LASTS = 30 * 86_400
 GRACE = 2.0
-BEGINS_WITHIN = 2.0
 
 
 def run() -> int:
@@ -73,14 +72,7 @@ def _applies(owner: bring_kept.Owner, event: dict) -> None:
 def _hears(owner: bring_kept.Owner, session: str, text: str) -> None:
     with contextlib.suppress(Exception):
         if own_proof.has_mark(text):
-            own_proof.heard(own_box.of(owner[:2], session), text, _has_rested(owner))
-
-
-def _has_rested(owner: bring_kept.Owner) -> bool:
-    about = claude.of_process(*owner[:2])
-    status, since = about.get("status"), about.get("statusUpdatedAt")
-    begins_now = status == claude.BUSY and isinstance(since, int | float) and time.time() - since / 1000 < BEGINS_WITHIN
-    return bring_kept.read(owner).rests_since is not None and (status in claude.RESTS or begins_now)
+            own_proof.heard(own_box.of(owner[:2], session), text)
 
 
 def _arrived(owner: bring_kept.Owner, prompt: str) -> bool:

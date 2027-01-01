@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from steer_it import brief, claude, codex, copilot, goal, guess, half_way, present, privacy, question, resolver, state
-from steer_it.guess import ASKS_YOU, HAS_TASK, MAY_ASK, TASKS, questions, waits, word
+from steer_it.guess import ASKS_YOU, HAS_TASK, MAY_ASK, NOT_CONFIRMED, TASKS, questions, waits, word
 from steer_it.masking import masked_lines
 from steer_it.session import Group, Session, SourceError, is_trial, newest_first, visible
 
@@ -72,6 +72,7 @@ class Context:
     open_tasks: dict[str, tuple[str, float | None]] = field(default_factory=dict)
     with_a_task: frozenset[str] = frozenset()
     task_texts: dict[str, list[tuple[str, float | None]]] = field(default_factory=dict)
+    not_confirmed: dict[str, list[dict[str, object]]] = field(default_factory=dict)
 
 
 type Led = tuple[str | None, dict[str, str], list[str]]
@@ -86,7 +87,7 @@ def context(start: Path, sessions: list[Session] | None = None, led: Led | None 
 
 
 def _with_tasks(known: Context) -> Context:
-    return replace(known, open_tasks=question.open_by(moves=False), with_a_task=question.with_a_task(), task_texts=question.texts_by())
+    return replace(known, open_tasks=question.open_by(moves=False), with_a_task=question.with_a_task(), task_texts=question.texts_by(), not_confirmed=question.not_confirmed_by())
 
 
 def _told(session: Session, known: Context) -> dict:
@@ -316,6 +317,7 @@ def _fields(session: Session, known: Context) -> dict:
         **about(session, known),
         "asks": word(session, _told(session, known)),
         "may_ask": list(questions(session, _told(session, known))) or None,
+        NOT_CONFIRMED: known.not_confirmed.get(session.id) if session.id else None,
         "trial": is_trial(session),
         **({"waits": False} if is_trial(session) else {}),
     }

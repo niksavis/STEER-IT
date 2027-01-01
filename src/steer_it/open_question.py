@@ -5,7 +5,7 @@ from pathlib import Path
 
 from steer_it import guess, own_text
 from steer_it.masking import masked_lines
-from steer_it.transcript import Answer, _newest_lines, asked_in, claude_folder, conversation, newest_records, part, time_of, together
+from steer_it.transcript import Answer, asked_in, claude_folder, conversation, newest_lines, newest_records, part, time_of, together
 
 OTHERS = ("peer", "task-notification", "auto-continuation")
 NO_MESSAGE = ("<command-", "<local-command-", "<bash-", "[Request interrupted by user")
@@ -96,7 +96,7 @@ def _open(read: _Read, idle: bool) -> list[tuple[Answer, float | None]]:
 
 def _begins(path: Path, size: int) -> int:
     place = size
-    for line in _newest_lines(path, FARTHEST):
+    for line in newest_lines(path, FARTHEST):
         place -= len(line) + 1
         if b'"tool_result"' in line or not (b'"user"' in line or b'"queued_command"' in line):
             continue
@@ -120,11 +120,16 @@ def _typed_since(path: Path, moment: float) -> float | None:
 
 
 def _typed(record: dict) -> bool:
+    said = text_of_the_person(record)
+    return said is not None and not (own_text.typed(said) or own_text.answers_a_task(said) or said.lstrip().startswith(NO_MESSAGE))
+
+
+def text_of_the_person(record: dict) -> str | None:
     queued, content = part(record, "attachment"), part(record, "message").get("content")
     if isinstance(content, list) and any(isinstance(block, dict) and block.get("type") == "tool_result" for block in content):
-        return False
+        return None
     from_outside = record.get("type") == "user" or (record.get("type") == "attachment" and queued.get("type") == "queued_command")
-    return from_outside and _by_the_person(record, queued, _said(queued.get("prompt") if queued else content))
+    return _said(queued.get("prompt") if queued else content) if from_outside and _by_the_person(record, queued) else None
 
 
 def _follow(read: _Read, record: dict) -> None:
@@ -168,9 +173,7 @@ def _said(prompt: object) -> str:
     return prompt if isinstance(prompt, str) else "\n".join(block["text"] for block in blocks if isinstance(block.get("text"), str))
 
 
-def _by_the_person(record: dict, queued: dict, said: str) -> bool:
-    if own_text.typed(said) or own_text.answers_a_task(said) or said.lstrip().startswith(NO_MESSAGE):
-        return False
+def _by_the_person(record: dict, queued: dict) -> bool:
     about = queued or record
     kind = part(about, "origin").get("kind")
     if kind:

@@ -16,15 +16,17 @@ CAN_TAKE_BACK = 5.0
 WAITS_FOR = timedelta(minutes=60)
 LOOKS = 1.0
 LAST_TIME = 1e11
-OWN_SENDS, OWN_GIVEN, OWN_WORKS, OWN_TOLD = "sends", "given", "works", "told"
-OWN_STEPS = (OWN_SENDS, OWN_GIVEN, OWN_WORKS, OWN_TOLD)
+OWN_SENDS, OWN_LEFT, OWN_CHANGED, OWN_GIVEN, OWN_WORKS, OWN_TOLD = "sends", "left", "changed", "given", "works", "told"
+OWN_STEPS = (OWN_SENDS, OWN_LEFT, OWN_CHANGED, OWN_GIVEN, OWN_WORKS, OWN_TOLD)
+OWN_OPEN = (OWN_SENDS, OWN_LEFT, OWN_CHANGED)
 OWN_TOOL = "claude-"
 SURE = "sure"
-COMES = "The person answered your task {number} in STEER-IT. STEER-IT writes the answer into the input line of this session when the session rests, and the person sends it from there as an own message. End your turn now. Do not wait for it with a command, and do not act before that message is here."
+COMES = "The person answered your task {number} in STEER-IT. STEER-IT writes the answer into the input line of this session when the session rests, and sends it as an own message of the person. End your turn now. Do not wait for it with a command, and do not act before that message is here."
 CAME = "The answer of the person to your task {number} came to this session as an own message of the person at {at}."
 TOLD = "At {at} the person said that the answer to your task {number} came to this session as an own message. STEER-IT has no proof of it. If you see no such message, ask again with steer ask --question."
-UNSURE = "STEER-IT wrote the answer of the person to your task {number} into the input line of this session at {at}. The person sends it from there, and it is not certain that this happened. If you got no such message, end your turn and wait for it. If none comes, ask the person again with steer ask --question."
-CAN_COME = "STEER-IT wrote the answer of the person to your task {number} into the input line of this session, and it can still arrive. So this task cannot change now. When you have the answer, act on it and leave the task as it is. For another question, run steer ask --question."
+UNSURE = "STEER-IT wrote the answer of the person to your task {number} into the input line of this session at {at}, and sends it as an own message of the person. STEER-IT has no proof yet that it came. If you have that message, run steer ask --close {number} --note TEXT. If you do not have it, end your turn. When the message does not come, steer ask --list gives you the answer."
+OTHER_WORDS = "The person changed the answer to your task {number} and sent it with other words at {at}. That message of the person counts. When you acted on it, run steer ask --close {number} --note TEXT."
+CAN_COME = "STEER-IT wrote the answer of the person to your task {number} into the input line of this session, and it can still arrive. So this task cannot change now. When you have the answer, act on it, then run steer ask --close {number} --note TEXT. For another question, run steer ask --question."
 READ_FIRST = "the person answered task {number} already. Read the answer first: steer ask --wait"
 TELLS_FOR = 600.0
 TELLS_UNSENT_FOR = 86_400.0
@@ -48,15 +50,15 @@ class Answer:
 
 
 def unread(name: str) -> list[tuple[Task, Answer]]:
-    return [(task, answer) for task, answer in _not_read(name) if not answer.own]
+    return [(task, answer) for task, answer in _not_read(name) if not answer.own or is_read(task)]
 
 
 def coming(name: str) -> list[tuple[Task, Answer]]:
-    return [(task, answer) for task, answer in _not_read(name) if answer.own]
+    return [(task, answer) for task, answer in _not_read(name) if answer.own and not is_read(task)]
 
 
 def _not_read(name: str) -> list[tuple[Task, Answer]]:
-    return [(task, answer) for task in person_box.tasks(name) if task.answered and not is_read(task) and (answer := of(task))]
+    return [(task, answer) for task in person_box.tasks(name) if task.answered and (not is_read(task) or step(task)[0] == OWN_LEFT) and (answer := of(task))]
 
 
 def step(task: Task) -> tuple[str, float]:
@@ -69,8 +71,8 @@ def came(name: str) -> list[str]:
     told = []
     for task in person_box.tasks(name):
         own, at = step(task) if task.answered else ("", 0.0)
-        if own and 0 <= now() - at < (TELLS_UNSENT_FOR if own == OWN_SENDS else TELLS_FOR):
-            told.append({OWN_SENDS: UNSURE, OWN_TOLD: TOLD}.get(own, CAME).format(number=task.number, at=f"{datetime.fromtimestamp(at):%H:%M}"))
+        if own not in ("", OWN_LEFT) and 0 <= now() - at < (TELLS_UNSENT_FOR if own in OWN_OPEN else TELLS_FOR):
+            told.append({OWN_SENDS: UNSURE, OWN_CHANGED: OTHER_WORDS, OWN_TOLD: TOLD}.get(own, CAME).format(number=task.number, at=f"{datetime.fromtimestamp(at):%H:%M}"))
     return told
 
 
@@ -127,8 +129,37 @@ def close_done(task: Task, note: str) -> Task | None:
         return _shut(replace(task, closed=tuple(said.items())), True)
 
 
+def receipt(task: Task, note: str) -> Task | None:
+    with person_box.hold(task.key):
+        answer, own = of(task), step(task)[0]
+        if answer is None or not (own in OWN_OPEN or is_unproven(task)):
+            return None
+        if own:
+            put_step(task, OWN_GIVEN, now())
+        else:
+            place = person_box.root() / task.key / READ / task.file
+            person_box.write(place, {**person_box.read(place), SURE: True})
+        said = dict(told(task, answer).closed) | {"how": person_box.CLOSED, "note": note}
+        return person_box.save(replace(task, closed=tuple((field, value[:LONGEST]) for field, value in said.items())))
+
+
+def is_to_read(task: Task, answer: Answer) -> bool:
+    return answer.is_ready() and (step(task)[0] == OWN_LEFT or (not answer.own and not is_read(task)))
+
+
+def unconfirmed(name: str) -> list[tuple[Task, Answer]]:
+    return [(task, answer) for task in person_box.tasks(name) if (answer := of(task)) and not is_confirmed(task)]
+
+
+def is_confirmed(task: Task) -> bool:
+    own = step(task)[0]
+    if own:
+        return own not in (OWN_SENDS, OWN_LEFT)
+    return is_read(task) and not is_unproven(task)
+
+
 def _shut(task: Task, is_sure: bool) -> Task:
-    person_box.write(person_box.root() / task.key / READ / task.file, {"v": seen.FORMAT, "at": person_box.stamp_now(), **({} if is_sure else {SURE: False})}, once=True)
+    person_box.write(person_box.root() / task.key / READ / task.file, {"v": seen.FORMAT, "at": person_box.stamp_now(), **({} if is_sure else {SURE: False})}, once=not step(task)[0])
     return person_box.save(replace(task, closed=tuple((field, value[:LONGEST]) for field, value in task.closed)))
 
 
@@ -165,10 +196,10 @@ def is_unproven(task: Task) -> bool:
 
 
 def holds(task: Task) -> str:
-    answer = of(task)
-    if answer is None or (is_read(task) and step(task)[0] != OWN_SENDS):
+    answer, own = of(task), step(task)[0]
+    if answer is None or (is_read(task) and own not in OWN_OPEN):
         return ""
-    return (CAN_COME if is_read(task) else COMES if answer.own else READ_FIRST).format(number=task.number)
+    return (READ_FIRST if own == OWN_LEFT else CAN_COME if own else COMES if answer.own else READ_FIRST).format(number=task.number)
 
 
 def told(task: Task, answer: Answer) -> Task:

@@ -207,7 +207,7 @@ def _row(view: View, row: Row, width: int, now: float) -> Line:
     text += f"{since(row, now):>{SINCE}} "
     if with_doing:
         at = len(text) + 1
-        said = asks(row) if row.waits else " · ".join(part for part in (cockpit.says_it_works(row), visible(in_chat(row)), purpose(view, row)) if part)
+        said = asks(row) if row.waits else " · ".join(part for part in (cockpit.says_it_works(row), cockpit.not_confirmed(row), visible(in_chat(row)), purpose(view, row)) if part)
         said = f"{said} · ? {MAY_ASK}" if row.waits and not row.prompts and in_chat(row) else said
         text += f" {clip(said, width - width_of(text) - 2)}"
         marks += [(at, len(text), GREY)] if not chosen and not row.waits else []
@@ -230,6 +230,7 @@ def facts(view: View, row: Row, for_how_long: str) -> list[Part]:
     goal = str(view.goals.get(row.project) or "")
     now = "Now" if row.session.group is not Group.IDLE else "Asked" if last.endswith("?") else "Did last"
     chat = [("Asked", said_in_chat)] if (said_in_chat := in_chat(row)) and (row.waits or row.session.group is Group.WORKING) else []
+    chat += [("Answer", left)] if (left := cockpit.not_confirmed(row)) else []
     if not view.changes:
         project = f"in {row.project}" if row.waits and row.project != cockpit.OTHER else ""
         shown = [("State", ", ".join(part for part in (state, for_how_long, project, row.session.tool, kind, str(row.told.get("role") or "")) if part)), ("Task", f"{task}  {title}".rstrip())]

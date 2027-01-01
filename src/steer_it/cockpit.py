@@ -52,6 +52,7 @@ TOOL_COLOURS = {"claude": "38;5;173", "codex": "38;5;75", "copilot": "38;5;141"}
 THIN = "─"
 OTHER = "other"
 WORKS_ON = "● works on"
+ANSWER_ON_ITS_WAY = "answer not confirmed yet"
 NOT_ASKED = ("n", "not a question")
 TAKEN = "{name}: taken away as not a question. n on the front page brings it back"
 NEXT_SHOWS = "{name}: taken away as not a question. An earlier question of it shows now"
@@ -525,6 +526,10 @@ def works_on(row: Row) -> bool:
 
 def calls_from_its_tab(sessions: list[Session], about: Callable[[Session], dict]) -> list[Session]:
     return [session for session in sessions if not is_trial(session) and waits(session, about(session))]
+
+
+def not_confirmed(row: Row) -> str:
+    return ANSWER_ON_ITS_WAY if row.told.get(guess.NOT_CONFIRMED) else ""
 
 
 def state_of(row: Row) -> tuple[str, str, str]:

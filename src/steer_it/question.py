@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from steer_it import ask_box, caller, own_box, person_answer, person_box, seen, settled
+from steer_it import ask_box, caller, own_box, own_proof, person_answer, person_box, seen, settled
 from steer_it.person_box import ANSWER, CLOSED, DECIDE, DO, LONGEST, NO_SESSION, REPLACED, SAID, WITHDRAWN, Task
 from steer_it.report import RECORD
 from steer_it.session import SourceError
@@ -25,6 +25,8 @@ NOT_YET = "No answer yet. To go on waiting, run steer ask --wait again. The open
 NOT_CLOSED = "the task box of the session that asked cannot be changed"
 LOST = "The answer of the person to task {number} cannot be read. To ask again, run steer ask --keep {number} --note TEXT"
 REMOVED = "The person closed it without an answer."
+CONFIRMS = "When you have it, run steer ask --close {number} --note TEXT, so that STEER-IT knows it."
+ONE_ANSWER = "This answer can also stand in the conversation as an own message of the person that begins with {signs}. Both are one answer and count once. If you acted on that message already, do nothing more. If that message has other words, the message counts."
 NO_BOX = "this session has no task box. STEER-IT opens one when it starts a session: steer start --tool codex, or steer start NAME --tool copilot"
 FLAGS = {
     "--question": ("--record", "--options", "--recommend", "--why", "--command"),
@@ -85,8 +87,17 @@ def _read(asks: Asker, waits: bool, as_json: bool) -> None:
     with person_answer.reading(asks.box) as answers:
         read = {task.number for task in answers}
         still = [task for task in person_box.tasks(asks.box) if task.is_open or (task.answered and not task.closed and task.number not in read and not person_answer.is_read(task))]
-        rows = [*map(_answered, answers), *([] if in_time or answers else [NOT_YET]), *(_waits_for(task) for task in still), *person_answer.came(asks.box), *(LOST.format(number=task.number) for task in still if task.answered and not person_answer.of(task))]
+        rows = [*map(_given, answers), *([] if in_time or answers else [NOT_YET]), *(_waits_for(task) for task in still), *person_answer.came(asks.box), *(LOST.format(number=task.number) for task in still if task.answered and not person_answer.of(task))]
         _print("\n".join(rows) or "No open task for the person.", [*answers, *still], as_json)
+
+
+def _given(task: Task) -> str:
+    answer = person_answer.of(task)
+    sent = own_proof.sent_of(task, answer) if answer else None
+    if sent:
+        return f"{_answered(task)} {ONE_ANSWER.format(signs=sent.mark)}"
+    sure = task.key.startswith(person_answer.OWN_TOOL) or dict(task.closed)["answer"] == person_answer.DONE
+    return _answered(task) if sure else f"{_answered(task)} {CONFIRMS.format(number=task.number)}"
 
 
 def _waits_for(task: Task) -> str:
@@ -158,6 +169,15 @@ def texts_by() -> dict[str, list[tuple[str, float | None]]]:
         moment = person_box.moment_of(dict(task.closed).get("at", ""))
         for conversation in person_box.conversations(task.key) if moment or not task.closed else []:
             found.setdefault(conversation, []).append((person_box.safe(task.text), moment.timestamp() if moment else None))
+    return found
+
+
+def not_confirmed_by() -> dict[str, list[dict[str, object]]]:
+    found: dict[str, list[dict[str, object]]] = {}
+    for name in person_box.keys():
+        if left := [{"task": task.number, "answered_at": answer.at, "can_be_read": person_answer.is_to_read(task, answer)} for task, answer in person_answer.unconfirmed(name)]:
+            for conversation in person_box.conversations(name):
+                found.setdefault(conversation, []).extend(left)
     return found
 
 
@@ -242,6 +262,8 @@ def _keep(asks: Asker, number: int, note: str) -> tuple[str, list[Task]]:
 def _close(asks: Asker, number: int, note: str) -> tuple[str, list[Task]]:
     why = _note("--close", note)
     task = _own(asks, number)
+    if had := person_answer.receipt(task, why):
+        return f"task {number} closed. STEER-IT notes that the answer of the person is with this session", [had]
     if task.closed:
         raise SourceError(f"task {number} is closed already")
     if done := person_answer.close_done(task, why):

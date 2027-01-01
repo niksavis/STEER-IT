@@ -3,7 +3,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from steer_it import attention, letters, listing, lower, scrolling, signs, team, timeline
-from steer_it.cockpit import ASKED, GUESSED, OTHER, TOOL_COLOURS, WORKS_ON, Key, Row, asked, clip, in_chat, middle, state_of, tool_of, width_of, works_on
+from steer_it.cockpit import ASKED, GUESSED, OTHER, TOOL_COLOURS, WORKS_ON, Key, Row, asked, clip, in_chat, middle, not_confirmed, state_of, tool_of, width_of, works_on
 from steer_it.counts import head
 from steer_it.frames import FRAME, HALF, HOT, NOW, PICK, SOFT, TEXT, USED, WHITE, Canvas, strong
 from steer_it.guess import ASKS_YOU, MAY_ASK
@@ -305,7 +305,7 @@ def _cell(canvas: Canvas, line: int, high: int, grid: Grid, row: Row, stage: Sta
     asks = in_chat(row)
     for place, text in enumerate(question(asks, room, high - 2) if asks else wrap(words, room, high - 2), 1):
         canvas.put(top + place, grid.name + 2, text, GUESSED if asks else colour)
-    for place, (text, tone) in enumerate(_state(stage, row)[: high - 1]):
+    for place, (text, tone) in enumerate([*_state(stage, row), *([(not_confirmed(row), SOFT)] if not_confirmed(row) else [])][: high - 1]):
         sign, _, rest = text.partition(" ")
         if sign == "●":
             canvas.put(top + place, canvas.put(top + place, grid.state + 2, "● ", strong(NOW)), rest, tone)

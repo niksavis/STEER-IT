@@ -7,7 +7,7 @@ from steer_it.session import Group, Session, is_trial, visible
 from steer_it.transcript import Answer, ends_with_a_question, together
 
 ASKS_YOU, MAY_ASK = "asks you", "may ask"
-HAS_TASK, TASKS = "has_task", "task_texts"
+HAS_TASK, TASKS, NOT_CONFIRMED = "has_task", "task_texts", "answers_not_confirmed"
 MAY_STAND = (Group.IDLE, Group.WORKING, Group.WAITING)
 ENOUGH_WORDS, MOST_SENTENCES = 4, 12
 ASKING = ("?", "？")

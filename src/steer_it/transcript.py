@@ -47,7 +47,7 @@ def conversation(folder: Path, identity: str) -> Path | None:
 
 
 def newest_records(path: Path, most: int = TAIL_BYTES) -> Iterator[dict]:
-    for line in _newest_lines(path, most):
+    for line in newest_lines(path, most):
         try:
             record = json.loads(line)
         except (ValueError, RecursionError):
@@ -56,7 +56,7 @@ def newest_records(path: Path, most: int = TAIL_BYTES) -> Iterator[dict]:
             yield record
 
 
-def _newest_lines(path: Path, most: int) -> Iterator[bytes]:
+def newest_lines(path: Path, most: int) -> Iterator[bytes]:
     try:
         with path.open("rb") as transcript:
             place = transcript.seek(0, os.SEEK_END)
