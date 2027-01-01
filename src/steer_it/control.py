@@ -550,6 +550,10 @@ def _close_at_rest(name: str, tool: str, who: caller.Caller, why: str, tab: int 
     own, by = role_holder.named(who.process, claude._entries())
     chosen = _codex_record(one.pid) if tool == "codex" else None
     back = rests.way_back(one, place)
+    runs = (lifecycle.would_end(chosen) if chosen else []) if tool == "codex" else lifecycle.stop_would_end(tool, name, one.session.id)
+    if runs:
+        raise _stays(name, tool, rests.Stays(f"it would end {', '.join(runs)}"))
+    holder = room.before_a_stop()
     try:
         left = rests.close(hosting, one, lambda: restart.may_close(name, tool, who, one.window.by))
     except rests.Stays as error:
@@ -559,14 +563,19 @@ def _close_at_rest(name: str, tool: str, who: caller.Caller, why: str, tab: int 
     print(f"Closed {name}. {back}.")
     if left:
         print(f"{left}.")
-    if changed := restart.uncommitted(place):
-        print(f"Files that are not committed stay in {place}: {changed}.")
-    if taken := rests.take_back(tool, one.session.id, why):
-        print(f"{taken} {'question' if taken == 1 else 'questions'} to the person that had no answer {'is' if taken == 1 else 'are'} taken back.")
+    _tell_kept(tool, one.session.id, place, why)
+    room.stopped(holder, name, one.session.id, tool)
     if tool == "codex":
         _end_codex_record(chosen)
     else:
         _end_record(tool, name, one.session.id)
+
+
+def _tell_kept(tool: str, conversation: str, place: Path, why: str) -> None:
+    if changed := restart.uncommitted(place):
+        print(f"{changed}.")
+    if taken := rests.take_back(tool, conversation, why):
+        print(f"{taken} {'question' if taken == 1 else 'questions'} to the person that had no answer {'is' if taken == 1 else 'are'} taken back.")
 
 
 def _stays(name: str, tool: str, why: Exception) -> OnlyPerson:
@@ -586,7 +595,7 @@ def _stop(name: str, tool: str, reason: str | None = None, tab: int | None = Non
             name = rests.find(rests.tabs(), name, tool, tab).session.id
         except rests.Stays as error:
             raise SourceError(f"{name} did not stop: {error}") from None
-    by = {"by": A_PERSON} if who.person else _agent(name, tool, who, why)
+    by, kept = ({"by": A_PERSON}, None) if who.person else _agent(name, tool, who, why)
     said = {**by, **({"reason": why} if why else {}), "name": name}
     tab, session = herdr.find(name, tool, codex.tabs() if tool == "codex" else {}) or (None, "")
     chosen = _codex_record(codex.process(session or name)) if tool == "codex" else None
@@ -599,6 +608,8 @@ def _stop(name: str, tool: str, reason: str | None = None, tab: int | None = Non
         ended = end(name)
         _write(log, "stop", tool, ended, said=said)
     room.stopped(holder, name, ended, tool)
+    if kept:
+        _tell_kept(tool, *kept, why)
     if tool == "claude":
         half_way.forget(ended)
         background_list.end(name)
@@ -610,12 +621,12 @@ def _stop(name: str, tool: str, reason: str | None = None, tab: int | None = Non
     _end_record(tool, name, ended)
 
 
-def _agent(name: str, tool: str, who: caller.Caller, why: str) -> dict[str, str]:
-    restart.may_stop(name, tool, who)
+def _agent(name: str, tool: str, who: caller.Caller, why: str) -> tuple[dict[str, str], tuple[str, Path]]:
+    kept = restart.may_stop(name, tool, who)
     if not why:
         raise SourceError(f"{name} did not stop: an agent says why it closes a session. Run: steer stop {name} --reason TEXT", next_step=f"steer stop {name} --reason TEXT")
     own, session = role_holder.named(who.process, claude._entries())
-    return {"by": seen.clean(own or session, 64), "by_session": session}
+    return {"by": seen.clean(own or session, 64), "by_session": session}, kept
 
 
 def _codex_record(process: int | None) -> str | None:
