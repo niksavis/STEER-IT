@@ -365,7 +365,7 @@ The session must rest, and STEER-IT must be able to prove each of these points f
 
 When one point is not proven, STEER-IT closes nothing and names it. The tool gets the same signal as when you close its tab, so its conversation stays saved, and the answer gives the command that opens it again. When the close also removes the worktree of the session, that command names the main folder of the repository. STEER-IT does not archive a Codex conversation that an agent closes. Files that no commit has stay, and the answer says how many there are and in which folder. When the close removes the worktree, files that Git ignores go with it, and the answer does not say so. A question of `steer ask` without an answer is taken back, and the answer says so.
 
-`NAME` is the name of the tab, the name of the session or its id. A Codex tab has the name `codex`. When several open tabs or sessions have the same name, STEER-IT does not guess. The refusal gives `--tab NUMBER` for each tab, and for a session outside the tabs its id. The command then needs that. Your own `steer stop` in a terminal works as before.
+`NAME` is the name of the tab, the name of the session or its id. A Codex tab has the name `codex`. When several open tabs or sessions have the same name, STEER-IT does not guess. The refusal gives `--tab NUMBER` for each one, or asks for the id when one runs outside the tabs. The command then needs that. Your own `steer stop` in a terminal works as before.
 
 ## Start a group of sessions
 
