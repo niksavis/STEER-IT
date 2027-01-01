@@ -990,8 +990,8 @@ class TmuxEngine:
         return ("set", "-gu", ABOVE, ";", "set", "-gF", LET_GO, RELEASED_AFTER_A_TASK, ";", "set", "-gu", GUESS)
 
     def tell(self, words: str) -> None:
-        self._must("set", "-g", ANSWERED, "".join(letter for letter in words if letter.isprintable() and letter != "#"))
-        self._must("set", "-gF", TOLD_COUNT, ONE_MORE, ";", "run-shell", "-b", "-d", str(TOLD_FOR), "-C", FORGETS)
+        plain = "".join(letter for letter in words if letter.isprintable() and letter != "#")
+        self._must("set", "-gF", TOLD_COUNT, ONE_MORE, ";", "run-shell", "-b", "-d", str(TOLD_FOR), "-C", FORGETS, ";", "set", "-g", ANSWERED, plain)
 
     def fit(self, share: int) -> None:
         if pane := self._docked_pane():

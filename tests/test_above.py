@@ -345,6 +345,22 @@ class Stands(Tabs):
                 self.assertEqual(self._engine(*bar).strip(), "Close the form first")
                 wait_until(lambda: "Alt+H: cockpit" in self._engine(*bar), "the note to go away")
 
+    def test_a_note_stays_when_the_time_of_the_one_before_ends_while_it_is_told(self):
+        self.hosting.show(self.tabs["atlas"])
+        must = self.hosting._must
+
+        def slowly(*words):
+            said = must(*words)
+            time.sleep(0.5)
+            return said
+
+        with mock.patch.object(engine, "TOLD_FOR", 2):
+            self.hosting.tell("You answered atlas")
+            time.sleep(1.75)
+            with mock.patch.object(self.hosting, "_must", slowly):
+                self.hosting.tell("Close the form first")
+            self.assertEqual(self._engine("display-message", "-p", "-t", self.tabs["atlas"], "#{T:status-right}").strip(), "Close the form first")
+
     def test_f8_right_after_an_answer_stays_in_the_cockpit_when_the_question_goes_away(self):
         self.asks()
         self.hosting.show(self.tabs["atlas"])
