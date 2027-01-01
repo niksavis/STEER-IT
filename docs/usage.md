@@ -49,7 +49,7 @@ When you go to the tab of the session, the whole question [stands above it](guid
 
 A task of `steer ask` takes only its own question out of the text: when a session writes the same question into its answer and into a task, the task shows. Each other question of the session still shows `may ask`, also after STEER-IT gave your answer to that task to the session as your own message. That message takes away the question of its task, also when the session wrote it again before the message came, or saved it with `steer state set` in the same words. Your answer to a task takes a question out of the text only when the words are the same, or when the question stands in the text of the task as a whole sentence. Capitals and ordinary punctuation do not count. When the two texts differ, both show.
 
-A question that the session asks again in a later answer stands once, in its newest wording. STEER-IT takes it as the same question when its words are equal. In a numbered list, this also holds for a question with the same number that only got more words or lost some. When one word stands in the place of another, or when a number or a word with a sign in it is gone, both questions stay.
+A question that the session asks again in a later answer stands once, in its newest wording. STEER-IT takes it as the same question when each word and each number in it is equal. In a numbered list, a question with the same number in the list is also the same one when it only got more words. In doubt both questions stay: when a word, a name or a number of the older question is gone, or when it stands at another place.
 
 STEER-IT tells each session that it starts with a first message to use `steer ask` for a question to you.
 

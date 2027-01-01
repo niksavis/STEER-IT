@@ -316,9 +316,9 @@ class EachAlone(unittest.TestCase):
         other = "1. Shall the old gate stay?"
         for case, older, newer in (
             ("equal words", "2. Is Monday right for the harvest?", "2. Is **Monday** right for the harvest?"),
-            ("equal words below another number", "3. Is Monday right for the harvest?", "2. Is Monday right for the harvest?"),
             ("more words at the end", "2. Is Monday right for the harvest?", "2. Is Monday right for the harvest, or do you want Friday?"),
-            ("words added and words left out", "2. As I said above, is Monday right for the whole harvest of the lower garden?", "2. Is Monday at noon right for the whole harvest of the lower garden?"),
+            ("a number added to a question without one", "2. Shall I open the bed for the new plants?", "2. Shall I open the bed 13 for the new plants?"),
+            ("words added at two places", "2. Is Monday right for the harvest?", "2. As I said above, is Monday right for the whole harvest?"),
         ):
             with self.subTest(case):
                 self.assertEqual(self.again(f"{other}\n{older}", f"{other}\n{newer}"), (other, newer.replace("*", "")))
@@ -333,12 +333,30 @@ class EachAlone(unittest.TestCase):
             ("a masked word left out", "2. Shall I use the key *** for the old shed?", "2. Shall I use the key for the old shed?"),
             ("another place in the list", "2. Is Monday right for the harvest?", "2. Who has the key of the shed?\n3. Is Monday right for the harvest, or do you want Friday?"),
             ("few words", "2. Sell it?", "2. Sell it now?"),
+            ("equal words below another number", "2. Is Monday right for the harvest?", "2. Who has the key of the shed?\n3. Is Monday right for the harvest?"),
+            ("a record in the middle", "2. Shall I close shed-a41 for the winter now?", "2. Shall I close shed-b41 for the winter now?"),
+            ("words left out at the end", "2. Is Monday right for the harvest, or do you want Friday?", "2. Is Monday right for the harvest?"),
+            ("a second action left out", "2. Shall I cut and burn the old hedge today?", "2. Shall I cut the old hedge today?"),
+            ("a word moved to another place", "2. Shall I start the big pump for the garden?", "2. Shall I start the pump for the big garden?"),
+            ("two names changed over", "2. Shall I move the plants from alpha to beta?", "2. Shall I move the plants from beta to alpha?"),
+            ("words added and words left out", "2. As I said above, is Monday right for the whole harvest of the lower garden?", "2. Is Monday at noon right for the whole harvest of the lower garden?"),
             ("few words in common", "2. Is Monday right for the harvest?", "2. Is Monday the day on which the men come for the old rake and the harvest?"),
         ):
             with self.subTest(case):
                 self.assertEqual(self.again(f"{gate}\n{older}", f"{gate}\n{newer}"), (older, gate, *newer.split("\n")))
-        with self.subTest("no list"):
-            self.assertEqual(self.again("Is Monday right for the harvest?", "Is Monday right for the harvest, or do you want Friday?"), ("Is Monday right for the harvest?", "Is Monday right for the harvest, or do you want Friday?"))
+
+    def test_two_questions_outside_a_list_are_one_only_when_every_word_and_number_is_equal(self):
+        for case, older, newer in (
+            ("more words", "Is Monday right for the harvest?", "Is Monday right for the harvest, or do you want Friday?"),
+            ("a record", "#41: Shall I merge it into the big bed?", "#42: Shall I merge it into the big bed?"),
+            ("a time", "10:30 is free, shall I call the gardener then?", "14:30 is free, shall I call the gardener then?"),
+            ("a size", "1.5 mm is thin, shall I take it for the fence?", "2.5 mm is thin, shall I take it for the fence?"),
+            ("a day", "12.05. is free, shall I call the gardener then?", "13.05. is free, shall I call the gardener then?"),
+            ("a short name with a number", "Q3: Shall I send the list of plants?", "Q4: Shall I send the list of plants?"),
+        ):
+            with self.subTest(case):
+                self.assertEqual(self.again(older, newer), (older, newer))
+                self.assertEqual(self.again(older, older), (older,))
 
     def test_an_answer_that_was_taken_away_stays_away_when_one_of_its_questions_is_asked_again(self):
         first = [says(LIST, 10), NOT_THE_PERSON["a notification"]]
