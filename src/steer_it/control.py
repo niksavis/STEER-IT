@@ -540,7 +540,7 @@ def _close_at_rest(name: str, tool: str, who: caller.Caller, why: str, tab: int 
         hosting = rests.tabs()
         one = rests.find(hosting, name, tool, tab)
     except rests.Stays as error:
-        restart.may_close(name, tool, who, error.by)
+        restart.may_close(name, tool, who, *error.by)
         raise _stays(name, tool, error) from None
     restart.may_close(name, tool, who, one.window.by)
     place = one.folder

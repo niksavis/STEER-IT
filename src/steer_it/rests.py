@@ -1,3 +1,4 @@
+import contextlib
 import os
 import re
 import shlex
@@ -8,7 +9,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from steer_it import codex, copilot, engine, person_box, processes, tab_question
+from steer_it import codex, consent, copilot, engine, person_box, processes, tab_question
 from steer_it.cells import PIECE
 from steer_it.session import Group, Session, process_folder
 
@@ -20,11 +21,13 @@ START = 2
 ENDS_WITHIN = 10.0
 LOOK_EVERY = 0.1
 FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
+ASKS = "a question of the tool is open in its tab"
+WORKS_OR_WAITS = "it works on a turn now, or it waits for a person: the tool does not say which"
 SEES_NO_TURN = "STEER-IT cannot see if a turn runs in it. A person allows that with: steer activity on"
 
 
 class Stays(Exception):
-    def __init__(self, why: str, by: str = "") -> None:
+    def __init__(self, why: str, *by: str) -> None:
         super().__init__(why)
         self.by = by
 
@@ -52,28 +55,43 @@ def tabs() -> engine.TmuxEngine:
 
 
 def find(hosting: engine.TmuxEngine, name: str, tool: str, tab: int | None = None) -> Resting:
-    live = [session for session in READERS[tool]() if session.group is not Group.STOPPED and name in (session.name, session.id)]
+    live = [session for session in READERS[tool]() if session.group is not Group.STOPPED]
     known = processes.every()
     try:
         windows = hosting.windows()
     except FAILED as error:
         raise Stays(f"the tabs of STEER-IT did not answer: {error}") from None
-    placed = [(session, pid, window) for session in live for pid, window in [_place(session, windows, known)]]
+    placed = [(session, pid, window) for session in live for pid, window in [_place(session, windows, known)] if name in (session.name, session.id) or (window is not None and name == window.name)]
+    with_a_session = {window.handle for _, _, window in placed if window is not None}
+    silent = [window for window in windows if not window.ended and window.name == name and (window.key.partition(":")[0] or "codex") == tool and window.handle not in with_a_session]
     if tab is not None:
+        silent = [window for window in silent if window.handle == f"@{tab}"]
         placed = [each for each in placed if each[2] is not None and each[2].handle == f"@{tab}"]
-        if not placed:
+        if not placed and not silent:
             raise Stays(f"no open {tool} session with this name runs in tab {tab} of STEER-IT")
-    if not placed:
+    if not placed and not silent:
         raise Stays(f"no open {tool} session has this name")
-    if len(placed) > 1:
-        tabs = [str(window.handle).removeprefix("@") for _, _, window in placed if window is not None]
-        ways = " or ".join(f"--tab {each}" for each in dict.fromkeys(tabs)) if len(set(tabs)) == len(placed) else "its id in place of the name"
-        openers = {window.by if window else "" for _, _, window in placed}
-        raise Stays(f"{len(placed)} open {tool} sessions have this name. Name the one that you mean with {ways}", openers.pop() if len(openers) == 1 else "")
+    if (count := len(placed) + len(silent)) > 1:
+        tabs = [str(window.handle).removeprefix("@") for window in (*(window for _, _, window in placed), *silent) if window is not None]
+        ways = " or ".join(f"--tab {each}" for each in sorted(set(tabs), key=int)) if len(set(tabs)) == count else "its id in place of the name"
+        openers = [window.by for window in (*(window for _, _, window in placed), *silent) if window is not None]
+        raise Stays(f"{count} open {tool} sessions have this name. Name the one that you mean with {ways}", *openers)
+    if not placed:
+        raise Stays(_silent(hosting, silent[0], tool), silent[0].by)
     session, pid, window = placed[0]
     if window is None or pid is None:
         raise Stays("it runs in no tab of STEER-IT, so STEER-IT cannot read its input line")
     return Resting(session, window, pid, known[pid].began)
+
+
+def _silent(hosting: engine.TmuxEngine, window: engine.Window, tool: str) -> str:
+    with contextlib.suppress(*FAILED):
+        for pane in hosting.panes():
+            if pane.window == window.handle:
+                drawing = hosting.drawing(pane.id)
+                if tab_question.read(drawing.title, [_plain(line) for line in drawing.lines], tool) is not None:
+                    return ASKS
+    return "STEER-IT sees no session in its tab, so it cannot prove that it rests"
 
 
 def _place(session: Session, windows: list[engine.Window], known: dict[int, processes.Process]) -> tuple[int | None, engine.Window | None]:
@@ -91,12 +109,12 @@ def prove(hosting: engine.TmuxEngine, one: Resting, pane: str) -> None:
     again = find(hosting, one.session.id, one.session.tool)
     if (again.pid, again.began, again.window.handle) != (one.pid, one.began, one.window.handle):
         raise Stays("another session runs in its tab now")
-    if again.session.group is Group.UNKNOWN:
-        raise Stays(SEES_NO_TURN)
     drawing = hosting.drawing(pane)
     plain = [_plain(line) for line in drawing.lines]
     if tab_question.read(drawing.title, plain, one.session.tool) is not None or again.session.group is Group.WAITING:
-        raise Stays("a question of the tool is open in its tab")
+        raise Stays(ASKS)
+    if again.session.group is Group.UNKNOWN:
+        raise Stays(WORKS_OR_WAITS if consent.read_sessions() else SEES_NO_TURN)
     if again.session.group is not Group.IDLE:
         raise Stays("it works on a turn now")
     if work := _work(one.pid):

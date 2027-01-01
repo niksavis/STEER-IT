@@ -235,8 +235,8 @@ def _by_an_agent(session_id: str) -> None:
         seen._replace(state_folder() / BY_AGENTS, _by_agents() | {session_id: time.time()})
 
 
-def may_close(name: str, tool: str, who: caller.Caller, by: str) -> None:
-    if by and not who.codex_or_copilot and who.process and role_holder.named(who.process, claude._entries(move.QUICK_SECONDS))[1] == by:
+def may_close(name: str, tool: str, who: caller.Caller, *by: str) -> None:
+    if any(by) and not who.codex_or_copilot and who.process and role_holder.named(who.process, claude._entries(move.QUICK_SECONDS))[1] in {each for each in by if each}:
         return
     _caller(name if tool == "claude" else f"{name} --tool {tool}", who, "stop")
 

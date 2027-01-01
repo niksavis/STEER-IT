@@ -106,6 +106,39 @@ class Closing(Started):
                 self.assertEqual([shown[key] for key in ("action", "who", "name", "reason")], ["close", "An agent", f"{tool} {handle.removeprefix('@')}", "its work is merged"])
                 self.sessions.clear()
 
+    def test_the_name_of_the_tab_finds_a_session_that_has_only_an_id(self):
+        first = self.tab(name="codex")
+        self.sessions[-1] = replace(self.sessions[-1], name=TALK)
+        second = self.tab(name="codex", talk=OTHER)
+        self.sessions[-1] = replace(self.sessions[-1], name=OTHER)
+        ways = [f"--tab {handle.removeprefix('@')}" for handle in (first, second)]
+        self.refused("2 open codex sessions have this name", *ways, name="codex")
+        code, said = self.stop(name="codex", tab=int(second.removeprefix("@")))
+        self.assertEqual(code, 0, said)
+        self.assertEqual([first in self.open_tabs(), second in self.open_tabs()], [True, False])
+
+    def test_a_tab_without_a_session_stays_open_and_counts_as_one_with_the_name(self):
+        asks = self.tab(name="codex", text=HOOKS)
+        self.sessions.clear()
+        self.refused("a question of the tool is open in its tab", name="codex")
+        rests_there = self.tab(name="codex")
+        self.sessions[-1] = replace(self.sessions[-1], name=TALK)
+        self.refused("2 open codex sessions have this name", name="codex")
+        self.refused("a question of the tool is open in its tab", name="codex", tab=int(asks.removeprefix("@")))
+        code, said = self.stop(name="codex", tab=int(rests_there.removeprefix("@")))
+        self.assertEqual(code, 0, said)
+        self.assertEqual(self.open_tabs(), [asks])
+
+    def test_a_tab_without_a_session_and_without_a_question_is_named_as_not_proven(self):
+        self.tab(name="codex")
+        self.sessions.clear()
+        self.refused("STEER-IT sees no session in its tab", name="codex")
+
+    def test_with_activity_on_the_refusal_says_that_it_works_or_waits(self):
+        self.tab(group=Group.UNKNOWN)
+        with mock.patch.object(rests.consent, "read_sessions", return_value=True):
+            self.assertNotIn("steer activity on", self.refused("it works on a turn now, or it waits for a person"))
+
     def test_only_the_opener_and_the_orchestrator_close_a_tab(self):
         for by in ("", OTHER):
             self.tab(by=by)
@@ -123,17 +156,17 @@ class Closing(Started):
 
     def test_a_session_that_does_not_rest_stays(self):
         self.holds = True
-        for words, given in (
+        for number, (words, given) in enumerate((
             ("its input line holds text", {"text": CODEX_HOME}),
             ("a question of the tool is open", {"text": HOOKS}),
             ("a question of the tool is open", {"group": Group.WAITING}),
             ("it works on a turn now", {"group": Group.WORKING}),
             ("steer activity on", {"group": Group.UNKNOWN}),
             ("a command (", {"then": "sh -c 'sleep 600; :' & exec sleep 600"}),
-        ):
+        )):
             with self.subTest(words=words, given=given):
-                self.tab(**given)
-                self.refused(words)
+                self.tab(name=f"pear-{number}", **given)
+                self.refused(words, name=f"pear-{number}")
                 self.sessions.clear()
 
     def test_a_turn_that_begins_between_the_two_looks_keeps_the_tab(self):
