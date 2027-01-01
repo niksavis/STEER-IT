@@ -37,6 +37,7 @@ class Answer:
     after: tuple[str, ...] = field(default=(), repr=False)
     each: tuple[str, ...] = field(default=(), repr=False)
     parts: tuple[tuple["Answer", float | None], ...] = field(default=(), repr=False)
+    behind: tuple[str, ...] = field(default=(), repr=False, compare=False)
     wording: str = field(default="", repr=False, compare=False)
 
 
@@ -110,6 +111,7 @@ def together(every: Sequence[tuple[Answer, float | None]]) -> Answer | None:
         question="\n".join([*(f"{BEFORE} {_apart(one, every)}" for one in older), newest.question]),
         each=tuple(line for answer, _ in every for line in answer.each or (answer.line,)),
         parts=tuple(every),
+        behind=(),
     )
 
 
@@ -127,18 +129,20 @@ def asked_in(message: object) -> Answer | None:
     masked = masked_lines("\n".join(written)).split("\n")
     if several:
         first, end = several[0][0], several[-1][1]
-        each = tuple(_up_to_the_question(" ".join(filter(None, map(_plain, masked[start:stop])))) or "***" for start, stop in several)
+        items = [" ".join(filter(None, map(_plain, masked[start:stop]))) for start, stop in several]
+        each = tuple(_up_to_the_question(item) or "***" for item in items)
+        behind = tuple(item[len(_up_to_the_question(item)) :].strip() for item in items)
         line = " ".join(each)
         question = "\n".join(filter(str.strip, _without_fences(masked[first:end])))
         question = _from_the_end((question if question and len(question) <= MOST_SHOWN else line,), MOST_SHOWN)[0]
     else:
         first, end = _starts_at(written, at), at + 1
-        each, line = (), last_line(masked[at]) or "***"
+        each, behind, line = (), (), last_line(masked[at]) or "***"
         question = _from_the_end((" ".join(filter(None, map(_plain, masked[first:end]))) or "***",), MOST_SHOWN)[0]
     after = _from_the_start(_without_fences(masked[end:]), min(MOST_AFTER, MOST_SHOWN - len(question)))
     before = _from_the_end(_without_fences(masked[:first]), MOST_SHOWN - len(question) - sum(map(len, after)))
     wording = hashlib.sha256("\n".join(written[first:]).strip().encode("utf-8", "replace")).hexdigest()
-    return Answer(line, before, question, after, each, wording=wording)
+    return Answer(line, before, question, after, each, behind=behind, wording=wording)
 
 
 def _numbered(written: list[str], at: int | None) -> list[tuple[int, int]]:

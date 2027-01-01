@@ -415,6 +415,38 @@ class EachAlone(unittest.TestCase):
                 both = self.row(says(ASKS, 5), NOT_THE_PERSON["a hook"], says(LIST, 10), task_texts=[(task, None)], has_task=True)
                 self.assertEqual(self.asks(both), (FERNS, left))
 
+    def test_a_task_hides_a_question_only_with_the_same_text_behind_the_question_mark(self):
+        asked, other = "Shall I merge it now?", "2. Shall the old gate stay?"
+        for behind, task, goes in (
+            (" (#41)", f"{asked} (#42)", False),
+            (" (#41)", asked, False),
+            (" (#41)", f"{asked} (#41)", True),
+            ("", f"{asked} (#42)", False),
+            ("", f"{asked} (yes or no)", True),
+            ("", asked, True),
+        ):
+            with self.subTest(behind=behind, task=task):
+                given = {"task_texts": [(task, None)], "has_task": True}
+                self.assertEqual(self.asks(self.row(says(f"{asked}{behind}", 10), **given)), () if goes else (f"{asked}{behind}",))
+                self.assertEqual(self.asks(self.row(says(f"1. {asked}{behind}\n{other}", 10), **given)), (other,) if goes else (f"1. {asked}", other))
+
+    def test_a_task_takes_an_item_of_a_list_with_all_its_text_behind_the_question_mark(self):
+        asked = "1. Shall I merge it now? (#41) I would say yes.\n2. Shall I merge it now? (#42)\n3. Merge it? (#43)"
+        for task, left in (
+            ("All is green. Shall I merge it now? (#41) I would say yes. A or B.", ("2. Shall I merge it now? (#42)", "3. Merge it? (#43)")),
+            ("Shall I merge it now? (#41)", ("1. Shall I merge it now? (#41) I would say yes.", "2. Shall I merge it now? (#42)", "3. Merge it? (#43)")),
+            ("Shall I merge it now? (#42)", ("1. Shall I merge it now? (#41) I would say yes.", "3. Merge it? (#43)")),
+            ("Shall I merge it now? (#421)", ("1. Shall I merge it now? (#41) I would say yes.", "2. Shall I merge it now? (#42)", "3. Merge it? (#43)")),
+            ("Merge it? (#43)", ("1. Shall I merge it now? (#41) I would say yes.", "2. Shall I merge it now? (#42)")),
+        ):
+            with self.subTest(task=task):
+                row = self.row(says(asked, 10), task_texts=[(task, None)], has_task=True)
+                self.assertEqual(tuple(guess.whole(row.session, row.told).question.splitlines()), left)
+
+    def test_a_long_list_that_loses_an_item_keeps_its_questions_and_not_its_long_text(self):
+        row = self.row(says(f"1. Shall I merge it now?\n2. Shall the old gate stay? {'rake ' * 1000}\n3. Who has the key?", 10), task_texts=[("Shall I merge it now?", None)], has_task=True)
+        self.assertEqual(guess.whole(row.session, row.told).question, "2. Shall the old gate stay?\n3. Who has the key?")
+
     def test_a_question_that_the_session_saved_still_asks_when_the_one_in_its_text_goes(self):
         works = lambda: self.row(says(ASKS, 10), NOT_THE_PERSON["a hook"], CALL, group=Group.WORKING, question="Which lane is first?")
         for name, goes in (("not a question", lambda: self.press(works())), ("withdrawn", _withdraw_chat)):

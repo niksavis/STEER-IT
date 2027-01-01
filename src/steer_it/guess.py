@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from steer_it import settled
 from steer_it.session import Group, Session, is_trial, visible
-from steer_it.transcript import Answer, ends_with_a_question, together
+from steer_it.transcript import MOST_SHOWN, Answer, ends_with_a_question, together
 
 ASKS_YOU, MAY_ASK = "asks you", "may ask"
 HAS_TASK, TASKS = "has_task", "task_texts"
@@ -15,6 +15,7 @@ SENTENCE = re.compile(r"(?<=[.!?？])\s+")
 HIDDEN, DASHES = "***", "-–—"
 OPENS, CLOSES = "*`\"'“”„‘’«»([", "*`\"'“”‘’«»)],;:.!?？…"
 NUMBER = re.compile(r"^\W*(?:q|question\s)?\d{1,2}[.):]\s*", re.IGNORECASE)
+NAMED = re.compile(r"\([^)]*\d")
 MORE = re.compile(r" \(\+\d+ more\)$")
 
 
@@ -80,21 +81,28 @@ def _without_tasks(answer: Answer, at: float | None, told: dict) -> Answer | Non
 def without(answer: Answer, tasks: Iterable[str]) -> Answer | None:
     given = [*tasks]
     every = answer.each or (answer.line,)
-    left = tuple(one for one in every if not any(is_same(one, task) for task in given))
+    behind = answer.behind if len(answer.behind) == len(every) else ("",) * len(every)
+    left = [(one, rest) for one, rest in zip(every, behind, strict=True) if not any(is_same(one, task, rest) for task in given)]
     if len(left) == len(every):
         return answer
-    return replace(answer, line=" ".join(left), question="\n".join(left), each=left) if left else None
+    each, line = tuple(one for one, _ in left), " ".join(one for one, _ in left)
+    question = "\n".join(f"{one} {rest}".strip() for one, rest in left)
+    return replace(answer, line=line, question=question if len(question) <= MOST_SHOWN else "\n".join(each), each=each, behind=tuple(rest for _, rest in left)) if left else None
 
 
-def is_same(asked: str, task: str) -> bool:
+def is_same(asked: str, task: str, behind: str = "") -> bool:
     said = NUMBER.sub("", visible(asked)).strip()
-    wanted, parts = _plain(said), SENTENCE.split(visible(task).strip())
+    wanted, rest, parts = _plain(said), _plain(visible(behind)), SENTENCE.split(visible(task).strip())
     words = sum(any(map(str.isalnum, word)) for word in wanted.split())
-    if not words or wanted == _plain(task):
+    if not words or f"{wanted} {rest}".strip() == _plain(task):
         return words > 0
     if words < ENOUGH_WORDS or len(parts) > MOST_SENTENCES or not any(sign in said[-3:] for sign in ASKING):
         return False
-    return any(_plain(" ".join(parts[start:end])) == wanted for end in range(1, len(parts) + 1) for start in range(end))
+    return any(_plain(" ".join(parts[start:end])) == wanted and _goes_on(" ".join(parts[end:]), rest) for end in range(1, len(parts) + 1) for start in range(end))
+
+
+def _goes_on(said: str, rest: str) -> bool:
+    return f"{_plain(said)} ".startswith(f"{rest} ") if rest else not NAMED.match(said)
 
 
 def _plain(text: str) -> str:
