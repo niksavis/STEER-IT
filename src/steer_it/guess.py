@@ -1,5 +1,5 @@
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 
 from steer_it import settled
@@ -15,7 +15,7 @@ SENTENCE = re.compile(r"(?<=[.!?？])\s+")
 HIDDEN, DASHES = "***", "-–—"
 OPENS, CLOSES = "*`\"'“”„‘’«»([", "*`\"'“”‘’«»)],;:.!?？…"
 NUMBER = re.compile(r"^\W*(?:q|question\s)?\d{1,2}[.):]\s*", re.IGNORECASE)
-NAMED = re.compile(r"\([^)]*\d")
+NAMES_ONE = re.compile(r"\d")
 MORE = re.compile(r" \(\+\d+ more\)$")
 
 
@@ -82,7 +82,8 @@ def without(answer: Answer, tasks: Iterable[str]) -> Answer | None:
     given = [*tasks]
     every = answer.each or (answer.line,)
     behind = answer.behind if len(answer.behind) == len(every) else ("",) * len(every)
-    left = [(one, rest) for one, rest in zip(every, behind, strict=True) if not any(is_same(one, task, rest) for task in given)]
+    below = () if answer.each else answer.after
+    left = [(one, rest) for one, rest in zip(every, behind, strict=True) if not any(is_same(one, task, rest, below) for task in given)]
     if len(left) == len(every):
         return answer
     each, line = tuple(one for one, _ in left), " ".join(one for one, _ in left)
@@ -90,7 +91,7 @@ def without(answer: Answer, tasks: Iterable[str]) -> Answer | None:
     return replace(answer, line=line, question=question if len(question) <= MOST_SHOWN else "\n".join(each), each=each, behind=tuple(rest for _, rest in left)) if left else None
 
 
-def is_same(asked: str, task: str, behind: str = "") -> bool:
+def is_same(asked: str, task: str, behind: str = "", below: Sequence[str] = ()) -> bool:
     said = NUMBER.sub("", visible(asked)).strip()
     wanted, rest, parts = _plain(said), _plain(visible(behind)), SENTENCE.split(visible(task).strip())
     words = sum(any(map(str.isalnum, word)) for word in wanted.split())
@@ -98,15 +99,17 @@ def is_same(asked: str, task: str, behind: str = "") -> bool:
         return words > 0
     if words < ENOUGH_WORDS or len(parts) > MOST_SENTENCES or not any(sign in said[-3:] for sign in ASKING):
         return False
-    return any(_plain(" ".join(parts[start:end])) == wanted and _goes_on(" ".join(parts[end:]), rest) for end in range(1, len(parts) + 1) for start in range(end))
+    return any(_plain(" ".join(parts[start:end])) == wanted and _goes_on(parts[end:], rest, below) for end in range(1, len(parts) + 1) for start in range(end))
 
 
-def _goes_on(said: str, rest: str) -> bool:
-    return f"{_plain(said)} ".startswith(f"{rest} ") if rest else not NAMED.match(said)
+def _goes_on(said: Sequence[str], rest: str, below: Sequence[str]) -> bool:
+    if any(_plain(" ".join(said)) == _plain(visible(" ".join(below[:most]))) for most in range(1, len(below) + 1)):
+        return True
+    return any(_plain(" ".join(said[:most])) == rest and not NAMES_ONE.search(" ".join(said[most:])) for most in (range(1, len(said) + 1) if rest else (0,)))
 
 
 def _plain(text: str) -> str:
-    return " ".join(filter(None, map(_bare, text.casefold().split())))
+    return " ".join(filter(None, map(_bare, text.replace("`", "").casefold().split())))
 
 
 def _bare(word: str) -> str:

@@ -117,7 +117,9 @@ def together(every: Sequence[tuple[Answer, float | None]]) -> Answer | None:
 
 def _apart(asked: Answer, every: Sequence[tuple[Answer, float | None]]) -> str:
     alone = sum(answer.line == asked.line for answer, _ in every) == 1
-    return asked.line if alone else " ".join(" ".join((asked.question or asked.line, *asked.after)).split())
+    if alone and not any(asked.behind):
+        return asked.line
+    return " ".join(" ".join((asked.question or asked.line, *(() if alone else asked.after))).split())
 
 
 def asked_in(message: object) -> Answer | None:
