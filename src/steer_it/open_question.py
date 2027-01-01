@@ -91,7 +91,11 @@ class OpenQuestions:
 
 def _open(read: _Read, idle: bool) -> list[tuple[Answer, float | None]]:
     last = [read.last] if read.last and (idle or read.last.ended) else []
-    return [(one.answer, one.at) for one in [*(one for one in read.open if not last or one.answer.line != last[0].answer.line), *last]]
+    return [(one.answer, one.at) for one in [*(one for one in read.open if not last or not _is_repeated(one, last[0])), *last]]
+
+
+def _is_repeated(older: _Asked, newer: _Asked) -> bool:
+    return (older.answer.line, older.answer.wording) == (newer.answer.line, newer.answer.wording)
 
 
 def _begins(path: Path, size: int) -> int:
@@ -149,7 +153,7 @@ def _follow(read: _Read, record: dict) -> None:
             read.open = []
             read.typed_at = max(time_of(record) or 0, read.typed_at or 0) or None
         elif (last := read.last) is not None:
-            read.open = [*(one for one in read.open if one.answer.line != last.answer.line), last][-MOST_OPEN:]
+            read.open = [*(one for one in read.open if not _is_repeated(one, last)), last][-MOST_OPEN:]
             read.stands = True
         read.last = None
         if tasks := tuple(map(masked_lines, own_text.answered_task(said))):

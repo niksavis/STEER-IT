@@ -206,6 +206,29 @@ class Open(unittest.TestCase):
         self.add(says(ASKS, 1), NOT_THE_PERSON["another session"], says(ASKS, 9), NOT_THE_PERSON["a hook"])
         self.assertEqual(self.asked_at(), ("Shall I also water the ferns?", 9.0))
 
+    def test_two_questions_that_differ_only_behind_the_question_mark_both_stand(self):
+        for case, older, newer, apart in (
+            ("a list", "1. Shall I merge it now? (#41)\n2. Shall I delete the old branch?", "1. Shall I merge it now? (#42)\n2. Shall I delete the old branch?", ("#41", "#42")),
+            ("one line", "Shall I merge it now? (#41)", "Shall I merge it now? (#42)", ("#41", "#42")),
+            ("the next line", "Shall I merge it now?\n\nIt is number 41.", "Shall I merge it now?\n\nIt is number 42.", ("41", "42")),
+            ("a line above in the same sentence", "Number 41 is ready and checked, so that one question is left,\nshall I merge it now?", "Number 42 is ready and checked, so that one question is left,\nshall I merge it now?", ("41", "42")),
+            ("a list with code", "1. Shall I run it now?\n   ```\n   rake 41\n   ```\n2. Shall I rest?", "1. Shall I run it now?\n   ```\n   rake 42\n   ```\n2. Shall I rest?", ()),
+        ):
+            for ended in (False, True):
+                with self.subTest(case=case, ended=ended):
+                    self.path.write_text("")
+                    self.open = OpenQuestions()
+                    self.add(prompt(origin=HUMAN), says(older, 1), NOT_THE_PERSON["another session"], says(newer, 9), *[NOT_THE_PERSON["a hook"]] * ended)
+                    found = self.whole() if ended else self.open.of(self.path, True)[0]
+                    self.assertEqual([at for _, at in found.parts], [1.0, 9.0])
+                    said = "\n".join((*found.before, found.question, *found.after))
+                    self.assertEqual([one for one in apart if one not in said], [])
+
+    def test_a_repeated_list_with_text_behind_its_question_marks_stands_once(self):
+        asked = "1. Shall I merge it now? (#41)\n2. Shall I delete the old branch? I would say yes."
+        self.add(says(asked, 1), NOT_THE_PERSON["another session"], says("All is done.\n\n" + asked, 9), NOT_THE_PERSON["a hook"])
+        self.assertEqual(self.whole().parts, ())
+
     def test_each_of_several_numbered_questions_stands_with_its_number(self):
         lead = "I need four answers:"
         four = ("1. Which bed is first?", "2. Shall I prune the hedge?", "3. Who has the key of the shed?", "4. May I sell the old rake?")
