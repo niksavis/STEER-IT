@@ -649,6 +649,18 @@ class StaysSafe(Bringing):
                 self.reported(self.room.entered[0])
                 self.assertEqual((person_answer.of(again), self.task(task.number).closed, self.task(task.number).is_open), (answer, (), not has_answer))
 
+    def test_a_late_report_of_an_answer_that_was_replaced_counts_for_no_other_answer(self):
+        task = self.asks()
+        mark = own_prompt.new_mark()
+        before = person_answer.Answer(CHOSEN, person_answer.now(), 1)
+        text = own_prompt.of(task, before, mark)
+        person_give.give(task, CHOSEN, 2)
+        self.later()
+        answer = person_answer.of(task)
+        own_proof.begins(task, before, mark, text)
+        self.reported(text)
+        self.assertEqual((person_answer.of(task), person_answer.step(task)[0], self.task(task.number).closed), (answer, "", ()))
+
     def test_a_report_while_it_types_stops_the_typing(self):
         room, task = self.room, self.asks()
         room.after_type = lambda: self.reported(room.line) if len(room.pieces) == 2 else None
@@ -1057,10 +1069,13 @@ class Once(Bringing):
         me = processes.every()[os.getpid()]
         answer = person_give.give(task, CHOSEN, 1, "", (me.pid, me.began))
         self.later()
-        person_give.begin_own(task, answer, own_prompt.new_mark(), "another text")
+        mark = own_prompt.new_mark()
+        self.room.line = text = own_prompt.of(task, answer, mark)
+        person_give.begin_own(task, answer, mark, "another text")
         self.assertTrue(self.bringer.take_in([(task, answer)], {FIG: self.session}))
         self.goes_by_list(task)
-        self.assertEqual(self.room.pieces, [])
+        time.sleep(0.3)
+        self.assertEqual((self.room.pieces, self.room.entered, self.room.line), ([], [], text))
 
     def test_a_file_that_changes_after_the_press_stops_the_answer(self):
         self.room.status = "busy"
