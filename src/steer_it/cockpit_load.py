@@ -5,11 +5,10 @@ import os
 import signal
 import subprocess
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from pathlib import Path
 
-from steer_it import cockpit, cockpit_log, engine, guess, mouse, person_page, version, version_notice
-from steer_it.session import Session
+from steer_it import cockpit, cockpit_log, engine, mouse, person_page, version, version_notice
 
 VARIABLE = "STEER_IT_LOADS"
 NAME = "load.json"
@@ -43,20 +42,7 @@ def find(sought: str, among: list[cockpit.Key]) -> cockpit.Key | None:
 
 def carry(view: cockpit.View, tasks: person_page.Tasks, reading: bool, mice: mouse.Mouse, who: str = "") -> Carried:
     chosen = digest(view.chosen) if view.chosen else ""
-    return {"format": FORMAT, "runs": version.running() or "", "who": who, "chosen": chosen, "view": {name: bool(getattr(view, name)) for name in TOGGLES}, "reading": reading, "mouse": mice.on, "tasks": tasks.typed(), "looked": {digest(key): [_mark(text), at] for key, (text, at) in view.looked.items()}}
-
-
-def _mark(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
-
-
-def seen_again(before: dict[str, list], among: Iterable[tuple[cockpit.Key, Session]], about: Callable[[Session], dict]) -> dict[cockpit.Key, tuple[str, float | None]]:
-    again = {}
-    for key, session in among:
-        if (name := digest(key)) in before and before[name] == [_mark(text := guess.in_text(session, about(session))), session.question_at]:
-            again[key] = (text, session.question_at)
-            del before[name]
-    return again
+    return {"format": FORMAT, "runs": version.running() or "", "who": who, "chosen": chosen, "view": {name: bool(getattr(view, name)) for name in TOGGLES}, "reading": reading, "mouse": mice.on, "tasks": tasks.typed(), "looked": {}}
 
 
 def restore(carried: Carried, view: cockpit.View, tasks: person_page.Tasks, mice: mouse.Mouse) -> bool:

@@ -1,15 +1,18 @@
 import io
 import itertools
 import json
+import os
+import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from dataclasses import replace
 from unittest import mock
 
-from steer_it import cockpit, engine, facts, guess, herdr, needs, opening, person_box, question, scene, signs, watch
+from steer_it import cockpit, facts, guess, herdr, needs, person_box, question, scene, settled, signs, transcript
 from steer_it.cockpit import Line, View
 from steer_it.live import Feed
-from steer_it.session import Group, Session
+from steer_it.session import Group, Session, SourceError
 from tests.test_calm import NOW, claude_said, rests, session
 from tests.test_question import Ask
 
@@ -55,13 +58,21 @@ class TwoWords(unittest.TestCase):
                 self.assertEqual((words_of(view), signs.words(view)), (["asks you"], "fig asks you"))
                 self.assertEqual(guess.word(one, told), "asks you")
 
-    def test_only_an_open_task_of_steer_ask_stops_the_guess_and_not_one_that_was_answered(self):
-        for open_task, words, called in ((True, "idle", ""), (False, "may ask", REAL)):
-            with self.subTest(open_task=open_task):
-                view = seen(View(), [claude_said(REAL, level_two=True)], {guess.HAS_TASK: open_task})
+    def test_an_open_task_hides_only_the_question_that_it_asks_itself(self):
+        for case, tasks, words in (
+            ("no task", [], "may ask"),
+            ("a task about something else", [("Which lane do we take?", None)], "may ask"),
+            ("the same words", [("Shall I publish it now or later?", None), ("The page is ready. Shall I publish it?", None)], "idle"),
+            ("other signs and capitals", [("the page is ready - SHALL I publish it", None)], "idle"),
+            ("closed after the question", [(REAL, NOW + 60)], "idle"),
+            ("closed before the question", [(REAL, NOW - 9000)], "may ask"),
+        ):
+            with self.subTest(case=case):
+                one = replace(claude_said(REAL, level_two=True), question_at=NOW - 120)
+                view = seen(View(), [one], {guess.HAS_TASK: bool(tasks), guess.TASKS: tasks})
                 self.assertEqual((words_of(view), signs.words(view)), ([words], signs.NOTHING))
                 found = guess.whole(view.rows[0].session, view.rows[0].told)
-                self.assertEqual(found.question if found else "", called)
+                self.assertEqual(found.question if found else "", REAL if words == "may ask" else "")
 
     def test_an_answer_without_a_question_in_the_part_that_is_read_is_no_guess(self):
         for case, one in (("no question", rests()), ("only the last line is read", claude_said(ABOVE_A_LIST))):
@@ -69,59 +80,144 @@ class TwoWords(unittest.TestCase):
                 self.assertEqual(words_of(seen(View(), [one])), ["idle"])
 
 
-class LookedAt(unittest.TestCase):
+class Saved(unittest.TestCase):
     def setUp(self):
-        self.view = seen(View(), [claude_said(REAL), rests("plum")])
-        self.key = next(row.key for row in self.view.rows if row.name == "fig")
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.enterContext(mock.patch.dict(os.environ, {"XDG_STATE_HOME": folder.name}))
+        self.view = View()
 
-    def word(self, one: Session) -> str:
-        seen(self.view, [one, rests("plum")])
-        return next(cockpit.state_of(row)[1] for row in self.view.rows if row.key == self.key)
+    def asks(self, text: str = REAL, group: Group = Group.IDLE, at: float = NOW - 120, name: str = "fig", **more: object) -> Session:
+        answer = transcript.asked_in(text)
+        return replace(claude_said(text), name=name, id=f"{name}-1", group=group, answer=answer, question=answer.line if group is not Group.WAITING else "", question_at=at, question_read=True, **more)
 
-    def test_a_guess_stays_until_the_person_looked_at_its_session(self):
-        self.assertEqual([self.word(claude_said(REAL)) for _ in range(3)], ["may ask"] * 3)
-        self.view.look(next(row.key for row in self.view.rows if row.key != self.key))
-        self.assertEqual(self.word(claude_said(REAL)), "may ask")
-        self.view.look(self.key)
-        self.assertEqual([self.word(claude_said(REAL)) for _ in range(3)], ["idle"] * 3)
+    def word(self, one: Session, told: dict | None = None) -> str:
+        seen(self.view, [one, rests("plum")], told)
+        return next(cockpit.state_of(row)[1] for row in self.view.rows if row.session.name == one.name)
 
-    def test_a_guess_ends_when_the_session_works_and_the_same_words_later_are_new(self):
-        self.view.look(self.key)
-        self.assertEqual(self.word(claude_said(REAL)), "idle")
-        self.assertEqual(self.word(replace(claude_said(REAL), group=Group.WORKING, question_at=None)), "works")
-        self.assertEqual(self.word(claude_said(REAL)), "may ask")
+    def row(self) -> cockpit.Row:
+        return next(row for row in self.view.rows if row.session.name == "fig")
 
-    def test_a_new_question_after_a_look_is_shown(self):
-        self.view.look(self.key)
-        self.assertEqual(self.word(claude_said("The page is out. Shall I tell the others?")), "may ask")
-
-    def test_a_look_does_not_hide_a_known_fact(self):
-        self.view.look(self.key)
-        self.assertEqual(self.word(session("fig", Group.WAITING, id="fig-1", text="permission prompt")), "asks you")
+    def presses(self, later: float = 5.0) -> str:
+        self.view.taken_at -= later
+        return self.view.not_a_question(self.row())
 
 
-class Visited(unittest.TestCase):
-    def test_the_session_whose_tab_is_in_front_or_was_opened_is_the_one_last_seen(self):
-        opener, one, other = opening.Opener(mock.create_autospec(engine.TmuxEngine, instance=True)), rests(), rests("plum")
-        with mock.patch.object(opener, "in_front", return_value=(True, one)):
-            self.assertIs(opener.seen_last([one, other]), one)
-            opener.visited = other
-            self.assertEqual([opener.seen_last([one, other]) for _ in range(2)], [other, one])
+class Stands(Saved):
+    def test_a_working_session_shows_its_question_and_says_that_it_works(self):
+        self.assertEqual(self.word(self.asks(group=Group.WORKING)), "may ask")
+        text = "\n".join(line.text for line in scene.draw(self.view, [], NOW, 120, 40, [Line("")], Feed(NOW)).lines)
+        self.assertIn("Shall I publish it?", text)
+        self.assertIn("works on", text)
+        self.assertEqual((signs.words(self.view), self.row().waits), (signs.NOTHING, False))
+
+    def test_an_open_task_and_a_small_window_leave_the_question_on_the_front_page(self):
+        for told, columns, rows in itertools.product(({guess.HAS_TASK: True}, ASKED | {guess.HAS_TASK: True}), (120, 180), (40, 50)):
+            with self.subTest(told=told, columns=columns, rows=rows):
+                seen(self.view, [replace(self.asks(), text="All tests pass.")], told)
+                self.assertIn("Shall I publish it?", "\n".join(line.text for line in scene.draw(self.view, [], NOW, columns, rows, [Line("")], Feed(NOW)).lines))
+        for group in (Group.IDLE, Group.WORKING):
+            seen(self.view, [replace(self.asks(group=group), text="All tests pass.")])
+            page = scene.draw(self.view, [], NOW, 90, 24, [Line("")], Feed(NOW)).lines
+            self.assertIn("Shall I publish it?", "\n".join(line.text for line in page), group)
+
+    def test_a_row_that_nobody_selected_shows_its_question_with_each_number(self):
+        several = "I need two answers:\n\n1. Shall the gate stay?\n2. Is Monday right?"
+        for group, board, (columns, rows) in itertools.product((Group.IDLE, Group.WORKING), (False, True), ((100, 30), (120, 40), (150, 45), (188, 57), (240, 60))):
+            self.view.board = board
+            seen(self.view, [replace(rests(name), group=Group.WORKING) for name in ("plum", "pear")] + [self.asks(several, group=group), self.asks(name="kiwi")])
+            self.view.choose(next(row.number for row in self.view.rows if row.session.name == "plum"))
+            page = " ".join(" ".join(line.text for line in scene.draw(self.view, [], NOW, columns, rows, [Line("")], Feed(NOW)).lines).split())
+            with self.subTest(group=group, board=board, columns=columns, rows=rows):
+                self.assertRegex(page, r"1\. Shall the")
+                self.assertIn("Shall I publish", page)
+
+    def test_a_question_in_the_text_stands_beside_a_permission_prompt(self):
+        self.assertEqual(self.word(replace(self.asks(group=Group.WAITING), text="permission prompt")), "asks you")
+        self.assertEqual(cockpit.in_chat(self.row()), REAL)
+        text = "\n".join(line.text for line in scene.draw(self.view, [], NOW, 120, 40, [Line("")], Feed(NOW)).lines)
+        self.assertIn("permission prompt", text)
+        self.assertIn("Shall I publish it?", text)
+
+    def test_a_stopped_or_a_broken_session_asks_nothing(self):
+        for one in (self.asks(group=Group.STOPPED), self.asks(fault="the login ended")):
+            seen(self.view, [one])
+            self.assertNotIn("may ask", words_of(self.view))
 
 
-class InView(unittest.TestCase):
-    def test_the_sessions_in_view_are_the_one_in_front_and_the_one_beside_the_list_while_the_cockpit_is_in_front(self):
-        fig, plum = ("claude", "fig", "", 0), ("claude", "plum", "", 0)
-        for case, hidden, here, in_front, expected in (
-            ("beside the list", False, fig, None, {fig}),
-            ("another tab is in front of the docked one", True, fig, plum, {plum}),
-            ("a program without a row is in front of the docked one", True, fig, None, set()),
-            ("a tab was opened and left again", False, None, plum, {plum}),
-            ("a tab was opened and left again beside a docked one", False, fig, plum, {fig, plum}),
-            ("only the list", False, None, None, set()),
-        ):
-            with self.subTest(case=case):
-                self.assertEqual(watch._in_view(hidden, here, in_front), expected)
+class TheTexts(Saved):
+    def task(self, text: str) -> person_box.Task:
+        box = person_box.key("claude", "fig-1")
+        person_box.make(box)
+        return person_box.add(box, person_box.Task(person_box.DECIDE, text, why="It waits.", options=("yes", "no")))
+
+    def test_the_texts_of_the_tasks_are_read_in_each_state_of_a_task(self):
+        self.assertEqual(question.texts_by(), {})
+        task = self.task(REAL)
+        self.assertEqual(question.texts_by(), {"fig-1": [(REAL, None)]})
+        with mock.patch.object(person_box, "every", return_value=[replace(task, answered=True)]):
+            self.assertEqual(question.texts_by(), {"fig-1": [(REAL, None)]})
+        for at, known in (("2027-01-01T10:00:00+00:00", True), ("no time", False), ("", False)):
+            with self.subTest(at=at), mock.patch.object(person_box, "every", return_value=[replace(task, closed=(("how", "withdrawn"), ("at", at)))]):
+                self.assertEqual([until is not None for _, until in question.texts_by().get("fig-1", [])], [True] if known else [])
+        with mock.patch.object(person_box, "every", return_value=[replace(task, closed=(("how", "withdrawn"),))]):
+            self.assertEqual(question.texts_by(), {})
+
+
+class NotAQuestion(Saved):
+    def test_the_key_takes_the_question_away_for_every_reader_and_a_second_press_brings_it_back(self):
+        self.assertEqual(self.word(self.asks()), "may ask")
+        self.assertIn("taken away", self.presses())
+        self.assertEqual(self.word(self.asks()), "idle")
+        settled.KEPT = settled._Kept()
+        other = View()
+        seen(other, [self.asks()])
+        self.assertEqual(words_of(other), ["idle"])
+        self.assertIn("is back", self.presses())
+        self.assertEqual(self.word(self.asks()), "may ask")
+
+    def test_a_held_key_takes_away_one_question_only(self):
+        self.word(self.asks())
+        self.assertIn("taken away", self.presses())
+        self.word(self.asks())
+        self.assertEqual([self.presses(0), self.presses(0.5), self.presses(0.5)], [""] * 3)
+        self.assertEqual(self.word(self.asks()), "idle")
+
+    def test_the_same_words_asked_again_and_another_session_stand(self):
+        self.word(self.asks())
+        self.presses()
+        self.assertEqual(self.word(self.asks(at=NOW - 60)), "may ask")
+        self.assertEqual(self.word(self.asks(name="lime")), "may ask")
+
+    def test_it_says_so_when_nothing_was_asked_and_when_nothing_could_be_saved(self):
+        self.word(rests("fig"))
+        self.assertIn("no question stands", self.presses())
+        self.word(self.asks())
+        with mock.patch.object(settled, "_write", side_effect=OSError):
+            self.assertIn("could not save", self.presses())
+        self.assertEqual(self.word(self.asks()), "may ask")
+
+    def test_the_file_holds_no_words_and_no_name(self):
+        self.word(self.asks())
+        self.presses()
+        saved = (settled.state_folder() / settled.FILE).read_text()
+        self.assertEqual([word for word in ("publish", "fig", "ready") if word in saved], [])
+
+    def test_a_damaged_file_hides_no_question(self):
+        self.word(self.asks())
+        self.presses()
+        for text in ("{", "[]", "[" * 100_000, '{"format": 9}', '{"format": 1, "marks": [], "until": {}}'):
+            (settled.state_folder() / settled.FILE).write_text(text)
+            self.assertEqual(self.word(self.asks()), "may ask")
+
+    def test_the_session_withdraws_the_questions_of_its_text_and_later_ones_stand(self):
+        now = time.time()
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "fig-1"}):
+            self.assertIn("withdrawn", question._withdraw_chat())
+        self.assertEqual(self.word(self.asks(at=now - 60)), "idle")
+        self.assertEqual(self.word(self.asks(at=now + 60)), "may ask")
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": ""}), self.assertRaises(SourceError):
+            question._withdraw_chat()
 
 
 class ForAgents(Ask):
@@ -148,10 +244,19 @@ class ForAgents(Ask):
             with self.subTest(busy=busy):
                 self.assertRegex(self.listed(one), r"^ASKS YOU\n[^\n]*fig")
         with mock.patch.object(question, "open_by", return_value={}):
-            self.assertNotRegex(self.listed(claude_said(JOKE)), "ASKS YOU|MAY ASK")
+            self.assertRegex(self.listed(claude_said(JOKE)), r"MAY ASK[^\n]*\n[^\n]*fig")
         person_box.close(person_box.every()[0], "not_needed", note="The lane is known")
         self.assertEqual(question.with_a_task(), frozenset())
         self.assertRegex(self.listed(claude_said(JOKE)), r"(?s)^No session is known[^\n]*\n\nMAY ASK[^\n]*\n[^\n]*fig")
+
+    def test_steer_needs_names_each_question_of_a_session_that_works(self):
+        answer = transcript.asked_in("Two things:\n\n1. Which bed is first?\n2. May I sell the rake?")
+        works = replace(claude_said(REAL), group=Group.WORKING, answer=answer, question=answer.line, question_at=NOW - 120, question_read=True)
+        text = self.listed(works)
+        for words in ("works on, asked: 1. Which bed is first?", "2. May I sell the rake?"):
+            self.assertIn(words, text)
+        [row] = json.loads(self.listed(works, as_json=True))["sessions"]
+        self.assertEqual((row["asks"], row["waits"], row["may_ask"]), ("may ask", False, ["1. Which bed is first?", "2. May I sell the rake?"]))
 
     def test_a_conversation_without_a_task_is_not_in_the_list_of_those_with_an_open_one(self):
         self.assertEqual((question.with_a_task(), person_box.every()), (frozenset(), []))

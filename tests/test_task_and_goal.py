@@ -301,10 +301,8 @@ class TaskAndGoal(unittest.TestCase):
                     stage.view.rows = [replace(row, session=replace(row.session, question=question)) if row.number == number else row for row in stage.view.rows]
                 stage.view.choose(number)
                 with self.subTest(size=(columns, rows), sessions=count, group=group):
-                    if group is Group.WORKING:
-                        self.assertFalse([line for line in drawn(stage) if re.search(r" Asked +\S", line)])
-                    else:
-                        self.assertEqual(told_beside(drawn(stage), "Asks" if group is Group.WAITING else "Asked"), question)
+                    self.assertEqual(told_beside(drawn(stage), "Asks" if group is Group.WAITING else "Asked"), question)
+                    self.assertFalse([line for line in drawn(stage)[: next(place for place, line in enumerate(drawn(stage)) if re.search(r" (Asks|Asked) +\S", line))] if re.match(r"[│▌ ]+Goal  ", line)])
 
     def test_a_low_window_shows_the_error_of_the_chosen_session_before_its_goal(self):
         stage = told(test_areas.staged(9, 3, 80, 24, 2))
