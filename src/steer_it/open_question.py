@@ -1,27 +1,33 @@
 import json
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from steer_it import own_text
-from steer_it.transcript import TAIL_BYTES, Answer, asked_in, claude_folder, conversation, newest_records, part, time_of
+from steer_it import guess, own_text
+from steer_it.masking import masked_lines
+from steer_it.transcript import Answer, _newest_lines, asked_in, claude_folder, conversation, newest_records, part, time_of, together
 
 OTHERS = ("peer", "task-notification", "auto-continuation")
 NO_MESSAGE = ("<command-", "<local-command-", "<bash-", "[Request interrupted by user")
+MOST_OPEN, FARTHEST = 20, 64 << 20
+
+
+@dataclass(frozen=True)
+class _Asked:
+    answer: Answer
+    at: float | None
+    ended: bool
 
 
 @dataclass
 class _Read:
     until: int
-    question: str = ""
-    asked_at: float | None = None
-    asked: Answer | None = None
-    last: str = ""
-    whole: Answer | None = None
-    last_at: float | None = None
+    open: list[_Asked] = field(default_factory=list)
+    last: _Asked | None = None
     typed_at: float | None = None
     searched: float | None = None
     stands: bool = False
+    given: list[tuple[tuple[str, ...], float]] = field(default_factory=list)
 
 
 class OpenQuestions:
@@ -30,27 +36,20 @@ class OpenQuestions:
         self.paths: dict[str, Path] = {}
         self.lock = threading.Lock()
 
-    def of(self, path: Path, idle: bool) -> tuple[str, float | None]:
+    def of(self, path: Path, idle: bool) -> tuple[Answer | None, float | None]:
         try:
             read = self._followed(path)
         except OSError:
-            return "", None
-        return (read.last, read.last_at) if idle and read.last else (read.question, read.asked_at)
+            return None, None
+        every = _open(read, idle)
+        return (together(every), every[-1][1]) if every else (None, None)
 
-    def whole(self, path: Path, idle: bool) -> Answer | None:
+    def standing(self, path: Path) -> tuple[Answer | None, float | None, bool]:
+        answer, at = self.of(path, True)
         read = self.reads.get(path)
-        if read is None or not idle:
-            return None
-        return read.whole if read.last else read.asked
+        return answer, at, read is not None and (read.last is not None or read.stands)
 
-    def standing(self, path: Path) -> str:
-        try:
-            read = self._followed(path)
-        except OSError:
-            return ""
-        return read.last or (read.question if read.stands else "")
-
-    def typed_after(self, identity: str, moment: float) -> bool:
+    def typed_after(self, identity: str, moment: float, question: str = "") -> bool:
         with self.lock:
             path = self.paths.get(identity)
             if path is None or not path.exists():
@@ -64,12 +63,16 @@ class OpenQuestions:
                     read.typed_at, read.searched = _typed_since(path, moment), moment
             except OSError:
                 return False
-            return read.typed_at is not None and read.typed_at > moment
+            if read.typed_at is not None and read.typed_at > moment:
+                return True
+            given = [task for tasks, at in read.given if at > moment for task in tasks]
+            asked = masked_lines(question) if given else ""
+            return any(guess.is_same(asked, task) for task in given)
 
     def _followed(self, path: Path) -> _Read:
         size, read = path.stat().st_size, self.reads.get(path)
         if read is None or size < read.until:
-            read = self.reads[path] = _Read(max(size - TAIL_BYTES, 0))
+            read = self.reads[path] = _Read(_begins(path, size))
         if size > read.until:
             with path.open("rb") as saved:
                 saved.seek(read.until)
@@ -84,6 +87,26 @@ class OpenQuestions:
                 if isinstance(record, dict) and not record.get("isSidechain"):
                     _follow(read, record)
         return read
+
+
+def _open(read: _Read, idle: bool) -> list[tuple[Answer, float | None]]:
+    last = [read.last] if read.last and (idle or read.last.ended) else []
+    return [(one.answer, one.at) for one in [*(one for one in read.open if not last or one.answer.line != last[0].answer.line), *last]]
+
+
+def _begins(path: Path, size: int) -> int:
+    place = size
+    for line in _newest_lines(path, FARTHEST):
+        place -= len(line) + 1
+        if b'"tool_result"' in line or not (b'"user"' in line or b'"queued_command"' in line):
+            continue
+        try:
+            record = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(record, dict) and not record.get("isSidechain") and _typed(record):
+            return max(place + 1, 0)
+    return max(size - FARTHEST, 0)
 
 
 def _typed_since(path: Path, moment: float) -> float | None:
@@ -109,23 +132,35 @@ def _follow(read: _Read, record: dict) -> None:
     blocks = [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
     if record.get("type") == "assistant":
         read.stands = False
+        ended = part(record, "message").get("stop_reason") == "end_turn"
         for block in blocks:
             if block.get("type") == "tool_use":
-                read.last, read.last_at, read.whole = "", None, None
+                read.last = None
             elif isinstance(block.get("text"), str) and block["text"].strip():
-                read.whole = asked_in(block["text"])
-                read.last, read.last_at = read.whole.line if read.whole else "", time_of(record)
+                answer = asked_in(block["text"])
+                read.last = _Asked(answer, time_of(record), ended) if answer else None
         return
     queued = part(record, "attachment")
     if record.get("type") == "user" and any(block.get("type") == "tool_result" for block in blocks):
-        read.last, read.last_at, read.whole = "", None, None
+        read.last = None
     elif record.get("type") == "user" or (record.get("type") == "attachment" and queued.get("type") == "queued_command"):
+        said = _said(queued.get("prompt") if queued else content)
         if _typed(record):
-            read.question, read.asked_at, read.asked = "", None, None
+            read.open = []
             read.typed_at = max(time_of(record) or 0, read.typed_at or 0) or None
-        elif read.last:
-            read.question, read.asked_at, read.asked, read.stands = read.last, read.last_at, read.whole, True
-        read.last, read.last_at, read.whole = "", None, None
+        elif (last := read.last) is not None:
+            read.open = [*(one for one in read.open if one.answer.line != last.answer.line), last][-MOST_OPEN:]
+            read.stands = True
+        read.last = None
+        if tasks := tuple(map(masked_lines, own_text.answered_task(said))):
+            _gives(read, tasks, time_of(record))
+
+
+def _gives(read: _Read, tasks: tuple[str, ...], at: float | None) -> None:
+    newest = read.open[-1:]
+    read.open = [replace(one, answer=left) for one in read.open if (left := guess.without(one.answer, tasks)) is not None]
+    read.stands = read.stands and [one.at for one in newest] == [one.at for one in read.open[-1:]]
+    read.given = [*read.given, *([(tasks, at)] if at is not None else [])][-MOST_OPEN:]
 
 
 def _said(prompt: object) -> str:
@@ -134,7 +169,7 @@ def _said(prompt: object) -> str:
 
 
 def _by_the_person(record: dict, queued: dict, said: str) -> bool:
-    if own_text.typed(said) or said.lstrip().startswith(NO_MESSAGE):
+    if own_text.typed(said) or own_text.answers_a_task(said) or said.lstrip().startswith(NO_MESSAGE):
         return False
     about = queued or record
     kind = part(about, "origin").get("kind")

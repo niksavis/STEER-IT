@@ -6,12 +6,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from steer_it import ask_box, caller, own_box, person_answer, person_box, seen
+from steer_it import ask_box, caller, own_box, person_answer, person_box, seen, settled
 from steer_it.person_box import ANSWER, CLOSED, DECIDE, DO, LONGEST, NO_SESSION, REPLACED, SAID, WITHDRAWN, Task
 from steer_it.report import RECORD
 from steer_it.session import SourceError
 
-FORMAT = 1
+FORMAT, CHAT = 1, "chat"
 OLD = timedelta(hours=24)
 AGREE = frozenset({"go", "yes"})
 RECOMMENDED = frozenset({"recommended", "recommendation"})
@@ -152,6 +152,15 @@ def with_a_task() -> frozenset[str]:
     return frozenset(conversation for name in {task.key for task in person_box.every() if task.is_open} for conversation in person_box.conversations(name))
 
 
+def texts_by() -> dict[str, list[tuple[str, float | None]]]:
+    found: dict[str, list[tuple[str, float | None]]] = {}
+    for task in person_box.every():
+        moment = person_box.moment_of(dict(task.closed).get("at", ""))
+        for conversation in person_box.conversations(task.key) if moment or not task.closed else []:
+            found.setdefault(conversation, []).append((person_box.safe(task.text), moment.timestamp() if moment else None))
+    return found
+
+
 def stamp() -> tuple[tuple[str, int], ...]:
     return person_box.stamp()
 
@@ -278,6 +287,8 @@ def _resolve(asks: Asker, record: str, words: str) -> tuple[str, list[Task]]:
 
 
 def _withdraw(asks: Asker, record: str) -> tuple[str, list[Task]]:
+    if record == CHAT:
+        return _withdraw_chat(), []
     closed, problems = [], []
     for task in _found(asks.boxes(), record):
         try:
@@ -287,6 +298,14 @@ def _withdraw(asks: Asker, record: str) -> tuple[str, list[Task]]:
     if problems:
         raise SourceError(f"{len(problems)} of {len(closed) + len(problems)} questions for {record} stay open: {problems[0]}")
     return f"question for {record} withdrawn", closed
+
+
+def _withdraw_chat() -> str:
+    if not (session := os.environ.get("CLAUDE_CODE_SESSION_ID", "")):
+        raise SourceError(f"--withdraw {CHAT} works only in a Claude Code session")
+    if not settled.withdraw("claude", session):
+        raise SourceError(f"STEER-IT could not save this in {settled.FILE}, so the questions of this chat still stand in the cockpit. Try again")
+    return "the questions in the text of this chat are withdrawn"
 
 
 def _found(boxes: list[str], record: str) -> list[Task]:

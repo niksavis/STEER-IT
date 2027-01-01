@@ -10,11 +10,11 @@ from glob import escape
 from itertools import islice
 from pathlib import Path
 
-from steer_it import asked, beside, beside_build, bring, consent, facts, json_answer, processes, state as saved_state
+from steer_it import asked, beside, beside_build, bring, consent, facts, json_answer, processes, settled, state as saved_state
 from steer_it.masking import masked_lines
 from steer_it.open_question import OpenQuestions
 from steer_it.session import LOOK, Call, Group, Kind, Latest, Session, SourceError, WrongUse, environment, not_started, prompt_text, run_as_itself, run_tool, tokens
-from steer_it.transcript import claude_folder, conversation, last_lines, newest_records, part, shown_line, time_of
+from steer_it.transcript import claude_folder, conversation, last_lines, newest_records, part, shown_line, time_of, together
 
 COMMAND = ["claude", "agents", "--json"]
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -217,7 +217,7 @@ def _session(entry: dict, questions: dict[str, str], tasks: set[str]) -> Session
     if entry.get("waitingFor") or entry.get("status") == "waiting" or (blocked and entry.get("status") != "idle"):
         reason = str(entry.get("waitingFor") or UNSAID)
         session = _build(entry, Group.WAITING, reason, _status_since(about), about)
-        return replace(session, asked=questions.get(str(entry.get("sessionId")), ""), open_call=_open_call(entry, reason) if consent.read_answers() else "", question=_question_that_stands(entry) if reason == UNSAID else "")
+        return replace(session, asked=questions.get(str(entry.get("sessionId")), ""), open_call=_open_call(entry, reason) if consent.read_answers() else "", **_question_that_stands(entry, reason == UNSAID))
     if entry.get("status") == "idle":
         return _with_question(entry, _build(entry, Group.IDLE, shown_line(_last_message(entry)), _status_since(about), about))
     if entry.get("status") == "busy":
@@ -229,18 +229,21 @@ def _session(entry: dict, questions: dict[str, str], tasks: set[str]) -> Session
     return None
 
 
-def _question_that_stands(entry: dict) -> str:
+def _question_that_stands(entry: dict, unsaid: bool) -> dict:
     path = conversation(_config(), str(entry["sessionId"])) if consent.read_answers() and entry.get("sessionId") else None
-    return OPEN.standing(path) if path else ""
+    if path is None:
+        return {}
+    answer, at, stands = OPEN.standing(path)
+    left = together(settled.left("claude", str(entry["sessionId"]), answer.parts or ((answer, at),))) if answer else None
+    return {"answer": answer, "question_at": at, "question": left.line if left and stands and unsaid else ""}
 
 
 def _with_question(entry: dict, session: Session) -> Session:
     if not consent.read_answers() or not entry.get("sessionId"):
         return session
     path = conversation(_config(), str(entry["sessionId"]))
-    idle = session.group is Group.IDLE
-    question, at = OPEN.of(path, idle) if path else ("", None)
-    return replace(session, answer=OPEN.whole(path, idle) if path else None, question=question, question_at=at, question_read=path is not None)
+    answer, at = OPEN.of(path, session.group is Group.IDLE) if path else (None, None)
+    return replace(session, answer=answer, question=answer.line if answer else "", question_at=at, question_read=path is not None)
 
 
 def _build(entry: dict, group: Group, text: str, since: float | None, about: dict) -> Session:

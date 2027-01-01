@@ -9,8 +9,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, cockpit, cockpit_state, codex, copilot, guess, keepalive, needs, order, privacy, transcript, wake
+from steer_it import claude, cockpit, cockpit_state, codex, copilot, guess, keepalive, needs, order, own_prompt, own_text, privacy, transcript, wake
 from steer_it.open_question import OpenQuestions
+from steer_it.person_answer import CHOSEN, DONE, REMOVED, WORDS, Answer
+from steer_it.person_box import Task
+from steer_it.question import _withdraw_chat
 from steer_it.session import Group, Session
 from tests.test_team import drawn, texts, view_of
 
@@ -19,6 +22,7 @@ PEER, HUMAN = {"kind": "peer", "name": "orchard"}, {"kind": "human"}
 ORDER = order.text("tree", "garden-ab12", "prune the hedge\nand rake the path", "no engine", "a picture of the hedge")
 PASTED = '\n\n<pasted_content id="b2d0">\n{}\n</pasted_content id="b2d0">\n'
 
+SHED_ASKED = "Is the shed locked for the whole night?"
 NESTED = '{"message": ' + "[" * 200_000 + "\n"
 
 
@@ -73,6 +77,10 @@ THE_PERSON = {
 }
 
 
+def own_answer(how: str = CHOSEN, text: str = "", number: int = 3, asked: str = SHED_ASKED, **more: object) -> str:
+    return own_prompt.of(Task("decide", asked, options=("Yes", "No"), number=number, **more), Answer(how, 1.0, 1 if how == CHOSEN else None, text), "⠋⠙⠹⠸")
+
+
 def claude_text(path: Path) -> tuple[Group, str]:
     yes = {"read_answers": mock.Mock(return_value=False), "read_sessions": mock.Mock(return_value=True)}
     with mock.patch.object(claude, "_config", return_value=path.parents[2]), mock.patch.multiple(claude.consent, **yes):
@@ -100,9 +108,15 @@ class Open(unittest.TestCase):
             saved.writelines(json.dumps(record) + "\n" for record in records)
 
     def asked(self, idle: bool = False) -> str:
+        return self.asked_at(idle)[0]
+
+    def asked_at(self, idle: bool = False) -> tuple[str, float | None]:
         found = self.open.of(self.path, idle)
         self.assertEqual(found, OpenQuestions().of(self.path, idle))
-        return found[0]
+        return found[0].line if found[0] else "", found[1]
+
+    def whole(self, idle: bool = False) -> transcript.Answer | None:
+        return self.open.of(self.path, idle)[0]
 
     def test_a_question_stays_open_in_a_turn_that_the_person_did_not_start(self):
         for source, record in NOT_THE_PERSON.items():
@@ -112,7 +126,7 @@ class Open(unittest.TestCase):
                 self.add(prompt(origin=HUMAN), says(ASKS, 40))
                 self.assertEqual(self.asked(idle=True), "Shall I also water the ferns?")
                 self.add(record)
-                self.assertEqual(self.open.of(self.path, False), ("Shall I also water the ferns?", 40.0))
+                self.assertEqual(self.asked_at(), ("Shall I also water the ferns?", 40.0))
                 self.add(CALL, RESULT, says("The gate is green."))
                 self.assertEqual(self.asked(), "Shall I also water the ferns?")
                 self.assertEqual(self.asked(idle=True), "Shall I also water the ferns?")
@@ -125,14 +139,13 @@ class Open(unittest.TestCase):
                 self.open = OpenQuestions()
                 self.add(prompt(origin=HUMAN), says(long, 40))
                 self.asked(idle=True)
-                whole = self.open.whole(self.path, True)
+                whole = self.whole(idle=True)
                 self.assertEqual(whole.before[0], "I read the notes.")
                 self.add(record, CALL, RESULT, says("The gate is green."))
                 self.assertEqual(self.asked(idle=True), "or the shared one?")
-                self.assertEqual(self.open.whole(self.path, True), whole)
-                self.assertIsNone(self.open.whole(self.path, False))
+                self.assertEqual([self.whole(idle=True), self.whole()], [whole, whole])
                 self.add(prompt(origin=HUMAN), says("I keep one."))
-                self.assertEqual((self.asked(idle=True), self.open.whole(self.path, True)), ("", None))
+                self.assertEqual((self.asked(idle=True), self.whole(idle=True)), ("", None))
 
     def test_the_banner_shows_the_question_that_stands_when_a_wait_has_no_reason(self):
         self.path = Path(self.path.parent) / "projects" / "orchard" / "tree.jsonl"
@@ -160,7 +173,7 @@ class Open(unittest.TestCase):
                 view = view_of([(session, {})])
                 self.assertEqual(cockpit.question(view.rows[0]), wanted)
                 self.assertIn(wanted, "\n".join(texts(drawn(view, 160, 30))))
-                self.assertNotIn("ferns", session.text + repr(session))
+                self.assertNotIn("ferns", session.text + repr(replace(session, question="")))
 
     def test_a_saved_question_stands_before_a_long_one_of_the_conversation(self):
         self.path = Path(self.path.parent) / "projects" / "orchard" / "tree.jsonl"
@@ -181,9 +194,41 @@ class Open(unittest.TestCase):
                 self.add(record)
                 self.assertEqual([self.asked(), self.asked(idle=True)], ["", ""])
 
-    def test_a_later_question_replaces_the_first_one(self):
+    def test_a_later_question_stands_with_the_one_before_it(self):
         self.add(says(ASKS, 1), NOT_THE_PERSON["another session"], says("Is the shed locked?", 9), NOT_THE_PERSON["a hook"])
-        self.assertEqual(self.open.of(self.path, False), ("Is the shed locked?", 9.0))
+        self.assertEqual(self.asked_at(), ("Is the shed locked? (+1 more)", 9.0))
+        found = self.whole()
+        self.assertEqual((found.question, found.each), ("Asked before: Shall I also water the ferns?\nIs the shed locked?", ("Shall I also water the ferns?", "Is the shed locked?")))
+        self.add(prompt(origin=HUMAN))
+        self.assertIsNone(self.whole())
+
+    def test_the_same_question_in_a_later_answer_stands_once(self):
+        self.add(says(ASKS, 1), NOT_THE_PERSON["another session"], says(ASKS, 9), NOT_THE_PERSON["a hook"])
+        self.assertEqual(self.asked_at(), ("Shall I also water the ferns?", 9.0))
+
+    def test_each_of_several_numbered_questions_stands_with_its_number(self):
+        lead = "I need four answers:"
+        four = ("1. Which bed is first?", "2. Shall I prune the hedge?", "3. Who has the key of the shed?", "4. May I sell the old rake?")
+        for case, message, wanted in (
+            ("a list", lead + "\n\n" + "\n".join(four).replace("hedge?", "hedge? I would say yes."), four),
+            ("a list with empty lines", lead + "\n\n" + "\n\n".join(four), four),
+            ("a lead that asks too", "Please answer these?\n\n" + "\n".join(four), None),
+        ):
+            with self.subTest(case=case):
+                self.path.write_text("")
+                self.open = OpenQuestions()
+                self.add(prompt(origin=HUMAN), says(message, 40), NOT_THE_PERSON["a scheduled prompt"])
+                found = self.whole()
+                said = "\n".join((*found.before, found.question, *found.after))
+                self.assertEqual([one for one in four if one not in said], [])
+                if wanted:
+                    self.assertEqual(found.each, wanted)
+
+    def test_a_new_start_finds_a_question_far_behind_the_end_of_a_long_conversation(self):
+        row = {**RESULT, "message": {"content": [{"type": "tool_result", "tool_use_id": "a", "content": "x" * 200_000}]}}
+        self.add(prompt(origin=HUMAN), says(ASKS, 40), NOT_THE_PERSON["a scheduled prompt"], *[CALL, row] * 12)
+        self.assertGreater(self.path.stat().st_size, 2 << 20)
+        self.assertEqual(self.asked_at(), ("Shall I also water the ferns?", 40.0))
 
     def test_a_question_before_the_next_call_of_the_same_turn_is_not_open(self):
         self.add(prompt(origin=HUMAN), says("Is the shed locked?"), CALL, RESULT, NOT_THE_PERSON["another session"])
@@ -202,7 +247,7 @@ class Open(unittest.TestCase):
     def test_a_deeply_nested_line_hides_no_line_before_or_after_it(self):
         self.add(says(ASKS, 5))
         self.nested()
-        self.assertEqual([self.asked(idle=True), self.open.standing(self.path)], ["Shall I also water the ferns?"] * 2)
+        self.assertEqual([self.asked(idle=True), self.open.standing(self.path)[0].line], ["Shall I also water the ferns?"] * 2)
         self.nested()
         self.add(NOT_THE_PERSON["another session"])
         self.assertEqual(self.asked(), "Shall I also water the ferns?")
@@ -222,7 +267,155 @@ class Open(unittest.TestCase):
         self.add(says("Shall I use password=hunter2secret now?"))
         self.assertNotIn("hunter2secret", self.asked(idle=True))
         self.assertTrue(self.asked(idle=True))
-        self.assertEqual(self.open.of(self.path.with_name("none.jsonl"), True), ("", None))
+        self.assertEqual(self.open.of(self.path.with_name("none.jsonl"), True), (None, None))
+
+
+FERNS, SHED = "Shall I also water the ferns?", SHED_ASKED
+PUBLISH = "Shall I publish the page now?"
+OTHER_QUESTIONS = (
+    ("Shall I delete the old backups?", "How shall I delete the old backups of the spring, by hand or by a job?"),
+    ("Which one do you want?", "Which one do you want for the label: red or blue?"),
+    ("Shall I use C++ for the new parser?", "Shall I use C for the new parser?"),
+    ("Shall I start it with -f today?", "Shall I start it with f today?"),
+    ("Shall I rotate the token *** now?", "Shall I rotate the token now?"),
+    ("The page is built. Shall I publish the page now?", "Shall I publish the page now?"),
+)
+LIST = "I need two answers:\n\n1. Shall the old gate stay?\n2. Is Monday right for the harvest?"
+
+
+class EachAlone(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.enterContext(mock.patch.dict(os.environ, {"XDG_STATE_HOME": f"{folder.name}/state", "CLAUDE_CODE_SESSION_ID": "tree"}))
+        self.path = Path(folder.name) / "tree.jsonl"
+        self.view = cockpit.View()
+
+    def row(self, *records: dict, group: Group = Group.IDLE, **told: object) -> cockpit.Row:
+        self.path.write_text("".join(json.dumps(record) + "\n" for record in records))
+        answer, asked_at = OpenQuestions().of(self.path, group is Group.IDLE)
+        one = Session(group, "claude", "plum", "orchard", "It is done.", 1.0, id="tree", answer=answer, question=answer.line if answer else "", question_at=asked_at, question_read=True)
+        return cockpit.Row(("claude", "tree", "", 1), 1, one, "orchard", told, [])
+
+    def asks(self, row: cockpit.Row) -> tuple[str, ...]:
+        return guess.questions(row.session, row.told)
+
+    def press(self, row: cockpit.Row) -> str:
+        self.view.taken_at -= 5
+        return self.view.not_a_question(row)
+
+    def two(self, **about: object) -> cockpit.Row:
+        return self.row(says(ASKS, 10), NOT_THE_PERSON["a notification"], says(SHED, 30), **about)
+
+    def test_an_answered_task_stays_away_when_a_later_question_follows(self):
+        self.assertEqual(self.asks(self.two(task_texts=[(FERNS, 20.0)])), (SHED,))
+        row = self.two(task_texts=[(FERNS, 20.0)])
+        self.assertEqual((cockpit.in_chat(row), guess.whole(row.session, row.told).question, guess.asked_at(row.session, row.told)), (SHED, SHED, 30.0))
+
+    def test_an_answer_that_arrives_as_the_own_message_of_the_person_takes_only_its_own_question(self):
+        ways = {how: own_answer(how, "behind the hut" if how == WORDS else "") for how in (CHOSEN, WORDS, DONE, REMOVED)}
+        for how, said in ways.items() | {("pasted", PASTED.format(ways[CHOSEN]).strip())}:
+            for sent in (prompt(said, promptSource="typed", origin=HUMAN), queued(commandMode="prompt", origin=HUMAN, prompt=said)):
+                with self.subTest(how=how, kind=sent["type"]):
+                    self.assertTrue(said)
+                    row = self.row(says(ASKS, 10), NOT_THE_PERSON["a hook"], says(SHED, 20), sent, CALL, group=Group.WORKING, task_texts=[(SHED, 30.0)])
+                    self.assertEqual(self.asks(row), (FERNS,))
+        for name, said in (("words of the person behind it", f"{ways[CHOSEN]}and water the ferns"), ("words before it", f"Wait. {ways[CHOSEN]}"), ("only the first half", ways[CHOSEN][:90])):
+            with self.subTest(name):
+                self.assertEqual(self.asks(self.row(says(ASKS, 10), prompt(said, promptSource="typed", origin=HUMAN), CALL, group=Group.WORKING)), ())
+
+    def test_an_own_answer_takes_its_question_also_when_the_text_asked_it_after_the_press(self):
+        arrives = prompt(own_answer(), promptSource="typed", origin=HUMAN, timestamp=at(40))
+        given = {"group": Group.WORKING, "task_texts": [(SHED_ASKED, 20.0)]}
+        asked = (says(ASKS, 10), NOT_THE_PERSON["a hook"], says(SHED, 30))
+        self.assertEqual(self.asks(self.row(*asked, NOT_THE_PERSON["a hook"], CALL, **given)), (FERNS, SHED_ASKED))
+        self.assertEqual(self.asks(self.row(*asked, arrives, CALL, **given)), (FERNS,))
+        self.assertEqual(self.asks(self.row(*asked, arrives, says("I locked it.", 50), **given | {"group": Group.IDLE})), (FERNS,))
+        self.assertEqual(self.asks(self.row(*asked, arrives, says(SHED, 50), **given | {"group": Group.IDLE})), (FERNS, SHED_ASKED))
+        several = f"Two things are open.\n\n1. {SHED_ASKED}\n2. {FERNS}"
+        self.assertEqual(self.asks(self.row(says(several, 30), arrives, CALL, **given)), (f"2. {FERNS}",))
+
+    def test_an_own_answer_names_the_text_of_its_task(self):
+        many = {"commands": ("rake --all", "sweep"), "record": "garden-ab12"}
+        for asked in (SHED_ASKED, "Do we ask plum@orchard | or the shed?", "Is C:\\new the folder for the seeds?", "Shall I water | prune today?"):
+            for more in ({}, many):
+                for how, text in ((CHOSEN, ""), (WORDS, "All that follows\nis mine: The task: rake | Option 1: no"), (WORDS, "ask @plum"), (REMOVED, "")):
+                    with self.subTest(asked=asked, more=bool(more), how=how):
+                        said = own_answer(how, text, asked=asked, **more)
+                        tasks = own_text.answered_task(said)
+                        self.assertTrue(any(guess.is_same(asked, task) for task in tasks))
+                        self.assertFalse(any(guess.is_same("Shall I rake the whole path?", task) for task in tasks))
+        for said in ("Shall I water the ferns?", f"{own_answer()} and more", ""):
+            with self.subTest(said=said):
+                self.assertEqual(own_text.answered_task(said), ())
+
+    def after_the_answer(self, written: str, asked: str = PUBLISH, how: str = CHOSEN, text: str = "") -> tuple[str, ...]:
+        arrives = prompt(own_answer(how, text, asked=asked), promptSource="typed", origin=HUMAN, timestamp=at(40))
+        return self.asks(self.row(says(written, 10), NOT_THE_PERSON["a hook"], arrives, says("It is done.", 50)))
+
+    def test_an_own_answer_with_a_mention_takes_a_question_that_holds_a_path(self):
+        asked = "Shall I move it to C:\\new today?"
+        self.assertEqual(self.after_the_answer(asked, asked, WORDS, "ask @plum"), ())
+        self.assertEqual(self.after_the_answer(SHED, asked, WORDS, "ask @plum"), (SHED,))
+
+    def test_a_task_hides_no_other_question_that_has_some_of_its_words(self):
+        for line, task in OTHER_QUESTIONS:
+            with self.subTest(line=line):
+                self.assertEqual(self.asks(self.row(says(line, 10), task_texts=[(task, None)], has_task=True)), (line,))
+                self.assertEqual(self.asks(self.row(says(line, 10), task_texts=[(task, 20.0)])), (line,))
+                self.assertEqual(self.after_the_answer(line, task), (line,))
+        both = self.row(says("1. Shall I use C++ for the new parser?\n2. Shall I use C for the new parser?", 10), task_texts=[("Shall I use C for the new parser?", None)], has_task=True)
+        self.assertEqual(self.asks(both), ("1. Shall I use C++ for the new parser?",))
+
+    def test_a_task_hides_the_question_that_stands_in_it_as_a_whole_sentence(self):
+        for task in (PUBLISH, f"The page is built. {PUBLISH}", f"{PUBLISH} A or B.", f"Which name? {PUBLISH} I am for it.", "SHALL I publish the page - now"):
+            with self.subTest(task=task):
+                self.assertEqual(self.asks(self.row(says(f"**{PUBLISH}**", 10), task_texts=[(task, None)], has_task=True)), ())
+
+    def test_an_answered_task_hides_no_question_that_came_after_its_answer(self):
+        self.assertEqual(self.asks(self.two(task_texts=[(SHED, 20.0)])), (FERNS, SHED))
+
+    def test_an_open_task_takes_only_its_own_question_away(self):
+        for task, left, moment in ((FERNS, SHED, 30.0), (SHED, FERNS, 10.0)):
+            for group in (Group.IDLE, Group.WORKING):
+                with self.subTest(task=task, group=group):
+                    row = self.two(group=group, task_texts=[(task, None)], has_task=True) if group is Group.IDLE else self.row(says(ASKS, 10), NOT_THE_PERSON["a hook"], says(SHED, 30), NOT_THE_PERSON["a hook"], group=group, task_texts=[(task, None)], has_task=True)
+                    self.assertEqual(self.asks(row), (left,))
+                    self.assertEqual((cockpit.in_chat(row), guess.asked_at(row.session, row.told)), (left, moment))
+        self.assertEqual(self.asks(self.two(task_texts=[(FERNS, None), (SHED, None)], has_task=True)), ())
+
+    def test_an_open_task_takes_only_its_own_item_out_of_a_list(self):
+        for task, left in (("Shall the old gate stay?", "2. Is Monday right for the harvest?"), ("Is Monday right for the harvest?", "1. Shall the old gate stay?")):
+            with self.subTest(task=task):
+                row = self.row(says(LIST, 10), task_texts=[(task, None)], has_task=True)
+                self.assertEqual((self.asks(row), guess.whole(row.session, row.told).question), ((left,), left))
+                both = self.row(says(ASKS, 5), NOT_THE_PERSON["a hook"], says(LIST, 10), task_texts=[(task, None)], has_task=True)
+                self.assertEqual(self.asks(both), (FERNS, left))
+
+    def test_a_question_that_the_session_saved_still_asks_when_the_one_in_its_text_goes(self):
+        works = lambda: self.row(says(ASKS, 10), NOT_THE_PERSON["a hook"], CALL, group=Group.WORKING, question="Which lane is first?")
+        for name, goes in (("not a question", lambda: self.press(works())), ("withdrawn", _withdraw_chat)):
+            with self.subTest(name):
+                self.assertEqual(self.asks(works()), (FERNS,))
+                self.assertTrue(goes())
+                self.assertEqual((self.asks(works()), guess.word(works().session, works().told)), ((), guess.ASKS_YOU))
+                self.press(works())
+
+    def test_the_key_takes_one_question_after_the_other_and_then_brings_each_back(self):
+        self.assertIn("earlier question of it shows now", self.press(self.two()))
+        self.assertEqual(self.asks(self.two()), (FERNS,))
+        self.assertIn("taken away as not a question. n ", self.press(self.two()))
+        self.assertEqual(self.asks(self.two()), ())
+        self.view = cockpit.View()
+        self.assertIn("the 2 questions are back", self.press(self.two()))
+        self.assertEqual(self.asks(self.two()), (FERNS, SHED))
+
+    def test_the_key_brings_back_nothing_that_the_person_answered_or_the_session_withdrew(self):
+        self.press(self.two())
+        self.assertIn("no question stands", self.press(self.row(says(ASKS, 10), THE_PERSON["typed"], says("It is done.", 40))))
+        _withdraw_chat()
+        self.press(self.two())
+        self.assertEqual(self.asks(self.two()), ())
 
 
 def idle_with(text: str) -> cockpit.Row:

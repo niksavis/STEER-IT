@@ -144,7 +144,7 @@ def _answered(record: dict) -> bool:
         return False
     moment = max(asked_at(record) or 0, _moment(record.get("state_at")) or 0)
     identity = str(record.get("id"))
-    return moment > 0 and IDENTITY.fullmatch(identity) is not None and consent.read_answers() and CONVERSATIONS.typed_after(identity, moment + 1)
+    return moment > 0 and IDENTITY.fullmatch(identity) is not None and consent.read_answers() and CONVERSATIONS.typed_after(identity, moment + 1, str(record["waiting"]))
 
 
 def reported() -> dict[tuple[str, str], dict]:
