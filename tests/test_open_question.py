@@ -424,6 +424,8 @@ class EachAlone(unittest.TestCase):
             (" (#41)", f"{asked} (#41, #42)", False),
             (" (#41)", f"{asked} (#41 is closed, I mean #42)", False),
             (" (all)", f"{asked} (all but the last one)", False),
+            (" (all)", f"{asked} (all). But not the last one.", False),
+            (" (main)", f"{asked} (main). I mean the release branch.", False),
             (" (`src/gate.py`:12)", f"{asked} (`src/gate.py`:12)", True),
             ("", f"{asked} (#42)", False),
             ("", f"{asked} [#42]", False),
@@ -453,7 +455,7 @@ class EachAlone(unittest.TestCase):
     def test_a_task_takes_an_item_of_a_list_with_all_its_text_behind_the_question_mark(self):
         asked = "1. Shall I merge it now? (#41) I would say yes.\n2. Shall I merge it now? (#42)\n3. Merge it? (#43)"
         for task, left in (
-            ("All is green. Shall I merge it now? (#41) I would say yes. A or B.", ("2. Shall I merge it now? (#42)", "3. Merge it? (#43)")),
+            ("All is green. Shall I merge it now? (#41) I would say yes.", ("2. Shall I merge it now? (#42)", "3. Merge it? (#43)")),
             ("Shall I merge it now? (#41)", ("1. Shall I merge it now? (#41) I would say yes.", "2. Shall I merge it now? (#42)", "3. Merge it? (#43)")),
             ("Shall I merge it now? (#42)", ("1. Shall I merge it now? (#41) I would say yes.", "3. Merge it? (#43)")),
             ("Shall I merge it now? (#421)", ("1. Shall I merge it now? (#41) I would say yes.", "2. Shall I merge it now? (#42)", "3. Merge it? (#43)")),
@@ -462,6 +464,12 @@ class EachAlone(unittest.TestCase):
             with self.subTest(task=task):
                 row = self.row(says(asked, 10), task_texts=[(task, None)], has_task=True)
                 self.assertEqual(tuple(guess.whole(row.session, row.told).question.splitlines()), left)
+
+    def test_an_item_keeps_its_text_after_an_own_answer_took_another_item(self):
+        asked = "Shall I merge it now?"
+        arrives = prompt(own_answer(asked=f"{asked} (#42)"), promptSource="typed", origin=HUMAN, timestamp=at(20))
+        row = self.row(says(f"1. {asked} (#41)\n2. {asked} (#42)", 10), arrives, task_texts=[(asked, None)], has_task=True)
+        self.assertEqual((self.asks(row), guess.whole(row.session, row.told).question), ((f"1. {asked}",), f"1. {asked} (#41)"))
 
     def test_a_long_list_that_loses_an_item_keeps_its_questions_and_not_its_long_text(self):
         row = self.row(says(f"1. Shall I merge it now?\n2. Shall the old gate stay? {'rake ' * 1000}\n3. Who has the key?", 10), task_texts=[("Shall I merge it now?", None)], has_task=True)

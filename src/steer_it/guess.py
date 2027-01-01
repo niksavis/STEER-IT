@@ -99,13 +99,13 @@ def is_same(asked: str, task: str, behind: str = "", below: Sequence[str] = ()) 
         return words > 0
     if words < ENOUGH_WORDS or len(parts) > MOST_SENTENCES or not any(sign in said[-3:] for sign in ASKING):
         return False
-    return any(_plain(" ".join(parts[start:end])) == wanted and _goes_on(parts[end:], rest, below) for end in range(1, len(parts) + 1) for start in range(end))
+    return any(_plain(" ".join(parts[start:end])) == wanted and _goes_on(" ".join(parts[end:]), rest, below) for end in range(1, len(parts) + 1) for start in range(end))
 
 
-def _goes_on(said: Sequence[str], rest: str, below: Sequence[str]) -> bool:
-    if any(_plain(" ".join(said)) == _plain(visible(" ".join(below[:most]))) for most in range(1, len(below) + 1)):
+def _goes_on(said: str, rest: str, below: Sequence[str]) -> bool:
+    if any(_plain(said) == _plain(visible(" ".join(below[:most]))) for most in range(1, len(below) + 1)):
         return True
-    return any(_plain(" ".join(said[:most])) == rest and not NAMES_ONE.search(" ".join(said[most:])) for most in (range(1, len(said) + 1) if rest else (0,)))
+    return _plain(said) == rest if rest else not NAMES_ONE.search(said)
 
 
 def _plain(text: str) -> str:
