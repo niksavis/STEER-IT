@@ -239,7 +239,7 @@ class Opener:
     def _with_prompt(self, session: Session) -> Session:
         window = self._window(session)
         prompt = self._prompt(window, session.tool, waits=True) if window and not window.ended else None
-        silent = session.text in NO_WORDS and not (session.open_call or session.question or session.asked)
+        silent = session.text in NO_WORDS and not (session.question or session.asked)
         return replace(session, prompt=prompt) if prompt and (prompt.certain or silent) else session
 
     def _prompt(self, window: engine.Window, tool: str, waits: bool = False) -> Prompt | None:

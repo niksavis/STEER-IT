@@ -240,6 +240,13 @@ class OfClaudeCode(unittest.TestCase):
         self.assertIsNone(self.read(replace(session, text="wants to run pump"), "claude-empty"))
         self.assertIsNone(self.read(replace(session, group=Group.WORKING), "claude-permission"))
 
+    def test_an_open_call_stands_before_the_screen_of_the_tab(self):
+        session = asks(None, "claude", "permission prompt", open_call="permission to run: pump start")
+        for name in ("claude-empty", "claude-permission"):
+            row = view_of(replace(session, prompt=self.read(session, name))).rows[0]
+            self.assertIsNone(cockpit.prompt_of(row))
+            self.assertEqual(cockpit.question(row), "permission to run: pump start")
+
 
 if __name__ == "__main__":
     unittest.main()
