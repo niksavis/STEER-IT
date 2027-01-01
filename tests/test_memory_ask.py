@@ -15,6 +15,7 @@ from steer_it.memory_entries import ENTRIES
 from steer_it.memory_index import CODE
 from steer_it.memory_sources import COMMITS, GOALS, LESSONS, NOTES, RECORDS, Item, NotThere, Passage
 from steer_it.session import SourceError
+from tests.test_memory_entries import OWN_GIT
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOLS = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", *facts.CODEX_OR_COPILOT)
@@ -218,6 +219,8 @@ class EveryProject(unittest.TestCase):
         self.assertEqual(answer["unreadable"], [{"source": RECORDS, "why": "plum, fig: a made-up reason"}])
 
     def test_codex_and_copilot_get_only_the_tracker_of_their_folder(self):
+        for place in (self.root, self.root / "plum"):
+            subprocess.run(["git", "init", "-q", str(place)], env=OWN_GIT, check=True, capture_output=True, timeout=60)
         for tool in facts.CODEX_OR_COPILOT:
             for place, own in (((), "garden"), (("plum",), "plum")):
                 for every in (False, True):
@@ -226,6 +229,11 @@ class EveryProject(unittest.TestCase):
                         self.assertEqual(answer["projects"], [own])
                         self.assertIn("records of other projects", answer["left_out"])
                         self.assertNotIn("kiwi", json.dumps(answer))
+
+    def test_a_repository_that_git_cannot_read_gives_codex_no_answer(self):
+        with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "1"}), contextlib.chdir(self.root), contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(memory.ask(["frost"]), 1)
+        self.assertEqual((out.getvalue(), err.getvalue()), ("", "steer: Git cannot read this project, so the text cannot be checked\n"))
 
     def test_a_project_list_that_cannot_be_read_is_named(self):
         (self.root / ".steer-it" / "workspace.toml").write_text("version = 1\n[[project]]\n")
