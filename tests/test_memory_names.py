@@ -5,9 +5,9 @@ import os
 import subprocess
 from unittest import mock
 
-from steer_it import facts, memory, memory_names, memory_sources
+from steer_it import facts, memory, memory_door, memory_names, memory_sources
 from steer_it.memory_index import CODE
-from steer_it.memory_sources import COMMITS, NOTES, RECORDS
+from steer_it.memory_sources import COMMITS, NOTES, RECORDS, Item, Passage
 from steer_it.session import SourceError
 from tests.test_memory_entries import GUIDE, OWN_GIT, Store
 from tests.test_memory_links import Linked
@@ -145,6 +145,22 @@ class Names(Store):
             with self.subTest(author=author):
                 self.assertEqual(self.hits_by(f"{author} <x@orchard.se>", *(f"wet {name}" for name in names)), [])
         self.assertEqual(self.hits_by("Ann Plum <x@orchard.se>", "a wet plumage", "wet annual list"), ["a wet plumage", "wet annual list"])
+
+    def test_a_name_with_two_signs_in_a_row_or_a_sign_at_its_end_counts(self):
+        self.with_a_record()
+        for author in ("J. Li", "Bo (Li)", "J. R. Tu", "Ed - Ox", "Jo_", "J R"):
+            with self.subTest(author=author):
+                for text in (author, author.replace(" ", "_")):
+                    with mock.patch.dict(RECORD, {"fields": {"title": f"wet by {text}"}, "writer": text, "comments": []}):
+                        self.assertEqual(self.hits_by(f"{author} <x@orchard.se>"), [])
+
+    def test_a_commit_without_the_name_of_its_author_has_an_empty_writer_for_claude_code(self):
+        item = Item(COMMITS, "abc1234", (Passage("message", "2026-12-31", "", "wet"),), "wet")
+        shown = memory._Hit(item, item.passages[0], (), False).shown()
+        self.assertEqual(shown["writer"], "")
+        names = memory_names.Names(None, memory_door.Known(computer=frozenset(), authors=frozenset({"Solveig"}), denied=()))
+        without = names.without([item])[0]
+        self.assertNotIn("writer", memory._Hit(without, without.passages[0], (), False).shown())
 
     def test_an_author_without_a_letter_hides_nothing(self):
         self.assertEqual(self.hits_by("--- <-@->", "the plum is wet"), ["the plum is wet"])

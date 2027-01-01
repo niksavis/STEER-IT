@@ -13,6 +13,7 @@ from steer_it.memory_sources import COMMITS, Item, Passage
 from steer_it.session import SourceError
 
 LEFT_OUT = "{count} texts, titles or writers that can hold a private name or a mail address. Ask the person for them"
+PARTS = re.compile(r"[\s.]+")
 NO_LETTERS = re.compile(r"[\W\d_]+")
 ALONE = re.compile(r"[\W_]+")
 SHORTEST, SHORTEST_ACCOUNT = 3, 4
@@ -27,7 +28,7 @@ class Names:
 
     @cached_property
     def forms(self) -> tuple[tuple[str, re.Pattern[str]], ...]:
-        return tuple((NO_LETTERS.sub("", name.lower()), _form(name)) for name in self.first.computer | self.first.authors if ALONE.sub("", name))
+        return tuple((NO_LETTERS.sub("", name.lower()), _form(name)) for name in self.first.computer | self.first.authors if name)
 
     def holds(self, text: str) -> bool:
         plain = unicodedata.normalize("NFKC", text)
@@ -53,8 +54,8 @@ class Names:
             self.left_out[item.source] += 1
             return ""
 
-        def writer(name: str) -> str:
-            return "" if is_commit else kept(name)
+        def writer(name: str | None) -> str | None:
+            return None if is_commit or name is None else kept(name)
 
         writers = {name: writer(name) for name in dict.fromkeys(passage.writer for passage in item.passages)}
         passages = [replace(passage, writer=writers[passage.writer], text=text) for passage in item.passages if (text := kept(passage.text)) or not passage.text]
@@ -95,14 +96,15 @@ def _authors(folder: Path) -> set[str]:
             continue
         account = mail.partition("@")[0].rpartition("+")[2]
         found |= {part for part in (account, *ALONE.split(account)) if len(part) >= SHORTEST_ACCOUNT and part.lower() not in memory_door.MACHINES}
-        found |= {name, mail, *ALONE.split(name), *(ALONE.sub("", part) for part in (name, *name.split()))}
-    return {name for name in found if len(ALONE.sub("", name)) >= SHORTEST and name.lower() not in memory_door.COMMON_USERS}
+        found |= {name, mail, *PARTS.split(name), *ALONE.split(name)}
+    return {name for name in found if len(name) >= SHORTEST and name.lower() not in memory_door.COMMON_USERS}
 
 
 def _form(name: str) -> re.Pattern[str]:
     cuts = [0, *(at for at in range(1, len(name)) if _ends(name, at)), len(name)]
     parts = [re.escape(part) for start, end in pairwise(cuts) if (part := ALONE.sub("", name[start:end]))]
-    return re.compile(rf"(?=({r'[\W_]?'.join(parts)}))", re.IGNORECASE)
+    forms = [r"(?: |[_.]+)".join(map(re.escape, name.split(" "))), *([r"(?:\W|_+)?".join(parts)] if len(ALONE.sub("", name)) >= SHORTEST else [])]
+    return re.compile(rf"(?=({'|'.join(forms)}))", re.IGNORECASE)
 
 
 def _ends(text: str, at: int) -> bool:
@@ -114,5 +116,5 @@ def _ends(text: str, at: int) -> bool:
     return before.lower() == before.upper() or after.lower() == after.upper() or after.isupper() and (before.islower() or beyond.islower())
 
 
-def _empty(passage: Passage, writers: dict[str, str]) -> Passage:
+def _empty(passage: Passage, writers: dict[str | None, str | None]) -> Passage:
     return replace(passage, writer=writers[passage.writer], text="")
