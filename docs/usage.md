@@ -353,7 +353,7 @@ STEER-IT starts and resumes Copilot inside bubblewrap (`bwrap`), and refuses to 
 
 ### An agent closes a resting session
 
-An agent can close a Codex or Copilot tab of STEER-IT with `steer stop NAME --tool codex --reason TEXT`, or with `--tool copilot`, in two cases: it holds the seat of the Orchestrator or the Overseer, or it is the Claude Code session that opened the tab with `steer start`, `steer up` or `steer attach`. A tab that only shows a Claude Code session that ran already gives no such right. STEER-IT keeps with each tab which session opened it, also after you load a new version of the cockpit. It proves who runs the command by its processes, as above, and never by a name or a variable. Codex and Copilot sessions themselves close nothing.
+An agent can close a Codex or Copilot tab of STEER-IT with `steer stop NAME --tool codex --reason TEXT`, or with `--tool copilot`, in two cases: it holds the seat of the Orchestrator or the Overseer, or it is the Claude Code session that opened the tab with `steer start` or `steer up`. A tab that only shows a Claude Code session that ran already gives no such right. STEER-IT keeps with each tab which session opened it, also after you load a new version of the cockpit. It proves who runs the command by its processes, as above, and never by a name or a variable. Codex and Copilot sessions themselves close nothing.
 
 The session must rest, and STEER-IT must be able to prove each of these points from its records and the screen of the tab:
 
@@ -363,9 +363,9 @@ The session must rest, and STEER-IT must be able to prove each of these points f
 - The input line is empty. STEER-IT types nothing to find out.
 - Nobody looks at the tab at that moment.
 
-When one point is not proven, STEER-IT closes nothing and names it. The tool gets the same signal as when you close its tab, so its conversation stays saved, and the answer gives the command that opens it again. When the close also removes the worktree of the session, that command names the main folder of the repository. STEER-IT does not archive a Codex conversation that an agent closes. Files that no commit has stay, and the answer names them with their folder. A question of `steer ask` without an answer is taken back, and the answer says so.
+When one point is not proven, STEER-IT closes nothing and names it. The tool gets the same signal as when you close its tab, so its conversation stays saved, and the answer gives the command that opens it again. When the close also removes the worktree of the session, that command names the main folder of the repository. STEER-IT does not archive a Codex conversation that an agent closes. Files that no commit has stay, and the answer says how many there are and in which folder. When the close removes the worktree, files that Git ignores go with it, and the answer does not say so. A question of `steer ask` without an answer is taken back, and the answer says so.
 
-`NAME` is the name of the tab, the name of the session or its id. A Codex tab has the name `codex`. When several open tabs or sessions have the same name, STEER-IT does not guess. The refusal gives `--tab NUMBER` for each one, and the command then needs it. Your own `steer stop` in a terminal works as before.
+`NAME` is the name of the tab, the name of the session or its id. A Codex tab has the name `codex`. When several open tabs or sessions have the same name, STEER-IT does not guess. The refusal gives `--tab NUMBER` for each one, or asks for the id when one runs outside the tabs. The command then needs that. Your own `steer stop` in a terminal works as before.
 
 ## Start a group of sessions
 
