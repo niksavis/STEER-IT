@@ -12,7 +12,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
-from steer_it import bundle, facts, memory_code, memory_door, repository
+from steer_it import bundle, facts, memory_code, memory_door, memory_names, repository
 from steer_it.memory_code import Checked
 from steer_it.memory_door import Known
 from steer_it.memory_place import NotThere, Project
@@ -144,9 +144,18 @@ def _now(top: Path) -> _Now:
 
 def ask(project: Project, wanted: list[str], closed: bool) -> Answer:
     (hits, lost), seen = read(project, closed, lambda opened: _found(opened, wanted))
-    known = Known(denied=memory_door.denied(project.top))
-    shown = [hit for hit in hits if not memory_code.denied_in(f"{hit.path}\n{hit.name}\n{hit.plain}", known)]
+    shown = _without_names(project, hits) if closed else _without_denied(project, hits)
     return Answer(shown, seen.files, seen.left_out + lost + len(hits) - len(shown), seen.not_read, seen.unsure)
+
+
+def _without_denied(project: Project, hits: list[Found]) -> list[Found]:
+    known = Known(denied=memory_door.denied(project.top))
+    return [hit for hit in hits if not memory_code.denied_in(f"{hit.path}\n{hit.name}\n{hit.plain}", known)]
+
+
+def _without_names(project: Project, hits: list[Found]) -> list[Found]:
+    names = memory_names.of([project.top]) if hits else None
+    return [hit for hit in hits if names and not names.is_named(f"{hit.path}\n{hit.name}") and not names.holds(hit.plain)]
 
 
 def _found(opened: Opened, wanted: list[str]) -> tuple[list[Found], int]:

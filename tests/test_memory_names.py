@@ -1,0 +1,166 @@
+import contextlib
+import io
+import json
+import os
+import subprocess
+from unittest import mock
+
+from steer_it import facts, memory, memory_door, memory_sources
+from steer_it.memory_index import CODE
+from steer_it.memory_sources import COMMITS, NOTES, RECORDS
+from steer_it.session import SourceError
+from tests.test_memory_entries import GUIDE, OWN_GIT, Store
+from tests.test_memory_links import Linked
+
+NAMES = ("maren", "lindqvist", "orchard.se")
+SIGNED = "The pear tree needs it.\n\nSigned-off-by: Maren Lindqvist <maren.l@orchard.se>"
+RECORD = {
+    "id": "orchard-a1",
+    "status": "open",
+    "claimed": False,
+    "dates": {"created": "2026-12-01", "closed": None},
+    "writer": "Maren Lindqvist",
+    "closer": "",
+    "fields": {"title": "Prune the pear tree for Maren"},
+    "comments": [
+        {"seq": 2, "at": "2026-12-02", "writer": "maren.l@orchard.se", "text": "the pear tree is dry"},
+        {"seq": 3, "at": "2026-12-03", "writer": "fig", "text": "the pear tree, as maren_lindqvist_list says"},
+    ],
+}
+
+
+class Names(Store):
+    def setUp(self):
+        super().setUp()
+        self.commits = {self.commit(text): text for text in ("fix: water the pear tree (orchard-a1)", f"fix: feed the pear tree\n\n{SIGNED}", "fix: move the pear tree of Maren", "fix: cut the pear tree\n\nTorvik Quillfeather asked for it")}
+
+    def commit(self, message):
+        with (self.top / "guide.md").open("a") as file:
+            file.write("\nWe water the tree.")
+        self.git("-C", str(self.top), "commit", "-q", "-a", "-m", message)
+        return subprocess.run(["git", "-C", str(self.top), "rev-parse", "--short", "HEAD"], env=OWN_GIT, check=True, capture_output=True, text=True).stdout.strip()
+
+    def asked(self, *words, tool="CODEX_THREAD_ID", code=0, **named):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {tool: "1"}), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(memory.ask([*words], **named), code, err.getvalue())
+        self.text = out.getvalue() + err.getvalue()
+        return json.loads(out.getvalue()) if out.getvalue() else {}
+
+    def with_a_record(self):
+        self.start(mock.patch.object(memory_sources, "tracker", return_value=self.top))
+        self.start(mock.patch.object(memory_sources, "read_tracker", return_value={"age": 5, "damaged": 0, "records": [RECORD]}))
+
+    def no_name(self):
+        for name in (*NAMES, "quillfeather"):
+            self.assertNotIn(name, self.text.lower())
+
+    def test_codex_and_copilot_get_no_author_of_a_commit(self):
+        self.with_a_record()
+        for tool in facts.CODEX_OR_COPILOT:
+            with self.subTest(tool):
+                answer = self.asked("pear", "tree", "fix", tool=tool, file="guide.md")
+                self.no_name()
+                found = {hit["id"]: hit for hit in answer["hits"] if hit["source"] == COMMITS}
+                titles = {hit.get("title") for hit in found.values()}
+                self.assertEqual(titles, {"fix: water the pear tree (orchard-a1)", "fix: feed the pear tree", "fix: cut the pear tree"})
+                self.assertTrue(all("writer" not in hit and hit["date"] for hit in found.values()))
+                self.assertTrue(answer["left_out"][COMMITS].startswith("3 texts"), answer["left_out"])
+
+    def test_a_commit_whose_text_stays_out_is_found_by_its_id(self):
+        [name] = [name for name, text in self.commits.items() if text.endswith("of Maren")]
+        [hit] = [hit for hit in self.asked(name, file="guide.md")["hits"] if hit["source"] == COMMITS]
+        self.assertEqual((hit["id"], hit["text"], "title" in hit), (name, "", False))
+
+    def test_a_question_with_the_name_finds_nothing(self):
+        self.with_a_record()
+        for word in ("Maren", "Lindqvist", "maren.l@orchard.se", "Quillfeather"):
+            with self.subTest(word):
+                answer = self.asked(word, file="guide.md")
+                self.assertEqual(answer["hits"], [])
+
+    def test_a_record_and_a_note_lose_only_the_texts_with_a_name(self):
+        self.with_a_record()
+        for text in ("the pear tree of Maren is old", "the pear tree is old"):
+            self.run_it(facts.add, "made-up", text, True)
+        answer = self.asked("pear", "tree")
+        self.no_name()
+        [record] = [hit for hit in answer["hits"] if hit["source"] == RECORDS]
+        self.assertEqual((record["text"], "writer" in record, "title" in record), ("the pear tree is dry", False, False))
+        self.assertEqual([hit["text"] for hit in answer["hits"] if hit["source"] == NOTES], ["the pear tree is old"])
+        self.assertTrue(answer["left_out"][RECORDS].startswith("4 texts"), answer["left_out"])
+
+    def test_a_writer_that_is_no_author_stays(self):
+        self.with_a_record()
+        with mock.patch.dict(RECORD, {"writer": "plum", "comments": []}):
+            [record] = [hit for hit in self.asked("orchard-a1")["hits"] if hit["source"] == RECORDS]
+        self.assertEqual(record["writer"], "plum")
+
+    def test_every_other_tool_still_gets_the_author(self):
+        self.with_a_record()
+        for tool in ("CLAUDECODE", "MADE_UP"):
+            with self.subTest(tool):
+                answer = self.asked("pear", "tree", "fix", tool=tool, file="guide.md")
+                self.assertEqual({hit["writer"] for hit in answer["hits"] if hit["source"] == COMMITS}, {"Maren Lindqvist"})
+                self.assertIn("fix: move the pear tree of Maren", self.text)
+                self.assertNotIn(COMMITS, answer.get("left_out", {}))
+
+    def test_without_the_list_of_authors_there_is_no_answer(self):
+        self.with_a_record()
+        with mock.patch.object(memory_door, "_authors", side_effect=SourceError("Git broke")):
+            self.asked("pear", code=1)
+        self.assertEqual(self.text, "steer: Git broke\n")
+
+    def test_a_folder_without_git_still_answers(self):
+        plain = self.base / "plain"
+        plain.mkdir()
+        (plain / "guide.md").write_text(GUIDE)
+        self.run_it(facts.add, "made-up", "the pear tree is old", True)
+        os.chdir(plain)
+        self.assertEqual([hit["text"] for hit in self.asked("pear")["hits"]], ["the pear tree is old"])
+
+    def texts_by(self, name):
+        (self.top / "words.md").write_text("the plumrow is a row")
+        self.git("-C", str(self.top), "add", ".")
+        self.git("-C", str(self.top), "commit", "-q", "--allow-empty", "--author", f"{name} <m@orchard.se>", "-m", "plumrow")
+        for text in ("the plumrow is wet", "the Plumrow is wet", "it is in plumrow_wet.md"):
+            self.run_it(facts.add, "made-up", text, True)
+        return [hit["text"] for hit in self.asked("wet")["hits"]]
+
+    def test_a_word_of_the_project_that_is_only_a_part_of_a_name_hides_no_text(self):
+        self.assertEqual(self.texts_by("Maren Plumrow"), ["the plumrow is wet"])
+
+    def test_a_whole_name_hides_each_text(self):
+        self.assertEqual(self.texts_by("plumrow"), [])
+
+
+class LateAuthor(Linked):
+    def setUp(self):
+        super().setUp()
+        self.write("solveig.py", "def shake_tree():\n    return 1\n")
+        self.write("late.py", "from solveig import shake_tree\n\n\nclass SolveigTree:\n    size = 3\n\n\ndef plumrow_pick():\n    return shake_tree()\n\n\ndef shake_all():\n    return plumrow_pick()\n")
+        self.commit("feat: shake the tree")
+        self.about("climb")
+        self.git("-C", str(self.top), "commit", "-q", "--allow-empty", "--author", "Solveig Plumrow <sol@orchard.se>", "-m", "feat: one more")
+
+    def test_codex_and_copilot_get_no_name_of_an_author_who_is_new_since_the_index(self):
+        for tool in facts.CODEX_OR_COPILOT:
+            with mock.patch.dict(os.environ, {tool: "1"}):
+                for thing in ("late.py", "shake_tree", "shake_all", "late.py:8", "feat: shake"):
+                    with self.subTest(tool, thing=thing):
+                        self.about(thing)
+                        self.assertNotRegex(self.text.lower(), "solveig|plumrow")
+                for words in (["shake", "tree"], ["size", "pick"], ["shake"]):
+                    with self.subTest(tool, words=words):
+                        answer = self.code(*words)
+                        self.assertNotRegex(json.dumps(answer["hits"]).lower(), "solveig|plumrow")
+                        self.assertIn(CODE, answer["left_out"])
+
+    def test_every_other_tool_still_gets_them(self):
+        self.assertEqual([hit["id"] for hit in self.code("plumrow")["hits"]], ["late.py:8-9", "late.py:12-13"])
+        self.assertIn("plumrow_pick", [one["name"] for one in self.about("late.py")["defines"]])
+
+    def test_the_other_links_stay(self):
+        with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "1"}):
+            self.assertEqual([one["name"] for one in self.about("late.py")["defines"]], ["shake_all"])
+            self.assertEqual(self.links("draw_ladder", "called_by"), {"pick.py:11": True, "press.py:5": True})

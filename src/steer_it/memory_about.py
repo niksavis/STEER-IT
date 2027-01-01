@@ -6,12 +6,13 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from steer_it import facts, memory_code, memory_door, memory_index, memory_place, memory_sources
+from steer_it import facts, memory_code, memory_door, memory_index, memory_names, memory_place, memory_sources
 from steer_it.memory import LONGEST, NOTICE, printable
 from steer_it.memory_code import FILE, TEXT
 from steer_it.memory_door import Known
 from steer_it.memory_index import Opened, Seen, is_test
 from steer_it.memory_links import Link, Links, Place
+from steer_it.memory_names import Names
 from steer_it.memory_place import NotThere, Project
 from steer_it.session import SourceError
 
@@ -58,12 +59,15 @@ class _History:
 @dataclass
 class _Checked:
     top: Path
+    is_closed: bool
     judged: dict[str, bool] = field(default_factory=dict)
     first: Known = field(init=False)
     whole: Known | None = None
+    names: Names | None = None
 
     def __post_init__(self) -> None:
-        self.first = memory_door.without_words(self.top)
+        self.names = memory_names.of([self.top]) if self.is_closed else None
+        self.first = self.names.first if self.names else memory_door.without_words(self.top)
 
     @property
     def left_out(self) -> int:
@@ -71,8 +75,11 @@ class _Checked:
 
     def passes(self, text: str) -> bool:
         if text not in self.judged:
-            self.judged[text] = memory_code.passes(text, self.first) or memory_code.passes(text, self._known())
+            self.judged[text] = self.names.passes(text) if self.names else memory_code.passes(text, self.first) or memory_code.passes(text, self._known())
         return self.judged[text]
+
+    def is_hidden(self, name: str) -> bool:
+        return self.names.is_named(name) if self.names else memory_code.denied_in(name, self.first)
 
     def _known(self) -> Known:
         self.whole = self.whole or memory_door.known(self.top)
@@ -94,7 +101,8 @@ class _Answer:
 def about(thing: str) -> int:
     try:
         project = memory_place.of(Path.cwd())
-        answer, seen = memory_index.read(project, facts._codex_or_copilot() is not None, lambda opened: _about(project, opened, thing.strip()))
+        closed = facts._codex_or_copilot() is not None
+        answer, seen = memory_index.read(project, closed, lambda opened: _about(project, opened, thing.strip(), closed))
     except (NotThere, SourceError) as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
@@ -102,8 +110,8 @@ def about(thing: str) -> int:
     return 0
 
 
-def _about(project: Project, opened: Opened, thing: str) -> _Answer:
-    links, checked, history = Links(opened, project.top), _Checked(project.top), _History(project.top)
+def _about(project: Project, opened: Opened, thing: str, closed: bool) -> _Answer:
+    links, checked, history = Links(opened, project.top), _Checked(project.top, closed), _History(project.top)
     shown = _Shown(opened, checked)
     places, is_file = _wanted(links, thing)
     found = shown.of(places)
@@ -135,7 +143,7 @@ class _Shown:
     def of(self, places: Iterable[Place]) -> list[Place]:
         places = list(places)
         old = self.opened.old({place.content for place in places})
-        kept = [place for place in places if place.content not in old and not memory_code.denied_in(f"{place.path}\n{place.name}", self.checked.first)]
+        kept = [place for place in places if place.content not in old and not self.checked.is_hidden(f"{place.path}\n{place.name}")]
         self.left_out += len(places) - len(kept)
         return kept
 
@@ -144,7 +152,7 @@ class _Shown:
         return [link for link in links if link.place in kept]
 
     def path(self, path: str) -> bool:
-        if path not in self.opened.held or self.opened.old({self.opened.held[path]}) or memory_code.denied_in(path, self.checked.first):
+        if path not in self.opened.held or self.opened.old({self.opened.held[path]}) or self.checked.is_hidden(path):
             self.left_out += 1
             return False
         return True
