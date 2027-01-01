@@ -159,6 +159,10 @@ class Bringing(Answers):
     def until(self, words, task):
         wait_until(lambda: words in self.says(task), f"{words!r} for {task.text!r}")
 
+    def takes_back(self, task):
+        person_give.take_back(task, person_answer.of(task))
+        self.bringer.forget(task)
+
     def stays_out(self, task, words):
         self.until(words, task)
         time.sleep(0.1)
@@ -417,8 +421,7 @@ class StaysSafe(Bringing):
         task = self.asks()
         self.answers(task, later=False)
         self.stays_out(task, "goes out in 5 s")
-        person_give.take_back(task, person_answer.of(task))
-        self.bringer.forget(task)
+        self.takes_back(task)
         self.later()
         time.sleep(0.1)
         self.assertEqual((self.room.pieces, self.task().is_open), ([], True))
@@ -428,8 +431,7 @@ class StaysSafe(Bringing):
         task = self.asks()
         self.answers(task)
         self.stays_out(task, own_delivery.WORKS)
-        person_give.take_back(task, person_answer.of(task))
-        self.bringer.forget(task)
+        self.takes_back(task)
         self.room.becomes("idle")
         time.sleep(0.1)
         self.assertEqual((self.room.pieces, person_answer.of(task)), ([], None))
@@ -758,7 +760,7 @@ class StaysSafe(Bringing):
                 self.until(own_delivery.NOT_BY_ID, task)
                 time.sleep(0.05)
                 self.assertEqual((self.room.entered, self.room.pieces), ([], []))
-                self.bringer.forget(task)
+                self.takes_back(task)
 
     def test_a_tab_of_this_session_that_became_a_list_of_sessions_gets_it(self):
         self.program = ["claude", "agents"]
@@ -776,7 +778,7 @@ class StaysSafe(Bringing):
                 task = self.asks()
                 self.answers(task)
                 self.stays_out(task, words)
-                self.bringer.forget(task)
+                self.takes_back(task)
                 self.tab = own
 
     def test_a_text_whose_start_is_out_of_sight_never_counts_as_whole(self):
@@ -1017,7 +1019,7 @@ class Once(Bringing):
                 self.answers(task)
                 self.until("another terminal", task)
                 self.assertEqual(self.room.pieces, [])
-                self.bringer.forget(task)
+                self.takes_back(task)
         task = self.asks()
         self.answers(task)
         self.others = [["claude", "agents"], ["claude", "attach", "zz99"]]
@@ -1038,7 +1040,7 @@ class Once(Bringing):
                 task = self.asks()
                 self.answers(task)
                 wait_until(lambda begins=begins: begins.call_count > 1, "a second look")
-                self.bringer.forget(task)
+                self.takes_back(task)
                 self.assertEqual((self.room.entered, self.room.pieces, self.room.line), ([], [], ""))
 
     def test_an_agent_that_gets_to_the_typing_part_types_nothing(self):
