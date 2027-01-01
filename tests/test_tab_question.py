@@ -4,7 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, cockpit_press, engine, front_task, opening, privacy, tab_question, team
+from steer_it import cockpit, cockpit_press, engine, front_task, needs, opening, privacy, tab_question, team
 from steer_it.cockpit import Given
 from steer_it.opening import Way
 from steer_it.person_box import DECIDE, Task
@@ -17,8 +17,15 @@ HOOKS = Prompt(
     (("Review hooks",), ("Trust all and continue",), ("Continue without trusting (hooks won't run)",)),
     True,
 )
+BOX_TOP = ["╭" + "─" * 98 + "╮"]
+RULE = "─" * 80
+ANSWER = "• I looked"
 SIZES = ((80, 24), (100, 34), (120, 40), (150, 46), (188, 58))
 TASK = Task(DECIDE, "Which seed first?", options=("Basil", "Thyme"))
+
+
+def read(title, lines, tool="codex", waits=False):
+    return tab_question.read(title, lines, tool, waits)
 
 
 def screen(name):
@@ -46,7 +53,7 @@ def page(view, columns, rows):
 
 class Reading(unittest.TestCase):
     def test_the_question_about_hooks_is_read_word_for_word(self):
-        self.assertEqual(tab_question.read("", screen("codex-hooks")), HOOKS)
+        self.assertEqual(read("", screen("codex-hooks")), HOOKS)
 
     def test_each_question_of_a_tool_has_its_words_and_its_options(self):
         for name, first, last, count in (
@@ -57,23 +64,23 @@ class Reading(unittest.TestCase):
             ("claude-question", "Ask · Color", "Which color do you like, red or blue?", 3),
         ):
             with self.subTest(name):
-                found = tab_question.read("", screen(name), waits=True)
+                found = read("", BOX_TOP * (name == "copilot-trust") + screen(name), name.split("-")[0], waits=True)
                 self.assertEqual((found.words[0], found.words[-1], len(found.options), found.certain), (first, last, count, True))
-        self.assertIn("printf hi > hello.txt && cat hello.txt", tab_question.read("", screen("copilot-permission")).words)
-        self.assertEqual(tab_question.read("", screen("claude-question")).options[0], ("Red", "You like red."))
+        self.assertIn("printf hi > hello.txt && cat hello.txt", read("", screen("copilot-permission"), "copilot").words)
+        self.assertEqual(read("", screen("claude-question"), "claude").options[0], ("Red", "You like red."))
 
     def test_the_answer_above_a_question_is_not_a_part_of_it(self):
         above = ["• I looked at the garden and", "  found two gates.", ""]
-        self.assertEqual(tab_question.read("", [*above, *screen("codex-hooks")[-9:]]).words, HOOKS.words)
+        self.assertEqual(read("", [*above, *screen("codex-hooks")[-9:]]).words, HOOKS.words)
 
     def test_an_older_list_above_the_question_gives_no_option(self):
-        above = ["Steps:", "1. Dig", "2. Plant", "3. Water", "4. Wait", ""]
-        self.assertEqual(tab_question.read("", [*above, *screen("codex-hooks")[-9:]]).options, HOOKS.options)
+        above = ["• Steps:", "1. Dig", "2. Plant", "3. Water", "4. Wait", ""]
+        self.assertEqual(read("", [*above, *screen("codex-hooks")[-9:]]).options, HOOKS.options)
 
     def test_a_screen_without_an_open_question_gives_nothing(self):
         for name in ("codex-empty", "codex-half-typed", "codex-working", "copilot-empty", "copilot-half-typed"):
             with self.subTest(name):
-                self.assertIsNone(tab_question.read("", screen(name)))
+                self.assertIsNone(read("", screen(name), name.split("-")[0]))
 
     def test_a_question_that_cannot_be_read_for_certain_gives_the_last_lines_as_they_stand(self):
         title = "[ ! ] Action Required"
@@ -86,17 +93,46 @@ class Reading(unittest.TestCase):
             ("no words", ["› 1. Yes", "2. No"]),
         ):
             with self.subTest(name):
-                found = tab_question.read(title, lines)
+                found = read(title, lines)
                 self.assertEqual((found.certain, found.options), (False, ()))
                 self.assertEqual(found.words, tuple(line.rstrip() for line in lines if line.strip()))
-        self.assertEqual(tab_question.read(title, []), Prompt((), (), False))
+        self.assertEqual(read(title, []), Prompt((), (), False))
         many = [f"line {number}" for number in range(40)]
-        self.assertEqual(tab_question.read(title, many).words, tuple(many[-tab_question.LAST_LINES :]))
+        self.assertEqual(read(title, many).words, tuple(many[-tab_question.LAST_LINES :]))
+
+    def test_a_line_in_a_command_does_not_end_the_question(self):
+        for odd in ("• first", "❯ next", "● one", "-" * 30, "─" * 30, "╭──╮", "", "│ cell │"):
+            inside = ["$ rm -rf build && cat > notes.txt <<EOF", odd, "", "", "", "last line", "EOF"]
+            for tool, top, asks in (("codex", [ANSWER, ""], "Would you like to run the following command?"), ("claude", [RULE], "Bash command"), ("copilot", BOX_TOP, "Run a command")):
+                with self.subTest(tool=tool, odd=odd):
+                    frame = "│ " if tool == "copilot" else "  "
+                    found = read("", [*top, *(frame + line for line in (asks, *inside, "› 1. Yes", "  2. No"))], tool, waits=True)
+                    self.assertTrue(found.certain)
+                    self.assertEqual((found.words[0], found.words[1], found.words[-1]), (asks, inside[0], "EOF"))
+
+    def test_a_start_that_is_not_proven_is_not_certain(self):
+        start, command, choice = "  Would you like to run the following command?", "  $ rm -rf build", ["› 1. Yes", "  2. No"]
+        for name, tool, lines in (
+            ("taller than the tab", "codex", [command, "  more", *choice]),
+            ("a start in a command taller than the tab", "codex", [command, start, "  more", *choice]),
+            ("two starts", "codex", [ANSWER, start, command, start, *choice]),
+            ("an unknown start", "codex", [ANSWER, "  Pick one", *choice]),
+            ("an answer after the start", "codex", [ANSWER, start, ANSWER, *choice]),
+            ("no rule", "claude", [" Bash command", command, *choice]),
+            ("a rule in the command", "claude", [command, "  " + RULE, "  more", *choice]),
+            ("text at the edge after the rule", "claude", [RULE, "● I looked", command, *choice]),
+            ("no top", "copilot", ["│ Run a command", "│ ❯ 1. Yes", "│   2. No"]),
+            ("a box in the command", "copilot", ["│ ╭────╮", "│ │ rm │", "│ ╰────╯", "│ ❯ 1. Yes", "│   2. No"]),
+            ("another tool", "other", [ANSWER, start, command, *choice]),
+        ):
+            with self.subTest(name):
+                found = read("", lines, tool, waits=True)
+                self.assertEqual((found.certain, found.options, found.words), (False, (), tuple(line for line in lines if line.strip(tab_question.BORDER))))
 
     def test_a_secret_on_the_screen_is_masked(self):
         secret = "ghp_" + "a1B2c3D4e5F6" * 3
-        for lines in ([f"Run: login {secret}", "› 1. Yes", "  2. No", "Press enter to confirm"], [f"login {secret}", "› 1. Yes", "Press enter to confirm"]):
-            found = tab_question.read("", lines)
+        for lines in ([ANSWER, f"  Would you like to login {secret}", "› 1. Yes", "  2. No", "Press enter to confirm"], [f"login {secret}", "› 1. Yes", "Press enter to confirm"]):
+            found = read("", lines)
             self.assertNotIn(secret, repr([found.words, found.options]))
             self.assertNotIn(secret[:20], repr([found.words, found.options]))
 
@@ -170,6 +206,14 @@ class WhoSeesIt(unittest.TestCase):
                 hidden = privacy.hide([asks(HOOKS, tool, place="/garden/orchard")])[0][0]
                 self.assertEqual((hidden.prompt, hidden.text, hidden.folder, hidden.place, hidden.id), (None, privacy.WORDS_HIDDEN, "", "", ""))
             self.assertIsNone(privacy.hide([asks(HOOKS, "claude")])[0][0].prompt)
+
+    def test_a_tab_that_another_program_gave_keeps_its_name(self):
+        own = replace(asks(None), id="", tab="w1:t2", tab_name="greenhouse")
+        linked, apart = asks(None), asks(HOOKS, name_of_tab_only=True)
+        for waiting in ([own, replace(linked, prompt=HOOKS, tab="@9", tab_name="nine"), apart], [replace(own, tab="@9", tab_name="nine"), linked, apart]):
+            with mock.patch.object(opening, "waiting_in_tabs", return_value=waiting):
+                found = needs._with_waits([own, linked])
+            self.assertEqual([(each.tab, each.tab_name) for each in found], [("w1:t2", "greenhouse"), ("@7", "orchard"), ("", "")])
 
     def test_the_text_form_of_a_session_holds_no_word_of_the_question(self):
         self.assertNotIn("ooks", repr(asks(HOOKS)))

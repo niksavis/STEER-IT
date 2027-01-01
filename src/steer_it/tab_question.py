@@ -6,21 +6,20 @@ from steer_it.session import Prompt
 
 BORDER = " \t│┃╭╮╰╯─━╌"
 NUMBERED = re.compile(r"([›❯]?) *([0-9]{1,2})\. +(\S.*)")
-FRAME = re.compile(r"\s*[╭╰]─+")
-RULE = re.compile(r"\s*[─━]{20,}\s*")
-OF_THE_ANSWER = re.compile(r"\s*[•›❯■⏺✻▸●] ?\S")
+TOP = re.compile(r"╭─+╮?")
+RULE = re.compile(r"─{20,}")
+OF_CODEX = re.compile(r" {2}(?:Hooks need review|Would you like to .+|Do you want to approve .+)")
 DRAWN = re.compile("[│┃╭╮╰╯]")
-GAP = 3
 LAST_LINES = 12
 BELOW = 3
 
 
-def read(title: str, lines: list[str], waits: bool = False) -> Prompt | None:
+def read(title: str, lines: list[str], tool: str, waits: bool = False) -> Prompt | None:
     if not waits and not dialog.waits(title, lines):
         return None
     shown = [_plain(line).rstrip() for line in tab_screen.safe("\n".join(lines))]
     found = _options(shown)
-    words = _words(shown[: found[0]]) if found else ()
+    words = _words(shown[: found[0]], tool) if found else ()
     if found and words:
         return Prompt(words, found[1], True)
     last = [line for line in shown if line.strip(BORDER)][-LAST_LINES:]
@@ -60,17 +59,25 @@ def _options(shown: list[str]) -> tuple[int, tuple[tuple[str, ...], ...]] | None
     return first, tuple(map(tuple, options))
 
 
-def _words(above: list[str]) -> tuple[str, ...]:
-    words: list[str] = []
-    empty = 0
-    for line in reversed(above):
-        body = line.strip(BORDER)
-        if OF_THE_ANSWER.match(line):
-            while words and not empty:
-                empty = not words.pop()
-            break
-        if FRAME.match(line) or RULE.fullmatch(line) or (empty >= GAP and any(words)):
-            break
-        empty = 0 if body else empty + 1
-        words.append(body)
-    return tuple(body for body in reversed(words) if body)
+def _words(above: list[str], tool: str) -> tuple[str, ...]:
+    if tool == "codex":
+        start, within = _start_of_codex(above), " "
+    elif tool == "copilot":
+        start, within = _last(TOP, above), "│"
+    else:
+        start, within = _last(RULE, above), " ╌"
+    if start is None or any(line and line[0] not in within for line in above[start:]):
+        return ()
+    bodies = [line.strip(BORDER) if tool == "copilot" else line.strip(" ╌" if line.startswith("╌") else " ") for line in above[start:]]
+    return tuple(body for body in bodies if body)
+
+
+def _start_of_codex(above: list[str]) -> int | None:
+    starts = [place for place, line in enumerate(above) if OF_CODEX.fullmatch(line)]
+    if len(starts) != 1 or not any(line and line[0] != " " for line in above[: starts[0]]):
+        return None
+    return starts[0]
+
+
+def _last(mark: re.Pattern[str], above: list[str]) -> int | None:
+    return next((place + 1 for place in reversed(range(len(above))) if mark.fullmatch(above[place])), None)

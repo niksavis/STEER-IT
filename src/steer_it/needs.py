@@ -61,11 +61,10 @@ def as_json() -> tuple[dict, int]:
 
 
 def _with_waits(sessions: list[Session]) -> list[Session]:
-    before = {(session.tool, session.id): session for session in sessions if session.id}
     found = []
-    for session in opening.waiting_in_tabs(sessions):
-        known = before.get((session.tool, session.id))
-        found.append(replace(session, tab=known.tab if known else "", tab_name=known.tab_name if known else ""))
+    for place, session in enumerate(opening.waiting_in_tabs(sessions)):
+        before = sessions[place] if place < len(sessions) else None
+        found.append(replace(session, tab=before.tab if before else "", tab_name=before.tab_name if before else ""))
     return found
 
 

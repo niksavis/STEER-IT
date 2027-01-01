@@ -219,7 +219,7 @@ class Opener:
         found, unlinked = {}, []
         for window in self.windows.values():
             tool = _tool_in(window)
-            if window.ended or tool not in privacy.CODEX_OR_COPILOT_TOOLS or (prompt := self._prompt(window)) is None:
+            if window.ended or tool not in privacy.CODEX_OR_COPILOT_TOOLS or (prompt := self._prompt(window, tool)) is None:
                 continue
             live = [session for session in sessions if session.tool == tool and session.group is not Group.STOPPED]
             here = [session for session in live if window.handle == session.tab or _runs_in(session, window)]
@@ -238,13 +238,13 @@ class Opener:
 
     def _with_prompt(self, session: Session) -> Session:
         window = self._window(session)
-        prompt = self._prompt(window, waits=True) if window and not window.ended else None
+        prompt = self._prompt(window, session.tool, waits=True) if window and not window.ended else None
         silent = session.text in NO_WORDS and not (session.open_call or session.question or session.asked)
         return replace(session, prompt=prompt) if prompt and (prompt.certain or silent) else session
 
-    def _prompt(self, window: engine.Window, waits: bool = False) -> Prompt | None:
+    def _prompt(self, window: engine.Window, tool: str, waits: bool = False) -> Prompt | None:
         try:
-            return tab_question.read(*self.hosting.look(window.handle), waits) if self.hosting is not None else None
+            return tab_question.read(*self.hosting.look(window.handle), tool, waits) if self.hosting is not None else None
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
             return None
 
