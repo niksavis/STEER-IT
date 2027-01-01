@@ -27,6 +27,12 @@ CUT = "… "
 ITEM = re.compile(r"^(?P<lead>[\s>]*)(?:#+\s+|[*+-]\s+)?[*_]*(?:q|question\s)?\(?(?P<number>\d{1,2})[.):](?=[\s*_]|$)", re.IGNORECASE)
 ASKS = re.compile(r"[?？][\"'”’»*_)\]`]*(?=\s|$)")
 CLOSING_LINES = 2
+REQUEST = re.compile(r"^(?:do|does|did|should|shall|may|can|could|would|will|is|are|have|has|what would you|what do you|what should|which\b.*\b(?:you|i|we)|how would you|how should|where should|when should|who should)\b", re.IGNORECASE)
+OF_THE_PAIR = re.compile(r"^(?:should|shall|may)\b|\b(?:you|i|we|me|my|your)\b", re.IGNORECASE)
+TO_THE_PERSON = re.compile(r"\b(?:you|yours?|please|recommend\w*|suggest\w*|tell me|i would|i['’]d)\b", re.IGNORECASE)
+SENTENCE_ENDS = re.compile(r"(?<=[.!:;?？])[\"'”’*_)]*\s+")
+QUOTES = "\"“”"
+REQUEST_WORDS = 4
 
 
 @dataclass(frozen=True)
@@ -128,7 +134,8 @@ def asked_in(message: object) -> Answer | None:
     written = message.splitlines() if isinstance(message, str) else []
     at = _question_at(written)
     several = _numbered(written, at)
-    if at is None and not several:
+    more = at is None and not several
+    if more and (at := _request_at(written)) is None:
         return None
     masked = masked_lines("\n".join(written)).split("\n")
     if several:
@@ -143,8 +150,12 @@ def asked_in(message: object) -> Answer | None:
     else:
         first, end = _starts_at(written, at), at + 1
         each, behind, under, line = (), (), (), last_line(masked[at]) or "***"
-        question = _from_the_end((" ".join(filter(None, map(_plain, masked[first:end]))) or "***",), MOST_SHOWN)[0]
-    after = _from_the_start(_without_fences(masked[end:]), min(MOST_AFTER, MOST_SHOWN - len(question)))
+        question = " ".join(filter(None, map(_plain, masked[first:end]))) or "***"
+        if more:
+            line, rest = _apart_at_the_mark(line)
+            question, behind = _up_to_the_question(question), (rest,)
+        question = _from_the_end((question,), MOST_SHOWN)[0]
+    after = _from_the_start(_without_fences([*behind, *masked[end:]] if more else masked[end:]), min(MOST_AFTER, MOST_SHOWN - len(question)))
     before = _from_the_end(_without_fences(masked[:first]), MOST_SHOWN - len(question) - sum(map(len, after)))
     wording = hashlib.sha256("\n".join(written[first:]).strip().encode("utf-8", "replace")).hexdigest()
     return Answer(line, before, question, after, each, behind=behind, under=under, wording=wording)
@@ -194,6 +205,27 @@ def _ends_at(written: list[str], start: int) -> int:
             break
         end = place + 1 if line.strip() else end
     return end
+
+
+def _request_at(written: list[str]) -> int | None:
+    last = next((at for at in range(len(written) - 1, -1, -1) if written[at].strip()), None)
+    return last if last is not None and request_in(last_line(written[last])) else None
+
+
+def request_in(line: str) -> str:
+    asked, rest = _apart_at_the_mark(line)
+    last = SENTENCE_ENDS.split(asked)[-1].strip(" *_-")
+    is_request = REQUEST.match(last) and OF_THE_PAIR.search(last) and len(last.split()) >= REQUEST_WORDS
+    return asked if TO_THE_PERSON.search(rest) and is_request and not any(quote in asked[-2:] for quote in QUOTES) else ""
+
+
+def asks(line: str) -> bool:
+    return ends_with_a_question(line) or bool(request_in(line))
+
+
+def _apart_at_the_mark(said: str) -> tuple[str, str]:
+    asked = _up_to_the_question(said)
+    return asked, said[len(asked) :].strip()
 
 
 def _up_to_the_question(said: str) -> str:
@@ -260,7 +292,7 @@ def ends_with_a_question(line: str) -> bool:
 
 def is_classed(line: str) -> bool:
     marked = any("QUESTION MARK" in unicodedata.name(letter, "") for letter in line)
-    return bool(line.strip()) and (not marked or ends_with_a_question(line))
+    return bool(line.strip()) and (not marked or asks(line))
 
 
 def _question_at(written: list[str]) -> int | None:

@@ -21,6 +21,7 @@ WHOLE = f"I read the notes first.\n\n{BEFORE}\n\n{ASKS}"
 NOW = 1_000_000.0
 FAKE = "ghp_" + "a1B2" * 9
 EDGE = "│"
+FERNS, EVENING = "Shall I water the ferns this evening or tomorrow?", "I recommend this evening."
 END = "Shall I keep one file for each bed?"
 REASONS = " ".join(f"Reason {number} is that the file of bed {number} changes on its own day." for number in range(1, 40))
 LONG = f"I read the notes first.\n\n{REASONS} {END}"
@@ -59,6 +60,25 @@ class TheText(unittest.TestCase):
         ):
             with self.subTest(message=message):
                 self.assertEqual(transcript.asked_in(message).question, question)
+
+    def test_a_request_with_text_behind_it_on_the_last_line_is_the_question_and_the_text_stands_below_it(self):
+        said = transcript.asked_in(f"{BEFORE}\n\n**{FERNS}** {EVENING}")
+        self.assertEqual((said.line, said.before, said.question, said.after, said.each), (FERNS, (BEFORE, ""), FERNS, (EVENING,), ()))
+        lines = [line.strip() for line in drawn(f"{BEFORE}\n\n{FERNS} {EVENING}")]
+        self.assertLess(lines.index(f"┃  {FERNS}"), next(at for at, line in enumerate(lines) if EVENING in line))
+
+    def test_a_joke_or_a_quoted_question_with_text_behind_it_is_no_question(self):
+        for message in (
+            "Why did the fern cross the bed? It was feeling green.",
+            "Is it dry? The soil says yes.",
+            f"{FERNS} The soil was dry.",
+            "Who would water a stone? Nobody in this garden.",
+            "The sign says \"Shall I water the ferns?\" and it hangs low.",
+            f"{FERNS} {EVENING}\n\nI did not start yet.",
+            f"```\n{FERNS} {EVENING}\n```",
+        ):
+            with self.subTest(message=message):
+                self.assertIsNone(transcript.asked_in(message))
 
     def test_an_answer_without_a_question_at_its_end_has_no_text(self):
         for message in ("", "It is done.", f"{ASKS}\n\nI did not start the engine yet.", None, 7):

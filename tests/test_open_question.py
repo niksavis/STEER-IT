@@ -415,6 +415,28 @@ class EachAlone(unittest.TestCase):
                 both = self.row(says(ASKS, 5), NOT_THE_PERSON["a hook"], says(LIST, 10), task_texts=[(task, None)], has_task=True)
                 self.assertEqual(self.asks(both), (FERNS, left))
 
+    def test_a_request_with_a_recommendation_behind_it_may_ask(self):
+        asked = "Shall I water the ferns this evening or tomorrow?"
+        for said, shown in ((f"{asked} I recommend this evening.", (asked,)), ("Why did the fern cross the bed? It was feeling green.", ())):
+            with self.subTest(said=said):
+                self.assertEqual(self.asks(self.row(says(said, 10))), shown)
+                self.assertEqual(self.asks(self.row(says(said, 10), prompt("Yes.", promptSource="typed", origin=HUMAN))), ())
+
+    def test_a_task_hides_a_request_with_text_behind_it_only_when_the_texts_agree(self):
+        asked = "Shall I water the ferns this evening?"
+        for behind, task, goes in (
+            ("I recommend it.", asked, True),
+            ("I recommend it.", f"{asked} I recommend it.", True),
+            ("I recommend it.", f"{asked} I recommend tomorrow.", False),
+            ("I recommend it.", f"{asked} I suggest bed 4.", False),
+            ("I suggest bed 4.", asked, False),
+            ("I suggest bed 4.", f"{asked} I suggest bed 4.", True),
+            ("I suggest bed 4.", f"{asked} I suggest bed 5.", False),
+        ):
+            with self.subTest(behind=behind, task=task):
+                given = {"task_texts": [(task, None)], "has_task": True}
+                self.assertEqual(self.asks(self.row(says(f"{asked} {behind}", 10), **given)), () if goes else (asked,))
+
     def test_a_task_hides_a_question_only_with_the_same_text_behind_the_question_mark(self):
         asked, other = "Shall I merge it now?", "2. Shall the old gate stay?"
         for behind, task, goes in (
@@ -624,6 +646,21 @@ class Closing(unittest.TestCase):
                     said = read(path)[1]
                     self.assertTrue(said.endswith("shall I use it?"), said)
                     self.assertNotIn("hunter2secret", said)
+
+    def test_a_request_with_a_recommendation_behind_it_may_ask_in_each_tool(self):
+        asked = "Shall I water the ferns this evening or tomorrow?"
+        for said, shown in ((f"{asked} I recommend this evening.", asked), ("Why did the fern cross the bed? It was feeling green.", "")):
+            codex_says = [{"type": "event_msg", "timestamp": at(9), "payload": {"type": "task_complete", "last_agent_message": said}}]
+            copilot_says = [{"type": "assistant.message", "timestamp": at(8), "data": {"content": said}}, {"type": "assistant.turn_end", "timestamp": at(9), "data": {}}]
+            for tool, state, answer, records in (("codex", codex._state, codex._asked, codex_says), ("copilot", copilot._state, copilot._asked, copilot_says)):
+                with self.subTest(tool=tool, said=said), tempfile.TemporaryDirectory() as folder:
+                    path = Path(folder) / "tree.jsonl"
+                    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+                    text = state(path)[1]
+                    found = answer(path, text)
+                    self.assertEqual(found.line if found else "", shown)
+                    row = cockpit.Row((tool, "tree"), 1, Session(Group.IDLE, tool, "plum", "garden", text, None, answer=found), "garden", {}, [])
+                    self.assertEqual(guess.in_text(row.session, {}), shown)
 
     def test_a_question_stays_a_question_when_its_last_word_is_masked(self):
         for answer, hidden in (("Shall I rotate the token now?", "now"), ("I am done.\n\nMay I change the password today?", "today"), ("**Shall I use the password hunter2secret?**", "hunter2secret")):

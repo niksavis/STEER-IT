@@ -10,7 +10,7 @@ from pathlib import Path
 
 from steer_it import ask_box, consent, facts, herdr, json_answer, mail, person_answer, seen, wall
 from steer_it.session import EVENTS, FULL_ACCESS, LOOK, ROLES, Group, Kind, Session, SourceError, WrongUse, on_terminal, process_folder, prompt_text, run_as_itself, state_folder
-from steer_it.transcript import Answer, asked_as, ends_with_a_question, newest_records, part, shown_line, time_of
+from steer_it.transcript import Answer, asked_as, asks, newest_records, part, shown_line, time_of
 
 NO_AUTOCOMPACT = (
     "Copilot has no such setting as --autocompact. Start Copilot without it. "
@@ -277,7 +277,7 @@ def _session(folder: Path, process: int) -> Session:
     group, text, since, fault = _state(folder / "events.jsonl")
     about = _about(folder / "workspace.yaml")
     place = about.get("cwd") or "?"
-    return Session(group, "copilot", about.get("name") or folder.name, Path(place).name, text, since, id=folder.name, place=place, kind=kind, fault=fault, active=since if group is Group.UNKNOWN else None, answer=_asked(folder / "events.jsonl", text) if group is Group.IDLE and not fault and ends_with_a_question(text) else None)
+    return Session(group, "copilot", about.get("name") or folder.name, Path(place).name, text, since, id=folder.name, place=place, kind=kind, fault=fault, active=since if group is Group.UNKNOWN else None, answer=_asked(folder / "events.jsonl", text) if group is Group.IDLE and not fault and asks(text) else None)
 
 
 def _state(events: Path) -> tuple[Group, str, float | None, str]:
