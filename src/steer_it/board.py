@@ -302,10 +302,13 @@ def _cell(canvas: Canvas, line: int, high: int, grid: Grid, row: Row, stage: Sta
     canvas.put(top, grid.name + 2, middle(team.called(row), room - width_of(tool) - 2), named(row))
     canvas.put(top, grid.state - 1 - width_of(tool), tool, TOOL_COLOURS.get(row.session.tool, SOFT))
     words, colour = _task(stage, row)
-    asks = in_chat(row)
-    for place, text in enumerate(question(asks, room, high - 2) if asks else wrap(words, room, high - 2), 1):
+    asks, left = in_chat(row), not_confirmed(row)
+    most = high - 3 if left else high - 2
+    for place, text in enumerate(question(asks, room, most) if asks else wrap(words, room, most), 1):
         canvas.put(top + place, grid.name + 2, text, GUESSED if asks else colour)
-    for place, (text, tone) in enumerate([*_state(stage, row), *([(not_confirmed(row), SOFT)] if not_confirmed(row) else [])][: high - 1]):
+    if left:
+        canvas.put(top + high - 2, grid.name + 2, left, SOFT, room)
+    for place, (text, tone) in enumerate(_state(stage, row)[: high - 1]):
         sign, _, rest = text.partition(" ")
         if sign == "●":
             canvas.put(top + place, canvas.put(top + place, grid.state + 2, "● ", strong(NOW)), rest, tone)
@@ -346,7 +349,10 @@ def _lines(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> int:
         canvas.put(line, at["tool"] + 2, tool_of(row, 8), TOOL_COLOURS.get(row.session.tool, SOFT))
         words, tone = _task(stage, row)
         room, asks = at["done"] - at["task"] - 3, in_chat(row)
-        canvas.put(line, at["task"] + 2, "".join(question(asks, room)) if asks else cut(words, room), GUESSED if asks else WHITE if row.waits else tone)
+        left = f" · {not_confirmed(row)}" if not_confirmed(row) else ""
+        room -= width_of(left) if width_of(left) <= room // 2 else 0
+        next_to = canvas.put(line, at["task"] + 2, "".join(question(asks, room)) if asks else cut(words, room), GUESSED if asks else WHITE if row.waits else tone)
+        canvas.put(line, next_to, left if width_of(left) <= room else "", SOFT)
         if count := stage.view.progress.done.get(row.project):
             said = f"{count[0]} of {count[1]}"
             canvas.put(line, at["state"] - 1 - width_of(said), said, SOFT)
