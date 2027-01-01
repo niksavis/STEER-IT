@@ -354,15 +354,30 @@ here = true
 agent = "planner"
 ```
 
-`tool` is `claude` when not given. Inside [Herdr](https://herdr.dev), `steer start` and `steer up` open one tab per session, named like the session, and `steer stop` closes it. `steer up` also opens a tab for a Claude Code session that runs already and has none. `steer start --here` opens Codex or Copilot in this window instead. A program in Herdr, also an agent, can read such a tab and type into it, also an answer to a permission prompt.
+`tool` is `claude` when not given. Inside [Herdr](https://herdr.dev), `steer start` and `steer up` open one tab per session, named like the session, and `steer stop` closes it. `steer up` also opens a tab for a Claude Code session that runs already and has none. `steer start --here` opens Codex or Copilot in this window instead. This is for the start that a person types. [When an agent starts a session](#when-an-agent-starts-a-session) says what the start by an agent does. A program in Herdr, also an agent, can read such a tab and type into it, also an answer to a permission prompt.
 
-**When Herdr is closed:** a session that Herdr opened keeps its Herdr variables after Herdr ends. When such a session runs `steer start`, no Herdr tab opens and none is named. A Claude Code session starts in the background. For Codex and Copilot, a start by an agent opens a tab of STEER-IT when its cockpit runs with the same `HOME`, `XDG_STATE_HOME`, `COPILOT_HOME`, `CODEX_HOME` and `CLAUDE_CONFIG_DIR`. Each Codex start gets a tab of its own, and a Copilot name that has a tab already is refused. Without such a cockpit, an agent without a terminal gets the command that you must run, with all options that it asked for. When you type the start yourself, the tool opens in your window. `steer up` does not do this yet: it still needs the open Herdr.
+**When Herdr is closed:** a session that Herdr opened keeps its Herdr variables after Herdr ends. When such a session runs `steer start`, no Herdr tab opens and none is named. A Claude Code session starts in the background, and Codex or Copilot opens in your window. `steer up` does not do this yet: it still needs the open Herdr.
 
 Outside Herdr, `steer up` opens each entry in a tab of STEER-IT, with the same start as `s` in the cockpit. Run `steer` first. The tabs also open when you closed the window of the cockpit or quit it with `q`, because STEER-IT keeps running. A session that runs already is not started again. A Claude Code session that runs in the background without a tab gets one. After a restart of the computer, `steer up` does not start an entry whose tab comes back with its conversation. It names the tab, and you run `steer` when STEER-IT is not open. `steer --plain` brings no tab back, so there the entry waits too, until you ran `steer`. To begin a new session instead, use `steer start`. A start that fails says why in its tab. When you type `steer up` in a tab of STEER-IT, the sessions open there too, also when STEER-IT runs inside Herdr. The cockpit takes the new tabs into its list of [tabs after a restart](#tabs-after-a-restart) while it runs. After a restart of the computer, a session that began with full access opens without it.
 
 When STEER-IT is not open, or is open without tabs (`steer --plain`), `steer up` starts the Claude Code sessions in the background. It refuses Codex and Copilot, because they need a tab, and says so. The same holds when the terminal has another value of `HOME`, `XDG_STATE_HOME`, `COPILOT_HOME`, `CODEX_HOME` or `CLAUDE_CONFIG_DIR` than the running STEER-IT, because a tab has the values of STEER-IT. It also refuses an entry and starts the others when Codex is missing or signed out, and when Copilot is missing. It cannot tell whether Copilot is signed out, or whether a tool has reached its limit. The tab of that tool shows it, and the other sessions start.
 
 When an ended Copilot session has the name of an entry, `steer up` opens it again. With a `prompt`, it refuses the entry, because the old session would not get it.
+
+### When an agent starts a session
+
+An agent is a Claude Code, Codex or Copilot session that runs `steer start` itself, for example the Orchestrator. The session that it starts opens in a tab of STEER-IT, behind the page that shows, so you find it in the cockpit. This is so for all three tools, in a terminal, in Herdr and with `--json`. The window of the agent stays as it is.
+
+- STEER-IT must run with its tabs and with the same `HOME`, `XDG_STATE_HOME`, `COPILOT_HOME`, `CODEX_HOME` and `CLAUDE_CONFIG_DIR` as the agent. It also runs after you quit the cockpit with `q`. `steer cockpit open` starts it without a terminal.
+- When it does not, a start of Codex or Copilot by an agent is refused, also in a terminal and in an open Herdr. Nothing starts. The refusal names the reason and the command that you can run yourself, with all options that the agent asked for. Claude Code starts in the background, and inside an open Herdr it also gets its Herdr tab.
+- Claude Code starts in the background and then gets its tab. When only the tab fails, the session runs, and the message names `steer attach NAME`.
+- Each Codex start gets a tab of its own. A Copilot name that has a tab already is refused.
+- `--here` is refused for an agent while STEER-IT runs with its tabs.
+- The new session has the same access as with the same start by hand. STEER-IT answers no question about trust or permission for it: you answer it in the tab.
+
+Not tried with the real tools yet: the tests use programs that stand in for Claude Code, Codex and Copilot, with a real tmux server. A start by a Codex or Copilot session is not tested. Inside their sandbox or wall, such a session may not reach STEER-IT, and then the start is refused.
+
+When you press `Enter` on a Codex or Copilot session that `steer start` opened in a window of its own, the cockpit says that it runs in the window where the command was typed.
 
 ## Report progress and prepare a handover
 
@@ -471,6 +486,7 @@ An agent, a script or a local model can read the answer of a command without gue
 - `next`: the command that helps, or `only a person`. It is `null` when the command is done. A word in capital letters, such as `NAME` or `TEXT`, stands for your own value.
 - `said` and `errors`: the lines that the command prints without `--json`, for a person to read. Their words can change in each version, so do not compare them.
 - `name` and `id`, only for `start` and `restart`: the session that the command started. `id` is `null` when the tool gives the id only later, as for Codex and Copilot in a new Herdr tab. Both are `null` when nothing started.
+- `where`, only for `start`: `steer-it-tab` when the session stands in a tab of STEER-IT. It is not there in every other case.
 - `usage`, only for `pace` when it is done: one entry for each tool, with `tool`, `advice` and the numbers behind it. `advice` is one of the five words in "Check usage". `used` is the used percent of the window that decided, `window_minutes` its length, `burn` its speed in percent an hour and `projected` the percent at its reset. `target` holds the target as `percent`, with `full`, `even` and `weight`. `renewed` is `true` when the long window reset after the short one began. `rule` holds the values in force, `rule_from` where the set ones come from, and `windows` each window that was read. A number that is not known is `null`.
 
 `refused` is one of these words:

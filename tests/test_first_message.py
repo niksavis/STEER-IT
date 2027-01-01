@@ -7,12 +7,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import codex, control, copilot, engine
+from steer_it import codex, control, copilot, engine, tracker
 from steer_it.session import SourceError
 
 MESSAGE = "Fix the login page.\nThen tell me — what changed."
 SAID = {"codex": f"{codex.APPROVES}\n", "copilot": f"steer: {copilot.DEFAULT_MODEL}\n"}
-OUTSIDE = ("HERDR_ENV", "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID", engine.FROM_COCKPIT)
+OUTSIDE = ("HERDR_ENV", *tracker.AGENTS, engine.FROM_COCKPIT)
 
 
 class FirstMessageInAHerdrTab(unittest.TestCase):

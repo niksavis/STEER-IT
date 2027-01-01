@@ -278,6 +278,17 @@ def ancestors(pid: int) -> list[int]:
     return found
 
 
+def of_codex(process: int) -> str | None:
+    with book() as kept:
+        records = [kept.read(path.stem) for path in sorted(folder().glob("codex-p*.json"))]
+    open_by_pid = {record["pid"]: record for record in records if record and record["state"] != "ended"}
+    for pid in [process, *ancestors(process)]:
+        record = open_by_pid.get(pid)
+        if record is not None:
+            return record["session"] if started_by(pid, record.get("booked")) else None
+    return None
+
+
 def end_process(target: str) -> None:
     pid, _, booked = target.partition("@")
     if not pid.isdigit() or not _is_booked(booked):
