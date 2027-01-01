@@ -131,6 +131,10 @@ class Names(Store):
         texts = [f"it is wet in {name}" for name in ("docs/plumrow-list.md", "plumrow/tree.py", "map(plumrow, trees)", "plumrow2.py", "plumrow_list", "PlumrowList", "solveigplumrow.py", "the plumrow", "PLUMROW")]
         self.assertEqual(self.hits_by("Solveig Plumrow <m@orchard.se>", *texts, "it is wet in the plum row"), ["it is wet in the plum row"])
 
+    def test_each_part_of_a_double_name_counts_and_a_part_of_an_account_does_not(self):
+        self.assertEqual(self.hits_by("Anna-Lena O'Fernhill <m@orchard.se>", *(f"it is wet in {name}" for name in ("lena_list", "fernhill.py", "ofernhill.py", "annalena"))), [])
+        self.assertEqual(self.hits_by("plum-agent <p@orchard.se>", "the agent is wet", "the plum-agent is wet"), ["the agent is wet"])
+
     def test_an_author_with_the_mail_address_of_a_machine_is_still_an_author(self):
         for number, author in enumerate(("Solveig Plumrow <github@orchard.se>", "Osgar Fernhill <noreply@orchard.se>", "Runa Actions <r@orchard.se>")):
             first = author.split()[0]

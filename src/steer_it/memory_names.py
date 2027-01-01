@@ -14,6 +14,7 @@ from steer_it.session import SourceError
 
 LEFT_OUT = "{count} texts, titles or writers that can hold a private name or a mail address. Ask the person for them"
 PARTS = re.compile(r"[\s.]+")
+INSIDE = re.compile(r"\W+")
 NO_LETTERS = re.compile(r"[\W\d_]+")
 ALONE = re.compile(r"[\W_]+")
 SHORTEST, SHORTEST_ACCOUNT = 3, 4
@@ -96,7 +97,9 @@ def _authors(folder: Path) -> set[str]:
         account = mail.partition("@")[0].rpartition("+")[2]
         if len(account) >= SHORTEST_ACCOUNT and account.lower() not in memory_door.MACHINES:
             found.add(account)
-        found |= {name, mail, PARTS.sub("", name), *PARTS.split(name)}
+        parts = PARTS.split(name)
+        found |= {name, mail, "".join(parts), INSIDE.sub("", name), *parts, *(INSIDE.sub("", part) for part in parts)}
+        found.update(*(INSIDE.split(part) for part in parts if part[:1].isupper()))
     return {name for name in found if len(name) >= SHORTEST and name.lower() not in memory_door.COMMON_USERS}
 
 
