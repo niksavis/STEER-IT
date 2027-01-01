@@ -69,6 +69,44 @@ class Reading(unittest.TestCase):
         self.assertIn("printf hi > hello.txt && cat hello.txt", read("", screen("copilot-permission"), "copilot").words)
         self.assertEqual(read("", screen("claude-question"), "claude").options[0], ("Red", "You like red."))
 
+    def test_the_first_question_in_a_new_folder_has_its_words_and_its_options(self):
+        found = read("", screen("codex-folder"))
+        self.assertEqual((found.certain, found.options), (True, (("Trust and continue",), ("Back to Agent Command Center",))))
+        self.assertEqual((found.words[:2], found.words[-1]), (("Folder access", "/srv/garden/locked"), "decision will be saved."))
+
+    def test_each_question_of_codex_that_takes_the_whole_screen_is_certain(self):
+        for start, first in (
+            ("Folder access", "Open existing task"),
+            ("Folder access", "Open restricted"),
+            ("Hooks need review", "Review hooks"),
+            ("Working directory · resume", "Use session directory (/srv/garden)"),
+            ("Working directory · fork", "Use session directory"),
+            ("Update available · 0.180.0 → 0.181.0", "Update now (runs `npm install -g @openai/codex`)"),
+            ("Codex just got an upgrade. Introducing", "Try new model"),
+        ):
+            for above in ([], ["", ""], [ANSWER, ""]):
+                with self.subTest(start, first=first, above=above):
+                    found = read("", [*above, f"  {start}", "  More about it", "", f"› 1. {first}", "  2. Skip", "", "  enter continue · esc skip"])
+                    self.assertEqual((found.certain, found.words, found.options), (True, (start, "More about it"), ((first,), ("Skip",))))
+
+    def test_a_form_of_a_server_is_never_certain(self):
+        for form in ("Field 1/1", "Field 1/2 (1 required unanswered)", "No fields", "Question 1/1 (1 unanswered)", "Action required", "Codex cannot display this form from orchard."):
+            for inside in ("Confirm the order.", "Action required", "Would you like to pay?", "Hooks need review"):
+                with self.subTest(form, inside=inside):
+                    found = read("", [ANSWER, "", f"  {form}", "  The order costs 300 euro.", f"  {inside}", "  › 1. Allow   Run it", "    2. Cancel", "  enter to submit | esc to cancel"])
+                    self.assertEqual((found.certain, found.options), (False, ()))
+                    self.assertIn("  The order costs 300 euro.", found.words)
+
+    def test_an_error_below_the_options_of_the_folder_question_is_not_lost(self):
+        whole = screen("codex-folder")
+        foot = next(place for place, line in enumerate(whole) if "enter continue" in line)
+        for error in (["", "  The trust was not saved."], ["  The trust was not saved."], ["", "  The trust was", "  not saved."]):
+            with self.subTest(error):
+                found = read("", [*whole[: foot - 1], *error, "", *whole[foot:]])
+                self.assertFalse(found.certain)
+                self.assertIn(error[-1], found.words)
+        self.assertTrue(read("", whole[: foot - 1], waits=True).certain)
+
     def test_the_answer_above_a_question_is_not_a_part_of_it(self):
         above = ["• I looked at the garden and", "  found two gates.", ""]
         self.assertEqual(read("", [*above, *screen("codex-hooks")[-9:]]).words, HOOKS.words)
@@ -115,6 +153,10 @@ class Reading(unittest.TestCase):
         for name, tool, lines in (
             ("taller than the tab", "codex", [command, "  more", *choice]),
             ("a start in a command taller than the tab", "codex", [command, start, "  more", *choice]),
+            ("the folder question in a command taller than the tab", "codex", ["  Folder access", "  more", *choice]),
+            ("the folder question below the rest of a command", "codex", ["  more", "  Folder access", "› 1. Trust and continue", "  2. Quit"]),
+            ("the folder question in a command", "codex", [ANSWER, start, "  Folder access", *choice]),
+            ("the folder question with other options", "codex", [ANSWER, "  Folder access", *choice]),
             ("two starts", "codex", [ANSWER, start, command, start, *choice]),
             ("an unknown start", "codex", [ANSWER, "  Pick one", *choice]),
             ("an answer after the start", "codex", [ANSWER, start, ANSWER, *choice]),

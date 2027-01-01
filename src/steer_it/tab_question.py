@@ -9,6 +9,15 @@ NUMBERED = re.compile(r"([›❯]?) *([0-9]{1,2})\. +(\S.*)")
 TOP = re.compile(r"╭─+╮?")
 RULE = re.compile(r"─{20,}")
 OF_CODEX = re.compile(r" {2}(?:Hooks need review|Would you like to .+|Do you want to approve .+)")
+FORM = re.compile(r" {2}(?:(?:Field|Question) \d+/\d+.*|No fields|Action required|Codex cannot display this form from .+)")
+FOLDER = "Folder access"
+WHOLE_SCREENS = {
+    re.compile(" {2}" + FOLDER): re.compile(r"Trust and continue|Open existing task|Open restricted"),
+    re.compile(r" {2}Hooks need review"): re.compile(r"Review hooks"),
+    re.compile(r" {2}Working directory · .+"): re.compile(r"Use session directory.*"),
+    re.compile(r" {2}Update available · .+"): re.compile(r"Update now .+"),
+    re.compile(r" {2}Codex just got an upgrade\. .+"): re.compile(r"Try new model"),
+}
 DRAWN = re.compile("[│┃╭╮╰╯]")
 LAST_LINES = 12
 BELOW = 3
@@ -19,11 +28,16 @@ def read(title: str, lines: list[str], tool: str, waits: bool = False) -> Prompt
         return None
     shown = [_plain(line).rstrip() for line in tab_screen.safe("\n".join(lines))]
     found = _options(shown)
-    words = _words(shown[: found[0]], tool) if found else ()
-    if found and words:
+    words = _words(shown[: found[0]], tool, found[1][0][0]) if found else ()
+    if found and words and not (words[0] == FOLDER and _more_below(shown[found[0] :], found[1])):
         return Prompt(words, found[1], True)
     last = [line for line in shown if line.strip(BORDER)][-LAST_LINES:]
     return Prompt(tuple(last), (), False)
+
+
+def _more_below(shown: list[str], options: tuple[tuple[str, ...], ...]) -> bool:
+    below = [body for line in shown if (body := line.strip(BORDER))][len(options) :]
+    return any(len(option) > 1 for option in options) or bool(below) and not dialog.FOOTER.search(below[0])
 
 
 def _plain(line: str) -> str:
@@ -59,9 +73,9 @@ def _options(shown: list[str]) -> tuple[int, tuple[tuple[str, ...], ...]] | None
     return first, tuple(map(tuple, options))
 
 
-def _words(above: list[str], tool: str) -> tuple[str, ...]:
+def _words(above: list[str], tool: str, choice: str) -> tuple[str, ...]:
     if tool == "codex":
-        start, within = _start_of_codex(above), " "
+        start, within = _start_of_codex(above, choice), " "
     elif tool == "copilot":
         start, within = _last(TOP, above), "│"
     else:
@@ -72,11 +86,17 @@ def _words(above: list[str], tool: str) -> tuple[str, ...]:
     return tuple(body for body in bodies if body)
 
 
-def _start_of_codex(above: list[str]) -> int | None:
-    starts = [place for place, line in enumerate(above) if OF_CODEX.fullmatch(line)]
-    if len(starts) != 1 or not any(line and line[0] != " " for line in above[: starts[0]]):
+def _start_of_codex(above: list[str], choice: str) -> int | None:
+    wholes = {place: first for place, line in enumerate(above) for start, first in WHOLE_SCREENS.items() if start.fullmatch(line)}
+    starts = [place for place, line in enumerate(above) if place in wholes or OF_CODEX.fullmatch(line)]
+    if len(starts) != 1 or any(FORM.fullmatch(line) for line in above):
         return None
-    return starts[0]
+    start = starts[0]
+    fits = start in wholes and wholes[start].fullmatch(choice) is not None
+    if not any(above[:start]):
+        return start if fits else None
+    known = fits or OF_CODEX.fullmatch(above[start]) is not None
+    return start if known and any(line and line[0] != " " for line in above[:start]) else None
 
 
 def _last(mark: re.Pattern[str], above: list[str]) -> int | None:
