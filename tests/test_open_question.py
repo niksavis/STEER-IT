@@ -447,6 +447,36 @@ class EachAlone(unittest.TestCase):
                 row = self.row(says(f"{asked}\n\n{below}", 10), task_texts=[(f"{asked} {task}".strip(), None)], has_task=True)
                 self.assertEqual(self.asks(row), () if goes else (asked,))
 
+    def test_a_task_takes_an_item_of_a_list_with_its_choices_or_a_recommendation_below_it(self):
+        ferns, plum = "Shall I water the ferns this evening?", "Shall I prune the plum tree this week?"
+        for name, first, second in (
+            ("choices", "\n- A: this evening (recommended)\n- B: at 7 in the morning", "\n   A) this week\n   B) in spring (recommended)"),
+            ("a recommendation", "\n   I recommend this evening.", "\n   I recommend in spring."),
+            ("text behind it and choices", " (both beds)\n- A: yes\n- B: no", "\n- A: yes\n- B: no"),
+        ):
+            said = f"1. {ferns}{first}\n2. {plum}{second}"
+            one = f"{ferns} (both beds)" if "(both" in first else ferns
+            for tasks, left in (((one,), (f"2. {plum}",)), ((one, plum), ()), ((f"{ferns} I mean bed 4.",), (f"1. {ferns}", f"2. {plum}"))):
+                with self.subTest(name=name, tasks=tasks):
+                    self.assertEqual(self.asks(self.row(says(said, 10), task_texts=[(task, None) for task in tasks], has_task=True)), left)
+
+    def test_a_task_leaves_an_item_of_a_list_when_the_lines_below_it_may_name_another_thing(self):
+        asked, other = "Shall I merge it now?", "2. Shall the old gate stay?"
+        for name, said, task, left in (
+            ("a number below", f"1. {asked}\n- pull request 41\n{other}", asked, (f"1. {asked}", other)),
+            ("a number on the line", f"1. {asked} (#41)\n- A: yes\n- B: no\n{other}", asked, (f"1. {asked}", other)),
+            ("the same question twice", f"1. {asked}\n- the old gate\n2. {asked}\n- the new gate", asked, (f"1. {asked}", f"2. {asked}")),
+            ("the same question twice, one named", f"1. {asked}\n- the old gate\n2. {asked}\n- the new gate", f"{asked} The new gate", (f"1. {asked}",)),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(self.asks(self.row(says(said, 10), task_texts=[(task, None)], has_task=True)), left)
+
+    def test_a_task_takes_a_question_that_stands_over_two_lines(self):
+        first, last = "Shall I water the long row of ferns behind the old shed beside the gate", "this evening or tomorrow?"
+        for task, left in ((f"{first} {last}", ()), (f"{first}\n{last}", ()), (last, ()), (f"{first} {last} I mean bed 4.", (last,)), (f"Shall I water the long row of roses {last}", (last,))):
+            with self.subTest(task=task):
+                self.assertEqual(self.asks(self.row(says(f"{first}\n{last}", 10), task_texts=[(task, None)], has_task=True)), left)
+
     def test_an_older_list_that_loses_an_item_still_shows_the_text_behind_the_others(self):
         older = "1. Shall I merge it now? (#41)\n2. Shall I merge it now? (#42)\n3. Shall the old gate stay?"
         row = self.row(says(older, 10), NOT_THE_PERSON["a hook"], says(SHED, 30), task_texts=[("Shall I merge it now? (#42)", None)], has_task=True)

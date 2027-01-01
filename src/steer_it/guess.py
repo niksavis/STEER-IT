@@ -16,6 +16,7 @@ HIDDEN, DASHES = "***", "-–—"
 OPENS, CLOSES = "*`\"'“”„‘’«»([", "*`\"'“”‘’«»)],;:.!?？…"
 NUMBER = re.compile(r"^\W*(?:q|question\s)?\d{1,2}[.):]\s*", re.IGNORECASE)
 NAMES_ONE = re.compile(r"\d")
+CHOICE = re.compile(r"^[\s>]*(?:[*+-]\s+)?\(?[A-H][.):]\s")
 MORE = re.compile(r" \(\+\d+ more\)$")
 
 
@@ -83,12 +84,30 @@ def without(answer: Answer, tasks: Iterable[str]) -> Answer | None:
     every = answer.each or (answer.line,)
     behind = answer.behind if len(answer.behind) == len(every) else ("",) * len(every)
     below = () if answer.each else answer.after
-    left = [(one, rest) for one, rest in zip(every, behind, strict=True) if not any(is_same(one, task, rest, below) for task in given)]
+    under = answer.under if len(answer.under) == len(every) else ((),) * len(every)
+    whole_question = answer.question if answer.question and not answer.each and not answer.parts else ""
+    left = []
+    for one, rest, lines in zip(every, behind, under, strict=True):
+        ways = [(one, rest, below)]
+        if whole_question:
+            ways.append((whole_question, rest, below))
+        if lines and _may_drop(lines) and sum(_bare_question(one) == _bare_question(other) for other in every) == 1:
+            ways.append((one, rest.removesuffix(" ".join(lines)).strip(), lines))
+        if not any(is_same(asked, task, said, more) for asked, said, more in ways for task in given):
+            left.append((one, rest, lines))
     if len(left) == len(every):
         return answer
-    each, line = tuple(one for one, _ in left), " ".join(one for one, _ in left)
-    question = "\n".join(f"{one} {rest}".strip() for one, rest in left)
-    return replace(answer, line=line, question=question if len(question) <= MOST_SHOWN else "\n".join(each), each=each, behind=tuple(rest for _, rest in left)) if left else None
+    each, line = tuple(one for one, *_ in left), " ".join(one for one, *_ in left)
+    question = "\n".join(f"{one} {rest}".strip() for one, rest, _ in left)
+    return replace(answer, line=line, question=question if len(question) <= MOST_SHOWN else "\n".join(each), each=each, behind=tuple(rest for _, rest, _ in left), under=tuple(lines for *_, lines in left)) if left else None
+
+
+def _may_drop(lines: Sequence[str]) -> bool:
+    return all(CHOICE.match(line) or not NAMES_ONE.search(line) for line in lines)
+
+
+def _bare_question(asked: str) -> str:
+    return _plain(NUMBER.sub("", visible(asked)))
 
 
 def is_same(asked: str, task: str, behind: str = "", below: Sequence[str] = ()) -> bool:
