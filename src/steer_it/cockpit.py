@@ -54,7 +54,9 @@ OTHER = "other"
 WORKS_ON = "● works on"
 NOT_ASKED = ("n", "not a question")
 TAKEN = "{name}: taken away as not a question. n on the front page brings it back"
+NEXT_SHOWS = "{name}: taken away as not a question. An earlier question of it shows now"
 BROUGHT_BACK = "{name}: the question is back"
+ALL_BACK = "{name}: the {count} questions are back"
 NOT_TAKEN = "{name}: STEER-IT could not save this, so nothing changed. Try again"
 NOTHING_ASKED = "{name}: no question stands in its last answers"
 REPEATS = 1.0
@@ -222,7 +224,6 @@ class View:
         self.outside: Callable[[Session], bool] = lambda session: False
         self.up = 0
         self.down = 0
-        self.taken: tuple[Key, Callable[[], bool]] | None = None
         self.taken_at = 0.0
 
     def update(
@@ -283,15 +284,15 @@ class View:
             return ""
         name = visible(row.session.name or row.session.id) or "this session"
         if in_chat(row):
-            back = guess.settle(row.session, row.told)
-            self.taken = (row.key, back) if back else self.taken
-            return (TAKEN if back else NOT_TAKEN).format(name=name)
-        if self.taken is None or self.taken[0] != row.key:
+            if not guess.settle(row.session, row.told):
+                return NOT_TAKEN.format(name=name)
+            return (NEXT_SHOWS if in_chat(row) else TAKEN).format(name=name)
+        taken = len(guess.taken_away(row.session, row.told))
+        if not taken:
             return NOTHING_ASKED.format(name=name)
-        if not self.taken[1]():
+        if not guess.bring_back(row.session, row.told):
             return NOT_TAKEN.format(name=name)
-        self.taken = None
-        return BROUGHT_BACK.format(name=name)
+        return (BROUGHT_BACK if taken == 1 else ALL_BACK).format(name=name, count=taken)
 
     def in_another(self) -> str:
         waits = f"{self.waits_elsewhere} waiting" if self.waits_elsewhere else str(self.elsewhere)

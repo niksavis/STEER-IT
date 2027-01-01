@@ -2,8 +2,8 @@ import json
 import os
 import re
 import unicodedata
-from collections.abc import Iterator
-from dataclasses import dataclass, field
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from glob import escape
 from pathlib import Path
@@ -11,6 +11,7 @@ from pathlib import Path
 from steer_it.masking import masked_lines
 
 TAIL_BYTES = 1024 * 1024
+BEFORE = "Asked before:"
 MARKDOWN_LEAD = re.compile(r"^(?:(?:[>#*-]+|\d+\.)\s+)+")
 AFTER_A_QUESTION = re.compile(r"[\s\"'”’»*_)\]]*$")
 IN_BRACKETS = re.compile(r"\s*\([^()]*\)$")
@@ -34,6 +35,7 @@ class Answer:
     question: str = field(default="", repr=False)
     after: tuple[str, ...] = field(default=(), repr=False)
     each: tuple[str, ...] = field(default=(), repr=False)
+    parts: tuple[tuple["Answer", float | None], ...] = field(default=(), repr=False)
 
 
 def claude_folder() -> Path:
@@ -92,6 +94,21 @@ def shown_line(message: object) -> str:
 def shown_question(message: str) -> str:
     asked = asked_in(message)
     return asked.line if asked else ""
+
+
+def together(every: Sequence[tuple[Answer, float | None]]) -> Answer | None:
+    if not every:
+        return None
+    *older, newest = [answer for answer, _ in every]
+    if not older:
+        return newest
+    return replace(
+        newest,
+        line=f"{newest.line} (+{len(older)} more)",
+        question="\n".join([*(f"{BEFORE} {one.line}" for one in older), newest.question]),
+        each=tuple(line for answer, _ in every for line in answer.each or (answer.line,)),
+        parts=tuple(every),
+    )
 
 
 def asked_in(message: object) -> Answer | None:

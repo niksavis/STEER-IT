@@ -10,11 +10,11 @@ from glob import escape
 from itertools import islice
 from pathlib import Path
 
-from steer_it import asked, beside, beside_build, bring, consent, facts, json_answer, state as saved_state
+from steer_it import asked, beside, beside_build, bring, consent, facts, json_answer, settled, state as saved_state
 from steer_it.masking import masked_lines
 from steer_it.open_question import OpenQuestions
 from steer_it.session import LOOK, Call, Group, Kind, Latest, Session, SourceError, WrongUse, environment, not_started, prompt_text, run_as_itself, run_tool, tokens
-from steer_it.transcript import claude_folder, conversation, last_lines, newest_records, part, shown_line, time_of
+from steer_it.transcript import claude_folder, conversation, last_lines, newest_records, part, shown_line, time_of, together
 
 COMMAND = ["claude", "agents", "--json"]
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -232,7 +232,8 @@ def _question_that_stands(entry: dict, unsaid: bool) -> dict:
     if path is None:
         return {}
     answer, at, stands = OPEN.standing(path)
-    return {"answer": answer, "question_at": at, "question": answer.line if answer and stands and unsaid else ""}
+    left = together(settled.left("claude", str(entry["sessionId"]), answer.parts or ((answer, at),))) if answer else None
+    return {"answer": answer, "question_at": at, "question": left.line if left and stands and unsaid else ""}
 
 
 def _with_question(entry: dict, session: Session) -> Session:

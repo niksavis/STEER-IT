@@ -1,14 +1,13 @@
 import json
 import threading
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from steer_it import own_text, settled
-from steer_it.transcript import Answer, _newest_lines, asked_in, claude_folder, conversation, newest_records, part, time_of
+from steer_it import own_text
+from steer_it.transcript import Answer, _newest_lines, asked_in, claude_folder, conversation, newest_records, part, time_of, together
 
 OTHERS = ("peer", "task-notification", "auto-continuation")
 NO_MESSAGE = ("<command-", "<local-command-", "<bash-", "[Request interrupted by user")
-BEFORE = "Asked before:"
 MOST_OPEN, FARTHEST = 20, 64 << 20
 
 
@@ -40,8 +39,8 @@ class OpenQuestions:
             read = self._followed(path)
         except OSError:
             return None, None
-        every = _open(read, path.stem, idle)
-        return (_together(every), every[-1].at) if every else (None, None)
+        every = _open(read, idle)
+        return (together(every), every[-1][1]) if every else (None, None)
 
     def standing(self, path: Path) -> tuple[Answer | None, float | None, bool]:
         answer, at = self.of(path, True)
@@ -84,22 +83,9 @@ class OpenQuestions:
         return read
 
 
-def _open(read: _Read, identity: str, idle: bool) -> list[_Asked]:
+def _open(read: _Read, idle: bool) -> list[tuple[Answer, float | None]]:
     last = [read.last] if read.last and (idle or read.last.ended) else []
-    every = [one for one in read.open if not last or one.answer.line != last[0].answer.line] + last
-    return [one for one in every if not settled.has("claude", identity, one.at, one.answer.line)]
-
-
-def _together(every: list[_Asked]) -> Answer:
-    *older, newest = [one.answer for one in every]
-    if not older:
-        return newest
-    return replace(
-        newest,
-        line=f"{newest.line} (+{len(older)} more)",
-        question="\n".join([*(f"{BEFORE} {one.line}" for one in older), newest.question]),
-        each=tuple(line for one in every for line in one.answer.each or (one.answer.line,)),
-    )
+    return [(one.answer, one.at) for one in [*(one for one in read.open if not last or one.answer.line != last[0].answer.line), *last]]
 
 
 def _begins(path: Path, size: int) -> int:

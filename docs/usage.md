@@ -43,7 +43,7 @@ STEER-IT uses two different words, because it knows one of them and guesses the 
 | `asks you` | The session has an open question of `steer ask`, a permission prompt or an open question of its tool, or it saved a question with `steer state set` | It stands at the top, it counts as a session that waits, and its tab has the mark of a wait |
 | `may ask` | An answer ended with a question mark and STEER-IT knows no more. It can also be a joke | It stays quiet: a sign in its row, no place in the count and no mark on its tab |
 
-To look at the session does not take `may ask` away. When the text is not a question for you, press `n` on the front page with the session selected, or `Alt+5` in its tab. This takes away the newest question that shows; when the session has an older one, that one shows next. Press `n` again to bring it back. STEER-IT keeps this also after a new start of the cockpit. A held `n` takes away one question only.
+To look at the session does not take `may ask` away. When the text is not a question for you, press `n` on the front page with the session selected, or `Alt+5` in its tab. This takes away the newest question that shows; when the session has an older one, that one shows next. When no question of it shows any more, press `n` again to bring back each one that you took away. STEER-IT keeps this also after a new start of the cockpit. A held `n` takes away one question only.
 
 When you go to the tab of the session, the whole question [stands above it](guide.md#a-question-in-the-last-answer), with the text before it. It stays there also while the session works on, until you answer, press `Alt+5`, or press `Alt+0` to hide it in the tab only.
 

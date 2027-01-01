@@ -118,7 +118,7 @@ class Answered(unittest.TestCase):
         filler = {"type": "assistant", "timestamp": datetime.fromtimestamp(ASKED + 900, UTC).isoformat(), "message": {"content": [{"type": "text", "text": "x" * 1000}]}}
         for tail in (2000, transcript.TAIL_BYTES):
             for source, record in older.items():
-                with self.subTest(source=source, tail=tail), mock.patch("steer_it.open_question.TAIL_BYTES", tail), mock.patch.object(state, "CONVERSATIONS", OpenQuestions()):
+                with self.subTest(source=source, tail=tail), mock.patch.object(transcript, "TAIL_BYTES", tail), mock.patch.object(state, "CONVERSATIONS", OpenQuestions()):
                     self.path.write_text("")
                     self.ask()
                     self.typed(ASKED + 600, **HUMAN)
@@ -214,7 +214,7 @@ class Answered(unittest.TestCase):
     def test_an_old_question_stays_open_and_its_answer_is_found_behind_a_long_turn(self):
         long_ago = ASKED - 30 * 86400
         filler = {"type": "assistant", "timestamp": datetime.fromtimestamp(ASKED, UTC).isoformat(), "message": {"content": [{"type": "text", "text": "x" * 1000}]}}
-        with mock.patch.object(transcript, "TAIL_BYTES", 2000), mock.patch("steer_it.open_question.TAIL_BYTES", 2000):
+        with mock.patch.object(transcript, "TAIL_BYTES", 2000):
             self.ask(long_ago)
             self.typed(long_ago - 60, **HUMAN)
             self.write(*[filler] * 5)

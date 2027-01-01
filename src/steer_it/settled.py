@@ -6,15 +6,17 @@ import os
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
-from steer_it.session import state_folder
+from steer_it.session import state_folder, visible
+from steer_it.transcript import Answer
 
 FILE, LOCK, FORMAT = "settled-questions.json", "settled-questions.lock", 1
 MOST, LARGEST = 400, 200_000
 
 type Saved = dict[str, dict[str, float]]
+type Part = tuple[Answer, float | None]
 
 
 class _Kept:
@@ -44,6 +46,14 @@ def has(tool: str, identity: str, at: float | None, line: str) -> bool:
     saved = KEPT.read()
     until = saved["until"].get(_mark(tool, identity))
     return _mark(tool, identity, line if at is None else at) in saved["marks"] or (until is not None and at is not None and at <= until)
+
+
+def left(tool: str, identity: str, parts: Sequence[Part]) -> list[Part]:
+    return [(answer, at) for answer, at in parts if not has(tool, identity, at, visible(answer.line).strip())]
+
+
+def taken_away(tool: str, identity: str, at: float | None, line: str) -> bool:
+    return _mark(tool, identity, line if at is None else at) in KEPT.read()["marks"]
 
 
 def settle(tool: str, identity: str, at: float | None, line: str) -> bool:

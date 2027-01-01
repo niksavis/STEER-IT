@@ -1,10 +1,9 @@
 import re
-from collections.abc import Callable
-from functools import partial
+from dataclasses import replace
 
 from steer_it import settled
 from steer_it.session import Group, Session, is_trial, visible
-from steer_it.transcript import Answer, ends_with_a_question
+from steer_it.transcript import Answer, ends_with_a_question, together
 
 ASKS_YOU, MAY_ASK = "asks you", "may ask"
 HAS_TASK, TASKS = "has_task", "task_texts"
@@ -25,31 +24,40 @@ def can_ask(session: Session, told: dict) -> bool:
 
 
 def in_text(session: Session, told: dict) -> str:
+    found = together(standing(session, told))
+    return visible(found.line).strip() if found else ""
+
+
+def standing(session: Session, told: dict) -> list[settled.Part]:
     if session.group not in MAY_STAND or session.fault or (session.group is Group.WAITING and session.question):
-        return ""
-    said = _said(session, told)
-    if not said or settled.has(session.tool, session.id, asked_at(session), said) or _is_a_task(session, told, said):
-        return ""
-    return said
+        return []
+    every = settled.left(session.tool, session.id, _parts(session, told))
+    return [(asked, at) for answer, at in every if (asked := _without_tasks(answer, at, told)) is not None]
 
 
 def questions(session: Session, told: dict) -> tuple[str, ...]:
-    if is_trial(session) or not (said := in_text(session, told)):
-        return ()
-    return tuple(map(visible, session.answer.each)) if session.answer and session.answer.each else (said,)
+    found = None if is_trial(session) else together(standing(session, told))
+    return tuple(visible(one).strip() for one in found.each or (found.line,)) if found else ()
 
 
 def is_told(session: Session, told: dict) -> bool:
-    return bool(_said(session, told))
+    return bool(settled.left(session.tool, session.id, _parts(session, told)))
 
 
-def asked_at(session: Session) -> float | None:
-    return session.since if session.question_at is None else session.question_at
+def asked_at(session: Session, told: dict) -> float | None:
+    every = standing(session, told)
+    return every[-1][1] if every else None
+
+
+def _parts(session: Session, told: dict) -> tuple[settled.Part, ...]:
+    at = session.since if session.question_at is None else session.question_at
+    if session.answer:
+        return session.answer.parts or ((session.answer, at),)
+    said = _said(session, told)
+    return ((Answer(said, question=session.question), at),) if said else ()
 
 
 def _said(session: Session, told: dict) -> str:
-    if session.answer:
-        return visible(session.answer.line).strip()
     if session.question or (session.question_read and session.text):
         return visible(session.question).strip()
     if session.group is not Group.IDLE or waits(session, told):
@@ -59,12 +67,15 @@ def _said(session: Session, told: dict) -> str:
     return said if ends_with_a_question(said) else ""
 
 
-def _is_a_task(session: Session, told: dict, said: str) -> bool:
-    at, reported = asked_at(session) or 0, told.get("question")
-    texts = [text for text, until in told.get(TASKS, ()) if until is None or until > at]
+def _without_tasks(answer: Answer, at: float | None, told: dict) -> Answer | None:
+    reported = told.get("question")
+    texts = [text for text, until in told.get(TASKS, ()) if until is None or until > (at or 0)]
     given = [_words(MORE.sub("", text)) for text in (*texts, *([reported] if isinstance(reported, str) else []))]
-    each = (session.answer.each if session.answer else ()) or (MORE.sub("", said),)
-    return bool(given) and all(any(_same(_words(NUMBER.sub("", one)), text) for text in given) for one in each)
+    every = answer.each or (answer.line,)
+    left = tuple(one for one in every if not any(_same(_words(NUMBER.sub("", visible(one))), text) for text in given))
+    if len(left) == len(every):
+        return answer
+    return replace(answer, line=" ".join(left), question="\n".join(left), each=left) if left else None
 
 
 def _words(text: str) -> str:
@@ -76,14 +87,26 @@ def _same(asked: str, task: str) -> bool:
 
 
 def whole(session: Session, told: dict) -> Answer | None:
-    if not in_text(session, told):
-        return None
-    return session.answer or (Answer(session.question, question=session.question) if session.question else None)
+    found = together(standing(session, told))
+    return found if found and (session.answer or found.question) else None
 
 
-def settle(session: Session, told: dict) -> Callable[[], bool] | None:
-    asked = session.tool, session.id, asked_at(session), in_text(session, told)
-    return partial(settled.back, *asked) if asked[3] and settled.settle(*asked) else None
+def settle(session: Session, told: dict) -> bool:
+    every = standing(session, told)
+    return bool(every) and settled.settle(*_marked(session, every[-1]))
+
+
+def taken_away(session: Session, told: dict) -> list[settled.Part]:
+    return [one for one in _parts(session, told) if settled.taken_away(*_marked(session, one))]
+
+
+def bring_back(session: Session, told: dict) -> bool:
+    return all([settled.back(*_marked(session, one)) for one in taken_away(session, told)])
+
+
+def _marked(session: Session, asked: settled.Part) -> tuple[str, str, float | None, str]:
+    answer, at = asked
+    return session.tool, session.id, at, visible(answer.line).strip()
 
 
 def word(session: Session, told: dict) -> str | None:

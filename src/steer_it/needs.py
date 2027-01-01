@@ -429,7 +429,7 @@ def report(sessions: list[Session], now: float, width: int, known: Context | Non
     ]
     for session in sessions:
         for at, asked in enumerate(questions(session, _told(session, known))):
-            first = (age(guess.asked_at(session), now), *map(visible, (session.tool, session.name, session.folder))) if at == 0 else ("", "", "", "")
+            first = (age(guess.asked_at(session, _told(session, known)), now), *map(visible, (session.tool, session.name, session.folder))) if at == 0 else ("", "", "", "")
             rows.append((GUESSES, *first, f"{WORKS_ON}{asked}" if at == 0 and session.group is Group.WORKING else asked))
     widths = [max((len(row[column]) for row in rows), default=0) for column in (1, 2, 3, 4)]
     room = max(width - sum(widths) - 10, TEXT_AT_LEAST)

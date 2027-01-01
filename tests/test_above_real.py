@@ -746,11 +746,17 @@ exec {shutil.which("tmux", path=os.defpath)} "$@"
             self.let_go()
             self.press("F10")
             self.sees(question, *OPTIONS, "atlas is at work")
+        with self.subTest(beside="Alt+5, which answers no task"):
+            self.reads("\\x1b5ok", "M-5", "o", "k")
+            self.sees(question, *OPTIONS, "atlas is at work")
+            self.assertEqual(self.given(), [])
         with self.subTest(beside="a double click"):
             time.sleep(person_page.SEEN_FOR + 0.2)
             self.click(OPTIONS[0], times=2)
             self.sees("atlas is at work", without=(question,))
             self.reads("ok", "o", "k")
+            time.sleep(engine.LET_GO_FOR)
+            self.reads("\\x1b5ok", "M-5", "o", "k")
             self.assertEqual(len(self.given()), 1)
         with self.subTest(beside="the earlier output of the session"):
             self.press(*["Enter"] * 60)

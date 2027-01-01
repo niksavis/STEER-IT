@@ -55,7 +55,7 @@ def of(row: Row) -> Guess | None:
     answer, session = guess.whole(row.session, row.told), row.session
     if answer is None or row.waits:
         return None
-    return Guess(row.key, visible(team.called(row)), session.tool, answer, guess.asked_at(session), cockpit.works_on(row))
+    return Guess(row.key, visible(team.called(row)), session.tool, answer, guess.asked_at(session, row.told), cockpit.works_on(row))
 
 
 def text(answer: Answer, width: int) -> Text:

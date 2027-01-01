@@ -73,7 +73,7 @@ The table is for the newest state of the repository. The keys with `Alt` and a l
 | `f` `F8` | Answer [the questions and tasks that sessions have for you](#tasks-for-you). On the front page, `[f] answer here` opens the question or the task that the red box shows. Without one there and on the selected session, it opens the list, and the bottom line names `f` with the number of tasks. `F8` works from a tab too, so it does not reach the session: in a Codex tab, it does not turn the voice on or off |
 | `Alt+1` to `Alt+4`, `Alt+0` | While [a question stands above a session](#a-question-above-its-session): answer it, or hide it. In the 3 seconds after the question went away, these keys do nothing. At every other time they go to the session. While [the end of the last answer](#a-question-in-the-last-answer) stands there, only `Alt+5` and `Alt+0` belong to STEER-IT |
 | `F7` or the wheel | In a tab: show the earlier output. See [Scroll back and copy](#scroll-back-and-copy) |
-| `n` | Say that the text beside [`may ask`](usage.md#asks-you-and-may-ask) of the selected session is not a question. It goes away. Press it again to bring it back |
+| `n` | Say that the text beside [`may ask`](usage.md#asks-you-and-may-ask) of the selected session is not a question. It goes away, and an older question of the session shows next. When no question of it shows any more, press it again to bring back each one that you took away |
 | `h` | Show or hide idle Codex helpers. A helper that has work or a question stays visible |
 | `w` | The same as `F6` in the list |
 | `d` | Details of each session, and back. `Esc` also goes back |
@@ -172,7 +172,7 @@ Type your answer into the session right below, as always. STEER-IT types nothing
 
 | Key | What it does |
 | --- | --- |
-| `Alt+5` or a click on its name in the last row | Say that this is not a question. It goes away here and on the front page, and the next open question of the session takes its place. `n` on the front page brings it back |
+| `Alt+5` or a click on its name in the last row | Say that this is not a question. It goes away here and on the front page, and the next open question of the session takes its place. When no question of it shows any more, `n` on the front page brings back each one that you took away |
 | `Alt+0` | Hide the text until the next answer of this session, or until you press `Enter` on its page in the cockpit |
 | The wheel on the text | Show the rest of the text: what the answer said before, and what stands below the question |
 
