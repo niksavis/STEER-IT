@@ -37,6 +37,21 @@ class CopilotModel(unittest.TestCase):
         self.events.write_text("".join(json.dumps({"type": kind, "timestamp": AT.isoformat(), "data": data} | dict(*more)) + os.linesep for kind, data, *more in events))
         return copilot._state(self.events)
 
+    def test_a_helper_runs_until_its_end_is_written(self):
+        begins, ends = of_helper(("assistant.turn_start", {})), of_helper(("subagent.completed", {}))
+        says, main_ends = of_helper(("assistant.message", {"content": "half"})), ("assistant.turn_end", {})
+        for runs, events in (
+            (False, (main_ends,)), (True, (begins, main_ends)), (True, (begins, says, main_ends)), (False, (begins, ends, main_ends)), (False, (begins, main_ends, ends)),
+            (True, (begins, of_helper(("assistant.turn_start", {}), "a2"), of_helper(("subagent.failed", {}), "a2"), main_ends)),
+            (False, (begins, ("session.resume", {}), main_ends)),
+        ):
+            with self.subTest(events=events), mock.patch.object(copilot, "_home", return_value=self.events.parent):
+                self.state(*events)
+                place = self.events.parent / "session-state" / "talk"
+                place.mkdir(parents=True, exist_ok=True)
+                (place / "events.jsonl").write_bytes(self.events.read_bytes())
+                self.assertEqual(copilot.helper_runs("talk"), runs)
+
     def test_a_missing_model_says_why_and_what_starts_copilot(self):
         for name, events in {
             "after the turn ended": (ASKED, BEGAN, ENDED, failed()),

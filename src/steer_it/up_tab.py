@@ -34,9 +34,9 @@ class Tabs:
         return self._open(name, wanted, argv, {engine.HOSTED: "1"}, codex.APPROVES_HERE if approves else "", several)
 
     def attach(self, name: str, tool: str, argv: list[str]) -> bool:
-        return self._open(name, key(name, tool, Path.cwd()), argv, {})
+        return self._open(name, key(name, tool, Path.cwd()), argv, {}, began=tool != "claude")
 
-    def show(self, name: str) -> bool:
+    def show(self, name: str, began: bool = False) -> bool:
         if (known := claude.in_background(name)) is None:
             return False
         session, attached, pid = known
@@ -48,9 +48,9 @@ class Tabs:
                 return False
         except host_tab.SeveralTabs:
             return False
-        return self._open(name, f"claude:{attached}", ["claude", "attach", attached], {})
+        return self._open(name, f"claude:{attached}", ["claude", "attach", attached], {}, began=began)
 
-    def _open(self, name: str, wanted: str, argv: list[str], env: dict[str, str], note: str = "", several: bool = False) -> bool:
+    def _open(self, name: str, wanted: str, argv: list[str], env: dict[str, str], note: str = "", several: bool = False, began: bool = True) -> bool:
         with _told(), self.hosting.turn():
             if several:
                 taken = {window.key for window in self.hosting.windows() if not window.ended}
@@ -58,7 +58,7 @@ class Tabs:
             elif self._has(wanted):
                 return False
             handle = self.hosting.open(name, argv, env, wanted, Path.cwd())
-            if by := _proven_session():
+            if began and (by := _proven_session()):
                 with contextlib.suppress(*FAILED):
                     self.hosting.opened_by(handle, by)
             if note:

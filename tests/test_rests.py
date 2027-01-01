@@ -7,8 +7,8 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
-from steer_it import caller, claude, cockpit_log, control, engine, kept_tabs, person_box, processes, restart, rests, role, role_holder, session, up_tab
-from steer_it.session import Group, Session
+from steer_it import caller, claude, cockpit_log, control, copilot, engine, kept_tabs, person_box, processes, restart, rests, role, role_holder, session, up_tab
+from steer_it.session import Group, Kind, Session
 from tests.test_engine import wait_until
 from tests.test_host_start import Started
 
@@ -47,8 +47,10 @@ class Closing(Started):
         self.sessions: list[Session] = []
         self.holds = False
         self.who = ME
+        self.held: list[tuple[str, int]] = []
         for patch in (
             mock.patch.dict(rests.READERS, {tool: lambda tool=tool: [one for one in self.sessions if one.tool == tool] for tool in rests.READERS}),
+            mock.patch.dict(rests.HELD, dict.fromkeys(rests.HELD, lambda: self.held)),
             mock.patch.object(caller, "find", side_effect=lambda: self.who),
             mock.patch.object(claude, "_entries", side_effect=lambda *_: [{"pid": 4242, "sessionId": OWN, "name": "plum"}]),
             mock.patch.object(role_holder, "holds", side_effect=lambda *_: self.holds),
@@ -171,7 +173,7 @@ class Closing(Started):
 
     def test_a_turn_that_begins_between_the_two_looks_keeps_the_tab(self):
         self.tab()
-        looks = iter([Group.IDLE, Group.IDLE, Group.WORKING])
+        looks = iter([Group.IDLE, Group.IDLE, Group.IDLE, Group.WORKING])
         one = self.sessions[0]
         with mock.patch.dict(rests.READERS, {"codex": lambda: [replace(one, group=next(looks))]}):
             self.refused("it works on a turn now")
@@ -212,3 +214,73 @@ class Closing(Started):
         self.who = caller.Caller(person=True)
         self.assertTrue(up_tab.Tabs(self.hosting).start("lime", "copilot", ["/bin/sleep", "600"]))
         self.assertEqual([each.by for each in self.hosting.windows()], [OWN, ""])
+
+    def test_only_the_start_of_a_session_makes_an_opener_and_not_a_look_at_one_that_runs(self):
+        tabs = up_tab.Tabs(self.hosting)
+        with mock.patch.object(claude, "in_background", side_effect=lambda name: (TALK, f"{name}-short", 99)), mock.patch.object(up_tab.host_tab, "of", return_value=None):
+            self.assertTrue(tabs.show("victim"))
+            self.assertTrue(tabs.show("mine", began=True))
+        self.assertTrue(tabs.attach("seen", "claude", ["/bin/sleep", "600"]))
+        self.assertTrue(tabs.attach("resumed", "codex", ["/bin/sleep", "600"]))
+        self.assertEqual({each.name: each.by for each in self.hosting.windows()}, {"victim": "", "mine": OWN, "seen": "", "resumed": OWN})
+
+    def test_a_tab_with_two_conversations_stays_whatever_name_is_given(self):
+        for number, (tool, text) in enumerate((("codex", CODEX), ("copilot", COPILOT))):
+            with self.subTest(tool=tool):
+                name = f"pear-{number}"
+                self.tab(tool, text, name=name)
+                first = self.sessions[-1]
+                self.sessions.append(replace(first, id=OTHER, name="second", group=Group.UNKNOWN))
+                for given in (name, TALK, OTHER, "second"):
+                    said = self.refused("conversation" if given != OTHER and given != "second" else "did not stop", name=given, tool=tool)
+                    self.assertNotIn("its id in place of the name", said)
+                self.sessions[-1] = replace(first, id=OTHER, name="second")
+                self.refused("its tab holds 2 conversations", name="second", tool=tool)
+                self.sessions.pop()
+                self.held = [(TALK, first.pid), (OTHER, first.pid)]
+                self.refused("its tab holds 2 conversations", name=name, tool=tool)
+                self.sessions.clear()
+
+    def test_a_helper_of_codex_that_works_keeps_the_tab_and_one_that_ended_does_not(self):
+        self.tab()
+        first = self.sessions[0]
+        self.held = [(TALK, first.pid), (OTHER, first.pid)]
+        helper = replace(first, id=OTHER, name="helper", pid=None, kind=Kind.STARTED)
+        self.sessions.append(replace(helper, group=Group.UNKNOWN))
+        self.refused("a helper that it started still works")
+        self.sessions[-1] = helper
+        self.assertEqual(self.stop()[0], 0)
+
+    def test_a_helper_of_copilot_that_works_keeps_the_tab(self):
+        self.tab("copilot", COPILOT)
+        with mock.patch.object(copilot, "helper_runs", return_value=True):
+            self.refused("a helper that it started still works", tool="copilot")
+        self.assertEqual(self.stop(tool="copilot")[0], 0)
+
+    def test_the_longest_reason_takes_the_question_back_and_a_held_question_is_named(self):
+        for fails, talk in ((False, TALK), (True, OTHER)):
+            with self.subTest(fails=fails):
+                self.tab(talk=talk)
+                asked = person_box.begin("codex", talk).name
+                task = person_box.add(asked, person_box.Task("answer", "Which colour?", opened_at=person_box.stamp_now()))
+                with mock.patch.object(control, "_end_codex_record") as ended, contextlib.ExitStack() as patches:
+                    if fails:
+                        patches.enter_context(mock.patch.object(person_box, "close", side_effect=session.SourceError(person_box.BUSY)))
+                    code, said = self.stop(reason="x" * control.REASON)
+                self.assertEqual(code, 0, said)
+                ended.assert_called_once()
+                self.assertIn("1 question to the person could not be taken back and stays open" if fails else "1 question to the person that had no answer is taken back", said)
+                self.assertEqual(next(each for each in person_box.tasks(asked) if each.number == task.number).is_open, fails)
+                self.sessions.clear()
+
+    def test_the_way_back_names_a_folder_that_is_there_after_the_close(self):
+        self.tab()
+        tree = self.workspace / "tree"
+        tree.mkdir()
+        with (
+            mock.patch.object(rests, "process_folder", return_value=str(tree)), mock.patch.object(rests, "main_folder", return_value=self.workspace),
+            mock.patch.object(rests.codex, "saved", return_value=True), mock.patch.object(control, "_end_codex_record", side_effect=lambda *_: tree.rmdir()),
+        ):
+            code, said = self.stop()
+        self.assertEqual(code, 0, said)
+        self.assertIn(f"cd {self.workspace} && steer attach {TALK} --tool codex", said)

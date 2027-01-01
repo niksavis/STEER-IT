@@ -9,11 +9,12 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from steer_it import codex, consent, copilot, engine, person_box, processes, tab_question
+from steer_it import codex, consent, copilot, engine, person_box, processes, readers, tab_question
 from steer_it.cells import PIECE
-from steer_it.session import Group, Session, process_folder
+from steer_it.session import Group, Kind, Session, SourceError, process_folder
 
 READERS = {"codex": codex.read, "copilot": copilot.read}
+HELD = {"codex": lambda: list(codex.writers().items()), "copilot": copilot.held}
 SIGNS = {"codex": "›", "copilot": "❯"}
 RULE = re.compile(r"─{20,}")
 STYLE = re.compile(r"\x1b\[([0-9;]*)m")
@@ -24,6 +25,9 @@ FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
 ASKS = "a question of the tool is open in its tab"
 WORKS_OR_WAITS = "it works on a turn now, or it waits for a person: the tool does not say which"
 SEES_NO_TURN = "STEER-IT cannot see if a turn runs in it. A person allows that with: steer activity on"
+
+SEVERAL = "its tab holds {count} conversations, and the close would end each of them"
+HELPER = "a helper that it started still works, or STEER-IT cannot prove that it ended"
 
 
 class Stays(Exception):
@@ -74,6 +78,8 @@ def find(hosting: engine.TmuxEngine, name: str, tool: str, tab: int | None = Non
     if (count := len(placed) + len(silent)) > 1:
         tabs = [str(window.handle).removeprefix("@") for window in (*(window for _, _, window in placed), *silent) if window is not None]
         ways = " or ".join(f"--tab {each}" for each in sorted(set(tabs), key=int)) if len(set(tabs)) == count else "its id in place of the name"
+        if not silent and len(set(tabs)) == 1 and len(tabs) == count:
+            raise Stays(SEVERAL.format(count=count), placed[0][2].by)
         openers = [window.by for window in (*(window for _, _, window in placed), *silent) if window is not None]
         raise Stays(f"{count} open {tool} sessions have this name. Name the one that you mean with {ways}", *openers)
     if not placed:
@@ -117,10 +123,26 @@ def prove(hosting: engine.TmuxEngine, one: Resting, pane: str) -> None:
         raise Stays(WORKS_OR_WAITS if consent.read_sessions() else SEES_NO_TURN)
     if again.session.group is not Group.IDLE:
         raise Stays("it works on a turn now")
+    _alone(one)
     if work := _work(one.pid):
         raise Stays(f"{work} still runs in it")
     if not is_empty(one.session.tool, drawing):
         raise Stays("its input line holds text that is not sent, or STEER-IT cannot read that line")
+
+
+def _alone(one: Resting) -> None:
+    tool = one.session.tool
+    try:
+        held, listed = HELD[tool](), READERS[tool]()
+    except SourceError as error:
+        raise Stays(f"STEER-IT cannot see which conversations run in its tab: {error}") from None
+    there = {talk for talk, pid in held if pid == one.pid} | {session.id for session in listed if session.pid == one.pid}
+    known = {session.id: session for session in listed}
+    others = [known.get(talk) for talk in there - {one.session.id}]
+    if several := sum(other is None or other.kind is not Kind.STARTED for other in others):
+        raise Stays(SEVERAL.format(count=several + 1))
+    if any(other is not None and other.group is not Group.IDLE for other in others) or (tool == "copilot" and copilot.helper_runs(one.session.id)):
+        raise Stays(HELPER)
 
 
 def _plain(line: str) -> str:
@@ -223,10 +245,19 @@ def way_back(one: Resting, place: Path) -> str:
     return f"Open the conversation again: cd {shlex.quote(str(place))} && steer attach {shlex.quote(name)} --tool {tool}"
 
 
-def take_back(tool: str, conversation: str, why: str) -> int:
-    count = 0
+def main_folder(place: Path) -> Path:
+    common = readers.git(place, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return Path(common.strip()).parent if common and common.strip() else place
+
+
+def take_back(tool: str, conversation: str, why: str) -> tuple[int, int]:
+    taken = stay = 0
+    note = person_box.line("--reason", f"the session was closed: {why}"[: person_box.LONGEST])
     for task in person_box.tasks(person_box.of(tool, conversation)):
         if task.is_open and not task.answered:
-            person_box.close(task, person_box.CLOSED, note=person_box.line("--reason", f"the session was closed: {why}"))
-            count += 1
-    return count
+            try:
+                person_box.close(task, person_box.CLOSED, note=note)
+                taken += 1
+            except (SourceError, OSError):
+                stay += 1
+    return taken, stay

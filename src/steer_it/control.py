@@ -439,7 +439,7 @@ def _start_for_an_agent(
         return
     _start(name, tool, sandbox, task, folder, in_cockpit=in_cockpit)
     try:
-        opened = tabs.show(str(name))
+        opened = tabs.show(str(name), began=True)
         if not opened and claude.in_background(str(name)) is None:
             raise SourceError("claude agents does not list it as one background session")
     except SourceError as error:
@@ -549,7 +549,7 @@ def _close_at_rest(name: str, tool: str, who: caller.Caller, why: str, tab: int 
         raise SourceError(f"{name} did not stop: an agent says why it closes a session. Run: steer stop {name} --tool {tool} --reason TEXT", next_step=f"steer stop {name} --tool {tool} --reason TEXT")
     own, by = role_holder.named(who.process, claude._entries())
     chosen = _codex_record(one.pid) if tool == "codex" else None
-    back = rests.way_back(one, place)
+    home = rests.main_folder(place)
     runs = (lifecycle.would_end(chosen) if chosen else []) if tool == "codex" else lifecycle.stop_would_end(tool, name, one.session.id)
     if runs:
         raise _stays(name, tool, rests.Stays(f"it would end {', '.join(runs)}"))
@@ -560,16 +560,16 @@ def _close_at_rest(name: str, tool: str, who: caller.Caller, why: str, tab: int 
         raise _stays(name, tool, error) from None
     with _event_log() as log:
         _write(log, "stop", tool, one.session.id, said={"by": seen.clean(own or by, 64), "by_session": by, "reason": why, "name": name})
-    print(f"Closed {name}. {back}.")
-    if left:
-        print(f"{left}.")
     _show_why(who, f"{tool} {one.window.handle.removeprefix('@')}", why)
-    _tell_kept(tool, one.session.id, place, why)
     room.stopped(holder, name, one.session.id, tool)
     if tool == "codex":
         _end_codex_record(chosen)
     else:
         _end_record(tool, name, one.session.id)
+    print(f"Closed {name}. {rests.way_back(one, place if place.is_dir() else home)}.")
+    if left:
+        print(f"{left}.")
+    _tell_kept(tool, one.session.id, place, why)
 
 
 def _show_why(who: caller.Caller, name: str, why: str) -> None:
@@ -581,8 +581,11 @@ def _show_why(who: caller.Caller, name: str, why: str) -> None:
 def _tell_kept(tool: str, conversation: str, place: Path, why: str) -> None:
     if changed := restart.uncommitted(place):
         print(f"{changed}.")
-    if taken := rests.take_back(tool, conversation, why):
+    taken, stay = rests.take_back(tool, conversation, why)
+    if taken:
         print(f"{taken} {'question' if taken == 1 else 'questions'} to the person that had no answer {'is' if taken == 1 else 'are'} taken back.")
+    if stay:
+        print(f"{stay} {'question' if stay == 1 else 'questions'} to the person could not be taken back and {'stays' if stay == 1 else 'stay'} open.")
 
 
 def _stays(name: str, tool: str, why: Exception) -> OnlyPerson:
