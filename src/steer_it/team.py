@@ -224,7 +224,7 @@ def facts(view: View, row: Row, for_how_long: str) -> list[Part]:
     last = action(row)
     asks = question(row) if row.waits and question(row) != NO_REASON else ""
     text = row.session.text
-    words = "" if text in ("", "input needed", cockpit.BUSY, cockpit.UNSAID, last) or (row.waits and (row.session.open_call or visible(text) in question(row))) else text
+    words = "" if text in ("", "input needed", cockpit.BUSY, cockpit.UNSAID, last) or (row.waits and (cockpit.prompt_of(row) or row.session.open_call or visible(text) in question(row))) else text
     said = {Group.WAITING: "Reason", Group.STOPPED: "Open again"}.get(row.session.group, "Error" if row.session.fault else "Last words")
     title = view.titles.get(task.partition(" ")[0], "")
     goal = str(view.goals.get(row.project) or "")

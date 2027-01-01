@@ -13,8 +13,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import cells, codex, consent, copilot, dialog, engine, entries, herdr, keys, kept_tabs, lifecycle, outer_tmux, privacy, seat, tab_screen, terminal, tracker
-from steer_it.session import DID_NOT_START, NAME, Group, Kind, Session, SourceError, visible
+from steer_it import cells, claude, codex, consent, copilot, engine, entries, herdr, keys, kept_tabs, lifecycle, outer_tmux, privacy, seat, tab_question, tab_screen, terminal, tracker
+from steer_it.session import DID_NOT_START, NAME, Group, Kind, Prompt, Session, SourceError, visible
 
 READ_EVERY = 5.0
 HOSTED_READ_EVERY = 1.0
@@ -37,6 +37,7 @@ HOSTED_WHERE = "a window of STEER-IT"
 GONE_FOR = 60.0
 WIDE, HIGH = 200, 200
 ASKS = "a question or a permission prompt, in its tab"
+NO_WORDS = ("", "permission prompt", "input needed", claude.UNSAID)
 CODEX_ENTRY = "codex:entry:"
 
 
@@ -218,22 +219,34 @@ class Opener:
         found, unlinked = {}, []
         for window in self.windows.values():
             tool = _tool_in(window)
-            if window.ended or tool not in privacy.CODEX_OR_COPILOT_TOOLS or not self._asks(window):
+            if window.ended or tool not in privacy.CODEX_OR_COPILOT_TOOLS or (prompt := self._prompt(window)) is None:
                 continue
             live = [session for session in sessions if session.tool == tool and session.group is not Group.STOPPED]
             here = [session for session in live if window.handle == session.tab or _runs_in(session, window)]
             here = here or [session for session in live if window.key and window.key == started_key(tool, session.name) and names[(tool, session.name)] == 1 and _process(session) is None]
             if len(here) == 1:
-                found[here[0]] = window
+                found[here[0]] = window, prompt
             else:
-                unlinked.append(Session(Group.WAITING, tool, window.name, "", ASKS, None, tab=window.handle, tab_name=window.name, wait_began_unseen=True, name_of_tab_only=True))
-        return [_waiting(session, found[session]) if session in found else session for session in sessions] + unlinked
+                place = _place_of(window)
+                unlinked.append(Session(Group.WAITING, tool, window.name, Path(place).name, ASKS, None, place=place, tab=window.handle, tab_name=window.name, wait_began_unseen=True, name_of_tab_only=True, prompt=prompt))
+        return [_waiting(session, *found[session]) if session in found else session for session in sessions] + unlinked
 
-    def _asks(self, window: engine.Window) -> bool:
+    def with_prompts(self, sessions: list[Session]) -> list[Session]:
+        if self.hosting is None or self.unread:
+            return sessions
+        return [self._with_prompt(session) if session.group is Group.WAITING else session for session in sessions]
+
+    def _with_prompt(self, session: Session) -> Session:
+        window = self._window(session)
+        prompt = self._prompt(window, waits=True) if window and not window.ended else None
+        silent = session.text in NO_WORDS and not (session.open_call or session.question or session.asked)
+        return replace(session, prompt=prompt) if prompt and (prompt.certain or silent) else session
+
+    def _prompt(self, window: engine.Window, waits: bool = False) -> Prompt | None:
         try:
-            return self.hosting is not None and dialog.waits(*self.hosting.look(window.handle))
+            return tab_question.read(*self.hosting.look(window.handle), waits) if self.hosting is not None else None
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
-            return False
+            return None
 
     def shows_text(self) -> bool:
         try:
@@ -746,8 +759,28 @@ def _runs_in(session: Session, window: engine.Window) -> bool:
         return False
 
 
-def _waiting(session: Session, window: engine.Window) -> Session:
-    session = replace(session, tab=window.handle, tab_name=window.name)
+def waiting_in_tabs(sessions: list[Session]) -> list[Session]:
+    try:
+        hosting = engine.TmuxEngine(engine.folder())
+        if not hosting.running():
+            return sessions
+        opener = Opener(hosting)
+        opener._read_windows()
+        return opener.with_waits(sessions)
+    except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
+        return sessions
+
+
+def _place_of(window: engine.Window) -> str:
+    try:
+        return os.readlink(f"/proc/{window.pane_pid}/cwd") if window.pane_pid else ""
+    except OSError:
+        return ""
+
+
+def _waiting(session: Session, window: engine.Window, prompt: Prompt) -> Session:
+    place = session.place or _place_of(window)
+    session = replace(session, tab=window.handle, tab_name=window.name, prompt=prompt, place=place, folder=session.folder or Path(place).name)
     session = copilot.with_tab_names([session])[0] if session.tool == "copilot" else session
     return session if session.group is Group.WAITING else replace(session, group=Group.WAITING, text=ASKS, wait_began_unseen=True)
 

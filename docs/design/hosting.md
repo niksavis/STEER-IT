@@ -212,7 +212,7 @@ Codex writes no event when it asks for a permission. So the cockpit reads the ti
 - The title starts with the words that Codex sets when it needs an action, `[ ! ] Action Required`.
 - The last line on the screen names the Enter key to confirm, continue, submit, select or skip, and a numbered choice is selected above it.
 
-The second case also finds the questions that Codex and Copilot ask before the first message, such as trust in the folder or the review of hooks. The cockpit then links the window to its session by the window id, by the name that STEER-IT gave it, or by the process that runs in it. When no session or more than one fits, the window gets a row of its own. The row says "a question or a permission prompt, in its tab" and never the text of the question.
+The second case also finds the questions that Codex and Copilot ask before the first message, such as trust in the folder or the review of hooks. The cockpit then links the window to its session by the window id, by the name that STEER-IT gave it, or by the process that runs in it. When no session or more than one fits, the window gets a row of its own. The row stands under the project of the folder where the program of the window runs. The front page shows the words of the question and its options, read from the screen of the window at each reading of the list. They stay in memory and go into no file. When a screen of an agent can show the row, or an agent asks with `steer needs`, the row says only that the session asks something.
 
 A window narrower than about 50 columns breaks the last line in two, and the second case then finds nothing.
 

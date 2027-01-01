@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steer_it import brief, claude, codex, copilot, goal, guess, half_way, present, privacy, question, resolver, state
+from steer_it import brief, claude, codex, copilot, goal, guess, half_way, opening, present, privacy, question, resolver, state
 from steer_it.guess import ASKS_YOU, HAS_TASK, MAY_ASK, NOT_CONFIRMED, TASKS, questions, waits, word
 from steer_it.masking import masked_lines
 from steer_it.session import Group, Session, SourceError, is_trial, newest_first, visible
@@ -54,10 +54,19 @@ def run_json() -> int:
 
 def as_json() -> tuple[dict, int]:
     sessions, problems = collect(TOOLS, every=True)
-    shown, notes = privacy.hide(sessions)
+    shown, notes = privacy.hide(_with_waits(sessions))
     known = _with_tasks(context(Path.cwd(), shown))
     rows = [_fields(session, known) for session in newest_first(shown)]
     return {"version": JSON_VERSION, "sessions": rows, "notes": [*notes, *known.missed], "problems": problems}, 1 if len(problems) == len(TOOLS) else 0
+
+
+def _with_waits(sessions: list[Session]) -> list[Session]:
+    before = {(session.tool, session.id): session for session in sessions if session.id}
+    found = []
+    for session in opening.waiting_in_tabs(sessions):
+        known = before.get((session.tool, session.id))
+        found.append(replace(session, tab=known.tab if known else "", tab_name=known.tab_name if known else ""))
+    return found
 
 
 @dataclass(frozen=True)

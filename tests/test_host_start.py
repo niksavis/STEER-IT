@@ -844,6 +844,51 @@ class OwnView(Started):
         self._press("Enter")
         wait_until(lambda: self.hosting.shown() == hosted, "Enter to show the tab with the question")
 
+    def _hooks_question(self, *size: str) -> engine.Handle:
+        (self.workspace / "orchard" / ".git").mkdir()
+        cockpit = self._cockpit_program()
+        self._joined("outer", "outside", *size)
+        self.hosting.open("codex", ["sh", "-c", ASKING, "codex", str(QUESTIONS / "codex-hooks.txt")], {}, "", self.workspace / "orchard")
+        wait_until(lambda: self._shows(cockpit, "codex asks you"), "the waiting row")
+        return cockpit
+
+    def test_the_front_page_shows_the_words_of_a_question_of_codex(self):
+        cockpit = self._hooks_question("-x", "80", "-y", "24")
+        for words in ("Hooks need review", "2 hooks are new or changed.", "Hooks can run outside the sandbox after you trust them."):
+            wait_until(lambda words=words: self._shows(cockpit, words), words)
+        self.assertFalse(self._shows(cockpit, opening.ASKS))
+
+    def test_the_front_page_shows_each_option_of_a_question_of_codex(self):
+        cockpit = self._hooks_question("-x", "80", "-y", "24")
+        for option in (r"1  Review hooks", r"2  Trust all and continue", r"3  Continue without trusting \(hooks won't run\)"):
+            wait_until(lambda option=option: self._matches(cockpit, option), option)
+
+    def test_a_question_of_codex_stands_under_the_project_of_its_tab(self):
+        cockpit = self._hooks_question("-x", "140", "-y", "50")
+        wait_until(lambda: self._shows(cockpit, "codex in orchard"), "the project of the tab")
+        self.assertFalse(self._shows(cockpit, "codex in codex"))
+
+    def _needs(self) -> str:
+        done = subprocess.run([sys.executable, "-B", "-m", "steer_it", "needs", "--json"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=LIMIT, check=False)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        return done.stdout
+
+    def test_needs_names_a_waiting_codex_tab_and_hides_its_words_folder_and_name(self):
+        self._hooks_question("-x", "80", "-y", "24")
+        answer = self._needs()
+        asks = [row for row in json.loads(answer)["sessions"] if row["tool"] == "codex" and row["asks"] == "asks you"]
+        self.assertEqual(len(asks), 1)
+        for hidden in ("Hooks", "hooks", "Trust all", "orchard", self.NAME):
+            self.assertNotIn(hidden, answer)
+
+    def test_no_file_of_steer_it_holds_the_words_of_a_question_of_codex(self):
+        cockpit = self._hooks_question("-x", "80", "-y", "24")
+        wait_until(lambda: self._shows(cockpit, "Hooks need review"), "the words")
+        self._needs()
+        files = [path for path in self.root.rglob("*") if path.is_file() and not path.is_symlink()]
+        self.assertTrue(any(self.state_home in path.parents for path in files))
+        self.assertEqual([path.name for path in files if b"Hooks need review" in path.read_bytes() or b"Trust all" in path.read_bytes()], [])
+
     def test_a_hosted_codex_session_stands_under_its_folder_when_its_text_is_shown(self):
         self.lock.close()
         lock = self.root / ".codex" / "thread-writer-locks" / "lime.lock"

@@ -95,6 +95,13 @@ class Latest:
 
 
 @dataclass(frozen=True)
+class Prompt:
+    words: tuple[str, ...] = field(repr=False)
+    options: tuple[tuple[str, ...], ...] = field(repr=False)
+    certain: bool
+
+
+@dataclass(frozen=True)
 class Session:
     group: Group
     tool: str
@@ -126,6 +133,7 @@ class Session:
     wait_began_unseen: bool = False
     latest: Latest | None = field(default=None, repr=False)
     name_of_tab_only: bool = field(default=False, repr=False)
+    prompt: Prompt | None = field(default=None, repr=False)
 
 
 QUIET_AFTER = 1800

@@ -16,7 +16,7 @@ from steer_it.person_box import Task
 from steer_it.privacy import CODEX_OR_COPILOT_TOOLS
 from steer_it.progress import Progress
 from steer_it.scrolling import Scroll
-from steer_it.session import Group, Kind, Session, in_a_trial, is_trial, lives_elsewhere
+from steer_it.session import Group, Kind, Prompt, Session, in_a_trial, is_trial, lives_elsewhere
 from steer_it.transcript import is_classed
 
 PROMPT_INDENT = 3
@@ -38,6 +38,9 @@ PRESSED = {"Alt+5": NOT_A_QUESTION, "Esc": ESCAPE, "Tab": "\t", "Enter": "\r", "
 TOKEN = re.compile(r"\x1b[\[O][0-9;?<]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
 BOLD, GREY = "1", "38;5;244"
 NO_REASON = "gives no reason"
+NOT_CERTAIN = "STEER-IT could not read the question for certain. The last lines of its tab:"
+NOTHING_THERE = "nothing is shown there"
+LAST_LINES = "last lines of its tab:"
 FRONT, NOT_READ = "front page", "not read"
 GOALS, GOALS_SHORT = "goals and tasks", "goals"
 QUESTIONS_KEY, QUESTIONS = NO_QUESTION = "f", "questions"
@@ -542,8 +545,23 @@ def state_of(row: Row) -> tuple[str, str, str]:
     return STATES[Group.WAITING if row.waits else row.session.group]
 
 
+def prompt_of(row: Row) -> Prompt | None:
+    prompt = row.session.prompt
+    if prompt is None or row.session.group is not Group.WAITING or row.prompts or row.session.open_call:
+        return None
+    told = row.session.tool == "claude" and (row.told.get("question") or row.session.question or row.session.asked)
+    return prompt if prompt.certain or not told else None
+
+
+def words_of(prompt: Prompt) -> str:
+    if not prompt.certain:
+        return f"{LAST_LINES} {' / '.join(prompt.words) or NOTHING_THERE}"
+    options = " · ".join(f"{number} {option[0]}" for number, option in enumerate(prompt.options, 1))
+    return f"{' '.join(prompt.words)} {options}"
+
+
 def tells_itself(row: Row) -> bool:
-    return row.session.group is Group.WAITING and bool(row.prompts or row.session.open_call or row.session.asked or row.session.text not in ("", "input needed", UNSAID))
+    return row.session.group is Group.WAITING and bool(row.prompts or prompt_of(row) or row.session.open_call or row.session.asked or row.session.text not in ("", "input needed", UNSAID))
 
 
 def question(row: Row) -> str:
@@ -556,6 +574,8 @@ def question(row: Row) -> str:
 
 
 def _doing(row: Row) -> str:
+    if prompt := prompt_of(row):
+        return visible(words_of(prompt))
     if row.session.group is Group.WAITING and row.session.open_call and not row.prompts:
         return visible(row.session.open_call)
     if row.session.group is Group.WAITING and row.prompts:

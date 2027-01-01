@@ -24,6 +24,7 @@ MULTIPLEXER_TERMS = ("tmux", "screen")
 OF_THE_ENGINE = ("TMUX", "TMUX_PANE")
 HIDDEN = "Codex and Copilot: text hidden here, shown only outside tmux, screen, zellij and herdr."
 NOT_HERE = "not shown in this terminal"
+WORDS_HIDDEN = "asks something; its words are not shown here"
 HIDDEN_REQUEST = "Claude: the text of requests is hidden here. Run steer needs in a terminal to see it."
 _own_view = False
 
@@ -74,8 +75,8 @@ def _shows_all() -> bool:
 
 def _shown(session: Session, terminal: bool, private: bool) -> Session:
     if session.tool in CODEX_OR_COPILOT_TOOLS and not private:
-        return replace(session, name=session.tab_name, folder="", text="", action="", acted=None, active=None, question="", answer=None, fault="", asked="", id="", place="", pid=None, parent="")
-    return session if terminal else replace(session, asked="")
+        return replace(session, name=session.tab_name, folder="", text=WORDS_HIDDEN if session.prompt else "", prompt=None, action="", acted=None, active=None, question="", answer=None, fault="", asked="", id="", place="", pid=None, parent="")
+    return session if terminal else replace(session, asked="", prompt=None)
 
 
 def in_multiplexer() -> bool:
