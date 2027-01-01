@@ -388,6 +388,29 @@ class Presses(Bringing):
                 self.answers(task)
                 self.waits_for_the_person(task)
 
+    def test_a_session_that_another_terminal_showed_since_gets_no_enter_also_when_that_terminal_is_gone(self):
+        self.room.after_type = lambda: setattr(self, "others", [["claude", "attach", NAME]])
+        task = self.asks()
+        self.answers(task)
+        self.until("another terminal", task)
+        self.room.after_type, self.others = lambda: None, []
+        self.waits_for_the_person(task)
+
+    def test_an_answer_that_the_person_gives_again_in_the_step_before_gets_no_enter(self):
+        task, whole = self.asks(), self.bringer._whole
+
+        def again(*words):
+            one = self.bringer._of(task)
+            if (found := whole(*words)) and one and words[-1] == one.prompt:
+                self.bringer.opens_again(task, person_answer.of(task))
+            return found
+
+        with mock.patch.object(self.bringer, "_whole", again):
+            self.answers(task)
+            self.is_open_again(task)
+            time.sleep(0.3)
+        self.assertEqual((self.room.pressed, self.room.entered), (0, []))
+
     def at_the_last_moment(self, move):
         self.room.before_press = move
         task = self.asks()

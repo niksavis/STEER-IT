@@ -200,6 +200,23 @@ class UnseenTab(test_cockpit_tab.TabOfASession):
         with self.assertRaises(engine.EngineError):
             self.hosting.press_enter(self.pane, opened, *at, "a}")
 
+    def test_no_enter_goes_into_a_tab_that_stood_below_the_cockpit_and_then_got_the_keys(self):
+        ways = {
+            "dock": lambda: self.hosting.dock(self.handle),
+            "question": lambda: self.hosting.stand_above(self.handle, 10, coming=False),
+        }
+        for name, way in ways.items():
+            self.away()
+            self.hosting.dock(self.handle, typing=False)
+            opened = self.hosting.opened(self.pane)
+            self.assertEqual(self.hosting.opened(self.pane), opened)
+            way()
+            wait_until(lambda: self.hosting.place().typing, f"the keys in the tab with {name}, it has {self.hosting.place()}")
+            self.leaves()
+            self.assertFalse(self.hosting.press_enter(self.pane, opened, *self.hosting.drawn(self.pane)[1:]))
+            self.assertEqual(self.taken(), "")
+            self.joins()
+
     def test_a_hook_that_stood_there_before_still_runs_and_each_opening_counts_once(self):
         for event in ("session-window-changed", "client-session-changed"):
             self.hosting.tmux("set-hook", "-g", event, f"set -ag @before ' {event}'")

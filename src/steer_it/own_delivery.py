@@ -440,7 +440,7 @@ class Bringer:
                 one.rested = about.get("statusUpdatedAt") if rests else one.rested
                 until = time.monotonic() + GONE_WITHIN
                 if one.opened and one.stands:
-                    self._presses(one, tab, name)
+                    self._presses(one, steps, tab, name)
             elif place == HIDDEN:
                 until = time.monotonic() + GONE_WITHIN
             elif late:
@@ -460,11 +460,11 @@ class Bringer:
         except engine.EngineError:
             return ""
 
-    def _presses(self, one: Bringing, tab: host_tab.Tab, name: str) -> None:
+    def _presses(self, one: Bringing, steps: Steps, tab: host_tab.Tab, name: str) -> None:
         if self._opened(tab) != one.opened:
             one.opened = ""
             return
-        if self._holds_back(one, tab, name) or (found := self._whole(tab, name, one.prompt)) is None:
+        if self._holds_back(one, tab, name) or (found := self._whole(tab, name, one.prompt)) is None or steps.said():
             return
         opened, one.opened, one.entered = one.opened, "", True
         one.entered = self.hosting.press_enter(tab.pane, opened, *found[1:], one.mark)
@@ -498,7 +498,9 @@ class Bringer:
     def _holds_back(self, one: Bringing, tab: host_tab.Tab, name: str) -> str:
         if why := self._rests(one):
             return why
-        return IN_FRONT if self._is_in_front(tab) else ELSEWHERE if _is_elsewhere(_others(tab.program), name, one) else ""
+        if why := IN_FRONT if self._is_in_front(tab) else ELSEWHERE if _is_elsewhere(_others(tab.program), name, one) else "":
+            one.opened = ""
+        return why
 
     def _is_by_id(self, tab: host_tab.Tab, job: str) -> bool:
         words = host_tab._of_claude(host_tab._words(tab.program))[1:]
