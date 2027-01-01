@@ -66,7 +66,7 @@ class _Hit:
         title = {"title": item.title} if item.title else {}
         missing = {"words_missing": list(self.missing)} if self.missing else {}
         more = {name: value for name, value in item.more.items() if name != passage.kind}
-        writer = {"writer": passage.writer} if passage.writer else {}
+        writer = {"writer": passage.writer} if passage.writer or item.source != COMMITS else {}
         origin = {} if item.source == CODE else {"date": passage.date, **writer}
         return {"source": item.source, "id": item.id, "kind": passage.kind, **origin, **title, **more, **passage.more, "text": passage.text or item.title, **missing}
 

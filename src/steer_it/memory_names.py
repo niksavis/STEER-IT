@@ -3,6 +3,8 @@ import unicodedata
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
+from functools import cached_property
+from itertools import pairwise
 from pathlib import Path
 
 from steer_it import memory_code, memory_door, memory_place
@@ -12,8 +14,9 @@ from steer_it.session import SourceError
 
 LEFT_OUT = "{count} texts, titles or writers that can hold a private name or a mail address. Ask the person for them"
 PARTS = re.compile(r"[\s.]+")
-IN_CODE = re.compile(r"[\w.]+\(?")
-DEFINED = re.compile(r"\b(?:def|class|import|from)\s+([\w.]+)")
+NO_LETTERS = re.compile(r"[\W\d_]+")
+ALONE = re.compile(r"[\W_]+")
+SHORTEST, SHORTEST_ACCOUNT = 3, 4
 
 
 @dataclass
@@ -23,17 +26,16 @@ class Names:
     left_out: Counter[str] = field(default_factory=Counter)
     whole: Known | None = None
 
+    @cached_property
+    def letters(self) -> tuple[str, ...]:
+        return tuple({NO_LETTERS.sub("", name.lower()) for name in self.first.computer | self.first.authors})
+
     def holds(self, text: str) -> bool:
         plain = unicodedata.normalize("NFKC", text)
-        if memory_door._mail(plain):
+        if memory_door._mail(plain) or memory_code.denied_in(plain, self.first):
             return True
-        if not memory_door.own_in(f"{plain}\n{memory_code._apart(plain)}", self.first):
-            return False
-        return memory_door.own_in(_names_of_code(plain), self.first) or memory_door.own_in(plain, self._known())
-
-    def is_named(self, name: str) -> bool:
-        plain = unicodedata.normalize("NFKC", name)
-        return memory_door._mail(plain) or memory_door.own_in(f"{plain}\n{memory_code._apart(plain)}", self.first)
+        letters = NO_LETTERS.sub("", plain.lower())
+        return any(name in letters for name in self.letters) and memory_door.own_in(f"{plain}\n{_apart(memory_code._apart(plain))}", self.first)
 
     def passes(self, text: str) -> bool:
         return not self.holds(text) and (memory_code.passes(text, self.first) or memory_code.passes(text, self._known()))
@@ -52,7 +54,7 @@ class Names:
             return ""
 
         def writer(name: str) -> str:
-            return "" if is_commit else kept(name, lambda name: not self.is_named(name))
+            return "" if is_commit else kept(name)
 
         writers = {name: writer(name) for name in dict.fromkeys(passage.writer for passage in item.passages)}
         passages = [replace(passage, writer=writers[passage.writer], text=text) for passage in item.passages if (text := kept(passage.text)) or not passage.text]
@@ -61,7 +63,7 @@ class Names:
 
     def _known(self) -> Known:
         if self.whole is None:
-            self.whole = _strict(memory_door.known(self.top), self.first) if self.top else self.first
+            self.whole = memory_door.known(self.top) if self.top else self.first
         return self.whole
 
 
@@ -69,7 +71,7 @@ def of(folders: Iterable[Path]) -> Names:
     top, authors, denied = None, set(), []
     for folder in dict.fromkeys(folders):
         try:
-            authors |= memory_door._authors(folder)
+            authors |= _authors(folder)
         except SourceError:
             if any((each / ".git").exists() for each in (folder, *folder.parents)):
                 raise
@@ -83,16 +85,23 @@ def of(folders: Iterable[Path]) -> Names:
     return Names(top, Known(computer=memory_door._computer(), authors=frozenset(authors), denied=tuple(denied)))
 
 
-def _strict(known: Known, first: Known) -> Known:
-    parts = {part.lower() for name in first.authors for part in PARTS.split(name) if part != name}
-    alone = {name.lower() for name in first.authors} - parts
-    return replace(known, words=known.words - alone, authors=first.authors, computer=first.computer, denied=first.denied)
+def _authors(folder: Path) -> set[str]:
+    lines = set(memory_door.git(folder, "log", "--all", "--format=%an%x1f%ae"))
+    lines.add("\x1f".join(" ".join(memory_door.git(folder, "config", "--get", name, empty=True)) for name in ("user.name", "user.email")))
+    found = set()
+    for line in lines:
+        name, _, mail = unicodedata.normalize("NFKC", line).partition("\x1f")
+        if name.endswith("[bot]") or memory_door.MACHINES.issuperset(ALONE.split(name.lower())):
+            continue
+        account = mail.partition("@")[0].rpartition("+")[2]
+        if len(account) >= SHORTEST_ACCOUNT and account.lower() not in memory_door.MACHINES:
+            found.add(account)
+        found |= {name, mail, PARTS.sub("", name), *PARTS.split(name)}
+    return {name for name in found if len(name) >= SHORTEST and name.lower() not in memory_door.COMMON_USERS}
 
 
-def _names_of_code(text: str) -> str:
-    words = [word.strip("._") for word in IN_CODE.findall(text)]
-    found = [word.rstrip("(") for word in words if word.endswith("(") or memory_code._apart(word) != word]
-    return "\n".join(memory_code._apart(word) for word in [*found, *DEFINED.findall(text)])
+def _apart(text: str) -> str:
+    return "".join(f" {after}" if before.islower() and after.isupper() or before.isalnum() and after.isalnum() and before.isdigit() != after.isdigit() else after for before, after in pairwise(f" {text}"))
 
 
 def _empty(passage: Passage, writers: dict[str, str]) -> Passage:

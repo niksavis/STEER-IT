@@ -79,7 +79,7 @@ class _Checked:
         return self.judged[text]
 
     def is_hidden(self, name: str) -> bool:
-        return self.names.is_named(name) if self.names else memory_code.denied_in(name, self.first)
+        return self.names.holds(name) if self.names else memory_code.denied_in(name, self.first)
 
     def _known(self) -> Known:
         self.whole = self.whole or memory_door.known(self.top)
@@ -114,7 +114,7 @@ def _about(project: Project, opened: Opened, thing: str, closed: bool) -> _Answe
     links, checked, history = Links(opened, project.top), _Checked(project.top, closed), _History(project.top)
     shown = _Shown(opened, checked)
     places, is_file = _wanted(links, thing)
-    found = shown.of(places)
+    found = shown.of(places, is_file)
     others = []
     if _different(found) > 1 and _different(code := [place for place in found if not is_test(place.path)]) == 1:
         found, others = code, [place for place in found if place not in code]
@@ -140,10 +140,10 @@ class _Shown:
     checked: _Checked
     left_out: int = 0
 
-    def of(self, places: Iterable[Place]) -> list[Place]:
+    def of(self, places: Iterable[Place], is_file: bool = False) -> list[Place]:
         places = list(places)
         old = self.opened.old({place.content for place in places})
-        kept = [place for place in places if place.content not in old and not self.checked.is_hidden(f"{place.path}\n{place.name}")]
+        kept = [place for place in places if place.content not in old and not self.checked.is_hidden(place.path if is_file else f"{place.path}\n{place.name}")]
         self.left_out += len(places) - len(kept)
         return kept
 

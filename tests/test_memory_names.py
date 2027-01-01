@@ -5,7 +5,7 @@ import os
 import subprocess
 from unittest import mock
 
-from steer_it import facts, memory, memory_door, memory_sources
+from steer_it import facts, memory, memory_names, memory_sources
 from steer_it.memory_index import CODE
 from steer_it.memory_sources import COMMITS, NOTES, RECORDS
 from steer_it.session import SourceError
@@ -86,7 +86,7 @@ class Names(Store):
         answer = self.asked("pear", "tree")
         self.no_name()
         [record] = [hit for hit in answer["hits"] if hit["source"] == RECORDS]
-        self.assertEqual((record["text"], "writer" in record, "title" in record), ("the pear tree is dry", False, False))
+        self.assertEqual((record["text"], record["writer"], "title" in record), ("the pear tree is dry", "", False))
         self.assertEqual([hit["text"] for hit in answer["hits"] if hit["source"] == NOTES], ["the pear tree is old"])
         self.assertTrue(answer["left_out"][RECORDS].startswith("4 texts"), answer["left_out"])
 
@@ -107,7 +107,7 @@ class Names(Store):
 
     def test_without_the_list_of_authors_there_is_no_answer(self):
         self.with_a_record()
-        with mock.patch.object(memory_door, "_authors", side_effect=SourceError("Git broke")):
+        with mock.patch.object(memory_names, "_authors", side_effect=SourceError("Git broke")):
             self.asked("pear", code=1)
         self.assertEqual(self.text, "steer: Git broke\n")
 
@@ -119,19 +119,39 @@ class Names(Store):
         os.chdir(plain)
         self.assertEqual([hit["text"] for hit in self.asked("pear")["hits"]], ["the pear tree is old"])
 
-    def texts_by(self, name):
+    def hits_by(self, author, *texts):
+        self.git("-C", str(self.top), "commit", "-q", "--allow-empty", "--author", author, "-m", "a tree")
+        for text in texts:
+            self.run_it(facts.add, "made-up", text, True)
+        return sorted(hit["text"] for hit in self.asked("wet")["hits"])
+
+    def test_a_name_is_found_in_every_form_of_a_path_and_a_function(self):
         (self.top / "words.md").write_text("the plumrow is a row")
         self.git("-C", str(self.top), "add", ".")
-        self.git("-C", str(self.top), "commit", "-q", "--allow-empty", "--author", f"{name} <m@orchard.se>", "-m", "plumrow")
-        for text in ("the plumrow is wet", "the Plumrow is wet", "it is in plumrow_wet.md"):
-            self.run_it(facts.add, "made-up", text, True)
-        return [hit["text"] for hit in self.asked("wet")["hits"]]
+        texts = [f"it is wet in {name}" for name in ("docs/plumrow-list.md", "plumrow/tree.py", "map(plumrow, trees)", "plumrow2.py", "plumrow_list", "PlumrowList", "solveigplumrow.py", "the plumrow", "PLUMROW")]
+        self.assertEqual(self.hits_by("Solveig Plumrow <m@orchard.se>", *texts, "it is wet in the plum row"), ["it is wet in the plum row"])
 
-    def test_a_word_of_the_project_that_is_only_a_part_of_a_name_hides_no_text(self):
-        self.assertEqual(self.texts_by("Maren Plumrow"), ["the plumrow is wet"])
+    def test_an_author_with_the_mail_address_of_a_machine_is_still_an_author(self):
+        for number, author in enumerate(("Solveig Plumrow <github@orchard.se>", "Osgar Fernhill <noreply@orchard.se>", "Runa Actions <r@orchard.se>")):
+            first = author.split()[0]
+            with self.subTest(author):
+                self.assertEqual(self.hits_by(author, f"{first} is wet {number}", f"bed {number} is wet"), [f"bed {each} is wet" for each in range(number + 1)])
 
-    def test_a_whole_name_hides_each_text(self):
-        self.assertEqual(self.texts_by("plumrow"), [])
+    def test_a_machine_is_no_author(self):
+        self.assertEqual(self.hits_by("dependabot[bot] <1+dependabot[bot]@users.noreply.github.com>", "the list of dependabot is wet"), ["the list of dependabot is wet"])
+
+    def test_letters_with_an_accent_count_in_both_forms(self):
+        whole, apart = "\u00c5sa \u00d6berg", "A\u030asa O\u0308berg"
+        self.with_a_record()
+        for author, text in ((apart, whole), (whole, apart), (apart, "\u00c5saTree"), (whole, "trees/\u00f6berg-list.md")):
+            with self.subTest(author=author, text=text), mock.patch.dict(RECORD, {"fields": {"title": f"wet {text}"}, "writer": text, "comments": []}):
+                self.assertEqual(self.hits_by(f"{author} <m@orchard.se>"), [])
+
+    def test_a_record_without_a_writer_looks_the_same_for_claude_code(self):
+        self.with_a_record()
+        with mock.patch.dict(RECORD, {"writer": "", "comments": []}):
+            [record] = [hit for hit in self.asked("orchard-a1", tool="CLAUDECODE")["hits"] if hit["source"] == RECORDS]
+        self.assertEqual(record["writer"], "")
 
 
 class LateAuthor(Linked):
@@ -155,6 +175,22 @@ class LateAuthor(Linked):
                         answer = self.code(*words)
                         self.assertNotRegex(json.dumps(answer["hits"]).lower(), "solveig|plumrow")
                         self.assertIn(CODE, answer["left_out"])
+
+    def test_a_name_in_a_line_of_another_file_stays_out(self):
+        self.write("far.md", "See docs/solveig-notes.md for the acorn list.\n")
+        self.write("far.py", "def acorns(solveig, trees):\n    return map(solveig, trees)\n")
+        self.commit("feat: two far files")
+        self.about("climb")
+        with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "1"}):
+            self.assertEqual(self.code("acorn")["hits"], [])
+
+    def test_a_file_is_found_when_only_its_first_function_has_the_name(self):
+        self.write("first.py", "def solveig_pick():\n    return 1\n\n\ndef cut_grass():\n    return 2\n")
+        self.commit("feat: a first file")
+        self.about("climb")
+        with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "1"}):
+            self.assertEqual([one["name"] for one in self.about("first.py")["defines"]], ["cut_grass"])
+            self.assertNotIn("solveig", self.text)
 
     def test_every_other_tool_still_gets_them(self):
         self.assertEqual([hit["id"] for hit in self.code("plumrow")["hits"]], ["late.py:8-9", "late.py:12-13"])

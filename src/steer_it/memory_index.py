@@ -155,7 +155,7 @@ def _without_denied(project: Project, hits: list[Found]) -> list[Found]:
 
 def _without_names(project: Project, hits: list[Found]) -> list[Found]:
     names = memory_names.of([project.top]) if hits else None
-    return [hit for hit in hits if names and not names.is_named(f"{hit.path}\n{hit.name}") and not names.holds(hit.plain)]
+    return [hit for hit in hits if names and not names.holds(f"{hit.path}\n{hit.name}\n{hit.plain}")]
 
 
 def _found(opened: Opened, wanted: list[str]) -> tuple[list[Found], int]:
