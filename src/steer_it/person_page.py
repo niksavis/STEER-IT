@@ -60,6 +60,8 @@ LOOKS = "This session reads your answer when it waits for it or looks for it. It
 CLOSED_CLAUDE = "This session does not run now. When you open it again, it hears your answer by itself only with the message hooks of STEER-IT."
 CLOSED = "This session does not run now. When you open it again with steer attach, its first message says that an answer waits."
 UNSEEN = "STEER-IT does not see which session in its list asked this. That session reads your answer when it looks for it."
+DONE_WAY = "Done closes this task for you at once, and STEER-IT types nothing into the session. Own words go to the session as your own message."
+IS_DONE = "The task is closed for you, and you need to do nothing more. [u] opens it again until the session read it."
 OWN_WAY = "STEER-IT sends this answer to the session as your own message, when the session rests and its input line is empty. When STEER-IT cannot prove that this is safe, the text stays in the input line, and this page tells you that you send it there."
 TAKEN_BACK = "Your answer is taken back. The task is open again"
 NO_TAB = "STEER-IT cannot prove which tab it is, so it opens none. Copy the text above into the session"
@@ -384,7 +386,7 @@ class Tasks:
 
     def _gives(self, task: Task, how: str, option: int | None, text: str) -> str:
         session = self._sessions.get(task.key)
-        can = self.brings is not None and session is not None and self.brings.can(session) and _id(task) not in self.brings.removed
+        can = how != DONE and self.brings is not None and session is not None and self.brings.can(session) and _id(task) not in self.brings.removed
         if can and self.brings.give(task, how, option, text, session):
             return ""
         person_give.give(task, how, option, text)
@@ -724,7 +726,7 @@ class Tasks:
             lines += [Line(""), *team.wrapped(why, width, 6, NEEDS_YOU)]
         if self.typing or _id(task) in self.drafts:
             return [*lines, Line(""), *self._written(self.drafts[_id(task)], width)], end
-        way = OWN_WAY if self.brings and asker.row and self.brings.can(asker.row.session) and _id(task) not in self.brings.removed else _way(asker)
+        way = (DONE_WAY if task.kind == DO else OWN_WAY) if self.brings and asker.row and self.brings.can(asker.row.session) and _id(task) not in self.brings.removed else _way(asker)
         return [*lines, Line(""), *team.wrapped(way, width, 4, GREY)], end
 
     def _answered(self, task: Task, answer: Answer, asker: Asker, width: int) -> list[Line]:
@@ -741,7 +743,12 @@ class Tasks:
             return [*said, *team.wrapped(NOT_PROVEN.format(at=f"{at.astimezone():%H:%M}" if at else "a time that it did not note"), width, 6, NEEDS_YOU)]
         if person_answer.is_read(task):
             return [*said, *team.wrapped(f"The session has {self._heard(task).replace('read', 'read it at', 1)}.", width, 2)]
-        return [*said, *team.wrapped("Not read yet. [u] takes it back.", width, 2), *team.wrapped(_way(asker), width, 3, GREY), Line(""), *team.wrapped(TO_COPY, width, 2), *team.wrapped(_to_copy(task, answer), width, MOST_LINES, BOLD)]
+        way = _way(asker)
+        stands = team.wrapped(IS_DONE, width, 4) if answer.how == DONE else team.wrapped("Not read yet. [u] takes it back.", width, 2)
+        said += [*stands, *team.wrapped(way, width, 3, GREY)]
+        if answer.how == DONE and way == HAS_HOOK:
+            return said
+        return [*said, Line(""), *team.wrapped(TO_COPY, width, 2), *team.wrapped(_to_copy(task, answer), width, MOST_LINES, BOLD)]
 
     def _written(self, field: Field, width: int) -> list[Line]:
         lines = [Line(f"{field.name}:" if self.typing else f"{field.name}, not sent. [c] goes on", BOLD)]

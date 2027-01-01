@@ -235,6 +235,8 @@ def _close(asks: Asker, number: int, note: str) -> tuple[str, list[Task]]:
     task = _own(asks, number)
     if task.closed:
         raise SourceError(f"task {number} is closed already")
+    if done := person_answer.close_done(task, why):
+        return f"task {number} closed. The person marked it as done", [done]
     return f"task {number} closed", [person_box.close(task, CLOSED, note=why)]
 
 

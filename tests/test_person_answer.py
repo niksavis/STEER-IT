@@ -131,6 +131,21 @@ class Read(Answers):
                 self.assertEqual([(one["closed"]["how"], one["closed"]["answer"], one["closed"]["text"]) for one in found], [("answered", how, said.strip())])
                 self.assertEqual(self.task(asked.number).how, "answered")
 
+    def test_a_session_closes_its_task_that_the_person_marked_as_done_and_no_other_answer(self):
+        for number, (task, how, said, closes) in enumerate(((Task(DO, "B"), DONE, "", True), (Task(DO, "C"), WORDS, "it fails", False), (Task(DO, "D"), REMOVED, "", False), (Task(ANSWER, "A?"), WORDS, "plum", False)), 1):
+            with self.subTest(task.text):
+                person_box.add(FIG, task)
+                person_give.give(self.task(number), how, text=said)
+                self.assertIn("Read the answer first", self.ask("--close", str(number), "--note", "said in the chat", code=1))
+                self.later()
+                told = self.ask("--close", str(number), "--note", "said in the chat", code=0 if closes else 1)
+                self.assertIn("The person marked it as done" if closes else "Read the answer first", told)
+                closed = dict(self.task(number).closed)
+                self.assertEqual({name: closed.get(name) for name in ("how", "answer", "note")}, {"how": person_box.CLOSED, "answer": DONE, "note": "said in the chat"} if closes else {"how": None, "answer": None, "note": None})
+                self.assertEqual(person_answer.is_read(self.task(number)), closes)
+        self.assertIn("closed already", self.ask("--close", "1", "--note", "again", code=1))
+        self.assertNotIn("task 1 ", self.ask("--list"))
+
     def test_a_print_that_fails_leaves_the_answer_unread(self):
         person_give.give(person_box.add(FIG, ASKED), CHOSEN, 2)
         self.later()

@@ -115,8 +115,21 @@ def reading(name: str) -> Iterator[list[Task]]:
         found = [told(task, answer) for task, answer in unread(name) if answer.is_ready()]
         yield found
         for task in found:
-            person_box.write(person_box.root() / name / READ / task.file, {"v": seen.FORMAT, "at": person_box.stamp_now(), **({} if name.startswith(OWN_TOOL) else {SURE: False})}, once=True)
-            person_box.save(replace(task, closed=tuple((field, value[:LONGEST]) for field, value in task.closed)))
+            _shut(task, name.startswith(OWN_TOOL) or dict(task.closed)["answer"] == DONE)
+
+
+def close_done(task: Task, note: str) -> Task | None:
+    with person_box.hold(task.key):
+        answer = of(task)
+        if answer is None or answer.how != DONE or not answer.is_ready() or is_read(task):
+            return None
+        said = dict(told(task, answer).closed) | {"how": person_box.CLOSED, "note": note}
+        return _shut(replace(task, closed=tuple(said.items())), True)
+
+
+def _shut(task: Task, is_sure: bool) -> Task:
+    person_box.write(person_box.root() / task.key / READ / task.file, {"v": seen.FORMAT, "at": person_box.stamp_now(), **({} if is_sure else {SURE: False})}, once=True)
+    return person_box.save(replace(task, closed=tuple((field, value[:LONGEST]) for field, value in task.closed)))
 
 
 def wait(name: str) -> bool:

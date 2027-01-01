@@ -171,7 +171,7 @@ class TakesAnswers(Page):
                 said = self.press(*keys)
                 self.assertEqual(self.given(key), [given])
                 self.assertRegex(said, rf"SENT \d\d:\d\d: {shown.replace('[', '.').replace(']', '.')}")
-                self.assertIn("Not read yet. [u] takes it back.", said)
+                self.assertIn("The task is closed for you" if given[0] == DONE else "Not read yet. [u] takes it back.", said)
 
     def test_a_pasted_text_with_a_line_end_waits_for_enter(self):
         self.one(PLUM, FOLDER)
@@ -624,6 +624,14 @@ class NotProven(Page):
         [task] = person_box.tasks(key)
         return task
 
+    def test_done_stays_away_also_when_the_session_that_read_it_has_no_proof(self):
+        person_give.give(self.add(FERN, SIGN_IN), DONE)
+        self.now += timedelta(seconds=person_answer.CAN_TAKE_BACK)
+        with person_answer.reading(FERN) as answers:
+            self.assertEqual(len(answers), 1)
+        self.assertNotIn("FOR YOU", self.text())
+        self.assertEqual(self.page.for_you, ())
+
     def test_an_answer_that_a_session_without_a_proof_read_stays_for_the_person_with_two_keys(self):
         for key, name in ((FERN, "fern"), (CLOSED, "Copilot (closed)")):
             with self.subTest(key), tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"XDG_STATE_HOME": home}):
@@ -958,6 +966,38 @@ class OwnPrompt(Page):
                 self.assertIn(words, " ".join(said.lower().split()))
                 for gone in ("take it back", "has read it", "read it at"):
                     self.assertNotIn(gone, said)
+
+    def test_done_leaves_the_tasks_for_the_person_with_one_press_and_nothing_is_typed(self):
+        self.press("1", ESCAPE, ESCAPE)
+        brought = list(self.brings.brought)
+        task = self.add(PLUM, SIGN_IN)
+        self.opens()
+        self.page.chosen = (PLUM, task.number)
+        before = self.told() + self.press(ENTER)
+        self.assertIn("STEER-IT types nothing", " ".join(before.replace("│", " ").split()))
+        self.press(ENTER)
+        self.assertEqual((self.brings.brought, [one for one, _ in person_answer.unread(PLUM)]), (brought, [replace(task, answered=True)]))
+        self.assertNotIn(task.number, [one.number for one in self.page.for_you])
+        said = self.told()
+        self.assertIn("The task is closed for you, and you need to do nothing more", said)
+        self.assertNotIn("Waits", said)
+        self.press("u")
+        self.assertIn(task.number, [one.number for one in self.page.asked])
+        self.press(ENTER)
+        self.later()
+        self.assertIn("Answer: done.", self.ask_list(PLUM))
+        self.assertNotIn(task.number, [one.number for one in self.page.for_you])
+
+    def ask_list(self, key):
+        self.box = key
+        return self.ask("--list")
+
+    def test_own_words_to_a_thing_to_do_still_go_as_a_message_of_the_person(self):
+        task = self.add(PLUM, SIGN_IN)
+        self.opens()
+        self.page.chosen = (PLUM, task.number)
+        self.press(ENTER, "c", *"it fails", ENTER)
+        self.assertEqual([(one.task.number, one.answer.how) for one in self.brings.brought], [(task.number, WORDS)])
 
     def test_the_answer_comes_back_with_u_also_while_it_waits(self):
         self.answers()
