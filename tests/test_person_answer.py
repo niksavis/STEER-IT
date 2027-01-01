@@ -7,7 +7,7 @@ import sys
 from datetime import timedelta
 from unittest import mock
 
-from steer_it import cli, codex, copilot, goal_yes, person_answer, person_box, person_give, question, seen
+from steer_it import cli, codex, copilot, goal_yes, own_prompt, person_answer, person_box, person_give, question, seen
 from steer_it.person_answer import CHOSEN, DONE, REMOVED, WORDS
 from steer_it.person_box import ANSWER, CLOSED, DECIDE, DO, Task
 from steer_it.session import SourceError
@@ -130,6 +130,23 @@ class Read(Answers):
                 found = json.loads(self.ask("--list", "--json"))["tasks"]
                 self.assertEqual([(one["closed"]["how"], one["closed"]["answer"], one["closed"]["text"]) for one in found], [("answered", how, said.strip())])
                 self.assertEqual(self.task(asked.number).how, "answered")
+
+    def test_the_json_says_how_to_confirm_an_answer_and_which_signs_are_the_same_answer(self):
+        signs = "\u2801\u2802\u2803\u2804"
+        for name, task, how, beside in (
+            ("of another tool", ASKED, CHOSEN, "steer ask --close {number} --note"), ("written before", ASKED, CHOSEN, signs), ("done", Task(DO, "B"), DONE, ""), ("open", Task(DO, "C"), "", ""),
+        ):
+            with self.subTest(name), mock.patch.object(person_answer, "OWN_TOOL", "codex-" if name == "of another tool" else person_answer.OWN_TOOL):
+                asked = person_box.add(FIG, task)
+                if how:
+                    answer = person_give.give(asked, how, 2 if how == CHOSEN else None, own=(1, 1) if name == "written before" else None)
+                    self.later()
+                if name == "written before":
+                    person_give.begin_own(asked, answer, signs, own_prompt.of(asked, answer, signs))
+                    person_give.leaves(asked, answer)
+                [found] = [one for one in json.loads(self.ask("--list", "--json"))["tasks"] if one["number"] == asked.number]
+                self.assertIn(beside.format(number=asked.number), found["beside"])
+                self.assertEqual(bool(found["beside"]), bool(beside))
 
     def test_a_session_closes_its_task_that_the_person_marked_as_done_and_no_other_answer(self):
         for number, (task, how, said, closes) in enumerate(((Task(DO, "B"), DONE, "", True), (Task(DO, "C"), WORDS, "it fails", False), (Task(DO, "D"), REMOVED, "", False), (Task(ANSWER, "A?"), WORDS, "plum", False)), 1):

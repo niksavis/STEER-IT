@@ -176,9 +176,11 @@ class InTheWall(Workspace):
                     person_give.give(task, person_answer.CHOSEN, 1)
                 self.assertNotEqual(self.inside(one, f"rm {given}/{task.file}")[0], 0)
                 code, said = self.inside(one, f"{ASK} --wait")
-                self.assertEqual((code, said), (0, "The person answered your task 1 in STEER-IT. Task: Which tree? Answer: option 1, fig\n"))
+                self.assertEqual((code, said), (0, "The person answered your task 1 in STEER-IT. Task: Which tree? Answer: option 1, fig When you have it, run steer ask --close 1 --note TEXT, so that STEER-IT knows it.\n"))
                 self.assertEqual(self.ask(one, "--list"), [])
-                self.assertTrue(person_answer.is_read(task))
+                self.assertEqual((person_answer.is_read(task), person_answer.is_confirmed(task)), (True, False))
+                self.ask(one, "--close 1 --note 'I have it'")
+                self.assertTrue(person_answer.is_confirmed(task))
 
     def test_a_session_that_is_opened_again_finds_its_tasks(self) -> None:
         one = self.begin()

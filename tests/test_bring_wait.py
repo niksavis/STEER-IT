@@ -783,6 +783,23 @@ class Answered(Waits):
         self.screens, self.tab = [CLEAR], TAB
         self.assertTrue(self.notices())
 
+    def test_an_own_text_that_stands_in_the_line_holds_no_notice_of_an_answer_back(self) -> None:
+        answer, prompt = self.sent()
+        person_give.leaves(self.task, answer)
+        self.now += 10
+
+        def drawn(line: str) -> host_tab.Screen:
+            return host_tab.Screen("\n".join(("● Done.", "", "─" * 40 + " W1 ─", f"❯ {line}", "─" * 44, "  ? for shortcuts")), host_tab.HOLDS)
+
+        for name, line, wakes in (
+            ("a text of the person", "hel", False), ("words behind it", f"{prompt} no", False), ("words before it", f"no {prompt}", False),
+            ("the mark of another", "\u2805\u2806\u2807\u2808", False), ("a word of it changed", prompt.replace("option 2", "option 1"), False), ("a part of it", prompt[:30], True), ("the whole text", prompt, True),
+        ):
+            with self.subTest(name):
+                bring_wait._change(OWNER, lambda _: bring.Kept())
+                self.screens = [drawn(line)]
+                self.assertEqual(self.notices(lives=8), wakes)
+
     def test_a_background_session_without_a_tab_is_woken_only_when_no_view_is_open_and_no_question_waits(self) -> None:
         self.answers()
         self.now, self.tab = self.now + 10, None

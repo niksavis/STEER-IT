@@ -680,7 +680,7 @@ class StaysSafe(Bringing):
         time.sleep(0.5)
         self.assertEqual((room.entered, room.line), ([], left))
 
-    def test_a_tab_that_shows_another_session_stops_the_typing_and_the_page_names_it(self):
+    def test_a_tab_that_shows_another_session_stops_the_typing_and_the_answer_goes_by_the_list(self):
         room = self.room
 
         def moves():
@@ -906,6 +906,92 @@ class StaysSafe(Bringing):
                 one = task.key, task.number
                 self.assertEqual((self.bringer.words[one], self.room.pieces), ("plum, please", []))
                 self.assertIn("It went nowhere", self.bringer.returned[one])
+
+    def test_an_answer_without_a_proof_opens_again_when_its_session_ended_and_stays_away(self):
+        self.enterContext(mock.patch.object(own_delivery, "COMES_BACK_WITHIN", 0.3))
+        living, idle = mock.patch.object(own_delivery, "_lives", return_value=True), {FIG: self.session}
+        ended = {FIG: replace(self.session, group=Group.STOPPED)}
+        for name, how, text, comes in (("written and not proven", CHOSEN, "", True), ("on the list", WORDS, "plum, please", True), ("read", CHOSEN, "", False), ("removed", REMOVED, "", False), ("the session ended before it", CHOSEN, "", False)):
+            with self.subTest(name):
+                self.afresh()
+                self.room.sends = lambda: None
+                task = self.asks(Task("do", f"Look at {name}") if how != CHOSEN else DELETE)
+                if name == "written and not proven":
+                    self.answers(task, how)
+                    self.goes_by_list(task)
+                else:
+                    person_give.give(task, how, 1 if how == CHOSEN else None, text, ran=name != "the session ended before it")
+                    self.later()
+                if name == "read":
+                    self.ask("--list")
+                given = [(task, person_answer.of(task))]
+                with living:
+                    for sessions in (idle, {}):
+                        began = time.monotonic()
+                        while time.monotonic() - began < 0.5:
+                            self.assertFalse(self.bringer.take_in(given, sessions))
+                            time.sleep(0.03)
+                with mock.patch.object(own_delivery, "_lives", return_value=False):
+                    began = time.monotonic()
+                    while time.monotonic() - began < 0.8 and not self.bringer.take_in(given, ended):
+                        time.sleep(0.03)
+                self.assertEqual((self.task(task.number).is_open, person_answer.of(task) is None), (comes, comes))
+                if comes:
+                    one = task.key, task.number
+                    self.assertIn("no proof" if how == CHOSEN else "It went nowhere", self.bringer.returned[one])
+                    self.assertEqual(self.bringer.words.get(one), text or None)
+
+    def test_a_short_reason_does_not_end_an_answer_that_the_next_cockpit_took_over(self):
+        self.room.viewed = True
+        task = self.asks()
+        self.answers(task)
+        self.stands(task)
+        later = self.next_cockpit()
+        with mock.patch.object(own_delivery.Bringer, "_rests", return_value=own_delivery.SAME_NAME):
+            later.take_in([(task, person_answer.of(task))], {FIG: self.session})
+            self.until(own_delivery.SAME_NAME, task)
+            time.sleep(0.2)
+            self.assertEqual(person_answer.step(task)[0], person_answer.OWN_SENDS)
+        self.room.viewed = False
+        self.is_sent(task)
+        self.assertEqual(len(self.room.entered), 1)
+
+    def test_a_reason_that_stays_gives_an_answer_that_was_taken_over_to_the_list(self):
+        self.enterContext(mock.patch.object(own_delivery, "STUCK_FOR", 0.2))
+        self.enterContext(mock.patch.object(own_delivery, "SHOWS_WITHIN", 0.2))
+        for why in (own_delivery.SAME_NAME, own_delivery.ENDED):
+            with self.subTest(why):
+                self.afresh()
+                self.room.viewed = True
+                task = self.asks()
+                self.answers(task)
+                self.stands(task)
+                later = self.next_cockpit()
+                with mock.patch.object(own_delivery.Bringer, "_rests", return_value=why):
+                    later.take_in([(task, person_answer.of(task))], {FIG: self.session})
+                    self.goes_by_list(task)
+                self.assertEqual(self.room.entered, [])
+
+    def test_an_own_text_that_stayed_in_the_line_sends_the_next_answer_to_the_list_and_a_text_of_the_person_holds_it(self):
+        self.enterContext(mock.patch.object(own_delivery, "STUCK_FOR", 0.2))
+        for name, more, why in (("its own text", "", own_delivery.OWN_TEXT), ("the person wrote behind it", " and mine", "its input line")):
+            with self.subTest(name):
+                self.afresh()
+                self.room.sends = lambda: None
+                first = self.asks()
+                self.answers(first)
+                self.goes_by_list(first)
+                self.ask("--list")
+                self.room.line += more
+                line, pieces = self.room.line, len(self.room.pieces)
+                task = self.asks(Task("answer", "Which name?"))
+                self.answers(task, WORDS, None, "plum")
+                self.until(why, task)
+                time.sleep(0.5)
+                self.assertEqual([answer.text for _, answer in person_answer.unread(FIG)], [] if more else ["plum"])
+                self.assertEqual((self.room.line, len(self.room.pieces), self.room.pressed), (line, pieces, 1))
+                self.bringer.forget(task)
+                self.ask("--list")
 
     def test_an_answer_that_is_stuck_also_goes_by_the_list_and_only_one_way_wins(self):
         self.enterContext(mock.patch.object(own_delivery, "STUCK_FOR", 0.2))
