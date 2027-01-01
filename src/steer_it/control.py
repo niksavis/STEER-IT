@@ -26,7 +26,12 @@ OPENS = "opens in a tab of STEER-IT."
 HAS_A_TAB = "has a tab of STEER-IT already."
 FIRST_MESSAGES = "first-messages"
 FIRST_MESSAGE_KEPT = 3600
-NEEDS_A_TAB = "{tool} needs a tab of STEER-IT or a terminal, and none is open here."
+NEEDS_A_TAB = "{tool} did not start: a session that an agent starts opens in a tab of STEER-IT. {why}"
+OPENS_THE_COCKPIT = "CLAUDECODE"
+NO_STEER_IT = "STEER-IT does not run with its tabs."
+OPEN_STEER_IT = "The Orchestrator can open it with: steer cockpit open. Then run the same command again."
+HERE_FOR_A_PERSON = "--here is for a person. While STEER-IT runs with its tabs, a session that an agent starts opens there. Run the same command without --here"
+WHERE, IN_A_TAB = "where", "steer-it-tab"
 ASK_THE_PERSON = "Ask the person to run in a terminal: {command}"
 TAKEN = "Nothing was started. Give the new session another name"
 LOOK_FIRST = "Look first if STEER-IT shows a new tab for it. Only when it does not, go on."
@@ -66,7 +71,9 @@ def start(
             role.check(tool, str(task["role"]), name, task.get("agent"), in_cockpit=in_cockpit)
         elif task.get("agent"):
             role.check_agent(str(task["agent"]), in_cockpit=in_cockpit)
-        if tabs is None and (hosted or (tool in NEED_WINDOW and (here or not herdr.inside()))):
+        by_agent = tabs is None and not hosted and not needs_herdr and _by_an_agent()
+        own_tabs = _tabs_for_an_agent(name, tool, sandbox, task, folder, here, unsaved) if by_agent else None
+        if tabs is None and own_tabs is None and (hosted or (tool in NEED_WINDOW and (here or not herdr.inside()))):
             json_answer.opens_here()
     except SourceError as error:
         _end_kept(kept)
@@ -74,10 +81,12 @@ def start(
     try:
         if tabs is not None:
             return _refusable(_start_in_own_tab, tabs, str(name), tool, sandbox, task)
+        if own_tabs is not None:
+            return _refusable(_start_for_an_agent, own_tabs, name, tool, sandbox, task, folder, in_cockpit=in_cockpit, unsaved=unsaved)
         if herdr.inside() and not here and not hosted:
             if needs_herdr:
                 return _refusable(_start_in_tab, name, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began)
-            return _refusable(_start_in_herdr, name, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began, unsaved=unsaved)
+            return _refusable(_start_in_herdr, name, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began)
         own = None if given is None and tool == "codex" else name
         return _refusable(_start_hosted if hosted else _start, own, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began)
     finally:
@@ -362,19 +371,11 @@ def _start_hosted(
 
 def _start_in_herdr(
     name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None,
-    *, in_cockpit: bool = False, began: Callable[[], None] | None = None, unsaved: bool = False,
+    *, in_cockpit: bool = False, began: Callable[[], None] | None = None,
 ) -> None:
-    ask = _ask_the_person(name, tool, sandbox, task, folder, unsaved)
-    instead = ask if _agent_without_a_terminal() else HERE_INSTEAD
     try:
-        _start_in_tab(name, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began, instead=instead)
+        _start_in_tab(name, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began, instead=HERE_INSTEAD)
     except herdr.Closed:
-        if any(variable in os.environ for variable in tracker.AGENTS) and (tabs := up_tab.of_steer_it(without_herdr=True)[0]) is not None:
-            _start_in_own_tab(tabs, name or tool, tool, sandbox, task, folder, instead=instead)
-            json_answer.found(name, None)
-            return
-        if _agent_without_a_terminal():
-            raise SourceError(f"{NEEDS_A_TAB.format(tool=tool)} {ask}") from None
         json_answer.opens_here()
         _start(None if tool == "codex" else name, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began)
 
@@ -406,8 +407,46 @@ def _start_in_tab(
     print(" ".join([f"{name or tool} opens in a new Herdr tab.", *(["It saves the choices when the session begins."] if began else []), *_hints(tool, given)]))
 
 
-def _agent_without_a_terminal() -> bool:
-    return any(variable in os.environ for variable in tracker.AGENTS) and not (sys.stdin.isatty() and sys.stdout.isatty())
+def _by_an_agent() -> bool:
+    given = [variable for variable in tracker.AGENTS if variable in os.environ]
+    return bool(given) and (given != [OPENS_THE_COCKPIT] or not _typed_by_a_person())
+
+
+def _typed_by_a_person() -> bool:
+    return sys.stdin is not None and sys.stdin.isatty() and not any(map(seen.vendor, lifecycle.ancestors(os.getpid())))
+
+
+def _tabs_for_an_agent(
+    name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None, here: bool, unsaved: bool,
+) -> up_tab.Tabs | None:
+    tabs, why = up_tab.of_steer_it(without_herdr=True, others_say=up_tab.OTHERS_OF_AN_AGENT)
+    if tabs is not None and here:
+        raise WrongUse(HERE_FOR_A_PERSON)
+    if tabs is None and tool in NEED_WINDOW:
+        ask = _ask_the_person(name, tool, sandbox, task, folder, unsaved)
+        raise SourceError(f"{NEEDS_A_TAB.format(tool=tool, why=why or f'{NO_STEER_IT} {OPEN_STEER_IT}')} {ask}", next_step=OnlyPerson.next_step if why else "steer cockpit open")
+    return tabs
+
+
+def _start_for_an_agent(
+    tabs: up_tab.Tabs, name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None,
+    *, in_cockpit: bool = False, unsaved: bool = False,
+) -> None:
+    if tool in NEED_WINDOW:
+        _start_in_own_tab(tabs, name or tool, tool, sandbox, task, folder, instead=_ask_the_person(name, tool, sandbox, task, folder, unsaved))
+        json_answer.found(name, None)
+        json_answer.also(WHERE, IN_A_TAB)
+        return
+    _start(name, tool, sandbox, task, folder, in_cockpit=in_cockpit)
+    try:
+        opened = tabs.show(str(name))
+        if not opened and claude.in_background(str(name)) is None:
+            raise SourceError("claude agents does not list it as one background session")
+    except SourceError as error:
+        print(f"steer: {name} runs, but its tab of STEER-IT did not open: {str(error).rstrip('.')}. Open it: steer attach {shlex.quote(str(name))}", file=sys.stderr)
+        return
+    json_answer.also(WHERE, IN_A_TAB)
+    print(f"{name} {OPENS if opened else HAS_A_TAB}")
 
 
 def _ask_the_person(name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None, unsaved: bool) -> str:
@@ -535,17 +574,10 @@ def _codex_record(process: int | None) -> str | None:
     if process is None:
         return None
     try:
-        with lifecycle.book() as book:
-            records = [book.read(path.stem) for path in sorted(lifecycle.folder().glob("codex-p*.json"))]
+        return lifecycle.of_codex(process)
     except (SourceError, OSError) as error:
         print(f"steer: the record of this Codex session could not be read: {error}", file=sys.stderr)
         return None
-    open_by_pid = {record["pid"]: record for record in records if record and record["state"] != "ended"}
-    for pid in [process, *lifecycle.ancestors(process)]:
-        record = open_by_pid.get(pid)
-        if record is not None:
-            return record["session"] if lifecycle.started_by(pid, record.get("booked")) else None
-    return None
 
 
 def _end_codex_record(session: str | None) -> None:

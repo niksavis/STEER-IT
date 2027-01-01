@@ -6,16 +6,17 @@ import shlex
 import sys
 from unittest import mock
 
-from steer_it import codex, control, copilot, engine, herdr, json_answer, opening, tracker, up, up_tab, wall
+from steer_it import claude, codex, control, copilot, engine, entries, herdr, json_answer, lifecycle, opening, seen, tracker, up, up_tab, wall
+from steer_it.session import Group, Kind, Session
 from tests.test_engine import wait_until
-from tests.test_host_start import Started
+from tests.test_host_start import BACKGROUND_ID, Started
 
 OPEN_TAB = herdr.open_tab
 CLOSED = json.dumps({"id": "cli:tab:create", "error": {"code": "server_not_running", "message": "no herdr server is running"}}, separators=(",", ":"))
 MADE = json.dumps({"result": {"tab": {"tab_id": "w1:t2"}, "root_pane": {"pane_id": "w1:p2"}}})
 
 
-class ClosedHerdr(Started):
+class Closed(Started):
     def setUp(self):
         super().setUp()
         self.log = self.root / "opened"
@@ -52,6 +53,8 @@ class ClosedHerdr(Started):
     def _command(self, *words: str) -> str:
         return f"Ask the person to run in a terminal: cd {shlex.quote(os.getcwd())} && {shlex.join(words)}"
 
+
+class ClosedHerdr(Closed):
     def test_claude_starts_without_a_tab_and_no_herdr_tab_is_named(self):
         said = self._start("plum", "claude")
         self.assertNotIn("Herdr", said)
@@ -190,9 +193,8 @@ class ClosedHerdr(Started):
         self.assertEqual(self.here, ["steer_it.codex"] * 2)
         self.assertEqual([call.args[0] for call in codex.start.call_args_list], [None, None])
 
-    def test_an_open_herdr_gets_its_tab_as_before(self):
+    def test_an_open_herdr_gets_the_tab_of_a_person_as_before(self):
         self.hosting.start(["/bin/sleep", "600"])
-        os.environ["CLAUDECODE"] = "1"
         self._herdr(MADE, 0)
         self.assertIn("fig opens in a new Herdr tab.", self._start("fig", "copilot"))
         self._start("plum", "claude")
@@ -207,7 +209,8 @@ class ClosedHerdr(Started):
         self.assertIn("no space for a tab. To open it in this window, run the same command again with --here", self._start("fig", "copilot", 1))
         os.environ["CLAUDECODE"] = "1"
         said = self._start("fig", "copilot", 1)
-        self.assertTrue(said.endswith(f"no space for a tab. {self._command('steer', 'start', 'fig', '--tool', 'copilot')}\n"), said)
+        self.assertIn("STEER-IT does not run with its tabs.", said)
+        self.assertTrue(said.endswith(f"{self._command('steer', 'start', 'fig', '--tool', 'copilot')}\n"), said)
         self.assertEqual(self.here, [])
 
     def test_the_first_message_leaves_no_copy(self):
@@ -216,3 +219,171 @@ class ClosedHerdr(Started):
         self._start(None, "codex", prompt=str(message))
         self.assertEqual(self.here, ["steer_it.codex"])
         self.assertEqual(list((self.state_home / "steer-it" / control.FIRST_MESSAGES).glob("*")), [])
+
+
+class ByAnAgent(Closed):
+    def setUp(self):
+        super().setUp()
+        os.environ["CLAUDECODE"] = "1"
+
+    def _json(self, name: str | None, tool: str, code: int = 0, **more: object) -> dict:
+        with contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(io.StringIO()), mock.patch.object(sys, "stdin", io.StringIO()):
+            self.assertEqual(json_answer.give("start", lambda: control.start(name, tool, None, **more)), code, said.getvalue())
+        return json.loads(said.getvalue())
+
+    def _keys(self) -> list[str]:
+        return [window.key for window in self.hosting.windows() if window.key]
+
+    def _in_a_terminal(self, below: str | None = "claude"):
+        terminal = mock.Mock(wraps=io.StringIO(), isatty=mock.Mock(return_value=True))
+        stack = contextlib.ExitStack()
+        stack.enter_context(contextlib.redirect_stdout(terminal))
+        stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+        stack.enter_context(mock.patch.object(sys, "stdin", mock.Mock(isatty=mock.Mock(return_value=True))))
+        stack.enter_context(mock.patch.object(seen, "vendor", side_effect=lambda pid: below if pid == os.getppid() else None))
+        return stack
+
+    def test_each_tool_opens_in_a_tab_of_steer_it_inside_and_outside_herdr_and_leaves_the_page_that_shows(self):
+        self.hosting.start(["/bin/sleep", "600"])
+        self._herdr(MADE, 0)
+        shown = self.hosting.shown()
+        for place in ("an open Herdr", "no Herdr"):
+            if place == "no Herdr":
+                herdr.inside.return_value = False
+            for name, tool, key in (("fig", "copilot", "copilot:name:fig"), (None, "codex", opening.codex_key(self.workspace)), ("plum", "claude", f"claude:{BACKGROUND_ID}")):
+                with self.subTest(place, tool=tool), self._in_a_terminal():
+                    self.assertEqual(control.start(name, tool, None), 0)
+                    self.assertEqual(self._keys(), [key])
+                    self.assertEqual(self.hosting.shown(), shown)
+                    for window in self.hosting.windows():
+                        self.hosting.close(window.handle)
+            (self.root / "agents.json").write_text("[]")
+        self.assertEqual(self.here, [])
+        self.assertFalse((self.root / "herdr-calls").exists())
+
+    def test_the_json_answer_says_that_the_session_stands_in_a_tab_of_steer_it(self):
+        self.hosting.start(["/bin/sleep", "600"])
+        for name, tool in (("fig", "copilot"), (None, "codex"), ("plum", "claude")):
+            with self.subTest(tool):
+                answer = self._json(name, tool)
+                self.assertEqual((answer["done"], answer["name"], answer["where"]), (True, name, "steer-it-tab"))
+        self.assertEqual(len(self._keys()), 3)
+
+    def test_claude_starts_in_the_background_without_steer_it_and_the_answer_names_no_tab(self):
+        self.assertNotIn("where", self._json("plum", "claude"))
+        self.assertEqual(claude.names(), {"plum"})
+        self.assertFalse(self.hosting.running())
+
+    def test_codex_and_copilot_without_steer_it_start_nothing_also_in_a_terminal_and_in_an_open_herdr(self):
+        self._herdr(MADE, 0)
+        for name, tool in (("fig", "copilot"), (None, "codex")):
+            with self.subTest(tool):
+                with self._in_a_terminal():
+                    self.assertEqual(control.start(name, tool, None), 1)
+                answer = self._json(name, tool, 1)
+                self.assertEqual((answer["done"], answer["refused"], answer["next"]), (False, "not-possible", "steer cockpit open"))
+                self.assertIn("STEER-IT does not run with its tabs.", " ".join(answer["errors"]))
+        self.assertEqual(self.here, [])
+        self.assertFalse((self.root / "herdr-calls").exists())
+        self.assertFalse(self.hosting.running())
+
+    def test_other_folders_than_steer_it_start_no_codex_and_no_copilot_and_claude_in_the_background(self):
+        self.hosting.start(["/bin/sleep", "600"])
+        os.environ["COPILOT_HOME"] = str(self.root / "other")
+        for name, tool in (("fig", "copilot"), (None, "codex")):
+            with self.subTest(tool):
+                answer = self._json(name, tool, 1)
+                self.assertEqual(answer["next"], "only a person")
+                self.assertIn("The running STEER-IT has another value of COPILOT_HOME than this session", " ".join(answer["errors"]))
+                self.assertNotIn("steer up", " ".join(answer["errors"]))
+        self.assertNotIn("where", self._json("plum", "claude"))
+        self.assertEqual((self.here, self._keys(), claude.names()), ([], [], {"plum"}))
+
+    def test_here_is_refused_for_an_agent_while_steer_it_runs(self):
+        self.hosting.start(["/bin/sleep", "600"])
+        for name, tool in (("fig", "copilot"), (None, "codex"), ("plum", "claude")):
+            with self.subTest(tool):
+                answer = self._json(name, tool, 1, here=True)
+                self.assertEqual(answer["refused"], "wrong-use")
+                self.assertIn("--here is for a person", " ".join(answer["errors"]))
+        self.assertEqual((self.here, self._keys(), claude.names()), ([], [], set()))
+
+    def test_claude_whose_tab_does_not_open_runs_and_the_text_says_how_to_open_it(self):
+        self.hosting.start(["/bin/sleep", "600"])
+        with mock.patch.object(engine.TmuxEngine, "open", side_effect=engine.EngineError("tmux new-window failed: no space")):
+            said = self._start("plum", "claude")
+        self.assertIn("plum runs, but its tab of STEER-IT did not open", said)
+        self.assertIn("Open it: steer attach plum", said)
+        self.assertNotIn("Nothing was started", said)
+        self.assertEqual(claude.names(), {"plum"})
+
+    def test_a_person_who_types_the_start_keeps_the_window(self):
+        self.hosting.start(["/bin/sleep", "600"])
+        del os.environ["CLAUDECODE"]
+        herdr.inside.return_value = False
+        with self._in_a_terminal():
+            for name, tool in (("fig", "copilot"), (None, "codex"), ("plum", "claude")):
+                self.assertEqual(control.start(name, tool, None), 0)
+        self.assertEqual((self.here, self._keys(), claude.names()), (["steer_it.copilot", "steer_it.codex"], [], {"plum"}))
+
+    def test_a_person_in_a_tab_of_a_steer_it_that_an_agent_opened_keeps_the_window(self):
+        self.hosting.start(["/bin/sleep", "600"])
+        self.assertTrue(opening.of_an_agent(self.hosting))
+        herdr.inside.return_value = False
+        with self._in_a_terminal(below=None):
+            for more in ({}, {"here": True}):
+                for name, tool in (("fig", "copilot"), (None, "codex")):
+                    with self.subTest(tool, **more):
+                        self.assertEqual(control.start(name, tool, None, **more), 0)
+            self.assertEqual(control.start("plum", "claude", None), 0)
+        self.assertEqual((self.here, self._keys(), claude.names()), (["steer_it.copilot", "steer_it.codex"] * 2, [], {"plum"}))
+
+    def test_codex_and_copilot_count_as_agents_when_the_tool_above_cannot_be_seen(self):
+        del os.environ["CLAUDECODE"]
+        self.hosting.start(["/bin/sleep", "600"])
+        for variable, tool, name in (("CODEX_THREAD_ID", "copilot", "fig"), ("COPILOT_AGENT_SESSION_ID", "codex", None)):
+            with self.subTest(variable), mock.patch.dict(os.environ, {variable: "t-1"}), self._in_a_terminal(below=None):
+                self.assertEqual(control.start(name, tool, None, here=True), 1)
+                self.assertEqual(control.start(name, tool, None), 0)
+        self.assertEqual((self.here, len(self._keys())), ([], 2))
+
+    def test_an_agent_with_a_closed_input_starts_as_an_agent(self):
+        with mock.patch.object(sys, "stdin", None), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(control.start("plum", "claude", None), 0)
+            self.assertEqual(control.start("fig", "copilot", None), 1)
+        self.assertIn("STEER-IT does not run with its tabs.", said.getvalue())
+        self.assertEqual((claude.names(), self.here), ({"plum"}, []))
+
+    def test_a_person_with_the_variable_of_an_agent_gets_the_herdr_tab_as_before_and_no_full_access(self):
+        self._herdr(MADE, 0)
+        with self._in_a_terminal(below=None):
+            self.assertEqual(control.start("fig", "copilot", None), 0)
+            self.assertEqual(control.start("fig", "copilot", control.FULL_ACCESS), 1)
+        self.assertEqual((self.root / "herdr-calls").read_text().count("tab create"), 1)
+        self.assertEqual(self.here, [])
+
+
+class ItsWindow(Closed):
+    def _row(self, tool: str, conversation: str, pid: int | None) -> Session:
+        return Session(Group.IDLE, tool, "pear", "work", "", None, id=conversation, kind=Kind.WINDOW, pid=pid)
+
+    def test_a_session_that_steer_it_started_says_that_it_runs_in_the_window_of_the_command(self):
+        pid = self.stand_in.pid
+        with lifecycle.book() as book:
+            book.create(f"codex-p{pid}", pid=pid)
+        entries.enter(*entries.add("fig", tool="copilot", folder=str(self.workspace), start={"home": str(self.root)}, conversation="c-1"))
+        for row in (self._row("codex", "t-1", pid), self._row("copilot", "c-1", None)):
+            with self.subTest(row.tool):
+                said = opening.Opener(self.hosting).open(row, mock.Mock())
+                self.assertIn("It runs in the window where steer start", said.why)
+                self.assertNotIn("did not open", said.why)
+
+    def test_a_session_that_steer_it_did_not_start_keeps_its_text(self):
+        for row in (self._row("codex", "t-1", self.stand_in.pid), self._row("codex", "t-2", None), self._row("copilot", "c-2", None), self._row("claude", "s-1", self.stand_in.pid)):
+            with self.subTest(row.tool, conversation=row.id):
+                self.assertEqual(opening.why_not(row), opening.WHY_NOT[Kind.WINDOW])
+
+    def test_an_entry_that_cannot_be_read_keeps_the_text(self):
+        with mock.patch.object(entries, "every", side_effect=OSError("gone")), mock.patch.object(lifecycle, "book", side_effect=OSError("gone")):
+            for row in (self._row("codex", "t-1", self.stand_in.pid), self._row("copilot", "c-1", None)):
+                self.assertEqual(opening.why_not(row), opening.WHY_NOT[Kind.WINDOW])

@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
-from steer_it import bring, codex, control, copilot, role, role_holder, session, up, workspace
+from steer_it import bring, codex, control, copilot, role, role_holder, session, tracker, up, workspace
 from steer_it.session import SourceError
 from tests.test_repository import git, put
 
@@ -40,6 +40,8 @@ class Vendors(unittest.TestCase):
         ):
             patch.start()
             self.addCleanup(patch.stop)
+        for variable in tracker.AGENTS:
+            os.environ.pop(variable, None)
 
     def claude_session(self, name: str, folder: object, about: dict | None = None, **state) -> None:
         entry = {"pid": 5000 + len(self.entries), "sessionId": f"id-{name}", "name": name, "cwd": str(folder), "status": "idle", **state}

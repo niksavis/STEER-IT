@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import aside, boxes, caller, control, copilot, copilot_list, entries, mail, mail_command
+from steer_it import aside, boxes, caller, control, copilot, copilot_list, entries, mail, mail_command, tracker
 from steer_it.session import SourceError
 
 SOURCE = Path(__file__).resolve().parents[1] / "src"
@@ -31,7 +31,7 @@ class Listed(unittest.TestCase):
         place = tempfile.TemporaryDirectory(prefix="steer-it-listed-")
         self.addCleanup(place.cleanup)
         self.home = Path(place.name)
-        kept = {key: value for key, value in os.environ.items() if not key.startswith(("HERDR", "GIT_", "XDG_", "COPILOT", "STEER"))}
+        kept = {key: value for key, value in os.environ.items() if key not in tracker.AGENTS and not key.startswith(("HERDR", "GIT_", "XDG_", "COPILOT", "STEER"))}
         environment = kept | {"HOME": place.name, "XDG_STATE_HOME": f"{place.name}/state", "COPILOT_HOME": f"{place.name}/copilot", "PYTHONPATH": str(SOURCE)}
         there = mock.patch.dict(os.environ, environment, clear=True)
         there.start()
