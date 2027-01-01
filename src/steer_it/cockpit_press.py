@@ -160,7 +160,7 @@ def public(view: cockpit.View) -> cockpit.View:
 
 def _public(row: cockpit.Row) -> cockpit.Row:
     told = {**row.told, "question": A_TASK} if row.told.get("open") and row.told.get("question") else row.told
-    session = replace(row.session, asked="", open_call="")
+    session = replace(row.session, asked="", open_call="", prompt=None)
     if session.group is Group.WAITING:
         session = replace(session, action="", latest=None)
     held = [prompt for prompt in row.prompts if prompt.get("answer")]

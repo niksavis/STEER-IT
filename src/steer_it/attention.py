@@ -9,7 +9,7 @@ from steer_it.front_task import Focus
 from steer_it.guess import ASKS_YOU, MAY_ASK
 from steer_it.needs import visible
 from steer_it.phrases import folded
-from steer_it.session import Group, not_opened, shorter
+from steer_it.session import Group, Prompt, not_opened, shorter
 from steer_it.stage import LIST, TYPE, Stage, number, span
 
 NEXT = "w"
@@ -37,7 +37,7 @@ def _around(stage: Stage) -> int:
 
 
 def focus(stage: Stage) -> Focus | None:
-    return front_task.focus(stage.view) if stage.mode == LIST and not stage.view.covered else None
+    return front_task.front(stage.view) if stage.mode == LIST and not stage.view.covered else None
 
 
 def _wide(stage: Stage) -> int:
@@ -187,16 +187,17 @@ def write(canvas: Canvas, line: int, at: int, pieces: Pieces) -> None:
 
 def whose(found: Focus, stage: Stage) -> Pieces:
     row, task = found.row, found.task
-    lasted = stage.lasted(row) if row is not None and row.waits else None if (at := task.at()) is None else max(stage.now - at, 0.0)
-    does = ASKS_YOU if task.asks else HAS_A_TASK
-    name = f"{number(row)}  {team.called(row)}" if row is not None else found.given.name
+    at = None if isinstance(task, Prompt) else task.at()
+    lasted = stage.lasted(row) if row is not None and row.waits else None if at is None else max(stage.now - at, 0.0)
+    does = ASKS_YOU if isinstance(task, Prompt) or task.asks else HAS_A_TASK
+    name = f"{number(row)}  {team.called(row)}" if row is not None else found.given.name if found.given else ""
     return [(name, strong(NEED)), (does if lasted is None else f"{does} {_long(lasted)}", strong(WHITE)), *([(found.one_of, strong(WHITE))] if found.one_of else []), *([(place_of(row), SOFT)] if row is not None else [])]
 
 
 def task_ways(found: Focus, stage: Stage, unnamed: list[Row], whole: bool = True) -> list[str]:
     waiting, chosen = stage.waiting, stage.chosen
     aimed = chosen if chosen is not None and any(row.key == chosen.key for row in waiting) else found.row
-    parts = [f"[{front_task.KEY}] {front_task.HERE}", *_also(unnamed)]
+    parts = [*([] if found.prompt else [f"[{front_task.KEY}] {front_task.HERE}"]), *_also(unnamed)]
     parts += [f"[{NEXT}] next"] if len(waiting) > 1 else []
     parts += [] if whole else [FULL_TEXT]
     if aimed is None:
@@ -207,7 +208,7 @@ def task_ways(found: Focus, stage: Stage, unnamed: list[Row], whole: bool = True
         return [*parts, "[y] its approval page"] if any(prompt.get("answer") for prompt in aimed.prompts) else parts
     if way.failed:
         return [*parts, "[Enter] see why", "[x] close its tab"]
-    return [*parts, f"[Enter] open {number(aimed)}" if way.hosted else "[Enter] go to its window"]
+    return [*parts, f"[Enter] open {number(aimed)}{' to answer' if found.prompt else ''}" if way.hosted else "[Enter] go to its window"]
 
 
 def _also(rows: list[Row]) -> list[str]:

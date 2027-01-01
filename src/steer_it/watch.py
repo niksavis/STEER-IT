@@ -234,6 +234,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 others = opener.link_codex(others)
                 failed = opener.failed_starts(sessions + others)
                 others = opener.with_waits(others)
+                sessions = opener.with_prompts(sessions)
             keys = cockpit.identities(sessions + others)
             shows = opener.shows_text()
             if privacy.own_view() and not shows:
