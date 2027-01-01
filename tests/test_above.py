@@ -330,6 +330,21 @@ class Stands(Tabs):
             self.assertEqual(self._engine(*bar).strip(), "You answered {pid}(id) 100%")
             wait_until(lambda: "Alt+H: cockpit" in self._engine(*bar), "the note to go away")
 
+    def test_a_note_keeps_its_whole_time_also_right_after_another_note(self):
+        self.hosting.show(self.tabs["atlas"])
+        bar = ("display-message", "-p", "-t", self.tabs["atlas"], "#{T:status-right}")
+        for name, first in (("of the cockpit", lambda: self.hosting.tell("You answered atlas")), ("of a key", lambda: self._press("F7"))):
+            with self.subTest(before=name), mock.patch.object(engine, "TOLD_FOR", 2 if name == "of the cockpit" else engine.TOLD_FOR):
+                begun = time.monotonic()
+                first()
+                wait_until(lambda: "Alt+H: cockpit" not in self._engine(*bar), "the first note")
+                time.sleep(engine.TOLD_FOR - 0.5)
+                self.hosting.tell("Close the form first")
+                time.sleep(1)
+                self.assertGreater(time.monotonic() - begun, engine.TOLD_FOR)
+                self.assertEqual(self._engine(*bar).strip(), "Close the form first")
+                wait_until(lambda: "Alt+H: cockpit" in self._engine(*bar), "the note to go away")
+
     def test_f8_right_after_an_answer_stays_in_the_cockpit_when_the_question_goes_away(self):
         self.asks()
         self.hosting.show(self.tabs["atlas"])
