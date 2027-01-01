@@ -13,8 +13,6 @@ from steer_it.memory_sources import COMMITS, Item, Passage
 from steer_it.session import SourceError
 
 LEFT_OUT = "{count} texts, titles or writers that can hold a private name or a mail address. Ask the person for them"
-PARTS = re.compile(r"[\s.]+")
-INSIDE = re.compile(r"\W+")
 NO_LETTERS = re.compile(r"[\W\d_]+")
 ALONE = re.compile(r"[\W_]+")
 SHORTEST, SHORTEST_ACCOUNT = 3, 4
@@ -28,15 +26,16 @@ class Names:
     whole: Known | None = None
 
     @cached_property
-    def letters(self) -> tuple[str, ...]:
-        return tuple({NO_LETTERS.sub("", name.lower()) for name in self.first.computer | self.first.authors})
+    def forms(self) -> tuple[tuple[str, re.Pattern[str]], ...]:
+        return tuple((NO_LETTERS.sub("", name.lower()), _form(name)) for name in self.first.computer | self.first.authors if ALONE.sub("", name))
 
     def holds(self, text: str) -> bool:
         plain = unicodedata.normalize("NFKC", text)
         if memory_door._mail(plain) or memory_code.denied_in(plain, self.first):
             return True
         letters = NO_LETTERS.sub("", plain.lower())
-        return any(name in letters for name in self.letters) and memory_door.own_in(f"{plain}\n{_apart(memory_code._apart(plain))}", self.first)
+        found = (match.span(1) for name, form in self.forms if name in letters for match in form.finditer(plain))
+        return any(_ends(plain, start) and _ends(plain, end) for start, end in found)
 
     def passes(self, text: str) -> bool:
         return not self.holds(text) and (memory_code.passes(text, self.first) or memory_code.passes(text, self._known()))
@@ -95,16 +94,24 @@ def _authors(folder: Path) -> set[str]:
         if name.endswith("[bot]") or memory_door.MACHINES.issuperset(ALONE.split(name.lower())):
             continue
         account = mail.partition("@")[0].rpartition("+")[2]
-        if len(account) >= SHORTEST_ACCOUNT and account.lower() not in memory_door.MACHINES:
-            found.add(account)
-        parts = PARTS.split(name)
-        found |= {name, mail, "".join(parts), INSIDE.sub("", name), *parts, *(INSIDE.sub("", part) for part in parts)}
-        found.update(*(INSIDE.split(part) for part in parts if part[:1].isupper()))
-    return {name for name in found if len(name) >= SHORTEST and name.lower() not in memory_door.COMMON_USERS}
+        found |= {part for part in (account, *ALONE.split(account)) if len(part) >= SHORTEST_ACCOUNT and part.lower() not in memory_door.MACHINES}
+        found |= {name, mail, *ALONE.split(name), *(ALONE.sub("", part) for part in (name, *name.split()))}
+    return {name for name in found if len(ALONE.sub("", name)) >= SHORTEST and name.lower() not in memory_door.COMMON_USERS}
 
 
-def _apart(text: str) -> str:
-    return "".join(f" {after}" if before.islower() and after.isupper() or before.isalnum() and after.isalnum() and before.isdigit() != after.isdigit() else after for before, after in pairwise(f" {text}"))
+def _form(name: str) -> re.Pattern[str]:
+    cuts = [0, *(at for at in range(1, len(name)) if _ends(name, at)), len(name)]
+    parts = [re.escape(part) for start, end in pairwise(cuts) if (part := ALONE.sub("", name[start:end]))]
+    return re.compile(rf"(?=({r'[\W_]?'.join(parts)}))", re.IGNORECASE)
+
+
+def _ends(text: str, at: int) -> bool:
+    before, after, beyond = text[at - 1 : at], text[at : at + 1], text[at + 1 : at + 2]
+    if not (before.isalnum() and after.isalnum()) or before.isdigit() != after.isdigit():
+        return True
+    if before.isdigit():
+        return False
+    return before.lower() == before.upper() or after.lower() == after.upper() or after.isupper() and (before.islower() or beyond.islower())
 
 
 def _empty(passage: Passage, writers: dict[str, str]) -> Passage:

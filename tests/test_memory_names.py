@@ -131,9 +131,23 @@ class Names(Store):
         texts = [f"it is wet in {name}" for name in ("docs/plumrow-list.md", "plumrow/tree.py", "map(plumrow, trees)", "plumrow2.py", "plumrow_list", "PlumrowList", "solveigplumrow.py", "the plumrow", "PLUMROW")]
         self.assertEqual(self.hits_by("Solveig Plumrow <m@orchard.se>", *texts, "it is wet in the plum row"), ["it is wet in the plum row"])
 
-    def test_each_part_of_a_double_name_counts_and_a_part_of_an_account_does_not(self):
+    def test_each_part_of_a_double_name_and_of_an_account_counts(self):
         self.assertEqual(self.hits_by("Anna-Lena O'Fernhill <m@orchard.se>", *(f"it is wet in {name}" for name in ("lena_list", "fernhill.py", "ofernhill.py", "annalena"))), [])
-        self.assertEqual(self.hits_by("plum-agent <p@orchard.se>", "the agent is wet", "the plum-agent is wet"), ["the agent is wet"])
+        self.assertEqual(self.hits_by("solveig-plumrow <p@orchard.se>", "solveig is wet", "the plumrow/tree.py is wet"), [])
+        self.assertEqual(self.hits_by("RF <runa.fernhill@orchard.se>", "runa is wet", "the fernhill_list is wet"), [])
+
+    def test_a_name_with_a_capital_or_a_digit_inside_counts_beside_each_sign(self):
+        for author, names in {
+            "Ann McDonald": ("McDonald_notes.md", "get_McDonald()", "McDonaldTree", "getMcDonald", "mcdonald_list", "MCDONALD", "HTMLMcDonald", "get_mc_donald"),
+            "Ann LeBlanc": ("LeBlanc_list", "LeBlancTree", "see LeBlanc2"),
+            "maren77": ("maren77_notes.md", "Maren77Tree", "get_maren77", "maren_77"),
+        }.items():
+            with self.subTest(author=author):
+                self.assertEqual(self.hits_by(f"{author} <x@orchard.se>", *(f"wet {name}" for name in names)), [])
+        self.assertEqual(self.hits_by("Ann Plum <x@orchard.se>", "a wet plumage", "wet annual list"), ["a wet plumage", "wet annual list"])
+
+    def test_an_author_without_a_letter_hides_nothing(self):
+        self.assertEqual(self.hits_by("--- <-@->", "the plum is wet"), ["the plum is wet"])
 
     def test_an_author_with_the_mail_address_of_a_machine_is_still_an_author(self):
         for number, author in enumerate(("Solveig Plumrow <github@orchard.se>", "Osgar Fernhill <noreply@orchard.se>", "Runa Actions <r@orchard.se>")):
