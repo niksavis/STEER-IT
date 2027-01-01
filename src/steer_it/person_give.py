@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
-from steer_it import goal_yes, person_answer, person_box, seen
+from steer_it import goal_yes, own_proof, person_answer, person_box, seen
 from steer_it.person_answer import CHOSEN, FITS, WORDS, Answer, is_read, now
 from steer_it.person_box import GIVEN, READ, Task
 from steer_it.session import SourceError
@@ -26,7 +26,7 @@ def give(task: Task, how: str, option: int | None = None, text: str = "", own: t
         if found is None or not found.is_open or found.digest != task.digest:
             raise SourceError(CHANGED)
         _forget(task.key)
-        if not person_box.write(folder / task.file, {"v": seen.FORMAT, "how": answer.how, "option": answer.option, "text": answer.text, "at": answer.at, **({"own": list(answer.own)} if answer.own else {})}, once=True):
+        if not person_box.write(folder / task.file, person_answer.raw(answer), once=True):
             raise SourceError(CHANGED)
     return answer
 
@@ -43,11 +43,14 @@ def take_back(task: Task) -> None:
         person_box.flush(folder)
 
 
-def begin_own(task: Task, answer: Answer) -> None:
+def begin_own(task: Task, answer: Answer, mark: str, prompt: str) -> None:
     only_a_person()
     with _held(task):
         found = next((one for one in person_box.tasks(task.key) if one.number == task.number), None)
-        if found is None or found.digest != task.digest or person_answer.of(task) != answer or not person_box.write(_read_at(task), _step(person_answer.OWN_SENDS), once=True):
+        if found is None or found.digest != task.digest or person_answer.of(task) != answer or is_read(task):
+            raise SourceError(CHANGED)
+        own_proof.begins(task, answer, mark, prompt)
+        if not person_answer.put_step(task, person_answer.OWN_SENDS):
             raise SourceError(CHANGED)
 
 
@@ -62,24 +65,43 @@ def open_again(task: Task, answer: Answer) -> None:
         person_box.flush(folder)
 
 
-def not_begun(task: Task) -> None:
+def has_arrived(task: Task) -> None:
+    only_a_person()
+    with _held(task):
+        if not person_answer.is_unproven(task):
+            raise SourceError(CHANGED)
+        person_box.write(_read_at(task), {**person_box.read(_read_at(task)), person_answer.SURE: True})
+
+
+def asks_again(task: Task) -> None:
+    only_a_person()
+    with _held(task) as folder:
+        if not person_answer.is_unproven(task):
+            raise SourceError(CHANGED)
+        person_box.save(replace(task, closed=()))
+        (folder / task.file).unlink(missing_ok=True)
+        person_box.flush(folder)
+        _read_at(task).unlink()
+        person_box.flush(_read_at(task).parent)
+
+
+def not_begun(task: Task, mark: str) -> None:
     with person_box.locked(), person_box.hold(task.key):
         _read_at(task).unlink(missing_ok=True)
+        own_proof.not_begun(task, mark)
 
 
 def own_step(task: Task, answer: Answer, step: str, since: float) -> None:
     with person_box.locked(), person_box.hold(task.key):
-        person_box.write(_read_at(task), _step(step, since))
+        if person_answer.of(task) != answer:
+            raise SourceError(CHANGED)
+        person_answer.put_step(task, step, since)
         if step == person_answer.OWN_GIVEN:
             person_box.save(person_answer.told(task, answer))
 
 
 def _read_at(task: Task) -> Path:
     return person_box.root() / task.key / READ / task.file
-
-
-def _step(step: str, since: float | None = None) -> dict:
-    return {"v": seen.FORMAT, "at": person_box.stamp_now(), "own": step, "since": now() if since is None else since}
 
 
 def only_a_person() -> None:

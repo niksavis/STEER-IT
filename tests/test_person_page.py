@@ -1,15 +1,16 @@
 import json
 import os
 import re
+import tempfile
 import time
 from dataclasses import replace
 from datetime import timedelta
 from unittest import mock
 
-from steer_it import bring_kept, cockpit, live, mouse, own_delivery, person_answer, person_box, person_give, person_page, seen, watch
+from steer_it import bring_kept, cockpit, live, mouse, own_delivery, own_proof, person_answer, person_box, person_give, person_page, seen, watch
 from steer_it.person_answer import CHOSEN, DONE, REMOVED, WORDS
 from steer_it.person_box import ANSWER, DECIDE, DO, Task
-from steer_it.session import Group, Kind, Session
+from steer_it.session import Group, Kind, Session, SourceError
 from steer_it.start_panel import PASTED
 from tests.test_caller import STEER
 from tests.test_cockpit_state import Cockpit, InAWorkspace
@@ -606,6 +607,88 @@ class TakesAnswers(Page):
         self.assertTrue(self.page.typing)
 
 
+class NotProven(Page):
+    def setUp(self):
+        super().setUp()
+        self.page = person_page.Tasks(has_tab=lambda session: session.name == "fern")
+
+    def read(self, key=FERN, task=FOLDER):
+        added = self.add(key, task)
+        person_give.give(added, WORDS, text="the blue one")
+        self.now += timedelta(seconds=person_answer.CAN_TAKE_BACK)
+        with person_answer.reading(key) as answers:
+            self.assertEqual(len(answers), 1)
+        return added
+
+    def tasks(self, key=FERN):
+        [task] = person_box.tasks(key)
+        return task
+
+    def test_an_answer_that_a_session_without_a_proof_read_stays_for_the_person_with_two_keys(self):
+        for key, name in ((FERN, "fern"), (CLOSED, "Copilot (closed)")):
+            with self.subTest(key), tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"XDG_STATE_HOME": home}):
+                self.page = person_page.Tasks(has_tab=lambda session: session.name == "fern")
+                self.read(key)
+                for size in SIZES:
+                    said = self.text(*size)
+                    self.assertIn("FOR YOU 1", said)
+                    self.assertIn(name, said)
+                    self.assertIn("not certain", said) if size[0] >= 110 else None
+                self.opens()
+                said = " ".join(self.press(ENTER, size=(80, 24)).replace(person_page.BORDER, " ").split())
+                for part in ("The session read your answer at", "does not see if it works with it", "[u] answer again", "[x] it arrived"):
+                    self.assertIn(part, said)
+
+    def test_a_key_says_that_it_arrived_and_the_task_leaves_the_list(self):
+        self.read()
+        self.opens()
+        said = self.press(ENTER, "x")
+        self.assertEqual(self.page.for_you, ())
+        self.assertRegex(said, r"The session has read it at \d\d:\d\d")
+        self.assertNotIn("it arrived", said)
+        self.assertFalse(self.tasks().is_open)
+
+    def test_a_key_opens_the_task_again_and_the_session_reads_the_second_answer(self):
+        self.read()
+        self.opens()
+        self.press(ENTER, "u")
+        self.assertTrue(self.tasks().is_open)
+        self.assertEqual(self.given(FERN), [])
+        self.assertIn("open again", self.page.told)
+        person_give.give(self.tasks(), WORDS, text="the red one")
+        self.now += timedelta(seconds=person_answer.CAN_TAKE_BACK)
+        with person_answer.reading(FERN) as answers:
+            self.assertEqual([dict(task.closed)["text"] for task in answers], ["the red one"])
+        self.assertTrue(person_answer.is_unproven(self.tasks()))
+
+    def test_enter_goes_to_the_tab_of_that_session_or_says_why_not(self):
+        for key, goes in ((FERN, "fern"), (CLOSED, None)):
+            with self.subTest(key), tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"XDG_STATE_HOME": home}):
+                self.page = person_page.Tasks(has_tab=lambda session: session.name == "fern")
+                self.read(key)
+                self.opens()
+                self.press(ENTER)
+                self.page.press(ENTER)
+                self.assertTrue(self.page.goes_on)
+                session = self.page.goes_to(self.view)
+                self.assertEqual(session.name if session else None, goes)
+                self.assertEqual(self.page.told, "" if goes else person_page.NO_TAB_TO_SEND)
+
+    def test_an_agent_cannot_say_that_it_arrived_and_cannot_open_it_again(self):
+        task = self.read()
+        with mock.patch.object(person_give, "only_a_person", side_effect=SourceError("no")):
+            for way in (person_give.has_arrived, person_give.asks_again):
+                with self.subTest(way.__name__), self.assertRaises(SourceError):
+                    way(task)
+        self.assertTrue(person_answer.is_unproven(self.tasks()))
+
+    def test_a_claude_code_session_that_read_its_answer_needs_no_key(self):
+        self.read(PLUM)
+        self.page.refresh()
+        self.assertEqual(self.page.for_you, ())
+        self.assertFalse(person_answer.is_unproven(self.tasks(PLUM)))
+
+
 class TakesBack(Page):
     def test_a_key_takes_the_answer_back_until_the_session_read_it(self):
         self.add(PLUM, RELEASE)
@@ -869,7 +952,7 @@ class OwnPrompt(Page):
         for step, words in ((person_answer.OWN_GIVEN, "given to the session at 18:49"), (person_answer.OWN_WORKS, "the session works on it since 18:49")):
             with self.subTest(step=step):
                 if step == person_answer.OWN_GIVEN:
-                    person_give.begin_own(self.key, self.one().answer)
+                    person_give.begin_own(self.key, self.one().answer, self.one().mark, self.one().prompt)
                 person_give.own_step(self.key, self.one().answer, step, at)
                 said = self.text()
                 self.assertIn(words, " ".join(said.lower().split()))
@@ -888,7 +971,7 @@ class OwnPrompt(Page):
         self.answers()
         self.later()
         one = self.one()
-        person_give.begin_own(self.key, one.answer)
+        person_give.begin_own(self.key, one.answer, one.mark, one.prompt)
         one.name, one.on_its_way = "plum", True
         for name, value in state.items():
             setattr(one, name, value)
@@ -927,6 +1010,29 @@ class OwnPrompt(Page):
         self.press("x")
         self.assertEqual(person_answer.step(self.key)[0], person_answer.OWN_GIVEN)
         self.assertEqual((self.page.unsent, [task.number for task in self.page.sent]), ((), [self.key.number]))
+
+    def test_u_asks_first_while_a_text_stands_in_the_line(self):
+        self.begins(on_its_way=False)
+        self.text()
+        with mock.patch.object(self.brings, "still_holds", return_value="plum"):
+            self.press("u")
+            self.assertIn("A text stands in the input line of plum. Clear it there first", self.told())
+            self.assertIsNotNone(person_answer.of(self.key))
+            self.clock -= 0.8
+            self.press("u")
+            self.assertIsNotNone(person_answer.of(self.key))
+            self.press("u")
+        self.assertIsNone(person_answer.of(self.key))
+
+    def test_a_changed_text_keeps_both_keys(self):
+        one = self.begins()
+        own_proof.heard(self.key.key, one.prompt.strip() + " now", True)
+        said = self.told()
+        for words in ("that is not exactly your answer, so it does not count", "answer again", "it arrived"):
+            self.assertIn(words, said)
+        self.assertEqual([task.number for task in self.page.unsent], [self.key.number])
+        self.press("x")
+        self.assertEqual(person_answer.step(self.key)[0], person_answer.OWN_GIVEN)
 
     def test_after_the_person_removed_the_text_the_page_says_so_and_takes_the_old_way(self):
         one = self.begins(stands=True)

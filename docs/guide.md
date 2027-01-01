@@ -127,17 +127,17 @@ The red box at the top of the front page shows the open question of a session wh
 
 Two presses answer: `f` opens this question, and its number chooses the option. On the front page, `1` to `9` only select a session. When the box shows no question and no task, `f` opens the task of the selected session.
 
-Press `f`, or `F8` from a tab. Without a question on the front page, the list opens. The list has the open tasks of all sessions, also of sessions that do not run now. An answer that still waits for your `Enter` in the tab of its session stays here with the word `send`. Under them, `SENT` holds your 5 newest other answers that no session has read yet or that are from the last 24 hours. In a window of at least 100 columns, the selected task shows beside the list. When the session closes the task that you look at, no key answers another task until you select one.
+Press `f`, or `F8` from a tab. Without a question on the front page, the list opens. The list has the open tasks of all sessions, also of sessions that do not run now. An answer that still waits for your `Enter` in the tab of its session, or that did not surely arrive, stays here with the word `send`. Under them, `SENT` holds your 5 newest other answers that no session has read yet or that are from the last 24 hours. In a window of at least 100 columns, the selected task shows beside the list. When the session closes the task that you look at, no key answers another task until you select one.
 
 | Key | What it does |
 | --- | --- |
 | `↑` `↓` | In the list, select a task. In an open task, select an option. When the task is longer than the window, scroll |
 | `PgUp` `PgDn` `Home` `End` | Scroll the task. `PgUp` and `PgDn` also work while you type an answer |
-| `Enter` | Open the selected task. In an open task: send the selected option, say that the work is done, or start to type an answer. In a task that you answered and that the session does not have yet: go to the tab of the session |
+| `Enter` | Open the selected task. In an open task: send the selected option, say that the work is done, or start to type an answer. In a task that you answered and that the session did not surely get: go to the tab of the session |
 | `1` to `4` or a click on the option | Send this option |
 | `c` | Type an answer in your own words, for each kind of task. `Enter` sends it. `Esc` stops, and the text stays there until you send it or the cockpit closes. When the session closes the task first, the page shows your text once more, so that you can copy it |
 | `x` | Remove the task without an answer. The session reads that you removed it. When it is not certain that your answer arrived: say that it did |
-| `u` | Take your answer back, until STEER-IT writes it into the input line of the session or the session has read it. When it is not certain that your answer arrived: open the task again |
+| `u` | Take your answer back, until STEER-IT writes it into the input line of the session or the session has read it. When it is not certain that your answer arrived: open the task again. When a text still stands in the input line of the session, the page says so first, and the second `u` opens the task |
 | `Tab` | Go to the session that gave you the task |
 | `Esc` | Back to the list, then back to the sessions. `f` closes both |
 
@@ -155,9 +155,17 @@ An answer counts only when the end of the task was on the screen for half a seco
 | `A part of your answer stands in the input line` and a reason | Do not send it now. A turn of the session began while STEER-IT wrote, or you opened its tab. STEER-IT writes the rest when that ends. |
 | `Clear it there, then this task opens again` | The text in the input line is not the whole answer any more. STEER-IT writes no more of it. |
 | `Your answer did not go out` | You removed the text from the input line. The task is open again. When you answer it again, the answer goes the way of the other sessions: see below. |
-| `Given to the session at` a time | You sent the text. |
-| `The session works on it since` a time | A turn started with it. |
-| `It is not certain that the session got this answer` | STEER-IT did not see what happened to the text, for example because the cockpit closed or loaded a new version. Look into the tab. When the whole text still stands there, you can send it. Then `x` says that the answer arrived. When it did not arrive, clear the text in the tab, and `u` opens the task again. STEER-IT does not write the answer again by itself. |
+| `Given to the session at` a time | The session reported that it got exactly this answer, and it rested at that moment. |
+| `The session works on it since` a time | The session got the answer, and a turn started with it. |
+| `The session got a text` at a time `that is not exactly your answer` | You changed the text before you sent it, so it does not count as your answer. |
+| `You sent this answer` at a time `while the session worked` | The session got the answer during a turn, so it can take it for a part of that work. |
+| `This session does not report to STEER-IT what it gets` | The text left the input line, and the session runs without the message hooks of STEER-IT, which report it. |
+| `It is not certain that the session got this answer` | The text left the input line and no report came, for example because the cockpit closed or you deleted the text. |
+| `The session read your answer at` a time. `STEER-IT does not see if it works with it` | A Codex or Copilot session printed the answer. These tools do not report what the session does with it. |
+
+In the last five rows, the task stays under `FOR YOU` until you press a key. Look into the tab of the session. When the whole text still stands in its input line, you can send it. `x` says that the answer arrived. `u` opens the task again, so that you can answer once more: clear a text that still stands in the input line first. STEER-IT never writes an answer a second time by itself. When the session reports the first answer after all, that answer counts, and a second answer that did not go out yet is not sent.
+
+The report comes from a hook that Claude Code runs when you send a message. STEER-IT compares the message with the answer that waits for this session and keeps the result and the time, never the text of the message. A message of another session never counts as your answer. What STEER-IT sees on the screen alone never counts as given.
 
 STEER-IT never presses `Enter` in the tab of a session for your answer, and the text that it writes has no line end and no control sign. It writes only into a tab that runs `claude attach` with the job id of that session, or into its own tab of that session when you opened `claude agents` there and it shows the session again. It opens this tab when there is none, and the tab does not come to the front by itself. Before each piece of the text, it checks that the tab still shows this session and that only its own text stands in the input line. When the tab shows another session, it writes nothing more, and the page names that session.
 

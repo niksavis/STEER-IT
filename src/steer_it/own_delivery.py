@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
 
-from steer_it import claude, engine, host_tab, input_rows, opening, own_prompt, person_answer, person_box, person_give, processes, seen, up_tab
+from steer_it import bring_kept, claude, engine, host_tab, input_rows, opening, own_prompt, own_proof, person_answer, person_box, person_give, processes, seen, up_tab
 from steer_it.person_answer import OWN_GIVEN, OWN_SENDS, OWN_WORKS, Answer
 from steer_it.person_box import Task
 from steer_it.session import Kind, Session, SourceError, visible
@@ -20,6 +20,7 @@ PIECE = 300
 DRAWN_WITHIN, GONE_WITHIN, ENDS_WITHIN = 2.0, 5.0, 12.0
 WORKS_WITHIN, NEXT_AFTER = 60.0, 10.0
 WHOLE, CHANGED, SENT, GONE, HIDDEN = "whole", "changed", "sent", "gone", "hidden"
+TAKEN = "another answer is the one that counts"
 ENDED = "this session does not run now"
 WORKS = "the session works"
 ASKS = "the session asks something in its own tab"
@@ -53,7 +54,13 @@ HOLDS_A_PART = "It is not sent yet. A part of your answer stands in the input li
 BROKEN = "not sent yet: a part of it stands in the input line of {name}"
 CLEAR_IT = "It is not sent yet. A part of your answer, or a text that is not the same any more, stands in the input line of {name}. STEER-IT writes no more of it. Clear it there, then this task opens again."
 NOT_SURE = "not certain that it arrived"
-LOOK_THERE = "It is not certain that the session got this answer. Look into its tab. If all of the text stands in the input line, you can send it there. If only a part stands there, clear it. Then [x] says that the answer arrived, and [u] opens the task again. STEER-IT does not write it again by itself."
+LOOK_THERE = "It is not certain that the session got this answer. Look into its tab. {keys}"
+KEYS = "If the text still stands in the input line, send it there or clear it. Then [x] says that the answer arrived, and [u] opens the task again. STEER-IT does not write it again by itself."
+NO_REPORT = "This session does not report to STEER-IT what it gets, so it is not certain that it got this answer. Look into its tab. {keys}"
+CAME_IN_A_TURN = "You sent this answer at {at} while the session worked, so it is not certain that the session took it as your answer. Look into its tab. {keys}"
+CAME_CHANGED = "the session got a changed text at {at}"
+NOT_YOUR_TEXT = "The session got a text at {at} that is not exactly your answer, so it does not count. Look into its tab. {keys}"
+ONE_MORE = " Another text for this task still stands in the input line of {name}. Clear it there, and do not send it."
 REMOVED_THERE = "Your answer did not go out, because its text is not in the input line of {name} any more. The session did not get it. Answer again."
 CLEAR_THERE = " A part of the text can stand in the input line of {other}. Clear it there."
 RETURNED = "Your answer to this task did not go out before STEER-IT closed. Answer again."
@@ -74,6 +81,7 @@ class Bringing:
     on_its_way: bool = False
     stands: bool = False
     broken: bool = False
+    extra: bool = False
     name: str = ""
     other: str = ""
     rested: object = None
@@ -91,7 +99,7 @@ class Bringing:
 class Steps:
     begins: Callable[[], object]
     not_begun: Callable[[], object]
-    given: Callable[[float], object]
+    said: Callable[[], str]
     opens: Callable[[], object]
 
 
@@ -142,17 +150,17 @@ class Bringer:
 
     def waiting(self) -> int:
         with self._guard:
-            return sum(not one.given and not one.stands for one in self.brought)
+            return sum(not one.given and not one.stands and not one.extra for one in self.brought)
 
     def warns(self, knows: bool) -> bool:
         return bool(self.waiting()) and not knows
 
     def says(self, task: Task, answer: Answer) -> str:
         step, at = person_answer.step(task)
-        one = self._of(task)
+        one = self._of(task, answer)
         if step == OWN_SENDS:
             if self.is_unsure(task, answer):
-                return NOT_SURE
+                return _unsure(task, answer)[0]
             return _standing(one)[0] if one else WAITS.format(why=OTHER_COCKPIT)
         if step:
             return {OWN_GIVEN: GIVEN_AT, OWN_WORKS: WORKS_SINCE}[step].format(at=f"{datetime.fromtimestamp(at):%H:%M}")
@@ -164,17 +172,34 @@ class Bringer:
 
     def tells(self, task: Task, answer: Answer) -> str:
         if self.is_unsure(task, answer):
-            return LOOK_THERE
-        if (one := self._of(task)) and person_answer.step(task)[0] == OWN_SENDS:
+            return f"{_unsure(task, answer)[1]}{self._one_more(task)}"
+        if (one := self._of(task, answer)) and person_answer.step(task)[0] == OWN_SENDS:
             return _standing(one)[1]
         said = self.says(task, answer)
-        return f"{said[:1].upper()}{said[1:]}."
+        return f"{said[:1].upper()}{said[1:]}.{self._one_more(task)}"
+
+    def _one_more(self, task: Task) -> str:
+        one = self._of(task)
+        return ONE_MORE.format(name=one.name) if one and one.extra else ""
 
     def is_unsure(self, task: Task, answer: Answer) -> bool:
         if answer.own is None or person_answer.step(task)[0] != OWN_SENDS:
             return False
-        one = self._of(task)
-        return self._is_left(task, answer.own) if one is None else not one.on_its_way
+        if own_proof.said(task, answer)[0]:
+            return True
+        one = self._of(task, answer)
+        return self._is_left(answer.own) if one is None else not one.on_its_way
+
+    def still_holds(self, session: Session | None) -> str:
+        known = processes.every().get((session.pid if session else 0) or 0)
+        about = claude.of_process(known.pid, known.began) if known else {}
+        name, job = about.get("name"), about.get("jobId")
+        if session is None or not isinstance(name, str) or not name or not isinstance(job, str) or not job:
+            return ""
+        with contextlib.suppress(*FAILED):
+            tab = host_tab.of(session.id, job, name, session.pid or 0)
+            return visible(name) if tab and not tab.waits and (found := host_tab.read(tab, name)) and (found.typed or found.doubt) else ""
+        return visible(name)
 
     def opens_again(self, task: Task, answer: Answer) -> None:
         self.keeps(task, answer)
@@ -197,7 +222,7 @@ class Bringer:
     def take_in(self, tasks: list[tuple[Task, Answer]]) -> bool:
         with contextlib.suppress(SourceError, OSError):
             person_give.only_a_person()
-            left = [(task, answer) for task, answer in tasks if answer.own and not person_answer.is_read(task) and self._is_left(task, answer.own)]
+            left = [(task, answer) for task, answer in tasks if answer.own and not person_answer.is_read(task) and self._of(task) is None and self._is_left(answer.own)]
             for task, answer in left:
                 person_give.take_back(task)
                 self.keeps(task, answer)
@@ -210,13 +235,13 @@ class Bringer:
         if self._worker and self._worker.is_alive():
             self._worker.join(ENDS_WITHIN)
 
-    def _of(self, task: Task) -> Bringing | None:
+    def _of(self, task: Task, answer: Answer | None = None) -> Bringing | None:
         with self._guard:
-            return next((one for one in self.brought if one.id == (task.key, task.number)), None)
+            return next((one for one in self.brought if one.id == (task.key, task.number) and answer in (None, one.answer)), None)
 
-    def _is_left(self, task: Task, own: tuple[int, int]) -> bool:
+    def _is_left(self, own: tuple[int, int]) -> bool:
         if own == self.me:
-            return self._of(task) is None
+            return True
         there = processes.every().get(own[0])
         return there is None or there.began != own[1]
 
@@ -244,7 +269,7 @@ class Bringer:
     def _is_over(self, one: Bringing) -> bool:
         if one.given:
             return person_answer.step(one.task)[0] != OWN_GIVEN or time.time() - one.given > WORKS_WITHIN
-        return (bool(person_answer.step(one.task)[0]) and one.typing is None) or person_answer.of(one.task) != one.answer
+        return one.typing is None and (bool(person_answer.step(one.task)[0]) or person_answer.of(one.task) != one.answer)
 
     def _look(self, one: Bringing, first: set[tuple[str, int]]) -> None:
         whose = (one.task.key, one.session.pid or 0)
@@ -306,7 +331,7 @@ class Bringer:
         return SAME_NAME if claude.shares_name(one.session.id, str(about.get("name")), _drawn) else ""
 
     def _steps(self, one: Bringing) -> Steps:
-        return Steps(partial(person_give.begin_own, one.task, one.answer), partial(person_give.not_begun, one.task), partial(person_give.own_step, one.task, one.answer, OWN_GIVEN), partial(person_give.open_again, one.task, one.answer))
+        return Steps(partial(person_give.begin_own, one.task, one.answer, one.mark, one.prompt), partial(person_give.not_begun, one.task, one.mark), partial(_said, one), partial(person_give.open_again, one.task, one.answer))
 
     def carry(self, one: Bringing, steps: Steps) -> str:
         if one.typing is None and (why := self._begins(one, steps)):
@@ -364,7 +389,7 @@ class Bringer:
         rest = one.prompt.removeprefix(one.mark)
         for piece in (one.mark, *(rest[start : start + PIECE] for start in range(0, len(rest), PIECE))):
             if done:
-                if not (found := (yield from self._stands(one, tab, name, done))):
+                if not (found := (yield from self._stands(one, steps, tab, name, done))):
                     return (yield from self._watches(one, steps, tab, name, False))
                 text, *at = found
                 seen = one.mark if one.mark in text else ""
@@ -373,7 +398,7 @@ class Bringer:
                     steps.not_begun()
                     return CHANGES
                 yield CHANGES
-                if not (found := (yield from self._stands(one, tab, name, done))):
+                if not (found := (yield from self._stands(one, steps, tab, name, done))):
                     return (yield from self._watches(one, steps, tab, name, False))
                 text, *at = found
                 seen = one.mark if one.mark in text else ""
@@ -381,25 +406,32 @@ class Bringer:
         return (yield from self._watches(one, steps, tab, name, True))
 
     def _watches(self, one: Bringing, steps: Steps, tab: host_tab.Tab, name: str, is_all: bool) -> Generator[str, None, str]:
-        stood, until, one.broken = time.time(), time.monotonic() + DRAWN_WITHIN, not is_all
+        until, one.broken = time.monotonic() + DRAWN_WITHIN, not is_all
         while True:
             about = self._about(one)
             name = str(about.get("name") or name)
             text = self.hosting.drawn(tab.pane)[0]
             place = place_of(text, name, one.mark, one.prompt) if about else ENDED
+            if place == GONE and host_tab.read(tab, name).typed:
+                place = CHANGED
+            if said := steps.said():
+                one.given = person_answer.step(one.task)[1] if said == OWN_GIVEN else 0.0
+                one.extra = said == TAKEN and place in (WHOLE, CHANGED, HIDDEN)
+                if one.extra:
+                    yield ""
+                    continue
+                break
             rests, late = about.get("status") in claude.RESTS, time.monotonic() > until
             one.broken = one.broken or (place == CHANGED and not one.stands and late)
             if place == SENT:
-                if one.broken:
+                one.stands = False
+                if late or one.broken:
                     break
-                one.given, one.stands = stood, False
-                steps.given(stood)
-                return ""
-            if place == WHOLE or (place == CHANGED and (one.stands or one.broken)):
+            elif place == WHOLE or (place == CHANGED and (one.stands or one.broken)):
                 one.stands = place == WHOLE or holds(text, name, one.prompt)
                 one.broken = not one.stands
                 one.rested = about.get("statusUpdatedAt") if rests else one.rested
-                stood, until = time.time(), time.monotonic() + GONE_WITHIN
+                until = time.monotonic() + GONE_WITHIN
             elif place == HIDDEN:
                 until = time.monotonic() + GONE_WITHIN
             elif late:
@@ -410,7 +442,7 @@ class Bringer:
                     return ""
             one.looks_at = 0.0 if self._is_in_front(tab) or not (one.stands or one.broken) else time.monotonic() + HEAVY_EVERY
             yield self._hidden(one, about, text, name) if place == HIDDEN else ""
-        one.stands = one.broken = False
+        one.stands = one.broken = one.extra = False
         return ""
 
     def _is_removed(self, one: Bringing, about: dict) -> bool:
@@ -432,12 +464,12 @@ class Bringer:
         plain, top, frame, _ = host_tab._frame(text, name)
         return IS_STASHED if frame and host_tab._stashed(plain, top) else NOT_SEEN
 
-    def _stands(self, one: Bringing, tab: host_tab.Tab, name: str, done: str) -> Generator[str, None, tuple[str, int, int] | None]:
+    def _stands(self, one: Bringing, steps: Steps, tab: host_tab.Tab, name: str, done: str) -> Generator[str, None, tuple[str, int, int] | None]:
         while why := self._holds_back(one, tab, name):
-            if why == ENDED:
+            if why == ENDED or steps.said():
                 return None
             yield why
-        return self._written(tab, name, done)
+        return None if steps.said() else self._written(tab, name, done)
 
     def _holds_back(self, one: Bringing, tab: host_tab.Tab, name: str) -> str:
         if why := self._rests(one):
@@ -476,6 +508,25 @@ def _others(own: int) -> list[list[str]]:
 
 def _drawn(name: str) -> list[str]:
     return "".join(sign for sign in name if seen.shows(sign) or sign.isspace()).split()
+
+
+def _said(one: Bringing) -> str:
+    if person_answer.of(one.task) != one.answer:
+        return TAKEN
+    step = person_answer.step(one.task)[0]
+    return OWN_GIVEN if step in (OWN_GIVEN, OWN_WORKS) else own_proof.said(one.task, one.answer)[0]
+
+
+def _unsure(task: Task, answer: Answer) -> tuple[str, str]:
+    said, moment = own_proof.said(task, answer)
+    at = f"{datetime.fromtimestamp(moment):%H:%M}"
+    if said == own_proof.CHANGED:
+        return CAME_CHANGED.format(at=at), NOT_YOUR_TEXT.format(at=at, keys=KEYS)
+    if said:
+        return NOT_SURE, CAME_IN_A_TURN.format(at=at, keys=KEYS)
+    pid, began = person_box.process_of(task.key)
+    known = processes.every().get(pid) if isinstance(pid, int) else None
+    return NOT_SURE, (NO_REPORT if known and known.began == began and not bring_kept.has_hook(known.pid) else LOOK_THERE).format(keys=KEYS)
 
 
 def _standing(one: Bringing) -> tuple[str, str]:

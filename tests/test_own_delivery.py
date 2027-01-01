@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, engine, goal_yes, host_tab, own_delivery, own_prompt, person_answer, person_box, person_give, processes, up_tab
+from steer_it import claude, engine, goal_yes, host_tab, own_delivery, own_prompt, own_proof, person_answer, person_box, person_give, processes, up_tab
 from steer_it.person_answer import CHOSEN, REMOVED, WORDS
 from steer_it.person_box import DECIDE, Task
 from steer_it.session import Group, Kind, Session, SourceError
@@ -31,6 +31,7 @@ class Room:
         self.shift, self.height, self.key = 0, 99, "claude:abcd1234"
         self.since, self.unlocked = time.time() - 60, 0
         self.size = self.window = None
+        self.reports = True
 
     def about(self, *_):
         return {"sessionId": NAME, "kind": "bg", "name": NAME, "jobId": "abcd1234", "status": self.status, "statusUpdatedAt": self.since * 1000} if self.status else {}
@@ -73,6 +74,8 @@ class Room:
 
     def sends(self):
         self.entered.append(self.line)
+        if self.reports:
+            own_proof.heard(FIG, self.line.strip(), self.status in claude.RESTS)
         self.said, self.line = self._rows(), ""
         self.becomes("busy")
 
@@ -417,7 +420,7 @@ class StaysSafe(Bringing):
         self.room.becomes("busy")
         self.room.becomes("idle")
         self.until(own_delivery.NOT_SURE, task)
-        self.assertEqual((self.tells(task), self.task().is_open), (own_delivery.LOOK_THERE, False))
+        self.assertEqual((self.tells(task), self.task().is_open), (own_delivery.LOOK_THERE.format(keys=own_delivery.KEYS), False))
         self.assertTrue(self.bringer.is_unsure(task, person_answer.of(task)))
         self.bringer.opens_again(task, person_answer.of(task))
         self.is_open_again(task)
@@ -436,9 +439,9 @@ class StaysSafe(Bringing):
         self.bringer.arrived(task, person_answer.of(task))
         self.assertIn("given to the session at", self.says(task))
 
-    def test_only_a_text_that_holds_the_whole_answer_counts_as_given(self):
+    def test_only_exactly_the_whole_answer_counts_as_given(self):
         room = self.room
-        for name, line, words in (("adds words", lambda line: f"{line} and hurry", "works on it since"), ("cuts words", lambda line: line[:4] + line[-20:], own_delivery.NOT_SURE)):
+        for name, line, words in (("adds words", lambda line: f"{line} and hurry", "got a changed text at"), ("cuts words", lambda line: line[:4] + line[-20:], "got a changed text at")):
             with self.subTest(name):
                 room.__init__()
                 task = self.asks()
@@ -448,6 +451,109 @@ class StaysSafe(Bringing):
                 self.until(own_delivery.NOT_SENT.format(name=NAME) if name == "adds words" else own_delivery.BROKEN.format(name=NAME), task)
                 room.sends()
                 self.until(words, task)
+                self.assertEqual((self.tells(task).split(" at ")[0], self.bringer.is_unsure(task, person_answer.of(task)), self.task(task.number).closed), ("The session got a text", True, ()))
+
+    def reported(self, text, rested=True):
+        own_proof.heard(FIG, text.strip(), rested)
+
+    def test_without_a_report_of_the_session_the_sent_text_is_not_certain(self):
+        task = self.asks()
+        self.answers(task)
+        self.stands(task)
+        self.room.reports = False
+        self.room.sends()
+        self.until(own_delivery.NOT_SURE, task)
+        self.assertEqual((self.tells(task), person_answer.step(task)[0]), (own_delivery.LOOK_THERE.format(keys=own_delivery.KEYS), person_answer.OWN_SENDS))
+        with mock.patch.object(person_box, "process_of", return_value=(os.getpid(), own_delivery.processes.every()[os.getpid()].began)):
+            for has_hook, words in ((False, own_delivery.NO_REPORT), (True, own_delivery.LOOK_THERE)):
+                with self.subTest(has_hook=has_hook), mock.patch.object(own_delivery.bring_kept, "has_hook", return_value=has_hook):
+                    self.assertEqual(self.tells(task), words.format(keys=own_delivery.KEYS))
+        time.sleep(0.1)
+        self.assertEqual((len(self.room.entered), self.room.line), (1, ""))
+
+    def test_a_text_that_the_person_sent_during_a_turn_is_not_certain(self):
+        task = self.asks()
+        self.answers(task)
+        self.stands(task)
+        self.room.becomes("busy")
+        self.room.sends()
+        self.until(own_delivery.NOT_SURE, task)
+        self.assertIn("while the session worked", self.tells(task))
+        self.assertTrue(self.bringer.is_unsure(task, person_answer.of(task)))
+
+    def test_a_late_report_closes_the_task_also_when_it_is_open_again(self):
+        task = self.asks()
+        first = self.answers(task)
+        self.stands(task)
+        self.room.reports = False
+        self.room.sends()
+        self.until(own_delivery.NOT_SURE, task)
+        self.bringer.opens_again(task, first)
+        self.is_open_again(task)
+        self.reported(self.room.entered[0])
+        self.assertEqual((person_answer.of(task), person_answer.step(task)[0], dict(self.task(task.number).closed)["text"]), (first, person_answer.OWN_GIVEN, "go"))
+
+    def test_a_late_report_stops_a_second_answer_that_was_not_handed_over(self):
+        task = self.asks()
+        first = self.answers(task)
+        self.stands(task)
+        self.room.reports = False
+        self.room.sends()
+        self.until(own_delivery.NOT_SURE, task)
+        for name, text, step in (("changed", "{} and more", person_answer.OWN_SENDS), ("whole", "{}", person_answer.OWN_GIVEN)):
+            with self.subTest(name):
+                self.bringer.opens_again(task, first)
+                person_give.give(task, CHOSEN, 2)
+                self.later()
+                self.reported(text.format(self.room.entered[0].strip()))
+                self.assertEqual((person_answer.of(task), person_answer.step(task)[0], person_answer.unread(FIG)), (first, step, []))
+
+    def test_a_second_text_in_the_line_is_named_when_the_first_one_counts(self):
+        room, task = self.room, self.asks()
+        first = self.answers(task)
+        self.stands(task)
+        room.reports = False
+        room.sends()
+        self.until(own_delivery.NOT_SURE, task)
+        self.bringer.opens_again(task, first)
+        room.becomes("idle")
+        second = self.answers(task, option=2)
+        self.stands(task)
+        self.reported(room.entered[0])
+        wait_until(lambda: "Another text for this task still stands" in self.tells(task), "the second text")
+        self.assertEqual((person_answer.of(task), person_answer.step(task)[0], self.bringer.waiting()), (first, person_answer.OWN_GIVEN, 0))
+        self.reported(room.line)
+        self.assertEqual((person_answer.of(task), own_proof.said(task, second)[0]), (first, own_proof.WHOLE))
+        room.line = ""
+        wait_until(lambda: "Another text" not in self.tells(task), "the line without the second text")
+
+    def test_a_report_while_it_types_stops_the_typing(self):
+        room, task = self.room, self.asks()
+        room.after_type = lambda: self.reported(room.line) if len(room.pieces) == 2 else None
+        self.answers(task)
+        self.until("got a changed text at", task)
+        time.sleep(0.1)
+        self.assertEqual((room.entered, len(room.pieces)), ([], 2))
+
+    def test_words_that_stay_without_both_marks_are_no_removed_text(self):
+        room, task = self.room, self.asks()
+        self.answers(task)
+        self.stands(task)
+        room.line = room.line.strip(own_prompt.MARK_SIGNS + " ")
+        self.until(own_delivery.BROKEN.format(name=NAME), task)
+        time.sleep(0.5)
+        self.assertIsNotNone(person_answer.of(task))
+        room.line = ""
+        self.is_open_again(task)
+
+    def test_the_input_line_is_named_before_a_second_answer(self):
+        self.assertEqual(self.bringer.still_holds(self.session), "")
+        self.room.line = "half a text"
+        self.assertEqual(self.bringer.still_holds(self.session), NAME)
+        self.room.line, self.room.dialog = "", True
+        self.assertEqual(self.bringer.still_holds(self.session), NAME)
+        self.room.dialog, self.room.status = False, ""
+        self.assertEqual(self.bringer.still_holds(self.session), "")
 
     def test_a_tab_that_shows_another_session_stops_the_typing_and_the_page_names_it(self):
         room = self.room
@@ -505,7 +611,7 @@ class StaysSafe(Bringing):
                 self.until(own_delivery.WORKS, task)
                 room.line = left = line(room.line)
                 room.becomes("idle")
-                self.until(own_delivery.BROKEN.format(name=NAME) if name == "adds words" else own_delivery.NOT_SURE, task)
+                self.until(own_delivery.BROKEN.format(name=NAME) if name != "clears it" else own_delivery.NOT_SURE, task)
                 time.sleep(0.1)
                 self.assertEqual((room.entered, len(room.pieces), room.line), ([], 2, left))
                 self.assertIn(person_answer.UNSURE.partition("{at}")[2], self.ask("--list"))
@@ -640,7 +746,6 @@ class StaysSafe(Bringing):
         self.assertEqual(self.room.entered[0].split()[-1], self.room.pieces[0])
 
     def test_no_sign_of_a_hostile_task_is_a_key_and_the_words_stay_apart(self):
-        self.enterContext(mock.patch.dict(os.environ, {"COLUMNS": "160", "LINES": "50"}))
         self.enterContext(mock.patch(f"{__name__}.WIDE", 160))
         with mock.patch.object(person_box.seen, "clean", lambda text, _: text), mock.patch.object(person_box, "is_plain", lambda _: True):
             task = self.asks(HOSTILE)

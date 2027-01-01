@@ -19,6 +19,7 @@ LAST_TIME = 1e11
 OWN_SENDS, OWN_GIVEN, OWN_WORKS = "sends", "given", "works"
 OWN_STEPS = (OWN_SENDS, OWN_GIVEN, OWN_WORKS)
 OWN_TOOL = "claude-"
+SURE = "sure"
 COMES = "The person answered your task {number} in STEER-IT. STEER-IT writes the answer into the input line of this session when the session rests, and the person sends it from there as an own message. End your turn now. Do not wait for it with a command, and do not act before that message is here."
 CAME = "The answer of the person to your task {number} came to this session as an own message of the person at {at}."
 UNSURE = "STEER-IT wrote the answer of the person to your task {number} into the input line of this session at {at}. The person sends it from there, and it is not certain that this happened. If you got no such message, end your turn and wait for it. If none comes, ask the person again."
@@ -71,13 +72,28 @@ def came(name: str) -> list[str]:
 
 
 def of(task: Task) -> Answer | None:
-    found = person_box.read(person_box.root() / task.key / GIVEN / task.file)
+    return fits(task, person_box.read(person_box.root() / task.key / GIVEN / task.file))
+
+
+def fits(task: Task, found: dict) -> Answer | None:
     how, option, text, at = (found.get(name) for name in ("how", "option", "text", "at"))
     if how not in FITS[task.kind] or not isinstance(at, int | float) or not 0 <= at < LAST_TIME or not isinstance(text, str):
         return None
     if (how == CHOSEN) != (type(option) is int and 1 <= option <= len(task.options)):
         return None
     return Answer(str(how), float(at), option if how == CHOSEN else None, text, _own(task, found.get("own")))
+
+
+def raw(answer: Answer) -> dict[str, object]:
+    return {"v": seen.FORMAT, "how": answer.how, "option": answer.option, "text": answer.text, "at": answer.at, **({"own": list(answer.own)} if answer.own else {})}
+
+
+def put(task: Task, answer: Answer) -> None:
+    person_box.write(person_box.root() / task.key / GIVEN / task.file, raw(answer))
+
+
+def put_step(task: Task, step: str, since: float | None = None) -> bool:
+    return person_box.write(person_box.root() / task.key / READ / task.file, {"v": seen.FORMAT, "at": person_box.stamp_now(), "own": step, "since": now() if since is None else since}, once=since is None)
 
 
 def _own(task: Task, found: object) -> tuple[int, int] | None:
@@ -96,7 +112,7 @@ def reading(name: str) -> Iterator[list[Task]]:
         found = [told(task, answer) for task, answer in unread(name) if answer.is_ready()]
         yield found
         for task in found:
-            person_box.write(person_box.root() / name / READ / task.file, {"v": seen.FORMAT, "at": person_box.stamp_now()}, once=True)
+            person_box.write(person_box.root() / name / READ / task.file, {"v": seen.FORMAT, "at": person_box.stamp_now(), **({} if name.startswith(OWN_TOOL) else {SURE: False})}, once=True)
             person_box.save(replace(task, closed=tuple((field, value[:LONGEST]) for field, value in task.closed)))
 
 
@@ -126,6 +142,10 @@ def notice(tool: str, conversation: str) -> list[str]:
 
 def is_read(task: Task) -> bool:
     return os.path.lexists(person_box.root() / task.key / READ / task.file)
+
+
+def is_unproven(task: Task) -> bool:
+    return person_box.read(person_box.root() / task.key / READ / task.file).get(SURE) is False
 
 
 def told(task: Task, answer: Answer) -> Task:

@@ -71,7 +71,7 @@ class Above:
         for task in self.tasks.asked:
             if task.asks and (row := self.tasks.asker(task, view).row) and (handle := self.opener.running(row.session)):
                 found.setdefault(handle, task)
-        unread = {conversation for task in (*self.tasks.unsent, *self.tasks.sent) if task in self.tasks.unsent or not person_answer.is_read(task) for conversation in self.tasks.owners.get(task.key, [])}
+        unread = {conversation for task in (*self.tasks.unsent, *self.tasks.sent) if (task in self.tasks.unsent and not person_answer.is_unproven(task)) or not person_answer.is_read(task) for conversation in self.tasks.owners.get(task.key, [])}
         for row in (*view.rows, *view.hidden, *view.beyond):
             if row.session.id not in unread and (guess := guess_page.of(row)) and (handle := self.opener.running(row.session)):
                 found.setdefault(handle, guess)

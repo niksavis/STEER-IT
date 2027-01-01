@@ -39,7 +39,9 @@ CHANGED = "The session changed this task. Read it again, then answer"
 NOT_HERE = "The keyboard is not in this window now. Click into it, then answer"
 IS_SENT = "You answered this task already. [u] takes the answer back until it is with the session"
 NOT_SENT = "This task has no answer that you can take back"
-OPEN_AGAIN = "The task is open again. If its text still stands in the input line of the session, clear it there first"
+OPEN_AGAIN = "The task is open again. Its first answer does not count any more, unless the session still reports it"
+STANDS_THERE = "A text stands in the input line of {name}. Clear it there first, or the session can get two answers. Press [u] once more to answer again all the same"
+NOT_PROVEN = "The session read your answer at {at}. STEER-IT does not see if it works with it. Look into its tab. [x] says that the answer arrived, and [u] opens the task again."
 YOUR_ANSWER = "send"
 IS_CLOSED = "The session closed this task, so it takes no answer"
 NO_GOOD = "The session recommends no option. Press the number of your choice, or select it with ↑ ↓"
@@ -105,6 +107,7 @@ class Tasks:
         self._read_to: tuple[str, int, int] = ("", 0, 0)
         self._read_at: tuple[str, float] = ("", 0.0)
         self._marked: tuple[str, int] = ("", 0)
+        self._warned: tuple[Id | None, float] = (None, 0.0)
         self.behind = False
         self.brings: own_delivery.Bringer | None = None
         self._sessions: dict[str, Session] = {}
@@ -179,7 +182,8 @@ class Tasks:
 
     def given(self, view: View) -> tuple[cockpit.Given, ...]:
         askers = [(task, self.asker(task, view)) for task in self.asked]
-        self._sessions = {task.key: asker.row.session for task, asker in askers if asker.row}
+        rows = {task.key: self.asker(task, view).row for task in self.unsent} | {task.key: asker.row for task, asker in askers}
+        self._sessions = {key: row.session for key, row in rows.items() if row}
         return tuple(cockpit.Given(task, asker.row.key if asker.row else None, asker.name) for task, asker in askers)
 
     def typed(self) -> dict[str, object]:
@@ -387,7 +391,7 @@ class Tasks:
         return own_delivery.TOO_LONG if can else ""
 
     def _to_the_session(self, task: Task) -> None:
-        if _id(task) in self.answers and (not person_answer.is_read(task) or _is_typed(task)):
+        if _id(task) in self.answers and (not person_answer.is_read(task) or _looks_there(task)):
             self.told, self._over = "", _id(task)
         else:
             self.told = IS_SENT if _id(task) in self.answers else IS_CLOSED
@@ -404,7 +408,7 @@ class Tasks:
         row = self.asker(task, view).row
         if row and self._has_tab(row.session):
             return row.session
-        self.told, self.scroll = NO_TAB_TO_SEND if _is_typed(task) else NO_TAB, BOTTOM
+        self.told, self.scroll = NO_TAB_TO_SEND if _looks_there(task) else NO_TAB, BOTTOM
         return None
 
     def _drop(self, one: Id) -> Field | None:
@@ -442,7 +446,14 @@ class Tasks:
             self.told = _said(SourceError(person_give.ONLY_A_PERSON))
             return
         try:
+            if person_answer.is_unproven(task):
+                person_give.asks_again(task)
+                self.told, self.scroll = OPEN_AGAIN, 0
+                self._again()
+                return
             if self.brings and self._is_unsure(task):
+                if self._warns(task):
+                    return
                 self.brings.opens_again(task, self.answers[_id(task)])
                 self.told, self.scroll = OPEN_AGAIN, 0
                 self._again()
@@ -456,16 +467,30 @@ class Tasks:
             self.told = _said(error)
         self._again()
 
+    def _warns(self, task: Task) -> bool:
+        name = self.brings.still_holds(self._sessions.get(task.key)) if self.brings else ""
+        before, at = self._warned
+        warns = STANDS_THERE.format(name=name)
+        if not name or (before == _id(task) and self.told == warns and self.pressed_at() - at >= HELD_FOR):
+            self._warned = (None, 0.0)
+            return False
+        self._warned = (_id(task), time.monotonic())
+        self.told, self.scroll = warns, BOTTOM
+        return True
+
     def _is_unsure(self, task: Task | None) -> bool:
         answer = self.answers.get(_id(task)) if task and not task.is_open else None
-        return bool(self.brings and task and answer and self.brings.is_unsure(task, answer))
+        return bool(task and answer and (person_answer.is_unproven(task) or (self.brings and self.brings.is_unsure(task, answer))))
 
     def _arrived(self) -> None:
         task = self.task
-        if task is None or self.brings is None or not self.shows_task:
+        if task is None or not self.shows_task:
             return
         try:
-            self.brings.arrived(task, self.answers[_id(task)])
+            if person_answer.is_unproven(task):
+                person_give.has_arrived(task)
+            elif self.brings:
+                self.brings.arrived(task, self.answers[_id(task)])
         except (SourceError, OSError) as error:
             self.told = _said(error)
         self._again()
@@ -678,7 +703,7 @@ class Tasks:
             return own
         found = person_box.read(person_box.root() / task.key / person_box.READ / task.file) if person_answer.is_read(task) else {}
         at = person_box.moment_of(str(found.get("at", "")))
-        return f"read {at.astimezone():%H:%M}" if at else "read" if found else "not read yet"
+        return f"read {at.astimezone():%H:%M}{', not certain' if person_answer.is_unproven(task) else ''}" if at else "read" if found else "not read yet"
 
     def _detail(self, task: Task, asker: Asker, width: int, now: float, pointed: bool = True) -> tuple[list[Line], int]:
         lines = _quoted(task.text, width, BOLD)
@@ -705,6 +730,9 @@ class Tasks:
             sure = self.brings.tells(task, answer) if self.brings else f"{own[:1].upper()}{own[1:]}."
             more = [] if person_answer.is_read(task) else [*team.wrapped("[u] takes it back. It is not sent yet.", width, 2), *team.wrapped(OWN_WAY, width, 5, GREY)]
             return [*said, *team.wrapped(sure, width, 8, NEEDS_YOU if task in self.unsent else ""), *more]
+        if person_answer.is_unproven(task):
+            at = person_box.moment_of(str(person_box.read(person_box.root() / task.key / person_box.READ / task.file).get("at", "")))
+            return [*said, *team.wrapped(NOT_PROVEN.format(at=f"{at.astimezone():%H:%M}" if at else "a time that it did not note"), width, 6, NEEDS_YOU)]
         if person_answer.is_read(task):
             return [*said, *team.wrapped(f"The session has {self._heard(task).replace('read', 'read it at', 1)}.", width, 2)]
         return [*said, *team.wrapped("Not read yet. [u] takes it back.", width, 2), *team.wrapped(_way(asker), width, 3, GREY), Line(""), *team.wrapped(TO_COPY, width, 2), *team.wrapped(_to_copy(task, answer), width, MOST_LINES, BOLD)]
@@ -723,7 +751,7 @@ class Tasks:
         way, count = f"[{KEY}] {front_task.HERE if front_task.answers_here(view) else 'open'}", f" FOR YOU {len(self.for_you)}"
         if columns < LEAST_FRAME[0] or rows < LEAST_FRAME[1]:
             first = front_task.meant(view) or self.for_you[0]
-            words = f"{self.asker(first, view).name} {_verb(first)}: {visible(first.text)}" if first.is_open else f"{self.asker(first, view).name}: your answer {self._own_state(first)}"
+            words = f"{self.asker(first, view).name} {_verb(first)}: {visible(first.text)}" if first.is_open else f"{self.asker(first, view).name}: your answer {self._heard(first)}"
             return [_clickable(laid(columns, [(0, count, NEEDS_YOU), (len(count) + 3, clip(words, columns - len(count) - len(way) - 6), ""), (columns - len(way) - 1, way, BOLD)]), way)]
         shown = self.for_you[:MOST_ROWS]
         rest = len(self.for_you) - len(shown)
@@ -731,7 +759,7 @@ class Tasks:
         head = laid(columns, [(0, count, NEEDS_YOU), (len(count), more, GREY), (columns - len(way) - 1, way, BOLD)])
         askers = [self.asker(task, view) for task in shown]
         name = min(max(width_of(asker.name) for asker in askers), MOST_NAME)
-        lines = [laid(columns, [(1, task.kind if task.is_open else YOUR_ANSWER, NEEDS_YOU if task.asks or not task.is_open else ""), (1 + KIND, clip(asker.name, name), ""), (3 + KIND + name, TOOLS.get(asker.tool, ""), GREY), (16 + KIND + name, f"{age(task.at(), now):>4}", GREY), (22 + KIND + name, visible(task.text) if task.is_open else f"your answer {self._own_state(task)}", "")]) for task, asker in zip(shown, askers, strict=True)]
+        lines = [laid(columns, [(1, task.kind if task.is_open else YOUR_ANSWER, NEEDS_YOU if task.asks or not task.is_open else ""), (1 + KIND, clip(asker.name, name), ""), (3 + KIND + name, TOOLS.get(asker.tool, ""), GREY), (16 + KIND + name, f"{age(task.at(), now):>4}", GREY), (22 + KIND + name, visible(task.text) if task.is_open else f"your answer {self._heard(task)}", "")]) for task, asker in zip(shown, askers, strict=True)]
         return [_clickable(head, way), *lines]
 
 
@@ -766,8 +794,12 @@ def _is_typed(task: Task) -> bool:
     return person_answer.step(task)[0] == person_answer.OWN_SENDS
 
 
+def _looks_there(task: Task) -> bool:
+    return _is_typed(task) or person_answer.is_unproven(task)
+
+
 def _is_unsent(task: Task, answer: Answer) -> bool:
-    return answer.own is not None and person_answer.step(task)[0] in ("", person_answer.OWN_SENDS)
+    return person_answer.is_unproven(task) or (answer.own is not None and person_answer.step(task)[0] in ("", person_answer.OWN_SENDS))
 
 
 def _named(task: Task) -> str:
