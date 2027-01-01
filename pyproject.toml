@@ -1,6 +1,6 @@
 [project]
 name = "steer-it"
-version = "0.0.31"
+version = "0.0.32"
 description = "Shows the coding agent sessions that wait for you"
 readme = "README.md"
 license = "MIT"
