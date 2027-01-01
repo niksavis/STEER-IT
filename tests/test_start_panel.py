@@ -204,13 +204,13 @@ class Fields(Workspace):
         hosting.windows.return_value = []
         starter = watch.Starter(self.workspace, opening.Opener(hosting), installed("claude", "codex"), allowed)
         with mock.patch.dict(os.environ, {"CODEX_HOME": str(home)}):
-            self.press(starter, "s", RIGHT, TAB, DOWN, TAB, TAB, RIGHT, TAB, DOWN)
+            self.press(starter, "s", RIGHT, TAB, DOWN, TAB, TAB, TAB, RIGHT, TAB, DOWN)
             self.assertRegex(self.shown(starter), r"► Effort +high\b")
             self.press(starter, BACK_TAB, DOWN, TAB)
             self.assertRegex(self.shown(starter), r"► Effort +default\b")
             self.press(starter, RIGHT, ENTER)
         name, argv, *_ = hosting.open.call_args.args
-        self.assertEqual(name, "plum")
+        self.assertEqual(name, "codex plum")
         self.assertEqual(argv[-4:], ["--model", "second", "--effort", "low"])
 
     def test_a_deeply_nested_catalog_allows_typing_as_a_missing_one_does(self):
@@ -220,11 +220,11 @@ class Fields(Workspace):
     def test_a_missing_catalog_allows_typing_and_switching_tools_drops_codex_options(self):
         with mock.patch.dict(os.environ, {"CODEX_HOME": str(self.root)}):
             panel = start_panel.Panel(self.workspace, ["orchard"], which=installed("claude", "codex"), rule=allowed)
-            for key in ("", TAB, RIGHT, TAB, TAB, *"custom-1", TAB, RIGHT):
+            for key in ("", TAB, RIGHT, TAB, TAB, TAB, *"custom-1", TAB, RIGHT):
                 panel.press(key)
             plan = panel.plan(set())
             self.assertEqual((plan.model, plan.effort), ("custom-1", "low"))
-            for key in (BACK_TAB, BACK_TAB, BACK_TAB, LEFT):
+            for key in (BACK_TAB, BACK_TAB, BACK_TAB, BACK_TAB, LEFT):
                 panel.press(key)
             plan = panel.plan(set())
             self.assertEqual((plan.tool, plan.model, plan.effort), ("claude", "", ""))
@@ -263,13 +263,38 @@ class Fields(Workspace):
         hosting.open.return_value = "@7"
         starter = watch.Starter(self.workspace, opening.Opener(hosting), installed("claude", "codex"), allowed)
         self.press(starter, "s", TAB, RIGHT)
-        self.assertEqual(self.said(starter), "will run: codex in orchard (Codex names the session)")
+        self.assertEqual(self.said(starter), "will run: codex in orchard as codex orchard")
         self.press(starter, ENTER)
         name, argv, _, key, place = hosting.open.call_args.args
         self.assertEqual(argv[1:], ["start", "--tool", "codex", "--role", "worker"])
-        self.assertEqual((name, key), ("orchard", opening.codex_key(self.workspace / "orchard")))
+        self.assertEqual((name, key), ("codex orchard", opening.codex_key(self.workspace / "orchard")))
         self.assertEqual(place, self.workspace / "orchard")
         hosting.show.assert_called_once_with("@7")
+
+    def test_a_codex_session_gets_the_name_that_the_person_types_and_codex_gets_none(self):
+        hosting = mock.Mock()
+        hosting.windows.return_value = []
+        hosting.open.return_value = "@7"
+        starter = watch.Starter(self.workspace, opening.Opener(hosting), installed("claude", "codex"), allowed)
+        self.press(starter, "s", TAB, RIGHT, TAB, *"pear")
+        self.assertEqual(self.said(starter), "will run: codex in orchard as pear")
+        self.press(starter, ENTER)
+        name, argv, *_ = hosting.open.call_args.args
+        self.assertEqual((name, argv[1:]), ("pear", ["start", "--tool", "codex", "--role", "worker"]))
+
+    def test_a_codex_session_gets_a_free_name_and_no_name_of_an_open_tab(self):
+        hosting = mock.Mock()
+        hosting.open.return_value = "@7"
+        hosting.windows.return_value = [engine.Window(f"@{number}", name, False, None, None, key=f"codex:entry:0:{number}") for number, name in enumerate(("codex orchard", "pear"), 1)]
+        opener = opening.Opener(hosting)
+        opener.windows = {window.handle: window for window in hosting.windows.return_value}
+        starter = watch.Starter(self.workspace, opener, installed("claude", "codex"), allowed)
+        self.press(starter, "s", TAB, RIGHT)
+        self.assertEqual(self.said(starter), "will run: codex in orchard as codex orchard 2")
+        self.press(starter, TAB, *"pear")
+        self.assertEqual(self.said(starter), "cannot start: the name pear is taken by a live session; type another")
+        self.press(starter, CLEAR, ENTER)
+        self.assertEqual(hosting.open.call_args.args[0], "codex orchard 2")
 
     def test_the_name_can_be_edited_and_tab_and_shift_tab_move(self):
         starter = self.starter()
@@ -1303,7 +1328,7 @@ class Stop(Workspace):
         hosting.windows.return_value = []
         hosting.open.return_value = "@7"
         starter = watch.Starter(self.workspace, opening.Opener(hosting), installed("claude", "codex"), allowed)
-        self.press(starter, "s", TAB, RIGHT, TAB, *"hello", ENTER)
+        self.press(starter, "s", TAB, RIGHT, TAB, TAB, *"hello", ENTER)
         prompt = Path(hosting.open.call_args.args[1][-1])
         self.assertTrue(prompt.exists())
         starter.tidy([live("orchard", "claude")])

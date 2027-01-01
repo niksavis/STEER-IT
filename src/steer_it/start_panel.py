@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
 
-from steer_it import claude, cockpit, codex, copilot, last_project, needs, privacy, role, role_choice, terminal
+from steer_it import claude, cockpit, codex, copilot, last_project, needs, privacy, role, role_choice, tab_name, terminal
 from steer_it.cockpit import Line
 from steer_it.session import NAME, Session, SourceError, tokens
 
@@ -138,6 +138,7 @@ class Plan:
     effort: str = ""
     full: bool = False
     autocompact: str = ""
+    made: str = ""
 
     @property
     def saves(self) -> bool:
@@ -158,7 +159,7 @@ class Plan:
             return f"Enter opens {opens}, the worker of {self.shown_folder}. A folder has one worker at a time: for a new session choose another folder, or {TOGGLE_LABEL} for another role"
         if self.error:
             return f"cannot start: {self.error}"
-        named = f"as {self.name}" if self.name else "(Codex names the session)"
+        named = f"as {self.name or self.made}"
         role = f", role {self.role}" if self.role != WORKER else ""
         record = f", record {self.record}" if self.record else ""
         if self.role in FIXED_NAMES:
@@ -288,7 +289,7 @@ class Panel:
             return len(ACCESS_SHOWN[self.tools[self.tool]]) == 1
         if field == COMPACT:
             return bool(role_choice.autocompact_note(self.tools[self.tool]))
-        return (field == FOLDER and fixed) or (field == SESSION_NAME and (fixed or self.tools[self.tool] == NAMES_ITSELF))
+        return (field == FOLDER and fixed) or (field == SESSION_NAME and fixed)
 
     def press(self, key: str) -> str:
         if key == ESCAPE:
@@ -377,6 +378,8 @@ class Panel:
             self.typed = key
 
     def _name_shown(self) -> str:
+        if self.tools[self.tool] == NAMES_ITSELF:
+            return self.name or ""
         return self.name if self.name is not None else self.suggestion
 
     def folder(self) -> tuple[Path, str]:
@@ -395,8 +398,9 @@ class Panel:
         if self._terminal:
             plan = Plan(tool, folder, shown, self._name_shown(), WORKER, "", "")
             return replace(plan, error=self._no_terminal(plan, taken))
-        name = FIXED_NAMES.get(role) or ("" if tool == NAMES_ITSELF else self.name if self.name is not None else self.suggestion)
-        plan = Plan(tool, folder, shown, name, role, self.record, self.message, model=self.model, effort=self.effort, full=self.full, autocompact=self.autocompact)
+        name = FIXED_NAMES.get(role) or self._name_shown()
+        made = tab_name.free(tab_name.of(folder), taken) if tool == NAMES_ITSELF and not name else ""
+        plan = Plan(tool, folder, shown, name, role, self.record, self.message, model=self.model, effort=self.effort, full=self.full, autocompact=self.autocompact, made=made)
         plan = replace(plan, error=self._error(plan, taken))
         if plan.error:
             return plan
@@ -562,8 +566,8 @@ class Panel:
         if field == TOOL:
             return plan.tool, ""
         if field == SESSION_NAME:
-            if plan.tool == NAMES_ITSELF and plan.role not in FIXED_NAMES:
-                return "Codex names the session", PLACEHOLDER
+            if plan.made and not focused:
+                return plan.made, PLACEHOLDER
             if plan.role in FIXED_NAMES:
                 return f"{plan.name} (fixed for this role)", PLACEHOLDER
             return f"{plan.name}{caret}", ""

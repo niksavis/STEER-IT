@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import cells, claude, codex, consent, copilot, engine, entries, herdr, keys, kept_tabs, lifecycle, outer_tmux, privacy, seat, tab_question, tab_screen, terminal, tracker
+from steer_it import cells, claude, codex, consent, copilot, engine, entries, herdr, keys, kept_tabs, lifecycle, outer_tmux, privacy, seat, tab_name, tab_question, tab_screen, terminal, tracker
 from steer_it.session import DID_NOT_START, NAME, Group, Kind, Prompt, Session, SourceError, visible
 
 READ_EVERY = 5.0
@@ -600,6 +600,8 @@ class Opener:
                 del self.begun[handle]
                 self._read_windows()
             before = set(self.order)
+            if tool == "codex" and not keyed:
+                name = tab_name.free(name, {window.name for window in self.windows.values() if not window.ended})
             there = self.windows.get(key) if key else None
             if there is not None and there.ended and self._holds(there.handle):
                 there = None
