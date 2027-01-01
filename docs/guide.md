@@ -122,7 +122,7 @@ Each action takes a list of up to four keys: `Alt+` and a letter; `Alt+`, `Ctrl+
 
 ### Tasks for you
 
-A session can give you a task with [`steer ask`](usage.md#give-the-person-a-task). When a Claude Code session that STEER-IT started ends its answer with a question that is not a task yet, STEER-IT tells it once in that turn to make one. This needs your yes to the second level of reading, and it costs one short model call. While one is open, the cockpit shows `FOR YOU` and the number of tasks above the key line. In a window of at least 120 columns and 40 rows, it shows up to 5 of them.
+A session can give you a task with [`steer ask`](usage.md#give-the-person-a-task). When a Claude Code session that STEER-IT started ends its answer with a question that is not a task yet, STEER-IT tells it once in that turn to make one. This needs your yes to the second level of reading, and it costs at least one short model call. While one is open, the cockpit shows `FOR YOU` and the number of tasks above the key line. In a window of at least 120 columns and 40 rows, it shows up to 5 of them.
 
 The red box at the top of the front page shows the open question of a session whole: its text, the reason and each option with its number. The note of a task that stays open and its record show there too. `recommended` stands behind the option that the session recommends. When several sessions wait, the box shows the question of the selected session, or else the one that waits longest. When no session waits for you, it shows a task to do with its commands. What has no room is counted, as in `2 more lines`. When a session waits with a prompt of its own tool, that prompt keeps its line in the box.
 

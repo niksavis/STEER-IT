@@ -51,7 +51,7 @@ A task of `steer ask` takes only its own question out of the text: when a sessio
 
 STEER-IT tells each session that it starts with a first message to use `steer ask` for a question to you. A Claude Code session that STEER-IT starts also hears it at the end of a turn: when its answer ends with a question that is not an open task of `steer ask`, STEER-IT tells it once in that turn to put each question into `steer ask`, with its options and its recommendation. Then you can answer with one key. When the session has open tasks already, it also hears to close the one that the new question replaces. The session decides if it asks you something: after a joke it does nothing, and you see one more short line in its tab. STEER-IT reads the answer for this only when you allowed `steer activity all`. A Codex or Copilot session does not hear it, and its question stays `may ask`.
 
-This was tried with Claude Code sessions that ran one prompt without a window: each real question became a task, and a joke became none. It is not tested in an interactive session: in the one trial, the session had already put its question into `steer ask`, so the hook had nothing to say.
+This was tried with Claude Code sessions that ran one prompt without a window: each real question became a task, and a joke became none. Such a notice costs one more model call, and one or more others when the session then runs `steer ask`. It is not tested in an interactive session: in the one trial, the session had already put its question into `steer ask`, so the hook had nothing to say and made no extra call.
 
 STEER-IT can miss a question in the text, for example when one more sentence stands behind it. A question that must reach you belongs in `steer ask`.
 
