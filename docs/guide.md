@@ -197,7 +197,7 @@ The session keeps at least 8 rows. In a window that is too low for that and the 
 
 A session can also ask only in the text of its answer. STEER-IT then guesses that it asks: the cockpit shows `may ask`. When you go to the tab of such a session, the end of that answer stands above the session: the whole question in white behind a thick edge, and in grey the paragraphs before it that say what it is about. Passwords and tokens are masked.
 
-Type your answer into the session right below, as always. STEER-IT types nothing there, and it offers no options: a list in the text is only text. The keyboard stays in the session, and `Alt+1` to `Alt+4` go to its tool. When the answer ended with several numbered questions, each stands there with its number. Older questions that you did not answer stand before the newest one, after the words `Asked before:`.
+Type your answer into the session right below, as always. STEER-IT types nothing there, and it offers no options: a list in the text is only text. The keyboard stays in the session, and `Alt+1` to `Alt+4` go to its tool. When the answer ended with several numbered questions, each stands there with its number. Older questions that you did not answer stand before the newest one, after the words `Asked before:`. An older question goes away when a later answer asks it again in the same words, with the same text behind the question mark; otherwise both stay.
 
 | Key | What it does |
 | --- | --- |
