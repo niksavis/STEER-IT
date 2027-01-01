@@ -11,6 +11,7 @@ FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
 SILENT = "The tabs of STEER-IT did not answer: {error}"
 FOLDERS = ("HOME", *herdr.PASSED_ON)
 OTHER_FOLDERS = "The running STEER-IT has another value of {names} than this terminal, so steer up opens nothing in its tabs. Run steer up in a tab of STEER-IT to use the value there."
+OTHERS_OF_AN_AGENT = "The running STEER-IT has another value of {names} than this session, so nothing opens in its tabs."
 NO_FOLDER = "STEER-IT cannot open here, because {error}."
 
 
@@ -71,7 +72,7 @@ class Tabs:
         return any(window.key in wanted and not window.ended for window in self.hosting.windows())
 
 
-def of_steer_it(without_herdr: bool = False) -> tuple[Tabs | None, str]:
+def of_steer_it(without_herdr: bool = False, others_say: str = OTHER_FOLDERS) -> tuple[Tabs | None, str]:
     try:
         hosting = engine.TmuxEngine(engine.folder())
     except FAILED as error:
@@ -84,7 +85,7 @@ def of_steer_it(without_herdr: bool = False) -> tuple[Tabs | None, str]:
         others = other_folders(hosting)
     except FAILED as error:
         return None, f"{SILENT.format(error=_words(error))}."
-    return (None, OTHER_FOLDERS.format(names=" and ".join(others))) if others else (Tabs(hosting), "")
+    return (None, others_say.format(names=" and ".join(others))) if others else (Tabs(hosting), "")
 
 
 def other_folders(hosting: engine.TmuxEngine) -> list[str]:

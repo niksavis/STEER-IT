@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, cockpit, control, copilot, goal_yes, herdr, needs, own_prompt, passkeys, person_answer, person_box, person_give, privacy, role, scene, team, up, verifier, wall, watch, webauthn
+from steer_it import claude, cockpit, control, copilot, goal_yes, herdr, needs, own_prompt, passkeys, person_answer, person_box, person_give, privacy, role, scene, team, tracker, up, verifier, wall, watch, webauthn
 from steer_it.facts import HOW_TO_ADD, LEAD, NOTICE, TO_THE_PERSON
 from steer_it.hook import summary
 from steer_it.privacy import HIDDEN
@@ -2253,6 +2253,8 @@ class NeedsCommand(unittest.TestCase):
             mock.patch.object(herdr, "open_tab") as opened,
             contextlib.redirect_stderr(io.StringIO()) as said,
         ):
+            for variable in tracker.AGENTS:
+                os.environ.pop(variable, None)
             self.assertEqual(control.start(None, "codex", None), 1)
             opened.assert_not_called()
             self.assertIn("top of the home folder", said.getvalue())

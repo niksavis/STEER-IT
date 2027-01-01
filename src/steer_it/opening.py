@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import cells, codex, consent, copilot, dialog, engine, herdr, keys, kept_tabs, outer_tmux, privacy, seat, tab_screen, terminal, tracker
+from steer_it import cells, codex, consent, copilot, dialog, engine, entries, herdr, keys, kept_tabs, lifecycle, outer_tmux, privacy, seat, tab_screen, terminal, tracker
 from steer_it.session import DID_NOT_START, NAME, Group, Kind, Session, SourceError, visible
 
 READ_EVERY = 5.0
@@ -28,6 +28,9 @@ WHY_NOT = {
     Kind.STARTED: "Another session started it, and it has no window of its own.",
     Kind.UNKNOWN: "STEER-IT cannot tell in which terminal it runs.",
 }
+ITS_WINDOW = "It runs in the window where {typed} was typed, or in the Herdr tab that it opened. Go there to read it or to write."
+ITS_WINDOW_OR_TAB = "It runs in the window where {typed} was typed, in the Herdr tab that it opened, or in a tab of STEER-IT that this cockpit does not show."
+TYPED = {"codex": "steer start", "copilot": "steer start or steer attach"}
 START_WITHIN = 30.0
 ENDED_NOW = "It has ended, so there is no window to go to."
 HOSTED_WHERE = "a window of STEER-IT"
@@ -554,7 +557,7 @@ class Opener:
         self.look()
         way = self.way(session)
         if way is None:
-            return NoWay(_hidden(session), why_not(session))
+            return NoWay(_hidden(session), why_not(session, tabs=self.hosting is not None))
         if self.hosting is not None and way.hosted:
             return self._host(self.hosting, session)
         try:
@@ -685,8 +688,23 @@ def _hidden(session: Session) -> Session:
     return privacy.hide([session])[0][0]
 
 
-def why_not(session: Session) -> str:
-    return ENDED_NOW if session.group is Group.STOPPED else WHY_NOT[session.kind]
+def why_not(session: Session, tabs: bool = True) -> str:
+    if session.group is Group.STOPPED:
+        return ENDED_NOW
+    if session.kind in (Kind.WINDOW, Kind.UNKNOWN) and _steer_it_opened(session):
+        return (ITS_WINDOW if tabs else ITS_WINDOW_OR_TAB).format(typed=TYPED[session.tool])
+    return WHY_NOT[session.kind]
+
+
+def _steer_it_opened(session: Session) -> bool:
+    try:
+        if session.tool == "codex":
+            return session.pid is not None and lifecycle.of_codex(session.pid) is not None
+        return session.tool == "copilot" and bool(session.id) and any(
+            entry["conversation"] == session.id and entry["tool"] == session.tool and entries.state(entry) == entries.RUNS for entry in entries.every()[0]
+        )
+    except (SourceError, OSError):
+        return False
 
 
 def started_key(tool: str, name: str) -> str:

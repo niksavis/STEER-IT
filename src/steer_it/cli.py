@@ -364,7 +364,7 @@ def main() -> int:
         command.add_argument("name", type=_name, nargs="?" if name == "start" else None, help="the name of the session, or its id")
         command.add_argument("--tool", choices=control.DRIVERS, default=None if name == "start" else "claude")
         if name == "start":
-            command.add_argument("--here", action="store_true", help="inside Herdr, open in this window and not in a new tab")
+            command.add_argument("--here", action="store_true", help="for a person inside Herdr: open in this window and not in a new tab")
             command.add_argument("--prompt", metavar="FILE", help="a text file with the first message")
             command.add_argument("--agent", help="for Claude Code; the agent that runs the session")
             command.add_argument("--role", help="the role of the session: orchestrator, overseer and worker are built in; your own role is .agents/roles/ROLE.md, or for Claude Code and Copilot an agent file of that name; a worker is refused while another worker runs in the same repository")
