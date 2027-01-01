@@ -243,7 +243,7 @@ def main() -> int:
     change.add_argument("--keep", type=int, metavar="NUMBER", help="keep a task of this session open, or open it again; needs --note")
     change.add_argument("--close", type=int, metavar="NUMBER", help="close a task of this session that is no longer needed; needs --note")
     change.add_argument("--resolve", metavar="RECORD", help="read the reply in --words and print the one option that it names")
-    change.add_argument("--withdraw", metavar="RECORD", help="close the open question of this record")
+    change.add_argument("--withdraw", metavar="RECORD", help=f"close the open question of this record; with the word {question.CHAT}: take back the questions that this session asked in the text of its answers")
     command.add_argument("--record", help="with --question: the record of the question; it replaces the question before it")
     command.add_argument("--options", help="with --question: 2 to 4 options, such as 'A|B'; they get the ids 1, 2 and so on")
     command.add_argument("--recommend", metavar="ID", help="with --options: the option id that a plain go or yes means")

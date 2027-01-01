@@ -225,7 +225,9 @@ bind {table} {key} {{ set -gF @beat '#{{e|+:0#{{@beat}},1}}' ; if -F '#{{@streak
 """
 LET_THROUGH = "bind {table} {key} {{ if -F '{own}' {{ }} {{ send-keys }} {stay} }}\n"
 PRESSED = "@pressed"
+TAKES_A_GUESS = f"#{{&&:#{{{ABOVE}}},#{{==:#{{{GUESS}}},1}}}}"
 TAKES_ALL, TAKES_A_NUMBER = f"#{{{ABOVE}}}", f"#{{&&:#{{{ABOVE}}},#{{!=:#{{{GUESS}}},1}}}}"
+NOT_ASKED = 5
 IS_HELD = f"#{{e|<:#{{T:@now}},#{{{LET_GO}}}}}"
 ALT_NUMBER = """\
 bind {table} M-{number} {{ set -gF {pressed} '#{{T:@now}}' ; if -F '{takes}' {{ send-keys -t {cockpit}.0 -H {sent} {stay} }} {{ if -F '{is_held}' {{ {waits} {stay} }} {{ {other} }} }} }}
@@ -1237,7 +1239,7 @@ class TmuxEngine:
         self._write(tabs, _named(TABS, bound) + BAR + (LINE.format(line=self.line) if self.line else "") + HELD_KEYS + _tab_keys(bound) + "".join(KEY_TABLES.format(table=table, stay=stay, gone=GONE, own=OWN, fills=FILLS, nothing=NOTHING_EARLIER) for table, stay in TABLES.items()) + "".join(SCROLL_KEYS.format(table=table, stay=stay, passes=PASSES, wheel=WHEEL) for table, stay in TABLES.items() if table != "-T opened") + COPY_KEYS.replace("COPIED", COPIED))
         self._must("source-file", str(tabs))
         place = self.folder / "toggle.conf"
-        self._write(place, MARKED.format(cockpit=cockpit, session=SESSION) + _view_keys(bound, cockpit, self._option(KEPT_KEYS).split()) + "".join(ALT_NUMBER.format(table=table, number=number, takes=TAKES_ALL if number == 0 else TAKES_A_NUMBER, cockpit=cockpit, sent=alt(number).encode().hex(" "), stay=stay, other=PASSED[table], is_held=IS_HELD, pressed=PRESSED, waits=WAITS_FOR_THE_RELEASE) for table, stay in TABLES.items() for number in range(5)) + CLICKS)
+        self._write(place, MARKED.format(cockpit=cockpit, session=SESSION) + _view_keys(bound, cockpit, self._option(KEPT_KEYS).split()) + "".join(ALT_NUMBER.format(table=table, number=number, takes={0: TAKES_ALL, NOT_ASKED: TAKES_A_GUESS}.get(number, TAKES_A_NUMBER), cockpit=cockpit, sent=alt(number).encode().hex(" "), stay=stay, other=PASSED[table], is_held=IS_HELD, pressed=PRESSED, waits=WAITS_FOR_THE_RELEASE) for table, stay in TABLES.items() for number in range(NOT_ASKED + 1)) + CLICKS)
         self._must("source-file", str(place))
 
     def _cockpit(self) -> Handle:

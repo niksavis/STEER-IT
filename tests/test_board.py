@@ -191,7 +191,7 @@ class Board(unittest.TestCase):
         self.assertIn("Shall I go on with the pages?", top)
         self.assertIn("nothing waits for you", top)
 
-    def test_a_guess_ends_when_its_session_works_again(self):
+    def test_a_guess_stays_beside_a_session_that_works_again_and_rings_no_bell(self):
         for columns, rows, as_board in ((170, 56, True), (170, 56, False), (150, 40, True), (120, 40, False), (80, 24, False)):
             stage = staged(5, 0, columns, rows)
             stage.view.board = as_board
@@ -203,7 +203,10 @@ class Board(unittest.TestCase):
             with self.subTest(size=(columns, rows), board=as_board):
                 self.assertRegex(text, rf"\b{working} work")
                 self.assertIn("nothing waits for you", text)
-                self.assertNotRegex(text, r"(?i)\b(?:may ask|asks you)\b")
+                self.assertRegex(text, r"may ask")
+                self.assertIn("Shall I go on with the pages?", text)
+                self.assertIn(cockpit.WORKS_ON, text)
+                self.assertNotRegex(text, r"(?i)\basks you\b")
 
     def test_the_bars_of_the_usage_never_touch(self):
         for count in (3, 7, 9):

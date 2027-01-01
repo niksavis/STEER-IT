@@ -19,7 +19,7 @@ SOURCE = Path(controls.__file__).resolve().parent
 KEYS = {
     "Up": cockpit.UP, "Down": cockpit.DOWN, "Left": start_panel.LEFT, "Right": start_panel.RIGHT, "PgUp": (cockpit.PAGE_UP,), "PgDn": (cockpit.PAGE_DOWN,),
     "Home": cockpit.HOME, "End": cockpit.END, "Enter": start_panel.ENTER, "Tab": ("\t",), "Shift+Tab": (start_panel.BACK_TAB,), "Space": (" ",), "Esc": ("\x1b",),
-    "Del": ("\x1b[3~",), "Backspace": start_panel.ERASE, "Ctrl+U": ("\x15",), "Ctrl+R": ("\x12",), "F6": ("\x1b[17~",), "F7": ("\x1b[18~",), "F8": ("\x1b[19~",), **{f"Alt+{number}": (engine.alt(number),) for number in range(5)}, "F12": ("\x1b[24~",),
+    "Del": ("\x1b[3~",), "Backspace": start_panel.ERASE, "Ctrl+U": ("\x15",), "Ctrl+R": ("\x12",), "F6": ("\x1b[17~",), "F7": ("\x1b[18~",), "F8": ("\x1b[19~",), **{f"Alt+{number}": (engine.alt(number),) for number in range(6)}, "F12": ("\x1b[24~",),
 }
 IN_WORDS = {
     "click on a session", "double click on a session", "click on a key name", "wheel", "click on a tab", "click on a task", "click on an option", "click", "a character", "a pasted text",
@@ -91,6 +91,7 @@ BRANCHES = {
     ("watch._watch", "not goals.open and key in STOP_KEYS"): "ask-stop",
     ("watch._watch", "not goals.open and key == room_notice.KEY"): "room-ask",
     ("watch._watch", "key in (consent.KEY, consent.NO) and hidden and (not asks) and (not goals.open)"): "question-hidden",
+    ("watch._watch", "not goals.open and (not asks) and (key == cockpit.NOT_ASKED[0])"): "not-a-question",
     ("watch._watch", "key == mouse.KEY"): "mouse goals-others",
     ("watch._watch", "key == 'q'"): "quit goals-others",
     ("watch._watch", "key == consent.KEY and (asks or not goals.open)"): "question-yes activity-on activity-off",
@@ -125,12 +126,13 @@ BRANCHES = {
     ("watch._watch", "key in (person_page.KEY, cockpit.FOR_YOU) / key == cockpit.FOR_YOU"): "tasks-open goals-others tab-tasks",
     ("watch._watch", "tasks.open / key == DOCK_KEY"): "tasks-session task-session",
     ("watch._watch", "tasks.open / key not in (mouse.KEY, team.ALL_KEYS, 'q')"): "tasks-others task-others",
-    ("watch._watch", "not above.on and key in (above_page.WHOLE, *above_page.NUMBERS)"): "above-hide above-answer",
+    ("watch._watch", "not above.on and key in (above_page.WHOLE, above_page.NOT_ASKED, *above_page.NUMBERS)"): "above-hide above-not-asked above-answer",
     ("watch._watch", "above.on / key == cockpit.FOR_YOU and starter.mode"): "above-open",
     ("watch._watch", "above.on / key == cockpit.FOR_YOU"): "above-open",
     ("watch._watch", "above.on / key == CLOSE_KEYS[1]"): "docked-close",
     ("watch._watch", "above.on / key != cockpit.NEXT_WAIT"): "docked-next",
     ("above.Above.press", "key == WHOLE"): "above-hide",
+    ("above.Above.press", "key == NOT_ASKED"): "above-not-asked",
     ("above.Above.press", "key in NUMBERS"): "above-answer",
     ("person_page.Tasks.press", "key == cockpit.FOR_YOU"): "task-back task-text-stop",
     ("person_page.Tasks.press", "key == ESCAPE"): "tasks-close task-back",
@@ -160,8 +162,8 @@ SCROLLS_GOALS = "goals-open-one goals-line goals-page goals-end goals-project"
 IN_TASKS, IN_TASK = "tasks-close tasks-line tasks-page tasks-open-one tasks-answer", "task-back task-close task-read task-mark task-choose task-enter task-write task-remove task-take-back"
 TYPES = "task-text-type"
 CHANGES_GOALS, READS_ON = "goals-add goals-change goals-finish", "goal-read"
-MOUSE = {"wheel": "choose-wheel goals-line keys-click tasks-line task-read task-text-read above-read", "open": "open goals-click tasks-click", "key": "press-by-click goals-others tasks-others tasks-pick above-answer", "row": "choose-click goals-click tasks-click"}
-TMUX = {"F6": "tab-waiting", "F7": "tab-scroll docked-scroll", "F8": "tab-tasks", "F9": "tab-near", "F10": "tab-near", "F12": "tab-cockpit", "M-{number}": "above-answer above-hide", "MouseDown1Status": "tab-click", "DoubleClick1Status": "tab-click", "TripleClick1Status": "tab-click"}
+MOUSE = {"wheel": "choose-wheel goals-line keys-click tasks-line task-read task-text-read above-read", "open": "open goals-click tasks-click", "key": "press-by-click goals-others tasks-others tasks-pick above-answer above-not-asked", "row": "choose-click goals-click tasks-click"}
+TMUX = {"F6": "tab-waiting", "F7": "tab-scroll docked-scroll", "F8": "tab-tasks", "F9": "tab-near", "F10": "tab-near", "F12": "tab-cockpit", "M-{number}": "above-answer above-hide above-not-asked", "MouseDown1Status": "tab-click", "DoubleClick1Status": "tab-click", "TripleClick1Status": "tab-click"}
 TMUX |= {keys.in_tmux(key): TMUX[keys.ALWAYS[action]] for action, own in keys.DEFAULTS.items() for key in own}
 READS_THE_KEYBOARD = {"watch._pressed", "watch._until_released"}
 ROWS = {action.name: action for action in controls.ACTIONS}

@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from steer_it import attention, away, board, cockpit, frames, keys, listing, live, lower, packing, signs, spotlight, stage, team
-from steer_it.cockpit import ASKED, BOLD, GREY, GUESSED, SELECTED_LINE, STATES, Bar, Line, Screen, View, asked, clip, width_of
+from steer_it.cockpit import ASKED, BOLD, GREY, GUESSED, SELECTED_LINE, STATES, Bar, Line, Screen, View, asked, clip, in_chat, width_of, works_on
 from steer_it.frames import HOT, Piece, laid
 from steer_it.guess import MAY_ASK
 from steer_it.mouse import letter_at
@@ -368,9 +368,9 @@ def _head(view: View, feed: live.Feed, now: float, columns: int, note: str) -> L
         left += [*ended, *page]
     else:
         left += [*page, *(ended if view.ended else [])]
-        groups = Counter(row.session.group for row in view.rows if not row.waits and not row.session.fault and not asked(row))
+        groups = Counter(row.session.group for row in view.rows if not row.waits and not row.session.fault and (works_on(row) or not asked(row)))
         faults = sum(bool(row.session.fault) and not row.waits for row in view.rows)
-        guesses = sum(bool(asked(row)) for row in view.rows)
+        guesses = sum(bool(in_chat(row)) for row in view.rows)
         left += [(f"? {guesses} {MAY_ASK}", GUESSED)] if guesses else []
         left += [(f"▲ {faults} with an error", ASKED)] if faults else []
         left += [(f"{STATES[group][0]} {groups[group]} {STATES[group][1] if groups[group] == 1 or group is not Group.WORKING else 'work'}", STATES[group][2]) for group in (Group.WORKING, Group.IDLE, Group.UNKNOWN) if groups[group]]

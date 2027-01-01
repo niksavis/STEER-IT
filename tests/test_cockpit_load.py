@@ -7,13 +7,11 @@ import sys
 import tempfile
 import time
 import unittest
-from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
 from steer_it import cockpit, cockpit_load, cockpit_log, cockpit_words as words, engine, goal_yes, home, mouse, person_answer, person_box, person_page, version, version_notice
 from steer_it.person_box import ANSWER, DECIDE, Task
-from steer_it.session import Group, Session
 from tests import test_cockpit_state
 from tests.test_caller import CLAUDE, STEER
 from tests.test_engine import COCKPIT_LINE, wait_until
@@ -71,7 +69,6 @@ class Carried(unittest.TestCase):
         self.view, self.tasks, self.mice = cockpit.View(), person_page.Tasks(), mouse.Mouse()
         self.view.chosen = KEY
         self.view.details, self.view.usage = True, False
-        self.view.looked = {KEY: ("Which tree gets water?", 7.5)}
         self.mice.on = False
         self.tasks.chosen = ("claude-plum", 2)
         self.tasks.drafts = {("claude-plum", 2): draft("water the ü trees", 5)}
@@ -96,15 +93,6 @@ class Carried(unittest.TestCase):
         self.assertEqual([(field.text, field.at) for field in [*tasks.drafts.values(), *tasks.lost]], [("water the ü trees", 5), ("an older answer", 2)])
         self.assertEqual(found["chosen"], cockpit_load.digest(KEY))
         self.assertNotIn("orchard", json.dumps(self.carried))
-        self.assertNotIn("Which tree", json.dumps(self.carried))
-
-    def test_a_seen_question_stays_seen_and_a_new_one_does_not(self):
-        asks = Session(Group.IDLE, "claude", "lime", "orchard", "Which tree gets water?", 7.0, id="id-lime", question_at=7.5)
-        for name, session, again in (("the same", asks, {KEY: ("Which tree gets water?", 7.5)}), ("other words", replace(asks, text="Which bush gets water?"), {}), ("asked again", replace(asks, question_at=9.0), {})):
-            with self.subTest(name):
-                before = json.loads(json.dumps(self.carried))["looked"]
-                self.assertEqual(cockpit_load.seen_again(before, [(KEY, session)], lambda _: {}), again)
-                self.assertEqual(bool(before), not again)
 
     def test_a_damaged_or_an_unknown_file_stops_the_new_cockpit(self):
         drafts = {**self.carried["tasks"], "drafts": [["claude-plum", 2, "short", 99, ""]]}

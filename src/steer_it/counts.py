@@ -3,7 +3,7 @@ from collections import Counter
 
 from steer_it import listing, signs
 from steer_it.cells import width_of
-from steer_it.cockpit import ASKED, FRONT, GUESSED, NOT_READ, Row, answer_not_read, asked, state_of
+from steer_it.cockpit import ASKED, FRONT, GUESSED, NOT_READ, Row, answer_not_read, asked, in_chat, state_of, works_on
 from steer_it.frames import HOT, NOW, PICK, SOFT, WHITE, Canvas, strong
 from steer_it.guess import MAY_ASK
 from steer_it.session import Group
@@ -36,7 +36,8 @@ def head(canvas: Canvas, stage: Stage, today: int) -> None:
     parts = [] if runs or view.failed else [("no session yet", SOFT)]
     parts += [(view.in_another(), SOFT)] if view.elsewhere and not view.waits_elsewhere else []
     found = Counter(sign(row)[1] for row in view.rows)
-    works, guesses = found["WORKS"], found[MAY_ASK.upper()]
+    works = found["WORKS"] + sum(not row.waits and works_on(row) for row in view.rows)
+    guesses = sum(bool(in_chat(row)) for row in view.rows)
     gone = found["ENDED"] + listing.ended(stage)
     parts += [(f"● {works} work", strong(NOW))] if works else []
     parts += [(f"? {guesses} {MAY_ASK}", GUESSED)] if guesses else []

@@ -10,6 +10,7 @@ from steer_it.person_box import Task
 
 LEAST_SESSION, LEAST_QUESTION = 8, 4
 WHOLE = engine.alt(0)
+NOT_ASKED = engine.alt(engine.NOT_ASKED)
 NUMBERS = tuple(engine.alt(number) for number in range(1, 5))
 SENT = "You answered {name}. Under F8 you can take it back until the session has it"
 CLOSE_FIRST = "Close the open form in the cockpit first"
@@ -157,6 +158,8 @@ class Above:
     def press(self, key: str, view: cockpit.View) -> None:
         if key == WHOLE:
             self._whole()
+        elif key == NOT_ASKED:
+            self._not_asked(view)
         elif key in NUMBERS:
             self.answer(NUMBERS.index(key) + 1, view)
 
@@ -204,6 +207,14 @@ class Above:
         if self.opener.hosting is not None:
             with contextlib.suppress(*FAILED):
                 self._goes(self.opener.hosting.lower if self.raised else self.opener.hosting.not_above)
+
+    def _not_asked(self, view: cockpit.View) -> None:
+        if self.guess is None:
+            return
+        row = next((row for row in (*view.rows, *view.hidden, *view.beyond) if row.key == self.guess.key), None)
+        if row is not None and (said := view.not_a_question(row)):
+            self.held_at = time.monotonic()
+            self.say(said)
 
     def _whole(self) -> None:
         if self.guess is not None:

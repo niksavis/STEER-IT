@@ -8,8 +8,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, consent, guess, idle, keepalive, needs, overseer, register, state, status, transcript, watch
+from steer_it import claude, consent, guess, idle, keepalive, needs, overseer, own_prompt, register, state, status, transcript, watch
+from steer_it.masking import masked_lines
 from steer_it.open_question import OpenQuestions
+from steer_it.person_answer import CHOSEN, Answer
+from steer_it.person_box import Task
 from steer_it.session import Group, Session
 
 ASKED, NOW = 1_800_000_000, 1_800_007_200
@@ -118,7 +121,7 @@ class Answered(unittest.TestCase):
         filler = {"type": "assistant", "timestamp": datetime.fromtimestamp(ASKED + 900, UTC).isoformat(), "message": {"content": [{"type": "text", "text": "x" * 1000}]}}
         for tail in (2000, transcript.TAIL_BYTES):
             for source, record in older.items():
-                with self.subTest(source=source, tail=tail), mock.patch("steer_it.open_question.TAIL_BYTES", tail), mock.patch.object(state, "CONVERSATIONS", OpenQuestions()):
+                with self.subTest(source=source, tail=tail), mock.patch.object(transcript, "TAIL_BYTES", tail), mock.patch.object(state, "CONVERSATIONS", OpenQuestions()):
                     self.path.write_text("")
                     self.ask()
                     self.typed(ASKED + 600, **HUMAN)
@@ -130,6 +133,25 @@ class Answered(unittest.TestCase):
         self.typed(ASKED + 60, "the shed is done", **PEER)
         self.ask(ASKED + 900)
         self.assertEqual(self.open_since(), ASKED)
+
+    def test_an_own_answer_to_a_task_closes_only_the_saved_question_with_the_same_words(self):
+        for asked, question, closes in (
+            ("Shall the shed stay open?", "Shall the shed stay open?", True),
+            ("Shall the shed stay open?", "The roof is dry. Shall the shed stay open?", False),
+            ("Shall the shed stay open?", "Which name? Shall the shed stay open?", False),
+            ("Shall the shed stay open?", "north or south?", False),
+            ("Shall I rotate the garden token now?", "Shall I rotate the garden token now?", True),
+            ("Shall I rotate the garden token now?", "Shall I paint the garden token now?", False),
+        ):
+            with self.subTest(question=question), mock.patch.object(state, "CONVERSATIONS", OpenQuestions()):
+                self.path.write_text("")
+                self.ask(question=question)
+                task = Task("decide", masked_lines(asked), options=("Yes", "No"), number=3)
+                self.typed(ASKED + 60, own_prompt.of(task, Answer(CHOSEN, 1.0, 1), "⠋⠙⠹⠸"), **HUMAN)
+                self.assertEqual(self.open_since(), None if closes else ASKED)
+                self.ask(ASKED + 900, question)
+                self.assertEqual(self.open_since(), ASKED + 900 if closes else ASKED)
+                (state.folder("") / "claude-plum.json").unlink()
 
     def test_a_message_that_the_person_did_not_type_closes_nothing(self):
         for source, record in NO_ANSWER.items():
@@ -214,7 +236,7 @@ class Answered(unittest.TestCase):
     def test_an_old_question_stays_open_and_its_answer_is_found_behind_a_long_turn(self):
         long_ago = ASKED - 30 * 86400
         filler = {"type": "assistant", "timestamp": datetime.fromtimestamp(ASKED, UTC).isoformat(), "message": {"content": [{"type": "text", "text": "x" * 1000}]}}
-        with mock.patch.object(transcript, "TAIL_BYTES", 2000), mock.patch("steer_it.open_question.TAIL_BYTES", 2000):
+        with mock.patch.object(transcript, "TAIL_BYTES", 2000):
             self.ask(long_ago)
             self.typed(long_ago - 60, **HUMAN)
             self.write(*[filler] * 5)

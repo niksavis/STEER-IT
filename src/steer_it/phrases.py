@@ -4,6 +4,7 @@ from steer_it.cockpit import clip, width_of
 from steer_it.transcript import ends_with_a_question
 
 SENTENCE = re.compile(r"(?<=[.!?])\s+")
+NUMBER = re.compile(r"(?:q|question\s)?\(?\d{1,2}[.):](?=\s|$)", re.IGNORECASE)
 CLAUSE = re.compile(r"[,;:](?=\s)| (?=[-–—] )| (?=\()")
 
 
@@ -47,9 +48,22 @@ def whole(text: str, room: int, most: int = 1) -> list[str]:
 
 
 def question(text: str, room: int, most: int = 1) -> list[str]:
-    asks = " ".join(part for part in SENTENCE.split(text.strip()) if ends_with_a_question(part))
+    asks = " ".join(_numbered_questions(SENTENCE.split(text.strip())))
     lines = folded(text, room)
-    return lines if len(lines) <= most else told(asks or text, room, most)
+    if len(lines) <= most:
+        return lines
+    return wrap(asks, room, most) if NUMBER.match(asks) else told(asks or text, room, most)
+
+
+def _numbered_questions(parts: list[str]) -> list[str]:
+    asks, number = [], ""
+    for part in parts:
+        found = NUMBER.match(part)
+        number = found[0] if found else number
+        if ends_with_a_question(part):
+            asks.append(part if found or not number else f"{number} {part}")
+            number = ""
+    return asks
 
 
 def _most(cells: int) -> int:

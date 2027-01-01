@@ -109,8 +109,8 @@ def _own(canvas: Canvas, top: int, height: int, right: int, stage: Stage, ended:
 
 
 def _asking(stage: Stage) -> list[Row]:
-    asking = [row for row in stage.view.rows if cockpit.asked(row)] if stage.rows >= TALL_FROM else []
-    return sorted(asking, key=lambda row: -(stage.lasted(row) or 0))
+    asking = [row for row in stage.view.rows if cockpit.in_chat(row)] if stage.rows >= TALL_FROM else []
+    return sorted(asking, key=lambda row: -(stage.asks_for(row) or 0))
 
 
 def enters(view: View, row: Row) -> str:
@@ -223,14 +223,15 @@ def _keys(canvas: Canvas, line: int, right: int, parts: list[str], stage: Stage,
 
 
 def _asked(canvas: Canvas, line: int, right: int, asking: list[Row], stage: Stage) -> None:
-    row, lasted = asking[0], stage.lasted(asking[0])
+    row, lasted = asking[0], stage.asks_for(asking[0])
     canvas.places[line].append((1, right, row.number))
     at = canvas.put(line, 1, f"? {number(row)}", cockpit.GUESSED) + 2
     at = canvas.put(line, at, f"{middle(team.called(row), NAME_ROOM)} {MAY_ASK}", cockpit.GUESSED) + 2
     at = canvas.put(line, at, span(lasted) if lasted is not None else "", SOFT) + 2
+    at = canvas.put(line, at, cockpit.WORKS_ON, NOW) + 2 if row.session.group is Group.WORKING else at
     more = f"+{len(asking) - 1} more" if len(asking) > 1 else ""
     room = right - at - (width_of(more) + 2 if more else 0)
-    at = canvas.put(line, at, clip(cockpit.asked(row), room), SOFT, room) + 2
+    at = canvas.put(line, at, clip(cockpit.in_chat(row), room), SOFT, room) + 2
     canvas.put(line, at, more, SOFT)
 
 
@@ -352,7 +353,7 @@ def _fitting(pieces: Pieces, room: int, least: int) -> Pieces:
 
 
 def _calls(stage: Stage, lead: Pieces) -> tuple[Pieces, Pieces, Pieces]:
-    asking = [row for row in stage.view.rows if cockpit.asked(row)]
+    asking = [row for row in stage.view.rows if cockpit.in_chat(row)]
     if not asking or _asking(stage):
         return lead, lead, lead
     long, brief = ((_asks(asking, room), cockpit.GUESSED) for room in (stage.columns // 2, 0))
@@ -388,12 +389,11 @@ def _at_the_right(canvas: Canvas, line: int, start: int, right: int, stage: Stag
 
 def _counts(stage: Stage, ended: int) -> Pieces:
     view = stage.view
-    rows = [row for row in stage.view.rows if row.session.group is not Group.STOPPED and not row.waits]
-    asking = [row for row in rows if cockpit.asked(row)]
+    rows = [row for row in stage.view.rows if row.session.group is not Group.STOPPED and not row.waits and (cockpit.works_on(row) or not cockpit.asked(row))]
     still = sum(stage.still(row) is not None for row in rows)
     groups = [row.session.group for row in rows if not row.session.fault]
     faults = sum(bool(row.session.fault) for row in rows)
-    works, idle, unknown = groups.count(Group.WORKING) - still, groups.count(Group.IDLE) - sum(row.session.group is Group.IDLE for row in asking), groups.count(Group.UNKNOWN)
+    works, idle, unknown = groups.count(Group.WORKING) - still, groups.count(Group.IDLE), groups.count(Group.UNKNOWN)
     found = [(view.elsewhere and not view.waits_elsewhere, view.in_another(), SOFT), (works, f"● {works} work", strong(NOW)), (still, f"◐ {still} quiet", TEXT), (idle, f"○ {idle} idle", IDLE), (faults, f"▲ {faults} with an error", cockpit.ASKED), (ended, f"× {ended} ended", SOFT), (unknown, f"· {unknown} no signal", SOFT)]
     return [(text, style) for count, text, style in found if count]
 

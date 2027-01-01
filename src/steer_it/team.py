@@ -3,7 +3,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from steer_it import cockpit, front_task
-from steer_it.cockpit import BOLD, GREY, LEADS, NEEDS_LINE, NO_REASON, SELECTED_LINE, STATES, Bar, Line, Row, View, asked, clip, fit, middle, question, state_of, width_of
+from steer_it.cockpit import BOLD, GREY, LEADS, NEEDS_LINE, NO_REASON, SELECTED_LINE, STATES, Bar, Line, Row, View, asked, clip, fit, in_chat, middle, question, state_of, width_of
+from steer_it.guess import MAY_ASK
 from steer_it.keys import ALWAYS, WAITING, now as bound_keys
 from steer_it.needs import age, visible
 from steer_it.opening import why_not
@@ -174,7 +175,7 @@ def _more(rows: list[Row], width: int, arrow: str, style: str) -> Line:
     if style == NEEDS_LINE:
         return Line(fit(f"  {arrow} {len(rows)} more waiting", width), NEEDS_LINE)
     parts = " ".join(f"{STATES[group][0]}{count}" for group, count in _counted(rows).items() if count)
-    waiting, questions = sum(row.waits for row in rows), sum(bool(asked(row)) for row in rows)
+    waiting, questions = sum(row.waits for row in rows), sum(bool(in_chat(row)) for row in rows)
     faults = sum(bool(row.session.fault) and not row.waits for row in rows)
     return Line(fit(f"  {arrow} {len(rows)} more  {f'!{waiting} ' if waiting else ''}{f'?{questions} ' if questions else ''}{f'▲{faults} ' if faults else ''}{parts}", width), NEEDS_LINE if waiting else style)
 
@@ -206,7 +207,8 @@ def _row(view: View, row: Row, width: int, now: float) -> Line:
     text += f"{since(row, now):>{SINCE}} "
     if with_doing:
         at = len(text) + 1
-        said = asks(row) if row.waits else purpose(view, row)
+        said = asks(row) if row.waits else " · ".join(part for part in (cockpit.says_it_works(row), visible(in_chat(row)), purpose(view, row)) if part)
+        said = f"{said} · ? {MAY_ASK}" if row.waits and not row.prompts and in_chat(row) else said
         text += f" {clip(said, width - width_of(text) - 2)}"
         marks += [(at, len(text), GREY)] if not chosen and not row.waits else []
     return Line(fit(text, width), "", tuple(marks), row.number)
@@ -227,15 +229,16 @@ def facts(view: View, row: Row, for_how_long: str) -> list[Part]:
     title = view.titles.get(task.partition(" ")[0], "")
     goal = str(view.goals.get(row.project) or "")
     now = "Now" if row.session.group is not Group.IDLE else "Asked" if last.endswith("?") else "Did last"
+    chat = [("Asked", said_in_chat)] if (said_in_chat := in_chat(row)) and (row.waits or row.session.group is Group.WORKING) else []
     if not view.changes:
         project = f"in {row.project}" if row.waits and row.project != cockpit.OTHER else ""
         shown = [("State", ", ".join(part for part in (state, for_how_long, project, row.session.tool, kind, str(row.told.get("role") or "")) if part)), ("Task", f"{task}  {title}".rstrip())]
-        shown += [("Asks", asks)] if asks else []
+        shown += [*([("Asks", asks)] if asks else []), *chat]
         shown += [("Last" if row.waits else now, last)] if last and not (row.waits and visible(last) in question(row)) else []
         shown += [(said, words)] if words and (row.session.fault or not last or row.session.group is Group.STOPPED) else []
         return [(name, visible(value)) for name, value in [*shown, ("Goal", goal)] if value]
     facts = [("State", ", ".join(part for part in (state, for_how_long, row.session.tool, kind, str(row.told.get("role") or "")) if part))]
-    facts += [("Task", f"{task}  {title}".rstrip()), ("Asks", asks), ("Last" if row.waits else now, last)]
+    facts += [("Task", f"{task}  {title}".rstrip()), ("Asks", asks), *chat, ("Last" if row.waits else now, last)]
     facts += [(said, words), ("Goal", goal), ("Project", row.project if row.project != cockpit.OTHER else "")]
     return [(name, visible(value)) for name, value in facts if value]
 
@@ -286,6 +289,8 @@ def keys(view: View, reading: bool = False) -> Bar:
         bar.append(("x", "close its tab"))
     elif chosen and way and way.hosted:
         bar.append(("Tab", f"{'answer' if chosen.waits else 'write to'} {name}" if named else "write to it"))
+    if chosen and in_chat(chosen):
+        bar.append(cockpit.NOT_ASKED)
     opens = [("l", f"look at {middle(waiting.name or 'it', 30)}")] if waiting and waiting is not chosen else []
     bar = [("Esc", back(view)), *opens, *bar] if reading else [("l", f"look at {middle(waiting.name or 'it', 30)}" if waiting else "look"), *bar] if chosen or waiting else bar
     bar += [(bound_keys().short(WAITING) if view.tabs else ALWAYS[WAITING], "next waiting")] if view.next_wait() else []

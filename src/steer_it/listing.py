@@ -3,11 +3,11 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 
 from steer_it import scrolling, stage, team, timeline
-from steer_it.cockpit import ASKED, GUESSED, Key, Row, asked, clip, middle, state_of, tool_of, width_of
+from steer_it.cockpit import ASKED, GUESSED, WORKS_ON, Key, Row, asked, clip, in_chat, middle, state_of, tool_of, width_of, works_on
 from steer_it.frames import FRAME, IDLE, NEED, NOW, PICK, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.guess import MAY_ASK
 from steer_it.needs import visible
-from steer_it.phrases import told, whole
+from steer_it.phrases import question, told, whole
 from steer_it.scrolling import Window
 from steer_it.session import Group, Kind
 from steer_it.stage import Stage, box_of, named, project_tint, span, tint_of
@@ -258,9 +258,13 @@ def state_words(stage: Stage, row: Row, room: int) -> list[tuple[str, str]]:
     lasted = span(stage.lasted(row) if still is None else still)
     time_of = lasted if width_of(lasted) + 13 <= room or not row.waits or asked(row) else lasted.partition(" ")[0]
     if asked(row):
-        return [(f"? {MAY_ASK}", GUESSED), (time_of, SOFT)]
+        asks, works = (f"? {MAY_ASK}", GUESSED), works_on(row)
+        forms = [[asks, (time_of, SOFT), (WORKS_ON, NOW)], [asks, (WORKS_ON, NOW)], [asks, ("●", NOW)]] if works else [[asks, (time_of, SOFT)]]
+        return next((form for form in forms if sum(width_of(text) + 1 for text, _ in form) <= room + 1), forms[-1])
     if row.waits:
-        return [(f"! {state_of(row)[1].upper()}", strong(NEED)), (time_of, strong(NEED))]
+        also = [[(f"? {MAY_ASK}", GUESSED)], [("?", GUESSED)]] if in_chat(row) else [[]]
+        said = [(f"! {state_of(row)[1].upper()}", strong(NEED)), (time_of, strong(NEED))]
+        return next(([*said, *more] for more in also if sum(width_of(text) + 1 for text, _ in [*said, *more]) <= room + 1), [*said, *also[-1]])
     if row.session.fault:
         return [("▲ error", ASKED), (time_of, ASKED)]
     if still is not None:
@@ -299,7 +303,8 @@ def _strip(canvas: Canvas, stage: Stage, cells: dict[str, tuple[int, int]], top:
     record, title = team.task(stage.view, row)
     at, width = (cells["name"][0] + 1, right - cells["name"][0] - 2) if two else (cells["task"][0] + 1, min(cells["task"][1] - 2, TASK)) if "task" in cells else (0, 0)
     if width >= 18:
-        canvas.put(line + two, at, "".join(told(team.NO_TASK if title is None else title, width)), SOFT if title in (None, record) else TEXT)
+        asks = in_chat(row)
+        canvas.put(line + two, at, "".join(question(asks, width) if asks else told(team.NO_TASK if title is None else title, width)), GUESSED if asks else SOFT if title in (None, record) else TEXT)
     if stage.view.details and two and line + 2 < top + high:
         facts = " · ".join(part for part in (_record(row) if title != record else "", _place(stage, row), visible(team.action(row))) if part)
         canvas.put(line + 2, at, clip(facts, width), SOFT)

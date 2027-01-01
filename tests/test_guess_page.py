@@ -1,6 +1,7 @@
 import itertools
 import os
 import re
+import tempfile
 import time
 import unittest
 from dataclasses import replace
@@ -94,7 +95,7 @@ class TheBlock(unittest.TestCase):
             " │  but two windows can overwrite each other.",
         ])
         self.assertEqual((lines[4].strip(), lines[5]), (EDGE, f" ┃  {ASKS}"))
-        self.assertEqual(lines[6], " Type your answer below   [Alt+0] hide it")
+        self.assertEqual(lines[6], " Type your answer below   [Alt+5] not a question  [Alt+0] hide it")
 
     def test_only_paragraphs_that_fit_whole_stand_before_the_question_and_the_wheel_shows_the_rest(self):
         lines = drawn(WHOLE, room=8)
@@ -110,7 +111,7 @@ class TheBlock(unittest.TestCase):
                 lines = drawn(f"{WHOLE}\n\nYes or no.", columns, room)
                 self.assertLessEqual(len(lines), room)
                 self.assertIn(ASKS, " ".join(line.strip(" ┃│") for line in lines if "┃" in line))
-                self.assertIn("[Alt+0] hide it", lines[-1])
+                self.assertIn("[Alt+0] hide", lines[-1])
                 self.assertFalse([line for line in lines if len(line) > columns])
 
     def test_a_question_longer_than_its_place_shows_its_end_and_the_wheel_shows_all_of_it(self):
@@ -120,16 +121,17 @@ class TheBlock(unittest.TestCase):
                 self.assertIn(END, " ".join(line.strip(" ┃│…") for line in lines[:-1]))
                 whole = " ".join(line.strip(" ┃│") for line in lines[:-1])
                 self.assertTrue("Reason 1 " in whole or [line for line in lines[1:-1] if line.startswith(" …")])
-                self.assertRegex(lines[-1], r"\[wheel\] (read it all|what it said before)")
+                self.assertRegex(lines[-1], r"\[wheel\] (read it all|what it said before|more)")
                 seen = "\n".join(line for back in range(-80, 10) for line in drawn(f"{LONG}\n\n1. Yes\n2. No", columns, room, back))
                 self.assertEqual([part for part in ("I read the notes first.", "Reason 1 ", "Reason 39", "2. No") if part not in seen], [])
 
-    def test_the_wheel_is_named_in_a_narrow_window_too(self):
+    def test_the_keys_are_named_in_a_narrow_window_too(self):
         for columns in range(34, 56):
             with self.subTest(columns=columns):
                 last = drawn(WHOLE, columns, 8)[-1]
-                self.assertIn("[wheel] ", last)
-                self.assertIn("[Alt+0] hide it", last)
+                self.assertRegex(last, r"\[Alt\+0\] hide")
+                self.assertRegex(last, r"\[Alt\+5\] (no question|not a question|wrong)")
+                self.assertTrue("[wheel] " in last or columns < 52, last)
                 self.assertLessEqual(len(last), columns)
 
     def test_each_hidden_line_is_named_whether_it_stands_before_or_after_the_question(self):
@@ -181,9 +183,9 @@ class OnThePage(unittest.TestCase):
         return test_team.texts(test_team.drawn(view, columns, rows))
 
     def test_the_page_of_the_selected_session_shows_the_text_and_tab_is_named_answer(self):
-        for (columns, rows), count, looked in itertools.product(((80, 22), (160, 43)), (2, 6, 12), (False, True)):
-            with self.subTest(columns=columns, count=count, looked=looked):
-                text = "\n".join(self.page(self.view(count, **{guess.LOOKED: looked}), columns, rows))
+        for (columns, rows), count in itertools.product(((80, 22), (160, 43)), (2, 6, 12)):
+            with self.subTest(columns=columns, count=count):
+                text = "\n".join(self.page(self.view(count), columns, rows))
                 self.assertIn(f"┃  {ASKS}", text)
                 self.assertRegex(text, "│  I compared two ways to keep the drafts")
                 self.assertIn("two windows can overwrite each other.", text)
@@ -198,19 +200,20 @@ class OnThePage(unittest.TestCase):
 
     def test_a_text_that_does_not_fit_on_the_page_ends_with_its_question_and_names_the_key_for_the_rest(self):
         parts = "\n\n".join(f"Part {number}. {BEFORE}" for number in range(9))
-        for (columns, rows), (message, end), looked in itertools.product(((80, 22), (160, 43)), ((f"{REASONS}\n\n{LONG}", END), (f"{parts}\n\n{ASKS}", ASKS)), (False, True)):
-            with self.subTest(columns=columns, end=end, looked=looked):
-                view = self.view(6, message, **{guess.LOOKED: looked})
+        for (columns, rows), (message, end) in itertools.product(((80, 22), (160, 43)), ((f"{REASONS}\n\n{LONG}", END), (f"{parts}\n\n{ASKS}", ASKS))):
+            with self.subTest(columns=columns, end=end):
+                view = self.view(6, message)
                 view.way_of = lambda _: mock.Mock(failed=False)
                 lines = self.page(view, columns, rows)
                 said = " ".join(" ".join(re.findall(r"(?:┃|…)  (\S.*?)(?:  |$)", line)) for line in lines)
                 self.assertIn(end, said)
                 self.assertTrue([line for line in lines if "[Enter] read it all" in line], lines)
 
-    def test_an_open_task_of_the_session_takes_the_text_off_the_page(self):
-        text = "\n".join(self.page(self.view(6, **{guess.HAS_TASK: True})))
-        self.assertNotIn("I compared two ways", text)
-        self.assertNotIn("┃  Do you want", text)
+    def test_an_open_task_takes_only_its_own_question_off_the_page(self):
+        for asked, stands in ((ASKS, False), ("Which names do we use?", True)):
+            with self.subTest(asked=asked):
+                text = "\n".join(self.page(self.view(6, **{guess.HAS_TASK: True, guess.TASKS: [(asked, None)]})))
+                self.assertEqual(("I compared two ways" in text, "┃  Do you want" in text), (stands, stands))
 
 
 class AboveASession(Tabs):
@@ -250,17 +253,18 @@ class AboveASession(Tabs):
         self.assertFalse(self.above.on)
         self.assertEqual((self.hosting.shown(), self.hosting.docked()), (self.tabs["birch"], None))
 
-    def test_alt_and_a_number_reach_the_tool_and_only_alt_0_reaches_the_cockpit(self):
+    def test_alt_and_a_number_reach_the_tool_and_only_alt_0_and_alt_5_reach_the_cockpit(self):
         keys = self.root / "keys"
         self._engine("respawn-pane", "-k", "-t", f"{self.cockpit}.0", "--", "sh", "-c", 'stty raw -echo; cat -v > "$0"', str(keys))
         self.goes("atlas")
         self._released()
-        self._press("M-1", "M-2", "M-3", "M-4", "M-0", "Enter")
+        self._press("M-1", "M-2", "M-3", "M-4", "M-0", "M-5", "Enter")
         typed = self.root / "atlas"
         wait_until(lambda: typed.exists() and typed.read_text().endswith("\n"), "the session to read a line")
         self.assertEqual(typed.read_text(), "^[1^[2^[3^[4\n")
         wait_until(lambda: keys.exists() and keys.read_text(), "the key in the cockpit")
-        self.assertEqual(keys.read_text(), "^[[48;3u")
+        wait_until(lambda: keys.read_text().endswith("53;3u"), "the second key in the cockpit")
+        self.assertEqual(keys.read_text(), "^[[48;3u^[[53;3u")
 
     def keys_of_the_cockpit(self) -> Path:
         keys = self.root / "keys"
@@ -323,6 +327,30 @@ class AboveASession(Tabs):
         self.says("atlas", WHOLE, NOW + 60)
         self.look()
         self.assertTrue(self.above.on)
+
+    def test_alt_5_and_a_click_on_its_name_take_the_question_away_and_the_next_one_stands(self):
+        for way in ("the key", "a click"):
+            with self.subTest(way=way), tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"XDG_STATE_HOME": folder}):
+                self.says("atlas", WHOLE)
+                self.goes("birch", "atlas")
+                self.assertTrue(self.above.on)
+                lines = self.above.screen(self.view, time.time(), 100, 30).lines
+                at = next(number for number, line in enumerate(lines) if "[Alt+5] not a question" in line.text)
+                self.assertIn("[Alt+0] hide it", lines[at].text)
+                self.view.taken_at = 0.0
+                self.above.press(cockpit.PRESSED["Alt+5"] if way == "a click" else engine.alt(5), self.view)
+                self.says("atlas", WHOLE)
+                self.look()
+                self.assertEqual((self.above.on, guess.word(self.sessions[0], {})), (False, None))
+                self.says("atlas", WHOLE, NOW + 60)
+                self.look()
+                self.assertTrue(self.above.on)
+
+    def test_it_stays_while_the_session_works_and_says_so(self):
+        self.says("atlas", WHOLE, group=Group.WORKING)
+        self.goes("atlas")
+        self.assertTrue(self.above.on)
+        self.assertIn("atlas may ask you and works on", self.drawn())
 
     def test_it_goes_when_the_session_works_and_no_key_after_it_is_lost(self):
         self.goes("atlas")
