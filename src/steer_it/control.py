@@ -407,7 +407,11 @@ def _start_in_tab(
 
 
 def _by_an_agent() -> bool:
-    return any(variable in os.environ for variable in tracker.AGENTS)
+    return any(variable in os.environ for variable in tracker.AGENTS) and not _typed_by_a_person()
+
+
+def _typed_by_a_person() -> bool:
+    return sys.stdin.isatty() and not any(map(seen.vendor, lifecycle.ancestors(os.getpid())))
 
 
 def _tabs_for_an_agent(

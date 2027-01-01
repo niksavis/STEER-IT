@@ -28,8 +28,8 @@ WHY_NOT = {
     Kind.STARTED: "Another session started it, and it has no window of its own.",
     Kind.UNKNOWN: "STEER-IT cannot tell in which terminal it runs.",
 }
-ITS_WINDOW = "It runs in the window where {typed} was typed. Go there to read it or to write."
-ITS_WINDOW_OR_TAB = "It runs in the window where {typed} was typed, or in a tab of STEER-IT that this cockpit does not show."
+ITS_WINDOW = "It runs in the window where {typed} was typed, or in the Herdr tab that it opened. Go there to read it or to write."
+ITS_WINDOW_OR_TAB = "It runs in the window where {typed} was typed, in the Herdr tab that it opened, or in a tab of STEER-IT that this cockpit does not show."
 TYPED = {"codex": "steer start", "copilot": "steer start or steer attach"}
 START_WITHIN = 30.0
 ENDED_NOW = "It has ended, so there is no window to go to."

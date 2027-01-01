@@ -6,7 +6,7 @@ import shlex
 import sys
 from unittest import mock
 
-from steer_it import claude, codex, control, copilot, engine, entries, herdr, json_answer, lifecycle, opening, tracker, up, up_tab, wall
+from steer_it import claude, codex, control, copilot, engine, entries, herdr, json_answer, lifecycle, opening, seen, tracker, up, up_tab, wall
 from steer_it.session import Group, Kind, Session
 from tests.test_engine import wait_until
 from tests.test_host_start import BACKGROUND_ID, Started
@@ -234,12 +234,13 @@ class ByAnAgent(Closed):
     def _keys(self) -> list[str]:
         return [window.key for window in self.hosting.windows() if window.key]
 
-    def _in_a_terminal(self):
+    def _in_a_terminal(self, below: str | None = "claude"):
         terminal = mock.Mock(wraps=io.StringIO(), isatty=mock.Mock(return_value=True))
         stack = contextlib.ExitStack()
         stack.enter_context(contextlib.redirect_stdout(terminal))
         stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
         stack.enter_context(mock.patch.object(sys, "stdin", mock.Mock(isatty=mock.Mock(return_value=True))))
+        stack.enter_context(mock.patch.object(seen, "vendor", side_effect=lambda pid: below if pid == os.getppid() else None))
         return stack
 
     def test_each_tool_opens_in_a_tab_of_steer_it_inside_and_outside_herdr_and_leaves_the_page_that_shows(self):
@@ -324,6 +325,26 @@ class ByAnAgent(Closed):
             for name, tool in (("fig", "copilot"), (None, "codex"), ("plum", "claude")):
                 self.assertEqual(control.start(name, tool, None), 0)
         self.assertEqual((self.here, self._keys(), claude.names()), (["steer_it.copilot", "steer_it.codex"], [], {"plum"}))
+
+    def test_a_person_in_a_tab_of_a_steer_it_that_an_agent_opened_keeps_the_window(self):
+        self.hosting.start(["/bin/sleep", "600"])
+        self.assertTrue(opening.of_an_agent(self.hosting))
+        herdr.inside.return_value = False
+        with self._in_a_terminal(below=None):
+            for more in ({}, {"here": True}):
+                for name, tool in (("fig", "copilot"), (None, "codex")):
+                    with self.subTest(tool, **more):
+                        self.assertEqual(control.start(name, tool, None, **more), 0)
+            self.assertEqual(control.start("plum", "claude", None), 0)
+        self.assertEqual((self.here, self._keys(), claude.names()), (["steer_it.copilot", "steer_it.codex"] * 2, [], {"plum"}))
+
+    def test_a_person_with_the_variable_of_an_agent_gets_the_herdr_tab_as_before_and_no_full_access(self):
+        self._herdr(MADE, 0)
+        with self._in_a_terminal(below=None):
+            self.assertEqual(control.start("fig", "copilot", None), 0)
+            self.assertEqual(control.start("fig", "copilot", control.FULL_ACCESS), 1)
+        self.assertEqual((self.root / "herdr-calls").read_text().count("tab create"), 1)
+        self.assertEqual(self.here, [])
 
 
 class ItsWindow(Closed):

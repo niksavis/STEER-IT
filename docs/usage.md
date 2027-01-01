@@ -366,7 +366,7 @@ When an ended Copilot session has the name of an entry, `steer up` opens it agai
 
 ### When an agent starts a session
 
-An agent is a Claude Code, Codex or Copilot session that runs `steer start` itself, for example the Orchestrator. The session that it starts opens in a tab of STEER-IT, behind the page that shows, so you find it in the cockpit. This is so for all three tools, in a terminal, in Herdr and with `--json`. The window of the agent stays as it is.
+An agent is a Claude Code, Codex or Copilot session that runs `steer start` itself, for example the Orchestrator. When you type `steer start` in a terminal, the start is yours, also in a terminal tab of a STEER-IT that an agent opened. The session that it starts opens in a tab of STEER-IT, behind the page that shows, so you find it in the cockpit. This is so for all three tools, in a terminal, in Herdr and with `--json`. The window of the agent stays as it is.
 
 - STEER-IT must run with its tabs and with the same `HOME`, `XDG_STATE_HOME`, `COPILOT_HOME`, `CODEX_HOME` and `CLAUDE_CONFIG_DIR` as the agent. It also runs after you quit the cockpit with `q`. `steer cockpit open` starts it without a terminal.
 - When it does not, a start of Codex or Copilot by an agent is refused, also in a terminal and in an open Herdr. Nothing starts. The refusal names the reason and the command that you can run yourself, with all options that the agent asked for. Claude Code starts in the background, and inside an open Herdr it also gets its Herdr tab.
@@ -377,7 +377,7 @@ An agent is a Claude Code, Codex or Copilot session that runs `steer start` itse
 
 Not tried with the real tools yet: the tests use programs that stand in for Claude Code, Codex and Copilot, with a real tmux server. A start by a Codex or Copilot session is not tested. Inside their sandbox or wall, such a session may not reach STEER-IT, and then the start is refused.
 
-When you press `Enter` on a Codex or Copilot session that `steer start` opened in a window of its own, the cockpit says that it runs in the window where the command was typed.
+When you press `Enter` on a Codex or Copilot session that `steer start` opened in a window of its own, the cockpit says that it runs in the window where the command was typed, or in its Herdr tab.
 
 ## Report progress and prepare a handover
 
