@@ -93,6 +93,29 @@ class ChatQuestionTest(unittest.TestCase):
             with self.subTest(name), mock.patch.dict(os.environ, {name: ID}):
                 self.assertEqual(self.stop(), "")
 
+    def test_a_hook_below_a_codex_or_copilot_process_without_a_variable_says_nothing(self):
+        for own in ({}, {"CLAUDE_CODE_SESSION_ID": "outer"}):
+            with mock.patch.dict(os.environ, own):
+                if not own:
+                    del os.environ["CLAUDE_CODE_SESSION_ID"]
+                for tool, speaks in (("codex", False), ("copilot", False), ("claude", True)):
+                    with self.subTest(tool=tool, own=own), mock.patch.object(seen, "vendor_process", return_value=(77, 4242, tool)):
+                        self.assertEqual(self.stop() != "", speaks)
+
+    def test_a_line_that_takes_too_long_to_read_is_left_out_and_the_state_is_saved(self):
+        for stars, speaks in ((1000, True), (60_000, False)):
+            with self.subTest(stars=stars):
+                self.assertEqual(self.stop(f"{'* ' * stars}\n\n{ASKS}") != "", speaks)
+        self.assertEqual(self.state(), "idle")
+
+    def test_a_question_copied_without_its_list_number_is_the_same_task(self):
+        for number in ("1.", "1)", "(1)", "**1.**"):
+            for text in ("Shall I water the ferns?", "Which color?"):
+                with self.subTest(number=number, text=text):
+                    answer = asked_in(f"One is open.\n\n{number} {text}")
+                    self.assertIsNone(guess.without_tasks(answer, 0, {guess.TASKS: [(text, None)]}))
+        self.assertIn("Leave out only a list number", json.loads(self.stop())["reason"])
+
     def test_a_question_that_is_an_open_task_is_not_asked_for_again(self):
         self.task("Shall I water the ferns?")
         self.assertEqual(self.stop(), "")
