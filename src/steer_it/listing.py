@@ -3,7 +3,7 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 
 from steer_it import scrolling, stage, team, timeline
-from steer_it.cockpit import ASKED, GUESSED, WORKS_ON, Key, Row, asked, clip, in_chat, middle, state_of, tool_of, width_of, works_on
+from steer_it.cockpit import ASKED, GUESSED, WORKS_ON, Key, Row, asked, clip, in_chat, middle, not_confirmed, state_of, tool_of, width_of, works_on
 from steer_it.frames import FRAME, IDLE, NEED, NOW, PICK, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.guess import MAY_ASK
 from steer_it.needs import visible
@@ -294,6 +294,8 @@ def _strip(canvas: Canvas, stage: Stage, cells: dict[str, tuple[int, int]], top:
     at, end = cells["state"][0] + 1, sum(cells["state"])
     for text, style in state_words(stage, row, end - at):
         at = canvas.put(line, at, text, style, max(end - at, 0)) + 1
+    if (left := not_confirmed(row)) and width_of(left) <= end - at:
+        canvas.put(line, at, left, SOFT)
     if "tool" in cells:
         at, width = cells["tool"]
         canvas.put(line, at + 1, tool_of(row, max(width - 2, 3)), SOFT)

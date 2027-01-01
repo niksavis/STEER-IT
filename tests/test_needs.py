@@ -17,11 +17,12 @@ import termios
 import threading
 import time
 import unittest
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, cockpit, control, copilot, herdr, needs, passkeys, privacy, role, scene, team, tracker, up, verifier, wall, watch, webauthn
+from steer_it import claude, cockpit, control, copilot, goal_yes, herdr, needs, own_prompt, passkeys, person_answer, person_box, person_give, privacy, role, scene, team, tracker, up, verifier, wall, watch, webauthn
 from steer_it.facts import HOW_TO_ADD, LEAD, NOTICE, TO_THE_PERSON
 from steer_it.hook import summary
 from steer_it.privacy import HIDDEN
@@ -467,6 +468,30 @@ class NeedsCommand(unittest.TestCase):
             [[row.get(key, "missing") for key in ("name", "state", "resume", "resume_with")] for row in rows],
             [["quince", "stopped", "needs resume", "claude attach 0a1b"]],
         )
+
+    def test_needs_json_names_an_answer_that_no_session_confirmed(self):
+        plum, state = str(uuid.UUID(int=7)), self.root / ".local" / "state"
+        self.fake_claude(json.dumps([session(1, "lime", status="idle"), {**session(2, "plum", status="idle"), "sessionId": plum}]))
+        self.assertEqual([row["answers_not_confirmed"] for row in self.rows()], [None, None])
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(state), **dict.fromkeys(goal_yes.MARKERS, "")}):
+            task = person_box.add(f"claude-{plum}", person_box.Task(person_box.DO, "Water the secret trees"))
+            answer = person_give.give(task, person_answer.DONE, own=(os.getpid(), 1))
+            self.assertEqual(self.not_confirmed(), [[{"task": task.number, "answered_at": answer.at, "can_be_read": False}]])
+            mark = own_prompt.new_mark()
+            person_give.begin_own(task, answer, mark, "x")
+            self.assertEqual(self.not_confirmed(), [[{"task": task.number, "answered_at": answer.at, "can_be_read": False}]])
+            person_give.leaves(task, answer)
+            wait_until(answer.is_ready, "the end of the time to take it back")
+            self.assertEqual(self.not_confirmed(), [[{"task": task.number, "answered_at": answer.at, "can_be_read": True}]])
+            self.assertNotIn("secret", self.needs(flags=["--json"]).stdout)
+            self.assertIsNotNone(person_answer.receipt(task, "I have it"))
+            self.assertEqual(self.not_confirmed(), [])
+
+    def rows(self):
+        return json.loads(self.needs(flags=["--json"]).stdout)["sessions"]
+
+    def not_confirmed(self):
+        return [found for row in self.rows() if (found := row["answers_not_confirmed"])]
 
     def ended_claude(self, *entries):
         self.fake_claude("[]")

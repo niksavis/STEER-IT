@@ -68,10 +68,10 @@ class OnePress(test_cockpit_tab.TabOfASession):
         for part in (RELEASE.text, RELEASE.options[0]):
             self.assertIn(part, sent)
         self.assertNotIn("Given to the session", self.says())
-        own_proof.heard(self.key, sent.removesuffix("\n"), True)
+        own_proof.heard(self.key, sent.removesuffix("\n"))
         self.assertEqual(person_answer.step(self.task)[0], person_answer.OWN_GIVEN)
         self.assertIn("Given to the session", self.says())
-        wait_until(lambda: self.brings.waiting() == 0, "the end of the way")
+        wait_until(lambda: not self.brings.waiting(), "the end of the way")
         self.assertEqual(self.taken(), sent)
 
     def test_without_the_report_the_same_press_never_says_given(self):
@@ -79,8 +79,10 @@ class OnePress(test_cockpit_tab.TabOfASession):
         wait_until(lambda: not self.brings.brought, "the end of the way")
         said = self.says()
         self.assertNotIn("Given to the session", said)
-        self.assertIn("is not certain", said)
-        self.assertEqual(person_answer.step(self.task)[0], person_answer.OWN_SENDS)
+        self.assertIn("no proof yet", said)
+        self.assertNotIn("FOR YOU 1", said)
+        [task] = person_box.tasks(self.key)
+        self.assertEqual((person_answer.step(task)[0], task.is_open), (person_answer.OWN_LEFT, False))
         self.assertEqual(self.taken(), sent)
 
     def test_a_program_that_an_agent_started_presses_in_vain(self):
@@ -88,4 +90,4 @@ class OnePress(test_cockpit_tab.TabOfASession):
             with self.subTest(marker), mock.patch.dict(os.environ, {marker: "1"}):
                 self.presses("1")
                 self.assertIn("Only a person answers a task", self.page.told)
-                self.assertEqual((person_answer.of(self.task), self.brings.waiting(), self.taken()), (None, 0, ""))
+                self.assertEqual((person_answer.of(self.task), self.brings.waiting(), self.taken()), (None, False, ""))

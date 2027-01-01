@@ -14,14 +14,14 @@ KEPT_FOR = timedelta(days=30)
 ONLY_A_PERSON = "only a person answers a task, in the cockpit"
 IS_READ_NOW = "the session reads its answers at this moment. Try again"
 IS_OUT = "the session has this answer already, so it cannot be taken back"
-STANDS = "STEER-IT wrote this answer into the input line of the session already. To stop it, clear the text there, then this task opens again"
+IS_WRITTEN = "STEER-IT wrote this answer into the input line of the session already, so it cannot be taken back"
 ANOTHER = "this task has another answer now. Look at it again"
 CHANGED = "the session changed or closed this task. Look at it again"
 
 
-def give(task: Task, how: str, option: int | None = None, text: str = "", own: tuple[int, int] | None = None) -> Answer:
+def give(task: Task, how: str, option: int | None = None, text: str = "", own: tuple[int, int] | None = None, ran: bool = False) -> Answer:
     only_a_person()
-    answer = replace(fitting(task, how, option, text), own=own)
+    answer = replace(fitting(task, how, option, text), own=own, ran=ran)
     with _held(task) as folder:
         found = next((one for one in person_box.tasks(task.key) if one.number == task.number), None)
         if found is None or not found.is_open or found.digest != task.digest:
@@ -38,7 +38,7 @@ def take_back(task: Task, answer: Answer) -> None:
         if (there := person_answer.of(task)) and there != answer:
             raise SourceError(ANOTHER)
         if is_read(task):
-            raise SourceError(STANDS if person_answer.step(task)[0] == person_answer.OWN_SENDS else IS_OUT if person_answer.step(task)[0] else "the session read this answer already, so it cannot be taken back")
+            raise SourceError(IS_WRITTEN if person_answer.step(task)[0] in (person_answer.OWN_SENDS, person_answer.OWN_LEFT) else IS_OUT if person_answer.step(task)[0] else "the session read this answer already, so it cannot be taken back")
         try:
             (folder / task.file).unlink()
         except FileNotFoundError:
@@ -57,35 +57,32 @@ def begin_own(task: Task, answer: Answer, mark: str, prompt: str) -> None:
             raise SourceError(CHANGED)
 
 
-def open_again(task: Task, answer: Answer) -> None:
-    only_a_person()
-    with _held(task) as folder:
-        if person_answer.of(task) != answer or person_answer.step(task)[0] != person_answer.OWN_SENDS:
-            raise SourceError(CHANGED)
-        _read_at(task).unlink()
-        person_box.flush(_read_at(task).parent)
-        (folder / task.file).unlink(missing_ok=True)
-        person_box.flush(folder)
-
-
-def has_arrived(task: Task) -> None:
+def takes_over(task: Task, answer: Answer, own: tuple[int, int] | None) -> Answer:
     only_a_person()
     with _held(task):
-        if not person_answer.is_unproven(task):
+        step = person_answer.step(task)[0]
+        if person_answer.of(task) != answer or (is_read(task) and step != person_answer.OWN_SENDS):
             raise SourceError(CHANGED)
-        person_box.write(_read_at(task), {**person_box.read(_read_at(task)), person_answer.SURE: True})
+        mine = replace(answer, own=own, ran=True)
+        person_answer.put(task, mine)
+        return mine
 
 
-def asks_again(task: Task) -> None:
+def comes_back(task: Task, answer: Answer) -> None:
     only_a_person()
     with _held(task) as folder:
-        if not person_answer.is_unproven(task):
+        found = next((one for one in person_box.tasks(task.key) if one.number == task.number), None)
+        if found is None or found.closed or person_answer.of(task) != answer or (is_read(task) and person_answer.step(task)[0] not in (person_answer.OWN_SENDS, person_answer.OWN_LEFT)):
             raise SourceError(CHANGED)
-        person_box.save(replace(task, closed=()))
+        _read_at(task).unlink(missing_ok=True)
         (folder / task.file).unlink(missing_ok=True)
         person_box.flush(folder)
-        _read_at(task).unlink()
-        person_box.flush(_read_at(task).parent)
+
+
+def leaves(task: Task, answer: Answer) -> None:
+    with person_box.locked(), person_box.hold(task.key):
+        if person_answer.of(task) == answer and person_answer.step(task)[0] == person_answer.OWN_SENDS:
+            person_answer.put_step(task, person_answer.OWN_LEFT, now())
 
 
 def not_begun(task: Task, mark: str) -> None:
@@ -99,8 +96,6 @@ def own_step(task: Task, answer: Answer, step: str, since: float) -> None:
         if person_answer.of(task) != answer:
             raise SourceError(CHANGED)
         person_answer.put_step(task, step, since)
-        if step in (person_answer.OWN_GIVEN, person_answer.OWN_TOLD):
-            person_box.save(person_answer.told(task, answer))
 
 
 def _read_at(task: Task) -> Path:

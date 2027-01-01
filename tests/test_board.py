@@ -6,7 +6,7 @@ from dataclasses import replace
 from itertools import product
 from unittest import mock
 
-from steer_it import board, cockpit, frames, lanes, scene, timeline
+from steer_it import board, cockpit, frames, guess, lanes, scene, timeline
 from steer_it.cells import width_of
 from steer_it.progress import Finished, Progress
 from steer_it.session import Group
@@ -61,6 +61,16 @@ class Board(unittest.TestCase):
         self.assertIn("4 of 9", text)
         self.assertIn("✓ 4 done today", text)
         self.assertEqual(board._today(stage).total(), 4)
+
+    def test_an_answer_that_is_not_confirmed_stands_in_full_beside_the_session(self):
+        for count, columns, rows in ((3, 168, 59), (9, 168, 59), (12, 170, 56), (16, 250, 80)):
+            with self.subTest(count=count, columns=columns):
+                stage = staged(count, 1, columns, rows)
+                self.assertNotIn(cockpit.ANSWER_ON_ITS_WAY, "\n".join(drawn(stage)))
+                stage.view.rows = [replace(row, told={**row.told, guess.NOT_CONFIRMED: True}) if place in (0, 2) else row for place, row in enumerate(stage.view.rows)]
+                lines = drawn(stage)
+                self.assertEqual("\n".join(lines).count(cockpit.ANSWER_ON_ITS_WAY), 2)
+                self.assertEqual({width_of(line) for line in lines}, {columns})
 
     def test_a_project_without_a_goal_or_a_count_says_so(self):
         self.assertIn("no goal set", "\n".join(drawn(staged(3, 0, 170, 56))))
