@@ -23,7 +23,7 @@ steer start launch-work --role worker
 
 In the workspace folder itself, STEER-IT refuses `--role worker` and names the projects, once the workspace has one. For work on the workspace itself, start a Claude Code worker in a Git worktree of it. STEER-IT refuses to start Codex and Copilot there. This check is newer than version 0.0.3.
 
-The Orchestrator and the Overseer run in the background. To leave an attached Claude Code session, close its window: the session runs on. A Codex or Copilot session ends with its window. `steer stop NAME` ends a session. The Orchestrator and the Overseer can stop only a Claude Code session of their workspace that would lose nothing, and they give a reason: `steer stop NAME --reason TEXT`. `steer status` shows who closed which session and why, for 24 hours.
+The Orchestrator and the Overseer run in the background. To leave an attached Claude Code session, close its window: the session runs on. A Codex or Copilot session ends with its window. `steer stop NAME` ends a session. The Orchestrator and the Overseer can stop a session of their workspace when it rests and would lose nothing, and they give a reason: `steer stop NAME --reason TEXT`, with `--tool codex` or `--tool copilot` for those. A Claude Code session can do the same with a tab of STEER-IT that it opened itself. `steer status` shows who closed which session and why, for 24 hours.
 
 To make a session that runs already the Orchestrator, run `steer move NAME --role orchestrator` once in a terminal and answer the question. The session goes on with its conversation, and it keeps the role after a restart. It does not get the text of the role or the check on edits: those come only with a start.
 
@@ -55,7 +55,7 @@ In the cockpit, press `s`, then `Ctrl+R`, and choose the role. The panel shows t
 
 ## One task, one session
 
-The built-in Orchestrator starts a new worker for each new task, and gives a running worker only more work on the same task. A long session costs more: it is shortened again and again. When the task is delivered and cleaned up, the Orchestrator closes the worker in the same turn with `steer stop NAME --reason TEXT`. It cannot close a Codex or Copilot worker, so it asks you to do that. A resting session stays open only when its task is open and the rest is shorter than about 4 hours.
+The built-in Orchestrator starts a new worker for each new task, and gives a running worker only more work on the same task. A long session costs more: it is shortened again and again. When the task is delivered and cleaned up, the Orchestrator closes the worker in the same turn with `steer stop NAME --reason TEXT`. For a Codex or Copilot worker it adds `--tool codex` or `--tool copilot`. When STEER-IT cannot prove that the worker rests, it refuses and says why, and the Orchestrator asks you. A resting session stays open only when its task is open and the rest is shorter than about 4 hours.
 
 ## The Orchestrator changes no project
 

@@ -365,6 +365,7 @@ These reads happen with or without your yes:
 | `~/.local/state/basicly/usage-snapshots/` | the Claude Code usage percent and reset time that the basicly status line writes |
 | the Herdr pane of a Claude Code session | the visible screen, for `steer send --deliver`, to check that the input box is empty |
 | the title and the screen of each Codex and Copilot tab of the cockpit | whether a question or a permission prompt is open, at each reading of the list, and then its words and its options, for the front page. They stay in memory. STEER-IT saves none of it and gives none of it to an agent |
+| the title, the screen and the place of the cursor in a Codex or Copilot tab, when an agent runs `steer stop` for it | if a question is open and if the input line is empty. STEER-IT saves none of it and gives none of it to the agent |
 | the screen of a tab with a Claude Code session, while Claude Code says that the session waits and not for what | the words and the options of the question, for the front page, in the same way |
 
 These reads happen only after your yes:
