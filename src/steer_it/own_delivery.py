@@ -9,10 +9,10 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
 
-from steer_it import claude, engine, host_tab, input_rows, opening, own_find, own_prompt, own_proof, person_answer, person_box, person_give, processes, seen, up_tab
+from steer_it import claude, engine, host_tab, input_rows, opening, own_find, own_left, own_prompt, own_proof, person_answer, person_box, person_give, processes, seen, up_tab
 from steer_it.person_answer import OWN_CHANGED, OWN_GIVEN, OWN_LEFT, OWN_SENDS, OWN_TOLD, OWN_WORKS, Answer
 from steer_it.person_box import Task
-from steer_it.session import Kind, Session, SourceError, visible
+from steer_it.session import Group, Kind, Session, SourceError, visible
 
 FAILED = (engine.EngineError, SourceError, OSError, subprocess.SubprocessError, ValueError)
 LOOK_EVERY, HEAVY_EVERY = 0.2, 1.0
@@ -37,6 +37,7 @@ NARROW = "its tab is too small to show the whole message"
 ELSEWHERE = "another terminal shows this session too"
 NO_COUNT = "STEER-IT cannot tell if you open its tab"
 WITH_MORE = "the input line holds other words than this answer now, and STEER-IT never sends or clears a text of yours"
+OWN_TEXT = "the input line still holds the text of an earlier answer that STEER-IT wrote there"
 IN_A_LIST = "{why}, or an open list of claude agents shows it in another size"
 NO_TABS = "the tabs of STEER-IT do not answer now"
 FAULT = "STEER-IT met a fault of its own ({kind})"
@@ -55,11 +56,13 @@ NOT_PROVEN = "no proof yet that the session got it"
 BY_LIST = "STEER-IT has no proof yet that the session got this answer. The session also gets it when it looks for its answers, and it counts once"
 NOTHING_TO_DO = " You need to do nothing more."
 CAME_BACK = "The session ended before it got your answer, and it did not come back. Your answer was: {answer}. It went nowhere. The task is open again for the time when the session runs again."
+MAYBE_GOT_IT = "The session ended, and STEER-IT has no proof that it got your answer. It can have acted on it already. Your answer was: {answer}. The task is open again for the time when the session runs again."
 GIVEN_AT = "given to the session at {at}"
 CHANGED_AT = "the session got it with your own changes at {at}"
 WORKS_SINCE = "the session works on it since {at}"
 YOU_SAID = "you said at {at} that it arrived"
-STUCK = (NOT_KNOWN, SAME_NAME, SEVERAL, NOT_BY_ID, NOT_SEEN, IN_A_LIST_TAB, NARROW, ELSEWHERE, NO_COUNT, NO_TABS)
+STUCK = (NOT_KNOWN, SAME_NAME, SEVERAL, NOT_BY_ID, NOT_SEEN, IN_A_LIST_TAB, NARROW, ELSEWHERE, NO_COUNT, NO_TABS, OWN_TEXT)
+COME_BACK = (person_answer.CHOSEN, person_answer.WORDS)
 TOO_LONG = "This answer and its task do not fit in the input line of the session, so they do not go there as your own message."
 
 
@@ -113,6 +116,7 @@ class Bringer:
         self.returned: dict[tuple[str, int], str] = {}
         self.words: dict[tuple[str, int], str] = {}
         self._gone: dict[tuple[str, int], float] = {}
+        self._looks_back_at = 0.0
         self._guard = threading.Lock()
         self._worker: threading.Thread | None = None
         self._ends = threading.Event()
@@ -180,12 +184,28 @@ class Bringer:
             self.words[task.key, task.number] = answer.text
 
     def take_in(self, tasks: list[tuple[Task, Answer]], sessions: dict[str, Session]) -> bool:
-        found = False
+        found, looks_back = False, time.monotonic() >= self._looks_back_at
+        if looks_back:
+            self._looks_back_at = time.monotonic() + HEAVY_EVERY
         for task, answer in tasks:
-            if answer.own and person_answer.step(task)[0] in ("", OWN_SENDS) and self._of(task) is None and self._is_left(answer.own):
-                with contextlib.suppress(SourceError, OSError):
-                    found = self._takes(task, answer, sessions.get(task.key)) or found
+            if self._of(task) is not None:
+                continue
+            with contextlib.suppress(SourceError, OSError):
+                if answer.own and person_answer.step(task)[0] in ("", OWN_SENDS):
+                    found = (self._is_left(answer.own) and self._takes(task, answer, sessions.get(task.key))) or found
+                elif looks_back and _can_come_back(task, answer):
+                    found = self._waits_for(task, answer, sessions.get(task.key)) or found
         return found
+
+    def _waits_for(self, task: Task, answer: Answer, session: Session | None) -> bool:
+        one = task.key, task.number
+        if (session is not None and session.group is not Group.STOPPED) or _lives(task):
+            self._gone.pop(one, None)
+            return False
+        if time.monotonic() - self._gone.setdefault(one, time.monotonic()) < COMES_BACK_WITHIN:
+            return False
+        del self._gone[one]
+        return self._comes_back(task, answer)
 
     def _takes(self, task: Task, answer: Answer, session: Session | None) -> bool:
         written = person_answer.step(task)[0] == OWN_SENDS
@@ -219,11 +239,13 @@ class Bringer:
         return True
 
     def _comes_back(self, task: Task, answer: Answer) -> bool:
+        if answer.how not in COME_BACK:
+            return self._goes_by_list(task, answer)
         one = task.key, task.number
-        self.returned[one] = CAME_BACK.format(answer=_short(answer))
+        self.returned[one] = (MAYBE_GOT_IT if own_proof.sent_of(task, answer) else CAME_BACK).format(answer=_short(answer))
         self.keeps(task, answer)
         try:
-            person_give.take_back(task, answer)
+            person_give.comes_back(task, answer)
         except (SourceError, OSError):
             self.returned.pop(one, None)
             self.words.pop(one, None)
@@ -300,11 +322,15 @@ class Bringer:
         if one.why not in (WORKS, "") and one.typing is None:
             one.looks_at = time.monotonic() + HEAVY_EVERY
         one.ended = (one.ended or time.monotonic()) if one.why == ENDED else 0.0
-        if one.ended and time.monotonic() - one.ended > COMES_BACK_WITHIN:
-            self._comes_back(one.task, one.answer)
-        one.stuck = (one.stuck or time.monotonic()) if one.typing is None and _is_stuck(one.why) else 0.0
-        if one.answer.own and one.stuck and time.monotonic() - one.stuck > STUCK_FOR:
+        if one.ended and time.monotonic() - one.ended > COMES_BACK_WITHIN and not one.goes_on:
             with contextlib.suppress(SourceError, OSError):
+                self._comes_back(one.task, one.answer)
+        one.stuck = (one.stuck or time.monotonic()) if one.typing is None and _is_stuck(one.why) else 0.0
+        is_stuck = one.stuck and time.monotonic() - one.stuck > STUCK_FOR
+        with contextlib.suppress(SourceError, OSError):
+            if one.goes_on and (is_stuck or (one.ended and time.monotonic() - one.ended > SHOWS_WITHIN)):
+                person_give.leaves(one.task, one.answer)
+            elif is_stuck and one.answer.own and not one.goes_on:
                 one.answer = person_give.takes_over(one.task, one.answer, None)
 
     def _follow(self, one: Bringing) -> None:
@@ -351,8 +377,6 @@ class Bringer:
 
     def carry(self, one: Bringing, steps: Steps) -> str:
         if one.typing is None and (why := self._begins(one, steps)):
-            if one.goes_on and why not in (WORKS, ASKS, OPENS, NO_TABS):
-                steps.leaves()
             return why
         typing, one.typing = one.typing, None
         if typing is None:
@@ -387,6 +411,8 @@ class Bringer:
         if self._is_in_front(tab):
             return IN_FRONT
         if why := host_tab.quiet(tab, name):
+            if own_left.stands(one.task.key, host_tab.read(tab, name), name):
+                return OWN_TEXT
             return (IN_A_LIST if _has_list(windows) else "{why}").format(why=_first(why))
         text = self.hosting.drawn(tab.pane)[0]
         if not input_rows.fits(one.prompt, *self.hosting.measured(tab.pane)) or _name_in(text, name).endswith("…"):
@@ -552,8 +578,14 @@ def _leaves(one: Bringing) -> None:
 
 def _lives(task: Task) -> bool:
     pid, began = person_box.process_of(task.key)
+    if pid is None and not task.key.startswith(person_answer.OWN_TOOL):
+        return True
     known = processes.every().get(pid) if isinstance(pid, int) else None
     return (known is not None and known.began == began) or any(claude.in_background_as(each) for each in person_box.conversations(task.key))
+
+
+def _can_come_back(task: Task, answer: Answer) -> bool:
+    return answer.how in COME_BACK and bool(answer.own or answer.ran) and task.key != person_box.NO_SESSION and (person_answer.step(task)[0] == OWN_LEFT or not person_answer.is_read(task))
 
 
 def _short(answer: Answer) -> str:

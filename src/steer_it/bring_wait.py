@@ -8,7 +8,7 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from steer_it import background_list, bring, bring_kept, claude, hook, host_tab, idle, mail, mail_command, own_box, own_proof, own_text, person_answer, person_box, processes, role_holder, room, seen
+from steer_it import background_list, bring, bring_kept, claude, hook, host_tab, idle, mail, mail_command, own_box, own_left, own_proof, own_text, person_answer, person_box, processes, role_holder, room, seen
 from steer_it.session import SourceError, private, state_folder
 
 FOLDER = idle.BRING
@@ -247,16 +247,17 @@ def _unclear(owner: bring_kept.Owner, about: dict, session: str, can_be_alone: b
         return ""
     if tab is None or tab.unclear or tab.waits or _is_seen_elsewhere(tab.program, name, session):
         return NO_VIEW
-    if why := _filled(tab, name):
+    box = own_box.of(owner[:2], session) if can_be_alone else ""
+    if why := _filled(tab, name, box):
         return why
     time.sleep(BETWEEN)
-    return _filled(tab, name)
+    return _filled(tab, name, box)
 
 
-def _filled(tab: host_tab.Tab, name: str) -> str:
+def _filled(tab: host_tab.Tab, name: str, box: str) -> str:
     screen = host_tab.read(tab, name)
     if screen.typed:
-        return TYPED
+        return "" if box and own_left.stands(box, screen, name) else TYPED
     return UNSEEN if screen.text is None or screen.doubt else ""
 
 

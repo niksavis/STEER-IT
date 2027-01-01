@@ -92,12 +92,18 @@ def _read(asks: Asker, waits: bool, as_json: bool) -> None:
 
 
 def _given(task: Task) -> str:
+    return " ".join(filter(None, (_answered(task), _beside(task))))
+
+
+def _beside(task: Task) -> str:
+    said = dict(task.closed)
+    if said.get("how") != person_answer.ANSWERED:
+        return ""
     answer = person_answer.of(task)
-    sent = own_proof.sent_of(task, answer) if answer else None
-    if sent:
-        return f"{_answered(task)} {ONE_ANSWER.format(signs=sent.mark)}"
-    sure = task.key.startswith(person_answer.OWN_TOOL) or dict(task.closed)["answer"] == person_answer.DONE
-    return _answered(task) if sure else f"{_answered(task)} {CONFIRMS.format(number=task.number)}"
+    if sent := own_proof.sent_of(task, answer) if answer else None:
+        return ONE_ANSWER.format(signs=sent.mark)
+    sure = task.key.startswith(person_answer.OWN_TOOL) or said["answer"] == person_answer.DONE
+    return "" if sure else CONFIRMS.format(number=task.number)
 
 
 def _waits_for(task: Task) -> str:
@@ -349,7 +355,7 @@ def _as_json(task: Task) -> dict:
     return {
         "number": task.number, "kind": task.kind, "text": task.text, "why": task.why, "commands": list(task.commands), "options": list(task.options),
         "recommended": task.recommended, "record": task.record, "opened_at": task.opened_at, "kept": task.kept, "closed": dict(task.closed),
-        "comes": "" if task.closed else _comes(task),
+        "comes": "" if task.closed else _comes(task), "beside": _beside(task),
     }
 
 

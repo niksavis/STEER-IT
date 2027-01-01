@@ -40,9 +40,13 @@ class Answer:
     option: int | None = None
     text: str = ""
     own: tuple[int, int] | None = None
+    ran: bool = False
 
     def is_ready(self) -> bool:
         return self.ready_in() <= 0
+
+    def is_same(self, other: "Answer | None") -> bool:
+        return other is not None and replace(self, own=None, ran=False) == replace(other, own=None, ran=False)
 
     def ready_in(self) -> float:
         since = now() - self.at
@@ -86,11 +90,11 @@ def fits(task: Task, found: dict) -> Answer | None:
         return None
     if (how == CHOSEN) != (type(option) is int and 1 <= option <= len(task.options)):
         return None
-    return Answer(str(how), float(at), option if how == CHOSEN else None, text, _own(task, found.get("own")))
+    return Answer(str(how), float(at), option if how == CHOSEN else None, text, _own(task, found.get("own")), found.get("ran") is True)
 
 
 def raw(answer: Answer) -> dict[str, object]:
-    return {"v": seen.FORMAT, "how": answer.how, "option": answer.option, "text": answer.text, "at": answer.at, **({"own": list(answer.own)} if answer.own else {})}
+    return {"v": seen.FORMAT, "how": answer.how, "option": answer.option, "text": answer.text, "at": answer.at, **({"own": list(answer.own)} if answer.own else {}), **({"ran": True} if answer.ran else {})}
 
 
 def put(task: Task, answer: Answer) -> None:

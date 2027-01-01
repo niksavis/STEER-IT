@@ -19,9 +19,9 @@ ANOTHER = "this task has another answer now. Look at it again"
 CHANGED = "the session changed or closed this task. Look at it again"
 
 
-def give(task: Task, how: str, option: int | None = None, text: str = "", own: tuple[int, int] | None = None) -> Answer:
+def give(task: Task, how: str, option: int | None = None, text: str = "", own: tuple[int, int] | None = None, ran: bool = False) -> Answer:
     only_a_person()
-    answer = replace(fitting(task, how, option, text), own=own)
+    answer = replace(fitting(task, how, option, text), own=own, ran=ran)
     with _held(task) as folder:
         found = next((one for one in person_box.tasks(task.key) if one.number == task.number), None)
         if found is None or not found.is_open or found.digest != task.digest:
@@ -63,10 +63,20 @@ def takes_over(task: Task, answer: Answer, own: tuple[int, int] | None) -> Answe
         step = person_answer.step(task)[0]
         if person_answer.of(task) != answer or (is_read(task) and step != person_answer.OWN_SENDS):
             raise SourceError(CHANGED)
-        mine = replace(answer, own=own)
-        own_proof.goes_over(task, answer, mine)
+        mine = replace(answer, own=own, ran=True)
         person_answer.put(task, mine)
         return mine
+
+
+def comes_back(task: Task, answer: Answer) -> None:
+    only_a_person()
+    with _held(task) as folder:
+        found = next((one for one in person_box.tasks(task.key) if one.number == task.number), None)
+        if found is None or found.closed or person_answer.of(task) != answer or (is_read(task) and person_answer.step(task)[0] not in (person_answer.OWN_SENDS, person_answer.OWN_LEFT)):
+            raise SourceError(CHANGED)
+        _read_at(task).unlink(missing_ok=True)
+        (folder / task.file).unlink(missing_ok=True)
+        person_box.flush(folder)
 
 
 def leaves(task: Task, answer: Answer) -> None:

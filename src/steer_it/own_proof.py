@@ -5,8 +5,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import bring, person_answer, person_box, seen
-from steer_it.person_answer import OWN_CHANGED, OWN_GIVEN, OWN_LEFT, Answer
+from steer_it import bring, own_prompt, person_answer, person_box, seen
+from steer_it.person_answer import OWN_CHANGED, OWN_GIVEN, OWN_LEFT, OWN_SENDS, Answer
 from steer_it.person_box import READ, Task
 
 WHOLE, CHANGED, PART = "whole", "changed", "part"
@@ -42,11 +42,11 @@ def not_begun(task: Task, mark: str) -> None:
 
 
 def said(task: Task, answer: Answer) -> tuple[str, float]:
-    return next(((sent.said, sent.at) for sent in _of(task) if sent.answer == answer), ("", 0.0))
+    return next(((sent.said, sent.at) for sent in _of(task) if sent.answer.is_same(answer)), ("", 0.0))
 
 
 def sent_of(task: Task, answer: Answer) -> Sent | None:
-    return next((sent for sent in _of(task) if sent.answer == answer), None)
+    return next((sent for sent in _of(task) if sent.answer.is_same(answer)), None)
 
 
 def enters(task: Task, answer: Answer, entered: bool) -> None:
@@ -54,13 +54,19 @@ def enters(task: Task, answer: Answer, entered: bool) -> None:
         _write(replace(sent, entered=entered))
 
 
-def goes_over(task: Task, answer: Answer, to: Answer) -> None:
-    if sent := sent_of(task, answer):
-        _write(replace(sent, answer=to))
-
-
 def is_same(sent: Sent, prompt: str) -> bool:
     return bool(prompt) and sent.digest == _digest(prompt)
+
+
+def is_left(name: str, line: str) -> bool:
+    drawn = own_prompt.shown(line)
+    return any(_left(task, sent, drawn) for task in person_box.tasks(name) for sent in _of(task) if sent.mark and drawn.startswith(sent.mark))
+
+
+def _left(task: Task, sent: Sent, drawn: str) -> bool:
+    is_being_sent = person_answer.step(task)[0] == OWN_SENDS and sent.answer.is_same(person_answer.of(task))
+    prompt = own_prompt.of(task, sent.answer, sent.mark)
+    return not is_being_sent and is_same(sent, prompt) and own_prompt.shown(prompt).startswith(drawn)
 
 
 def unheard(task: Task) -> list[Sent]:
@@ -84,7 +90,7 @@ def has_mark(text: str) -> bool:
 
 
 def _hears(task: Task, sent: Sent, said: str, at: float) -> None:
-    if not task.closed and person_answer.of(task) == sent.answer:
+    if not task.closed and sent.answer.is_same(person_answer.of(task)):
         _counts(task, sent.answer, said, at)
     _write(replace(sent, said=said, at=at))
 

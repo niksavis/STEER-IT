@@ -107,10 +107,11 @@ class Tasks:
         self.brings: own_delivery.Bringer | None = None
         self._sessions: dict[str, Session] = {}
         self._own: list[tuple[Task, Answer]] = []
+        self._unconfirmed: list[tuple[Task, Answer]] = []
 
     def refresh(self) -> None:
-        if self.brings and self._own:
-            self._stamp = None if self.brings.take_in(self._own, self._sessions) else self._stamp
+        if self.brings and self._unconfirmed:
+            self._stamp = None if self.brings.take_in(self._unconfirmed, self._sessions) else self._stamp
             self.brings.looks(self._own)
         if (stamp := person_box.stamp()) == self._stamp:
             return
@@ -122,7 +123,8 @@ class Tasks:
         recent = sorted((one for one in answered if not person_answer.is_confirmed(one[0]) or person_answer.now() - one[1].at < SENT_FOR), key=lambda one: -one[1].at)
         self.answers = {_id(task): answer for task, answer in recent}
         self.sent = tuple(task for task, _ in recent)
-        self._own = [(task, answer) for task, answer in recent if answer.own and not person_answer.is_confirmed(task)]
+        self._unconfirmed = [(task, answer) for task, answer in recent if not person_answer.is_confirmed(task)]
+        self._own = [(task, answer) for task, answer in self._unconfirmed if answer.own]
         self._keep_drafts()
         self._keep_words()
         self._keep_chosen()
@@ -379,7 +381,7 @@ class Tasks:
         can = how != DONE and self.brings is not None and session is not None and self.brings.can(session)
         if can and self.brings.give(task, how, option, text, session):
             return ""
-        person_give.give(task, how, option, text)
+        person_give.give(task, how, option, text, ran=session is not None and session.group is not Group.STOPPED)
         if self.brings:
             self.brings.returned.pop(_id(task), None)
         return own_delivery.TOO_LONG if can else ""
