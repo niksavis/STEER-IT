@@ -69,6 +69,32 @@ class Reading(unittest.TestCase):
         self.assertIn("printf hi > hello.txt && cat hello.txt", read("", screen("copilot-permission"), "copilot").words)
         self.assertEqual(read("", screen("claude-question"), "claude").options[0], ("Red", "You like red."))
 
+    def test_the_first_question_in_a_new_folder_has_its_words_and_its_options(self):
+        found = read("", screen("codex-folder"))
+        self.assertEqual((found.certain, found.options), (True, (("Trust and continue",), ("Back to Agent Command Center",))))
+        self.assertEqual((found.words[:2], found.words[-1]), (("Folder access", "/srv/garden/locked"), "decision will be saved."))
+
+    def test_each_question_of_codex_that_takes_the_whole_screen_is_certain(self):
+        for start, first in (
+            ("Folder access", "Open existing task"),
+            ("Folder access", "Open restricted"),
+            ("Hooks need review", "Review hooks"),
+            ("Working directory · resume", "Use session directory (/srv/garden)"),
+            ("Update available · 0.180.0 → 0.181.0", "Update now (runs `npm install -g @openai/codex`)"),
+            ("Codex just got an upgrade. Introducing", "Try new model"),
+        ):
+            for above in ([], ["", ""], [ANSWER, ""]):
+                with self.subTest(start, first=first, above=above):
+                    found = read("", [*above, f"  {start}", "  More about it", "", f"› 1. {first}", "  2. Skip", "", "  enter continue · esc skip"])
+                    self.assertEqual((found.certain, found.words, found.options), (True, (start, "More about it"), ((first,), ("Skip",))))
+
+    def test_a_question_below_the_conversation_is_certain_by_its_first_line(self):
+        for start, first in (("Action required", "Open link"), ("Codex cannot display this form from orchard.", "Decline and continue")):
+            for above, certain in (([ANSWER, ""], True), ([""], False)):
+                with self.subTest(start, above=above):
+                    found = read("", [*above, f"  {start}", "", "  Server: orchard", "", f"› 1. {first}", "  2. Back", "  enter select · esc close"])
+                    self.assertEqual(found.certain, certain)
+
     def test_the_answer_above_a_question_is_not_a_part_of_it(self):
         above = ["• I looked at the garden and", "  found two gates.", ""]
         self.assertEqual(read("", [*above, *screen("codex-hooks")[-9:]]).words, HOOKS.words)
@@ -115,6 +141,10 @@ class Reading(unittest.TestCase):
         for name, tool, lines in (
             ("taller than the tab", "codex", [command, "  more", *choice]),
             ("a start in a command taller than the tab", "codex", [command, start, "  more", *choice]),
+            ("the folder question in a command taller than the tab", "codex", ["  Folder access", "  more", *choice]),
+            ("the folder question below the rest of a command", "codex", ["  more", "  Folder access", "› 1. Trust and continue", "  2. Quit"]),
+            ("the folder question in a command", "codex", [ANSWER, start, "  Folder access", *choice]),
+            ("the folder question with other options", "codex", [ANSWER, "  Folder access", *choice]),
             ("two starts", "codex", [ANSWER, start, command, start, *choice]),
             ("an unknown start", "codex", [ANSWER, "  Pick one", *choice]),
             ("an answer after the start", "codex", [ANSWER, start, ANSWER, *choice]),
