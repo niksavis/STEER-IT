@@ -8,8 +8,9 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
-from steer_it import chat_question, consent, hook, person_box, seen
-from steer_it.person_box import ANSWER, Task
+from steer_it import chat_question, consent, guess, hook, person_box, question, seen
+from steer_it.person_box import ANSWER, DECIDE, Task
+from steer_it.transcript import asked_in
 
 ID = "0a1b2c3d-1111-4222-8333-444455556666"
 NOW = datetime(2026, 12, 16, 9, 0, tzinfo=UTC)
@@ -105,6 +106,20 @@ class ChatQuestionTest(unittest.TestCase):
         self.assertNotIn("--close", self.stop())
         self.task("Shall I water the ferns today?")
         self.assertIn("steer ask --close NUMBER --note TEXT", json.loads(self.stop())["reason"])
+
+    def test_a_question_and_its_task_in_the_same_words_show_once_and_one_answer_removes_both(self):
+        asked = NOW - timedelta(hours=3)
+        text = "Shall I water the ferns this evening or tomorrow morning?"
+        answer = asked_in(f"The seeds are in.\n\nI recommend this evening.\n\n{text}")
+
+        def left(task):
+            return guess.without_tasks(answer, asked.timestamp(), {guess.TASKS: question.texts_by().get(ID, [])} if task else {})
+
+        self.assertEqual(left(False).line, text)
+        made = person_box.add(f"claude-{ID}", Task(DECIDE, text, options=("This evening", "Tomorrow morning"), recommended=1, opened_at=(NOW - timedelta(hours=2)).isoformat()))
+        self.assertIsNone(left(True))
+        person_box.close(made, person_box.SAID)
+        self.assertIsNone(left(True))
 
     def test_a_question_asked_after_its_task_was_answered_is_new(self):
         self.task("Shall I water the ferns?", closed_at=NOW - timedelta(hours=1))
