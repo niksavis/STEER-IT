@@ -939,7 +939,7 @@ class OwnPrompt(Page):
         return found
 
     def test_one_press_and_the_page_tells_each_step_and_never_read_as_the_last_word(self):
-        self.assertIn("types this answer into the tab", self.text())
+        self.assertIn("sends this answer to the", self.text())
         said = self.answers()
         self.assertIn("Goes out in 5 s", said)
         self.assertIn("[u]", said)
@@ -1032,6 +1032,34 @@ class OwnPrompt(Page):
             self.press("u")
         self.assertIsNone(person_answer.of(self.key))
 
+    def test_x_asks_first_while_a_text_stands_in_the_line(self):
+        self.begins(on_its_way=False)
+        self.text()
+        with mock.patch.object(self.brings, "still_holds", return_value="plum"):
+            self.press("x")
+            self.assertIn("A text stands in the input line of plum, so your answer may not be sent yet", self.told())
+            self.assertEqual(person_answer.step(self.key)[0], person_answer.OWN_SENDS)
+            self.clock -= 0.8
+            self.press("u")
+            self.assertIn("Press [u] once more", self.told())
+            self.assertIsNotNone(person_answer.of(self.key))
+            self.clock -= 0.8
+            self.press("x")
+            self.assertEqual(person_answer.step(self.key)[0], person_answer.OWN_SENDS)
+            self.press("x")
+        self.assertEqual(person_answer.step(self.key)[0], person_answer.OWN_TOLD)
+
+    def test_the_words_of_a_second_answer_stay_as_a_draft_after_a_changed_first_text(self):
+        one = self.begins(on_its_way=False)
+        self.text()
+        self.press("u")
+        person_give.give(self.key, WORDS, text="the blue one, please", own=(os.getpid(), 1))
+        own_proof.heard(self.key.key, one.prompt.strip() + " now", True)
+        self.assertIn("the blue one, please", self.told())
+        self.press("u")
+        self.assertIsNone(person_answer.of(self.key))
+        self.assertIn("the blue one, please", self.told())
+
     def test_a_changed_text_keeps_both_keys(self):
         one = self.begins()
         own_proof.heard(self.key.key, one.prompt.strip() + " now", True)
@@ -1075,6 +1103,20 @@ class OwnPrompt(Page):
         said = self.told()
         self.assertIn(own_delivery.RETURNED[:40], said)
         self.assertIsNone(person_answer.of(self.key))
+
+    def test_the_next_cockpit_says_that_an_answer_did_not_go_out_and_gives_the_words_back(self):
+        for how, option, words in ((CHOSEN, 1, ""), (WORDS, None, "the blue one, please")):
+            with self.subTest(how):
+                person_give.give(self.key, how, option, words, own=(os.getpid(), 1))
+                self.brings = own_delivery.Bringer(self.brings.hosting, lambda: None)
+                self.page = person_page.Tasks()
+                self.page.brings = self.brings
+                self.assertIn("plum asks: Which release first?", self.told())
+                self.opens()
+                said = self.told()
+                self.assertIn(own_delivery.RETURNED, said)
+                self.assertNotIn("iven to the session", said)
+                self.assertEqual((person_answer.of(self.key), self.brings.waiting(), words in said), (None, 0, True))
 
     def test_without_the_tabs_of_steer_it_the_answer_takes_the_old_way(self):
         self.brings.hosting = None

@@ -428,6 +428,12 @@ def _literal(name: str) -> str:
     return name.replace("#", "##")
 
 
+def _shows(seen: str) -> str:
+    if not SEEN_SIGNS.fullmatch(seen):
+        raise EngineError(f"{seen!r} is not a mark that STEER-IT looks for")
+    return f"#{{!=:#{{C:{seen}}},0}}"
+
+
 def _stands(across: int, down: int) -> str:
     return f"#{{==:#{{pane_in_mode}} #{{cursor_x}} #{{cursor_y}},0 {int(across)} {int(down)}}}"
 
@@ -1167,8 +1173,9 @@ class TmuxEngine:
         finally:
             self.tmux("delete-buffer", "-b", named)
 
-    def press_enter(self, pane: str, opened: str, across: int, down: int) -> bool:
-        return self._if_unseen(pane, opened, f"send-keys -t {pane} Enter", _stands(across, down))
+    def press_enter(self, pane: str, opened: str, across: int, down: int, seen: str = "") -> bool:
+        there = _stands(across, down)
+        return self._if_unseen(pane, opened, f"send-keys -t {pane} Enter", f"#{{&&:{there},{_shows(seen)}}}" if seen else there)
 
     def type_at(self, pane: str, text: str, across: int, down: int, seen: str = "") -> bool:
         if not text.isprintable():
@@ -1180,9 +1187,7 @@ class TmuxEngine:
     def _if_still(self, pane: str, across: int, down: int, seen: str, act: str, left: str = "") -> bool:
         if not PANE_ID.fullmatch(pane):
             raise EngineError(f"{pane!r} is not a pane id")
-        if seen and not SEEN_SIGNS.fullmatch(seen):
-            raise EngineError(f"{seen!r} is not a mark that STEER-IT looks for")
-        there = f"#{{!=:#{{C:{seen}}},0}}" if seen else "1"
+        there = _shows(seen) if seen else "1"
         still = f"#{{&&:#{{==:{STANDS},{pane} 0 {int(across)} {int(down)}}},{there}}}"
         answer = self._must("if-shell", "-F", "-t", pane, still, f"{act} ; display-message -p did", f"{left} ; display-message -p left" if left else "display-message -p left")
         if answer not in ("did", "left"):
