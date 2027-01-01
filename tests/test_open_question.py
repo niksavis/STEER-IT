@@ -78,7 +78,7 @@ THE_PERSON = {
 
 
 def own_answer(how: str = CHOSEN, text: str = "", number: int = 3, asked: str = SHED_ASKED, **more: object) -> str:
-    return own_prompt.of(Task("decide", asked, options=("Yes", "No"), number=number, **more), Answer(how, 1, text), "⠋⠙⠹⠸")
+    return own_prompt.of(Task("decide", asked, options=("Yes", "No"), number=number, **more), Answer(how, 1.0, 1 if how == CHOSEN else None, text), "⠋⠙⠹⠸")
 
 
 def claude_text(path: Path) -> tuple[Group, str]:
@@ -271,6 +271,7 @@ class Open(unittest.TestCase):
 
 
 FERNS, SHED = "Shall I also water the ferns?", SHED_ASKED
+PUBLISH = "Shall I publish the page now?"
 LIST = "I need two answers:\n\n1. Shall the old gate stay?\n2. Is Monday right for the harvest?"
 
 
@@ -328,16 +329,69 @@ class EachAlone(unittest.TestCase):
 
     def test_an_own_answer_names_the_text_of_its_task(self):
         many = {"commands": ("rake --all", "sweep"), "record": "garden-ab12"}
-        for asked in (SHED_ASKED, "Do we ask plum@orchard | or the shed?", "Is \\new the folder for the seeds?", "Shall I water | prune today?"):
+        for asked in (SHED_ASKED, "Do we ask plum@orchard | or the shed?", "Is C:\\new the folder for the seeds?", "Shall I water | prune today?"):
             for more in ({}, many):
-                for how, text in ((CHOSEN, ""), (WORDS, "All that follows\nis mine: The task: rake | Option 1: no"), (REMOVED, "")):
+                for how, text in ((CHOSEN, ""), (WORDS, "All that follows\nis mine: The task: rake | Option 1: no"), (WORDS, "ask @plum"), (REMOVED, "")):
                     with self.subTest(asked=asked, more=bool(more), how=how):
                         said = own_answer(how, text, asked=asked, **more)
-                        self.assertTrue(guess.is_same(asked, own_text.answered_task(said)))
-                        self.assertFalse(guess.is_same("Shall I rake the whole path?", own_text.answered_task(said)))
+                        tasks = own_text.answered_task(said)
+                        self.assertTrue(any(guess.is_same(asked, task) for task in tasks))
+                        self.assertFalse(any(guess.is_same("Shall I rake the whole path?", task) for task in tasks))
         for said in ("Shall I water the ferns?", f"{own_answer()} and more", ""):
             with self.subTest(said=said):
-                self.assertEqual(own_text.answered_task(said), "")
+                self.assertEqual(own_text.answered_task(said), ())
+
+    def after_the_answer(self, written: str, asked: str = PUBLISH, how: str = CHOSEN, text: str = "") -> tuple[str, ...]:
+        arrives = prompt(own_answer(how, text, asked=asked), promptSource="typed", origin=HUMAN, timestamp=at(40))
+        return self.asks(self.row(says(written, 10), NOT_THE_PERSON["a hook"], arrives, says("It is done.", 50)))
+
+    def test_an_own_answer_with_a_mention_takes_a_question_that_holds_a_path(self):
+        asked = "Shall I move it to C:\\new today?"
+        self.assertEqual(self.after_the_answer(asked, asked, WORDS, "ask @plum"), ())
+        self.assertEqual(self.after_the_answer(SHED, asked, WORDS, "ask @plum"), (SHED,))
+
+    def test_an_own_answer_takes_a_line_that_tells_something_and_then_asks_its_question(self):
+        for written in (f"The page is built. {PUBLISH}", f"{PUBLISH} I am for it.", f"The page is built.\nIt has two parts. {PUBLISH}", f"All is well.\n\nThe page is built. {PUBLISH}\n\nThis is fast."):
+            with self.subTest(written=written):
+                self.assertEqual(self.after_the_answer(written), ())
+        self.assertEqual(self.after_the_answer(f"1. The page is built. {PUBLISH}\n2. {FERNS}"), (f"2. {FERNS}",))
+
+    def test_an_own_answer_takes_no_line_that_holds_its_question_only_as_a_part(self):
+        for asked, line in (
+            ("Go?", "Shall I let it go?"),
+            ("Go?", "The page is built. Go?"),
+            ("Let the page go live?", "Shall I let the page go live?"),
+            (PUBLISH, f"The plum asks: {PUBLISH}"),
+            (PUBLISH, "The page is built. Shall I publish the page now or on Monday?"),
+            (PUBLISH, "The page is built. Shall I publish the page now and tell the plum?"),
+        ):
+            with self.subTest(asked=asked, line=line):
+                self.assertEqual(self.after_the_answer(line, asked), (line,))
+
+    def test_an_own_answer_takes_no_line_that_asks_for_something_more(self):
+        for more in ("Is the shed locked?", "Tell me also which name you want.", "The name is still open.", "I need the name.", "The plum waits for your word.", "Name the day.", "Sag mir auch den Namen.", "It starts when you say so."):
+            for line in (f"{more} {PUBLISH}", f"{PUBLISH} {more}", f"The page is built. {more} {PUBLISH}"):
+                with self.subTest(line=line):
+                    before = self.asks(self.row(says(line, 10), NOT_THE_PERSON["a hook"]))
+                    self.assertEqual(self.after_the_answer(line), before)
+        for written in (f"Is the shed locked?\nThe page is built. {PUBLISH}", f"Is the shed locked?\n\nThe page is built. {PUBLISH}", f"The page is built. {PUBLISH}\n\nName the day."):
+            with self.subTest(written=written):
+                self.assertEqual(self.after_the_answer(written), (f"The page is built. {PUBLISH}",))
+        listed = f"1. The page is built. {PUBLISH} Tell me also the name.\n2. {FERNS}"
+        self.assertEqual(self.after_the_answer(listed), (f"1. The page is built. {PUBLISH}", f"2. {FERNS}"))
+
+    def test_a_list_loses_only_the_item_that_holds_the_answered_question(self):
+        self.assertEqual(self.after_the_answer(f"1. The page is built. {PUBLISH}\n2. The page is built?\n3. {FERNS}"), ("2. The page is built?", f"3. {FERNS}"))
+
+    def test_a_line_that_the_session_writes_after_the_answer_is_a_new_question(self):
+        line = f"The page is built. {PUBLISH}"
+        arrives = prompt(own_answer(asked=PUBLISH), promptSource="typed", origin=HUMAN, timestamp=at(40))
+        self.assertEqual(self.asks(self.row(says(line, 10), NOT_THE_PERSON["a hook"], arrives, says(line, 50))), (line,))
+        self.assertEqual(self.asks(self.row(arrives, says(line, 50), NOT_THE_PERSON["a hook"], CALL, group=Group.WORKING)), (line,))
+
+    def test_an_open_task_takes_no_line_that_only_holds_its_question(self):
+        line = f"The page is built. {PUBLISH}"
+        self.assertEqual(self.asks(self.row(says(line, 10), task_texts=[(PUBLISH, None)], has_task=True)), (line,))
 
     def test_an_answered_task_hides_no_question_that_came_after_its_answer(self):
         self.assertEqual(self.asks(self.two(task_texts=[(SHED, 20.0)])), (FERNS, SHED))

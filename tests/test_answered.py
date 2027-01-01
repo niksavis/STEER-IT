@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from steer_it import claude, consent, guess, idle, keepalive, needs, overseer, own_prompt, register, state, status, transcript, watch
+from steer_it.masking import masked_lines
 from steer_it.open_question import OpenQuestions
 from steer_it.person_answer import CHOSEN, Answer
 from steer_it.person_box import Task
@@ -134,12 +135,19 @@ class Answered(unittest.TestCase):
         self.assertEqual(self.open_since(), ASKED)
 
     def test_an_own_answer_to_a_task_closes_only_the_saved_question_with_the_same_words(self):
-        for question, closes in (("Shall the shed stay open?", True), ("north or south?", False)):
+        for asked, question, closes in (
+            ("Shall the shed stay open?", "Shall the shed stay open?", True),
+            ("Shall the shed stay open?", "The roof is dry. Shall the shed stay open?", True),
+            ("Shall the shed stay open?", "Which name? Shall the shed stay open?", False),
+            ("Shall the shed stay open?", "north or south?", False),
+            ("Shall I rotate the garden token now?", "Shall I rotate the garden token now?", True),
+            ("Shall I rotate the garden token now?", "Shall I paint the garden token now?", False),
+        ):
             with self.subTest(question=question), mock.patch.object(state, "CONVERSATIONS", OpenQuestions()):
                 self.path.write_text("")
                 self.ask(question=question)
-                task = Task("decide", "Shall the shed stay open?", options=("Yes", "No"), number=3)
-                self.typed(ASKED + 60, own_prompt.of(task, Answer(CHOSEN, 1, ""), "⠋⠙⠹⠸"), **HUMAN)
+                task = Task("decide", masked_lines(asked), options=("Yes", "No"), number=3)
+                self.typed(ASKED + 60, own_prompt.of(task, Answer(CHOSEN, 1.0, 1), "⠋⠙⠹⠸"), **HUMAN)
                 self.assertEqual(self.open_since(), None if closes else ASKED)
                 self.ask(ASKED + 900, question)
                 self.assertEqual(self.open_since(), ASKED + 900 if closes else ASKED)

@@ -20,12 +20,12 @@ def answers_a_task(text: str) -> bool:
     return ANSWER.fullmatch(_bare(text)) is not None
 
 
-def answered_task(text: str) -> str:
+def answered_task(text: str) -> tuple[str, ...]:
     said = _bare(text)
     found = TASK.search(said) if answers_a_task(said) else None
     if found is None or not said.endswith(found[0][-MARK_LONG:]):
-        return ""
-    return SIGN.sub(" ", found[1]) if SIGNS in said[: found.start()] else found[1]
+        return ()
+    return (found[1], SIGN.sub(" ", found[1])) if SIGNS in said[: found.start()] else (found[1],)
 
 
 def _bare(text: str) -> str:

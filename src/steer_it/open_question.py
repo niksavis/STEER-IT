@@ -27,7 +27,7 @@ class _Read:
     typed_at: float | None = None
     searched: float | None = None
     stands: bool = False
-    given: list[tuple[str, float]] = field(default_factory=list)
+    given: list[tuple[tuple[str, ...], float]] = field(default_factory=list)
 
 
 class OpenQuestions:
@@ -65,7 +65,9 @@ class OpenQuestions:
                 return False
             if read.typed_at is not None and read.typed_at > moment:
                 return True
-            return any(at > moment and guess.is_same(question, task) for task, at in read.given)
+            given = [task for tasks, at in read.given if at > moment for task in tasks]
+            asked = masked_lines(question) if given else ""
+            return any(guess.is_same(asked, task) or guess.holds(asked, task) for task in given)
 
     def _followed(self, path: Path) -> _Read:
         size, read = path.stat().st_size, self.reads.get(path)
@@ -150,15 +152,16 @@ def _follow(read: _Read, record: dict) -> None:
             read.open = [*(one for one in read.open if one.answer.line != last.answer.line), last][-MOST_OPEN:]
             read.stands = True
         read.last = None
-        if task := masked_lines(own_text.answered_task(said)):
-            _gives(read, task, time_of(record))
+        if tasks := tuple(map(masked_lines, own_text.answered_task(said))):
+            _gives(read, tasks, time_of(record))
 
 
-def _gives(read: _Read, task: str, at: float | None) -> None:
+def _gives(read: _Read, tasks: tuple[str, ...], at: float | None) -> None:
     newest = read.open[-1:]
-    read.open = [replace(one, answer=left) for one in read.open if (left := guess.without(one.answer, [task])) is not None]
+    for task in tasks:
+        read.open = [replace(one, answer=left) for one in read.open if (left := guess.answered(one.answer, task)) is not None]
     read.stands = read.stands and [one.at for one in newest] == [one.at for one in read.open[-1:]]
-    read.given = [*read.given, *([(task, at)] if at is not None else [])][-MOST_OPEN:]
+    read.given = [*read.given, *([(tasks, at)] if at is not None else [])][-MOST_OPEN:]
 
 
 def _said(prompt: object) -> str:
