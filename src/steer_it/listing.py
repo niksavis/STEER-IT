@@ -7,7 +7,7 @@ from steer_it.cockpit import ASKED, GUESSED, WORKS_ON, Key, Row, asked, clip, in
 from steer_it.frames import FRAME, IDLE, NEED, NOW, PICK, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.guess import MAY_ASK
 from steer_it.needs import visible
-from steer_it.phrases import told, whole
+from steer_it.phrases import question, told, whole
 from steer_it.scrolling import Window
 from steer_it.session import Group, Kind
 from steer_it.stage import Stage, box_of, named, project_tint, span, tint_of
@@ -303,7 +303,8 @@ def _strip(canvas: Canvas, stage: Stage, cells: dict[str, tuple[int, int]], top:
     record, title = team.task(stage.view, row)
     at, width = (cells["name"][0] + 1, right - cells["name"][0] - 2) if two else (cells["task"][0] + 1, min(cells["task"][1] - 2, TASK)) if "task" in cells else (0, 0)
     if width >= 18:
-        canvas.put(line + two, at, "".join(told(team.NO_TASK if title is None else title, width)), SOFT if title in (None, record) else TEXT)
+        asks = in_chat(row)
+        canvas.put(line + two, at, "".join(question(asks, width) if asks else told(team.NO_TASK if title is None else title, width)), GUESSED if asks else SOFT if title in (None, record) else TEXT)
     if stage.view.details and two and line + 2 < top + high:
         facts = " · ".join(part for part in (_record(row) if title != record else "", _place(stage, row), visible(team.action(row))) if part)
         canvas.put(line + 2, at, clip(facts, width), SOFT)

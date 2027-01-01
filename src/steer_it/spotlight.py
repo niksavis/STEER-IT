@@ -1116,8 +1116,11 @@ def _table_row(canvas: Canvas, line: int, left: int, plot: timeline.Plot, marks:
     canvas.put(line, 8, *beside_name(stage, row))
     canvas.put(line, 10, middle(team.called(row), 23), named(row))
     canvas.put(line, 36, tool_of(row, 7), SOFT)
-    task, style = (f"{f'{WORKS_ON}, ' if works_on(row) else ''}{MAY_ASK}: {asks}", GUESSED) if (asks := in_chat(row)) else board._task(stage, row)
-    canvas.put(line, 46, "".join(told(task, left - 11 - 47)), strong(WHITE) if hot else style)
+    task, style = board._task(stage, row)
+    room, before = left - 11 - 47, f"{f'{WORKS_ON}, ' if works_on(row) else ''}{MAY_ASK}: "
+    if asks := in_chat(row):
+        task, style = f"{before}{''.join(question(asks, room - width_of(before)))}", GUESSED
+    canvas.put(line, 46, "".join([task] if asks else told(task, room)), strong(WHITE) if hot else style)
     canvas.put(line, left - 9, mark, strong(tone))
     canvas.put(line, left - 7, lasts(stage.lasted(row)).replace(" days", "d"), strong(tone) if hot else tone if asked(row) else TEXT)
     _lane(canvas, line, plot, marks, row, False, stage)

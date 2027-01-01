@@ -121,6 +121,17 @@ class Stands(Saved):
             page = scene.draw(self.view, [], NOW, 90, 24, [Line("")], Feed(NOW)).lines
             self.assertIn("Shall I publish it?", "\n".join(line.text for line in page), group)
 
+    def test_a_row_that_nobody_selected_shows_its_question_with_each_number(self):
+        several = "I need two answers:\n\n1. Shall the gate stay?\n2. Is Monday right?"
+        for group, board, (columns, rows) in itertools.product((Group.IDLE, Group.WORKING), (False, True), ((100, 30), (120, 40), (150, 45), (188, 57), (240, 60))):
+            self.view.board = board
+            seen(self.view, [replace(rests(name), group=Group.WORKING) for name in ("plum", "pear")] + [self.asks(several, group=group), self.asks(name="kiwi")])
+            self.view.choose(next(row.number for row in self.view.rows if row.session.name == "plum"))
+            page = " ".join(" ".join(line.text for line in scene.draw(self.view, [], NOW, columns, rows, [Line("")], Feed(NOW)).lines).split())
+            with self.subTest(group=group, board=board, columns=columns, rows=rows):
+                self.assertRegex(page, r"1\. Shall the")
+                self.assertIn("Shall I publish", page)
+
     def test_a_question_in_the_text_stands_beside_a_permission_prompt(self):
         self.assertEqual(self.word(replace(self.asks(group=Group.WAITING), text="permission prompt")), "asks you")
         self.assertEqual(cockpit.in_chat(self.row()), REAL)

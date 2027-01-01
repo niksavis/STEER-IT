@@ -9,7 +9,7 @@ from steer_it.frames import FRAME, HALF, HOT, NOW, PICK, SOFT, TEXT, USED, WHITE
 from steer_it.guess import ASKS_YOU, MAY_ASK
 from steer_it.live import Meter
 from steer_it.needs import visible
-from steer_it.phrases import cut, wrap
+from steer_it.phrases import cut, question, wrap
 from steer_it.progress import midnight
 from steer_it.session import Group
 from steer_it.stage import Stage, box_of, named, number, project_tint
@@ -302,8 +302,9 @@ def _cell(canvas: Canvas, line: int, high: int, grid: Grid, row: Row, stage: Sta
     canvas.put(top, grid.name + 2, middle(team.called(row), room - width_of(tool) - 2), named(row))
     canvas.put(top, grid.state - 1 - width_of(tool), tool, TOOL_COLOURS.get(row.session.tool, SOFT))
     words, colour = _task(stage, row)
-    for place, text in enumerate(wrap(words, room, high - 2), 1):
-        canvas.put(top + place, grid.name + 2, text, colour)
+    asks = in_chat(row)
+    for place, text in enumerate(question(asks, room, high - 2) if asks else wrap(words, room, high - 2), 1):
+        canvas.put(top + place, grid.name + 2, text, GUESSED if asks else colour)
     for place, (text, tone) in enumerate(_state(stage, row)[: high - 1]):
         sign, _, rest = text.partition(" ")
         if sign == "●":
@@ -344,7 +345,8 @@ def _lines(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> int:
         canvas.put(line, at["name"] + 2, middle(team.called(row), names - 3), named(row))
         canvas.put(line, at["tool"] + 2, tool_of(row, 8), TOOL_COLOURS.get(row.session.tool, SOFT))
         words, tone = _task(stage, row)
-        canvas.put(line, at["task"] + 2, cut(words, at["done"] - at["task"] - 3), WHITE if row.waits else tone)
+        room, asks = at["done"] - at["task"] - 3, in_chat(row)
+        canvas.put(line, at["task"] + 2, "".join(question(asks, room)) if asks else cut(words, room), GUESSED if asks else WHITE if row.waits else tone)
         if count := stage.view.progress.done.get(row.project):
             said = f"{count[0]} of {count[1]}"
             canvas.put(line, at["state"] - 1 - width_of(said), said, SOFT)
