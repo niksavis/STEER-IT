@@ -9,6 +9,7 @@ from steer_it.cockpit_rules import KEY, QUIET_FOR, GONE, UNSURE, Asked, HandOver
 from steer_it.session import Session
 
 LEAST_ROOM = 54
+LEAST_REASON = 20
 NOTHING, HELD_BACK = ". Your key did nothing", ". Key held back"
 DID = {"open": "opened the tab", "close": "closed the tab", "send": "sent a text to"}
 
@@ -56,14 +57,15 @@ class Acting:
             told, held = f"{shown.who} {shown.did}, {shown.at}", self.rules.held_back
             return told + next((said for said in (NOTHING, HELD_BACK) if held and cockpit.width_of(told + said) <= room), "")
         before, after = f'{shown.who} {shown.did} "', f'", {shown.at}{NOTHING if self.rules.held_back else ""}'
-        return before + cockpit.clip(shown.name, max(room - cockpit.width_of(before + after), 0)) + after
+        told = before + cockpit.clip(shown.name, max(room - cockpit.width_of(before + after), 0)) + after
+        return cockpit.clip(f"{told}, because: {shown.why}", room) if shown.why and room - cockpit.width_of(told) >= LEAST_REASON else told
 
     def look(self) -> None:
         if self.chosen or self.turned or (stamp := cockpit_log.stamp()) == self.stamp:
             return
         self.stamp, before, self.newest = stamp, self.newest, _newest()
         if (newest := self.newest) and newest != before:
-            self.rules.told(Shown(newest["who"], newest["name"], time.strftime("%H:%M"), DID[newest["action"]]), self.clock())
+            self.rules.told(Shown(newest["who"], newest["name"], time.strftime("%H:%M"), DID[newest["action"]], newest.get("reason", "")), self.clock())
 
     def take(self, view: cockpit.View, place: Callable[[], Place], planned: Planned) -> None:
         if (asked := self.actions.take()) is not None and (refusal := self._starts(asked, view, place, planned)) is not None:
@@ -136,7 +138,7 @@ def _change(asked: Asked, view: cockpit.View, planned: Planned) -> Step | Refusa
 
 
 def _newest() -> dict | None:
-    return next((each for each in reversed(cockpit_log.last()) if each["action"] in DID and each.get("who") == cockpit_log.LEAD and "name" in each), None)
+    return next((each for each in reversed(cockpit_log.last()) if each["action"] in DID and each.get("who") in (cockpit_log.LEAD, cockpit_log.AGENT) and "name" in each), None)
 
 
 def _found(view: cockpit.View, action: dict) -> cockpit.Row | str:

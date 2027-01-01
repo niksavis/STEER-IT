@@ -387,6 +387,7 @@ def main() -> int:
         json_answer.add(command)
         if name == "stop":
             command.add_argument("--reason", metavar="TEXT", help="why the session ends, in one line; the log and steer status show it. An agent has to give it")
+            command.add_argument("--tab", type=int, metavar="NUMBER", help="for Codex and Copilot; the number of the tab of STEER-IT, when several sessions have this name. The refusal of this command names the numbers")
         else:
             access = command.add_mutually_exclusive_group()
             access.add_argument("--sandbox", choices=control.SANDBOXES, help=f"for Codex; {'read-only' if name == 'attach' else 'workspace-write'} when not given")

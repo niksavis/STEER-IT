@@ -4,7 +4,7 @@ import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
-from steer_it import claude, codex, engine, herdr, host_tab, kept_tabs, opening
+from steer_it import caller, claude, codex, engine, herdr, host_tab, kept_tabs, opening, role_holder
 from steer_it.session import SourceError
 
 FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
@@ -34,9 +34,9 @@ class Tabs:
         return self._open(name, wanted, argv, {engine.HOSTED: "1"}, codex.APPROVES_HERE if approves else "", several)
 
     def attach(self, name: str, tool: str, argv: list[str]) -> bool:
-        return self._open(name, key(name, tool, Path.cwd()), argv, {})
+        return self._open(name, key(name, tool, Path.cwd()), argv, {}, began=tool != "claude")
 
-    def show(self, name: str) -> bool:
+    def show(self, name: str, began: bool = False) -> bool:
         if (known := claude.in_background(name)) is None:
             return False
         session, attached, pid = known
@@ -48,9 +48,9 @@ class Tabs:
                 return False
         except host_tab.SeveralTabs:
             return False
-        return self._open(name, f"claude:{attached}", ["claude", "attach", attached], {})
+        return self._open(name, f"claude:{attached}", ["claude", "attach", attached], {}, began=began)
 
-    def _open(self, name: str, wanted: str, argv: list[str], env: dict[str, str], note: str = "", several: bool = False) -> bool:
+    def _open(self, name: str, wanted: str, argv: list[str], env: dict[str, str], note: str = "", several: bool = False, began: bool = True) -> bool:
         with _told(), self.hosting.turn():
             if several:
                 taken = {window.key for window in self.hosting.windows() if not window.ended}
@@ -58,6 +58,9 @@ class Tabs:
             elif self._has(wanted):
                 return False
             handle = self.hosting.open(name, argv, env, wanted, Path.cwd())
+            if began and (by := _proven_session()):
+                with contextlib.suppress(*FAILED):
+                    self.hosting.opened_by(handle, by)
             if note:
                 with contextlib.suppress(*FAILED):
                     self.hosting.note(handle, note)
@@ -86,6 +89,16 @@ def of_steer_it(without_herdr: bool = False, others_say: str = OTHER_FOLDERS) ->
     except FAILED as error:
         return None, f"{SILENT.format(error=_words(error))}."
     return (None, others_say.format(names=" and ".join(others))) if others else (Tabs(hosting), "")
+
+
+def _proven_session() -> str:
+    who = caller.find()
+    if who.person or who.codex_or_copilot or who.process is None:
+        return ""
+    try:
+        return role_holder.named(who.process, claude._entries())[1]
+    except SourceError:
+        return ""
 
 
 def other_folders(hosting: engine.TmuxEngine) -> list[str]:

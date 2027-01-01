@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from steer_it import appoint, asked, background_list, boxes, caller, claude, delivery, entries, half_way, host_tab, idle, job_count, json_answer, lifecycle, move, other_list, own_tab, processes, readers, ready, resolver, role, role_holder, seat, seen, start_values, take_over, turn_end
+from steer_it import appoint, asked, background_list, boxes, caller, claude, delivery, entries, half_way, host_tab, idle, job_count, json_answer, lifecycle, move, other_list, own_tab, processes, readers, ready, resolver, rests, role, role_holder, seat, seen, start_values, take_over, turn_end
 from steer_it.session import Group, OnlyPerson, Session, SourceError, environment, state_folder, tokens
 
 FOLDER = half_way.FOLDER
@@ -235,10 +235,41 @@ def _by_an_agent(session_id: str) -> None:
         seen._replace(state_folder() / BY_AGENTS, _by_agents() | {session_id: time.time()})
 
 
-def may_stop(name: str, tool: str, who: caller.Caller) -> None:
+def may_close(name: str, tool: str, who: caller.Caller, *by: str) -> None:
+    if any(by) and not who.codex_or_copilot and who.process and role_holder.named(who.process, claude._entries(move.QUICK_SECONDS))[1] in {each for each in by if each}:
+        return
     _caller(name if tool == "claude" else f"{name} --tool {tool}", who, "stop")
+
+
+def _opened_by(name: str) -> str:
+    try:
+        attached = str(claude._background(name).get("id") or "")
+        windows = rests.tabs().windows() if attached else []
+    except (SourceError, rests.Stays, *rests.FAILED):
+        return ""
+    found = [window.by for window in windows if window.key == f"claude:{attached}" and not window.ended]
+    return found[0] if len(found) == 1 else ""
+
+
+def may_end(name: str, tool: str, folder: Path) -> None:
+    if not folder.resolve().is_relative_to(resolver.workspace(Path.cwd())):
+        raise OnlyPerson(f"{name} runs outside this workspace. Only a person in a terminal can stop it: steer stop {name} --tool {tool}")
+
+
+def uncommitted(folder: Path) -> str:
+    if not folder.is_dir() or not any((each / ".git").exists() for each in resolver.above(folder)):
+        return ""
+    changes = readers.git(folder, "status", "--porcelain", "--untracked-files=all")
+    if changes is None:
+        return f"git does not tell if {folder} holds files that are not committed. STEER-IT removes none of them"
+    count = len(changes.splitlines())
+    return f"{count} changed {'file' if count == 1 else 'files'} that no commit has {'stays' if count == 1 else 'stay'} in {folder}" if count else ""
+
+
+def may_stop(name: str, tool: str, who: caller.Caller) -> tuple[str, Path]:
+    may_close(name, tool, who, _opened_by(name) if tool == "claude" else "")
     if tool != "claude":
-        raise OnlyPerson(f"{name} did not stop: STEER-IT cannot see what a session of this tool would lose. A person can decide it in a terminal: steer stop {name} --tool {tool}")
+        raise OnlyPerson(f"{name} did not stop: STEER-IT has no reader that can prove that a session of this tool rests. A person can decide it in a terminal: steer stop {name} --tool {tool}")
     entry = claude._background(name)
     session_id, pid, known = str(entry.get("sessionId") or ""), int(entry["pid"]), processes.every()
     below = processes.tree(pid, known)[1:]
@@ -250,7 +281,6 @@ def may_stop(name: str, tool: str, who: caller.Caller) -> None:
         raise OnlyPerson(f"{name} did not stop: {OTHER_LIST}. A person can decide it in a terminal: steer stop {name}")
     folder = str(entry.get("cwd") or "")
     _allowed(name, folder, (), (), "stop")
-    unsaved = _unsaved(Path(folder))
     unseen = _line_unseen(name, session_id, str(entry.get("id") or ""), pid)
     entry = claude._background(name)
     if (entry.get("sessionId"), entry.get("pid")) != (session_id, pid):
@@ -266,8 +296,7 @@ def may_stop(name: str, tool: str, who: caller.Caller) -> None:
         ends.append(f"{timers} {'timer' if timers == 1 else 'timers'}")
     ends += lifecycle.stop_would_end(tool, name, session_id)
     _allowed(name, folder, ends, unknown, "stop", doubt=unseen)
-    if unsaved:
-        raise OnlyPerson(f"{name} did not stop: {unsaved}. Let the session save them first. A person can decide it in a terminal: steer stop {name}")
+    return session_id, Path(folder)
 
 
 def _line_unseen(name: str, session_id: str, attach_id: str, pid: int) -> str:
@@ -288,22 +317,6 @@ def _line_unseen(name: str, session_id: str, attach_id: str, pid: int) -> str:
     if is_proven or (not attach_id and not tab and empty):
         return ""
     return tab.unclear if tab else NOT_SHOWN.format(name=shlex.quote(name))
-
-
-def _unsaved(folder: Path) -> str:
-    if not folder.is_dir() or not any((each / ".git").exists() for each in resolver.above(folder)):
-        return ""
-    places = (readers.git(folder, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir") or "").splitlines()
-    changes = readers.git(folder, "status", "--porcelain", "--untracked-files=all")
-    if len(places) != 2 or changes is None:
-        return f"git does not tell if {folder} holds changes that are not committed"
-    count = len(changes.splitlines())
-    if not count:
-        return ""
-    if Path(places[0]).resolve() != Path(places[1]).resolve():
-        return f"its worktree {folder} holds {count} changed {'file' if count == 1 else 'files'} that no commit has"
-    print(f"steer: {folder} is a main checkout with {count} changed {'file' if count == 1 else 'files'} that no commit has. The files stay, and STEER-IT cannot tell which session changed them", file=sys.stderr)
-    return ""
 
 
 def _is_own(session_id: str, below: list[processes.Process]) -> bool:

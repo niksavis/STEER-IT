@@ -1093,29 +1093,24 @@ class ByAgents(Restarting):
         self.assertEqual([(one["by"], "by_session" in one, "reason" in one) for one in self.stops()], [("a person", False, False)])
         self.assertEqual(status._closed(time.time()), [])
 
-    def test_changes_without_a_commit_in_a_worktree_stop_an_agent_and_not_a_person(self):
+    def test_changes_without_a_commit_stay_and_the_answer_names_their_folder(self):
         lane = self.in_a_worktree()
         window = self.background(cwd=lane)
         (lane / "new.txt").write_text("work")
-        code, err = self.stop()
-        self.assertEqual(code, 1)
-        self.assertIn(f"plum did not stop: its worktree {lane} holds 1 changed file that no commit has. Let the session save them first. A person can decide it in a terminal: steer stop plum", err)
-        self.assertIsNone(window.poll())
-        with mock.patch.object(caller, "find", return_value=caller.Caller(person=True)):
-            self.assertEqual(self.stop(), (0, ""))
+        said = self.patched(control, "print", create=True)
+        self.assertEqual(self.stop(), (0, ""))
+        said.assert_called_once_with(f"1 changed file that no commit has stays in {lane}.")
+        self.assertEqual((lane / "new.txt").read_text(), "work")
         self.assertEqual(window.wait(5), -signal.SIGTERM)
 
     def test_the_changes_of_a_folder_are_judged_only_where_they_belong_to_the_session(self):
         lane = self.in_a_worktree()
-        self.assertEqual(restart._unsaved(lane), "")
-        self.assertEqual(restart._unsaved(self.root / "gone"), "")
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            self.assertEqual(restart._unsaved(self.root), "")
-        self.assertIn("is a main checkout with", err.getvalue())
+        self.assertEqual(restart.uncommitted(lane), "")
+        self.assertEqual(restart.uncommitted(self.root / "gone"), "")
+        self.assertIn(f"that no commit has stay in {self.root}", restart.uncommitted(self.root))
         (lane / "new.txt").write_text("work")
         with mock.patch.object(restart.readers, "git", return_value=None):
-            self.assertIn("does not tell if", restart._unsaved(lane))
+            self.assertIn("does not tell if", restart.uncommitted(lane))
 
     def test_a_refusal_names_the_one_step_that_gives_the_role(self):
         self.background()
@@ -1503,7 +1498,7 @@ class ByAgents(Restarting):
         with mock.patch.dict(self.own[0], {"sessionId": "a worker"}):
             self.assertIn("only a person in a terminal, the Orchestrator or the Overseer can stop a session", self.stop()[1])
         for tool in ("codex", "copilot"):
-            self.assertIn(f"cannot see what a session of this tool would lose. A person can decide it in a terminal: steer stop plum --tool {tool}", self.stop(tool)[1])
+            self.assertIn(f"STEER-IT is not open, so it cannot read the input line of this session. A person can decide it in a terminal: steer stop plum --tool {tool}", self.stop(tool)[1])
         with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "1"}):
             self.assertIn("steer stop does not run in a Codex or Copilot session", self.stop()[1])
         self.assertIsNone(window.poll())
@@ -1648,7 +1643,7 @@ class ByAgents(Restarting):
 
     def test_work_that_begins_during_the_check_is_seen(self):
         window, listed = self.background(), restart.claude._entries
-        for of_the_check in ("_unsaved", "_line_unseen"):
+        for of_the_check in ("_line_unseen",):
             for change, words in (({"status": "busy"}, "it would end the step that it works on now"), ({"sessionId": "another"}, "another session has the name now")):
                 with self.subTest(of_the_check=of_the_check, change=change):
                     begun, step = [], getattr(restart, of_the_check)
@@ -1660,16 +1655,6 @@ class ByAgents(Restarting):
                     self.assertIn(words, err)
         self.assertIsNone(window.poll())
         self.assertEqual(self.stop(), (0, ""))
-
-    def test_the_input_line_is_read_after_git(self):
-        self.in_a_worktree()
-        self.background(cwd=self.root / "lane")
-        order = []
-        unsaved, line = restart._unsaved, restart._line_unseen
-        self.patched(restart, "_unsaved", side_effect=lambda *given: (order.append("git"), unsaved(*given))[1])
-        self.patched(restart, "_line_unseen", side_effect=lambda *given: (order.append("line"), line(*given))[1])
-        self.assertEqual(self.stop(), (0, ""))
-        self.assertEqual(order, ["git", "line"])
 
     def test_an_agent_stops_no_session_whose_worktree_still_has_a_background_run(self):
         window = self.background()

@@ -321,6 +321,19 @@ def _state(events: Path) -> tuple[Group, str, float | None, str]:
     return Group.IDLE, said, idle_since, ""
 
 
+def helper_runs(talk: str) -> bool:
+    ended = set()
+    for record in newest_records(_home() / "session-state" / talk / "events.jsonl", FAR_BYTES):
+        helper, kind = str(record.get("agentId") or ""), record.get("type")
+        if not helper and kind in ("session.start", "session.resume"):
+            return False
+        if helper and kind in HELPER_ENDED:
+            ended.add(helper)
+        elif helper and helper not in ended:
+            return True
+    return False
+
+
 def _asked(events: Path, said: str) -> Answer | None:
     messages = (part(record, "data") for record in newest_records(events, FAR_BYTES) if record.get("type") == "assistant.message" and not record.get("agentId"))
     return asked_as(said, next((data.get("content") for data in messages if shown_line(data.get("content"))), None))

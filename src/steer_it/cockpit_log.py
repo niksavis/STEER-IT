@@ -13,8 +13,9 @@ FILE = "actions.jsonl"
 LARGEST = 1_000_000
 LAST = 20
 ACTIONS = ("choose", "open", "send", "close")
-PERSON, LEAD = "A person", "Orchestrator"
+PERSON, LEAD, AGENT = "A person", "Orchestrator", "An agent"
 LONGEST_NAME = 40
+LONGEST_REASON = 300
 TAIL = 16_384
 AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
@@ -81,11 +82,12 @@ def _known(line: bytes) -> dict | None:
         return None
     if (action := found.get("action")) not in (*ACTIONS, *cockpit_turn.ACTIONS):
         return None
-    base = {"at": found["at"], "action": found["action"], **({"who": found["who"]} if found.get("who") in (PERSON, LEAD) else {})}
+    base = {"at": found["at"], "action": found["action"], **({"who": found["who"]} if found.get("who") in (PERSON, LEAD, AGENT) else {})}
     if action in cockpit_turn.ACTIONS:
         return {**base, "value": found["value"]} if found.get("value") in cockpit_turn.VALUES[action] else None
     if isinstance(name := found.get("name"), str):
-        return {**base, "name": seen.clean(name, LONGEST_NAME)}
+        why = seen.clean(found["reason"], LONGEST_REASON) if action == "close" and isinstance(found.get("reason"), str) else ""
+        return {**base, "name": seen.clean(name, LONGEST_NAME), **({"reason": why} if why else {})}
     if found.get("tool") in ("codex", "copilot") and type(found.get("number")) is int:
         return {**base, "tool": found["tool"], "number": found["number"]}
     return base if found["action"] in ("open", "close") else None
