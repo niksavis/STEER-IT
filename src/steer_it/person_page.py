@@ -3,7 +3,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from steer_it import bring_kept, cockpit, front_task, person_answer, person_box, person_give, team
+from steer_it import bring_kept, cockpit, front_task, own_delivery, own_proof, person_answer, person_box, person_give, team
 from steer_it.cockpit import BOLD, GREY, NEEDS_YOU, RUNS, SELECTED_LINE, Bar, Line, Row, View, clip, width_of
 from steer_it.goal_form import Field
 from steer_it.needs import age, visible
@@ -37,8 +37,13 @@ READ_AGAIN = "Read the task again first, with PgUp and PgDn"
 TOO_NARROW = "Make the window wider, then answer"
 CHANGED = "The session changed this task. Read it again, then answer"
 NOT_HERE = "The keyboard is not in this window now. Click into it, then answer"
-IS_SENT = "You answered this task already. [u] takes the answer back until the session reads it"
+IS_SENT = "You answered this task already. [u] takes the answer back until it is with the session"
 NOT_SENT = "This task has no answer that you can take back"
+OPEN_AGAIN = "The task is open again. Its first answer does not count any more, unless the session still reports it"
+STANDS_THERE = "A text stands in the input line of {name}. Clear it there first, or the session can get two answers. Press [u] once more to answer again all the same"
+NOT_OUT = "Your second answer did not go out, because the session got the first one after all. It was: {answer}"
+NOT_PROVEN = "The session read your answer at {at}. STEER-IT does not see if it works with it. Look into its tab. [x] says that the answer arrived, and [u] opens the task again."
+YOUR_ANSWER, WAITS = "send", "waits"
 IS_CLOSED = "The session closed this task, so it takes no answer"
 NO_GOOD = "The session recommends no option. Press the number of your choice, or select it with ↑ ↓"
 EXACTLY = "You decide on exactly this:"
@@ -54,8 +59,10 @@ LOOKS = "This session reads your answer when it waits for it or looks for it. It
 CLOSED_CLAUDE = "This session does not run now. When you open it again, it hears your answer by itself only with the message hooks of STEER-IT."
 CLOSED = "This session does not run now. When you open it again with steer attach, its first message says that an answer waits."
 UNSEEN = "STEER-IT does not see which session in its list asked this. That session reads your answer when it looks for it."
+OWN_WAY = "STEER-IT types this answer into the tab of the session as your own message, when the session rests and its input line is empty. It does not send it: this page tells you when Enter opens the tab, and Enter there sends the message."
 TAKEN_BACK = "Your answer is taken back. The task is open again"
 NO_TAB = "STEER-IT cannot prove which tab it is, so it opens none. Copy the text above into the session"
+NO_TAB_TO_SEND = "STEER-IT cannot prove which tab it is, so it opens none. Go to the tab of the session yourself"
 TO_COPY = "If your answer stays unread, copy this text into the session:"
 NOBODY = "STEER-IT does not know which session asked this, so no session hears your answer by itself."
 
@@ -85,6 +92,7 @@ class Tasks:
         self.page = 1
         self.chosen: Id | None = None
         self.asked: tuple[Task, ...] = ()
+        self.unsent: tuple[Task, ...] = ()
         self.sent: tuple[Task, ...] = ()
         self.answers: dict[Id, Answer] = {}
         self.owners: dict[str, list[str]] = {}
@@ -100,9 +108,15 @@ class Tasks:
         self._read_to: tuple[str, int, int] = ("", 0, 0)
         self._read_at: tuple[str, float] = ("", 0.0)
         self._marked: tuple[str, int] = ("", 0)
+        self._warned: tuple[Id | None, float] = (None, 0.0)
         self.behind = False
+        self.brings: own_delivery.Bringer | None = None
+        self._sessions: dict[str, Session] = {}
+        self._own: list[tuple[Task, Answer]] = []
 
     def refresh(self) -> None:
+        if self.brings and self._own and self.brings.take_in(self._own):
+            self._stamp = None
         if (stamp := person_box.stamp()) == self._stamp:
             return
         self._stamp = stamp
@@ -110,16 +124,24 @@ class Tasks:
         self.owners = {name: person_box.conversations(name) for name in {task.key for task in found}}
         self.asked = tuple(sorted((task for task in found if task.is_open), key=lambda task: (not task.asks, task.at() or 0.0, task.key, task.number)))
         answered = [(task, answer) for task in found if not task.is_open and (answer := person_answer.of(task))]
-        recent = sorted((one for one in answered if not person_answer.is_read(one[0]) or person_answer.now() - one[1].at < SENT_FOR), key=lambda one: -one[1].at)
+        unsent = {_id(task) for task, answer in answered if _is_unsent(task, answer)}
+        recent = sorted((one for one in answered if _id(one[0]) in unsent or not person_answer.is_read(one[0]) or person_answer.now() - one[1].at < SENT_FOR), key=lambda one: -one[1].at)
         self.answers = {_id(task): answer for task, answer in recent}
-        self.sent = tuple(task for task, _ in recent)
+        self.unsent = tuple(task for task, _ in reversed(recent) if _id(task) in unsent)
+        self.sent = tuple(task for task, _ in recent if _id(task) not in unsent)
+        self._own = [(task, answer) for task, answer in recent if answer.own and not person_answer.is_read(task)]
         self._keep_drafts()
+        self._keep_words()
         self._keep_chosen()
+
+    @property
+    def for_you(self) -> tuple[Task, ...]:
+        return (*self.asked, *self.unsent)
 
     @property
     def rows(self) -> tuple[Task, ...]:
         kept = self.sent[:MOST_SENT]
-        return (*self.asked, *kept, *(task for task in self.sent[MOST_SENT:] if _id(task) == self.chosen))
+        return (*self.for_you, *kept, *(task for task in self.sent[MOST_SENT:] if _id(task) == self.chosen))
 
     @property
     def task(self) -> Task | None:
@@ -161,6 +183,8 @@ class Tasks:
 
     def given(self, view: View) -> tuple[cockpit.Given, ...]:
         askers = [(task, self.asker(task, view)) for task in self.asked]
+        rows = {task.key: self.asker(task, view).row for task in self.unsent} | {task.key: asker.row for task, asker in askers}
+        self._sessions = {key: row.session for key, row in rows.items() if row}
         return tuple(cockpit.Given(task, asker.row.key if asker.row else None, asker.name) for task, asker in askers)
 
     def typed(self) -> dict[str, object]:
@@ -267,7 +291,7 @@ class Tasks:
         elif key == "c":
             self._write()
         elif key == "x":
-            self._send(REMOVED)
+            self._arrived() if self._is_unsure(self.task) else self._send(REMOVED)
         elif key == "u":
             self._take_back()
         else:
@@ -348,17 +372,27 @@ class Tasks:
             self.told = NO_WORDS
             return
         try:
-            person_give.give(task, how, option, text)
+            told = self._gives(task, how, option, text)
         except (SourceError, OSError) as error:
             self.told = _said(error)
             return
         self._show(ABOVE if self._stands == ABOVE else PAGE, self.chosen, stays=True)
-        self.told, self.scroll = "", BOTTOM
+        self.told, self.scroll = told, BOTTOM
         self._drop(_id(task))
         self._again()
 
+    def _gives(self, task: Task, how: str, option: int | None, text: str) -> str:
+        session = self._sessions.get(task.key)
+        can = self.brings is not None and session is not None and self.brings.can(session) and _id(task) not in self.brings.removed
+        if can and self.brings.give(task, how, option, text, session):
+            return ""
+        person_give.give(task, how, option, text)
+        if self.brings:
+            self.brings.starts_over(task)
+        return own_delivery.TOO_LONG if can else ""
+
     def _to_the_session(self, task: Task) -> None:
-        if _id(task) in self.answers and not person_answer.is_read(task):
+        if _id(task) in self.answers and (not person_answer.is_read(task) or _looks_there(task)):
             self.told, self._over = "", _id(task)
         else:
             self.told = IS_SENT if _id(task) in self.answers else IS_CLOSED
@@ -375,7 +409,7 @@ class Tasks:
         row = self.asker(task, view).row
         if row and self._has_tab(row.session):
             return row.session
-        self.told, self.scroll = NO_TAB, BOTTOM
+        self.told, self.scroll = NO_TAB_TO_SEND if _looks_there(task) else NO_TAB, BOTTOM
         return None
 
     def _drop(self, one: Id) -> Field | None:
@@ -413,8 +447,51 @@ class Tasks:
             self.told = _said(SourceError(person_give.ONLY_A_PERSON))
             return
         try:
-            person_give.take_back(task)
-            self.told, self.scroll = TAKEN_BACK, 0
+            if person_answer.is_unproven(task):
+                person_give.asks_again(task)
+                self.told, self.scroll = OPEN_AGAIN, 0
+                self._again()
+                return
+            if self.brings and self._is_unsure(task):
+                if self._warns(task):
+                    return
+                self.brings.opens_again(task, self.answers[_id(task)])
+                self.told, self.scroll = OPEN_AGAIN, 0
+                self._again()
+                return
+            person_give.take_back(task, self.answers[_id(task)])
+            if self.brings:
+                self.brings.forget(task)
+                self.brings.keeps(task, self.answers[_id(task)])
+            self.told = TAKEN_BACK
+        except (SourceError, OSError) as error:
+            self.told = _said(error)
+        self._again()
+
+    def _warns(self, task: Task) -> bool:
+        name = self.brings.still_holds(self._sessions.get(task.key)) if self.brings else ""
+        before, at = self._warned
+        warns = STANDS_THERE.format(name=name)
+        if not name or (before == _id(task) and self.told == warns and self.pressed_at() - at >= HELD_FOR):
+            self._warned = (None, 0.0)
+            return False
+        self._warned = (_id(task), time.monotonic())
+        self.told, self.scroll = warns, BOTTOM
+        return True
+
+    def _is_unsure(self, task: Task | None) -> bool:
+        answer = self.answers.get(_id(task)) if task and not task.is_open else None
+        return bool(task and answer and (person_answer.is_unproven(task) or (self.brings and self.brings.is_unsure(task, answer))))
+
+    def _arrived(self) -> None:
+        task = self.task
+        if task is None or not self.shows_task:
+            return
+        try:
+            if person_answer.is_unproven(task):
+                person_give.has_arrived(task)
+            elif self.brings:
+                self.brings.arrived(task, self.answers[_id(task)])
         except (SourceError, OSError) as error:
             self.told = _said(error)
         self._again()
@@ -441,6 +518,11 @@ class Tasks:
                 self.lost.append(field)
             if one == self.chosen:
                 self._show(LIST if self.open else self._stands, self.chosen, again=True)
+
+    def _keep_words(self) -> None:
+        for task in self.asked if self.brings else ():
+            if _id(task) not in self.drafts and (text := self.brings.words.pop(_id(task), "")):
+                self.drafts[_id(task)], self._meant[_id(task)] = _draft(text, len(text)), _digest(task)
 
     def _to_the_list(self) -> None:
         self.told, self.scroll = "", 0
@@ -508,7 +590,9 @@ class Tasks:
         if not task.is_open:
             goes = [("Enter", "go to the session")] if self._goes_on(task, view) else []
             goes += [("↑↓", "scroll")] if self.last and self.entered else []
-            return [*goes, ("u", "take it back"), out] if not person_answer.is_read(task) else [out]
+            if self._is_unsure(task):
+                return [*goes, ("u", "answer again"), ("x", "it arrived"), out]
+            return [*goes, ("u", "take it back"), out] if not person_answer.is_read(task) else [*goes, out] if _is_typed(task) else [out]
         if self._read_at[0] != _digest(task) and self.away:
             return [out]
         if self._read_at[0] != _digest(task):
@@ -541,7 +625,7 @@ class Tasks:
 
         if entered and task and asker:
             return Opened(f"{asker.name} {HEADS[task.kind]}", self._from(asker, task, now), "[Esc] stop writing" if self.typing else "[Esc] list", fill, 999, self.typing, needs=needs)
-        return Opened(f"{TITLE}: {len(self.asked)}", "", f"[Esc] {team.back(view)}", fill, 999)
+        return Opened(f"{TITLE}: {len(self.for_you)}", "", f"[Esc] {team.back(view)}", fill, 999)
 
     def _told(self, width: int) -> list[Line]:
         told = self.told or (CHANGED if self.changed and self.shows_task else "")
@@ -589,7 +673,7 @@ class Tasks:
         name = min(max((width_of(asker.name) for asker in askers.values()), default=0), MOST_NAME)
         lines, chosen = [], 0
         for place, task in enumerate(rows):
-            if place == len(self.asked):
+            if place == len(self.for_you):
                 lines += [*([Line("")] if lines else []), Line(f"   {SENT}", GREY)]
             chosen = len(lines) if _id(task) == self.chosen else chosen
             lines.append(self._row(task, askers[_id(task)].name, name, width, now))
@@ -601,17 +685,26 @@ class Tasks:
         since = answer.at if answer else task.at()
         text = f"{task.text}  {_in_short(answer)}  {self._heard(task)}" if answer else task.text
         text = text if not answer or width_of(text) <= width - 18 - name else f"{_in_short(answer)}  {self._heard(task)}  {task.text}"
-        colour = SELECTED_LINE if chosen else GREY if answer else ""
-        pieces: list[Piece] = [(1, ">" if chosen else " ", colour), (3, task.kind, colour or (NEEDS_YOU if task.asks else "")), (3 + KIND, clip(called, name), colour), (4 + KIND + name, f"{age(since, now):>4}", GREY), (10 + KIND + name, visible(text), colour)]
+        waits = task in self.unsent
+        colour = SELECTED_LINE if chosen else GREY if answer and not waits else ""
+        pieces: list[Piece] = [(1, ">" if chosen else " ", colour), (3, _word(task) if waits else task.kind, colour or (NEEDS_YOU if task.asks or waits else "")), (3 + KIND, clip(called, name), colour), (4 + KIND + name, f"{age(since, now):>4}", GREY), (10 + KIND + name, visible(text), colour)]
         return replace(laid(width, pieces), keys=((0, width, f"{PICK}{_named(task)}"),))
 
     def _from(self, asker: Asker, task: Task, now: float) -> str:
         return ", ".join(part for part in (TOOLS.get(asker.tool, ""), f"{age(task.at(), now)} ago" if task.at() else "") if part)
 
+    def _own_state(self, task: Task) -> str:
+        answer = self.answers.get(_id(task))
+        if answer is None or not answer.own:
+            return ""
+        return self.brings.says(task, answer) if self.brings else own_delivery.WAITS.format(why=own_delivery.OTHER_COCKPIT)
+
     def _heard(self, task: Task) -> str:
+        if own := self._own_state(task):
+            return own
         found = person_box.read(person_box.root() / task.key / person_box.READ / task.file) if person_answer.is_read(task) else {}
         at = person_box.moment_of(str(found.get("at", "")))
-        return f"read {at.astimezone():%H:%M}" if at else "read" if found else "not read yet"
+        return f"read {at.astimezone():%H:%M}{', not certain' if person_answer.is_unproven(task) else ''}" if at else "read" if found else "not read yet"
 
     def _detail(self, task: Task, asker: Asker, width: int, now: float, pointed: bool = True) -> tuple[list[Line], int]:
         lines = _quoted(task.text, width, BOLD)
@@ -624,13 +717,25 @@ class Tasks:
         end = len(lines)
         if answer := self.answers.get(_id(task)) if not task.is_open else None:
             return [*lines, Line(""), *self._answered(task, answer, asker, width)], end
+        if self.brings and (why := self.brings.returned.get(_id(task))):
+            lines += [Line(""), *team.wrapped(why, width, 6, NEEDS_YOU)]
         if self.typing or _id(task) in self.drafts:
             return [*lines, Line(""), *self._written(self.drafts[_id(task)], width)], end
-        return [*lines, Line(""), *team.wrapped(_way(asker), width, 3, GREY)], end
+        way = OWN_WAY if self.brings and asker.row and self.brings.can(asker.row.session) and _id(task) not in self.brings.removed else _way(asker)
+        return [*lines, Line(""), *team.wrapped(way, width, 4, GREY)], end
 
     def _answered(self, task: Task, answer: Answer, asker: Asker, width: int) -> list[Line]:
         rows = team.wrapped(f"SENT {datetime.fromtimestamp(answer.at):%H:%M}: {_in_short(answer)}", max(width - len(QUOTE), 1), MOST_LINES)
         said = [Line(f"{QUOTE if place else ''}{row.text}", RUNS) for place, row in enumerate(rows)]
+        if own := self._own_state(task):
+            sure = self.brings.tells(task, answer) if self.brings else f"{own[:1].upper()}{own[1:]}."
+            more = [] if person_answer.is_read(task) else [*team.wrapped("[u] takes it back. It is not sent yet.", width, 2), *team.wrapped(OWN_WAY, width, 5, GREY)]
+            second = own_proof.stopped(task, answer)
+            also = team.wrapped(NOT_OUT.format(answer=_in_short(second)), width, MOST_LINES, NEEDS_YOU) if second else []
+            return [*said, *team.wrapped(sure, width, 8, NEEDS_YOU if task in self.unsent else ""), *also, *more]
+        if person_answer.is_unproven(task):
+            at = person_box.moment_of(str(person_box.read(person_box.root() / task.key / person_box.READ / task.file).get("at", "")))
+            return [*said, *team.wrapped(NOT_PROVEN.format(at=f"{at.astimezone():%H:%M}" if at else "a time that it did not note"), width, 6, NEEDS_YOU)]
         if person_answer.is_read(task):
             return [*said, *team.wrapped(f"The session has {self._heard(task).replace('read', 'read it at', 1)}.", width, 2)]
         return [*said, *team.wrapped("Not read yet. [u] takes it back.", width, 2), *team.wrapped(_way(asker), width, 3, GREY), Line(""), *team.wrapped(TO_COPY, width, 2), *team.wrapped(_to_copy(task, answer), width, MOST_LINES, BOLD)]
@@ -644,20 +749,20 @@ class Tasks:
         return lines
 
     def above_the_keys(self, view: View, now: float, columns: int, rows: int) -> list[Line]:
-        if not self.asked:
+        if not self.for_you:
             return []
-        way, count = f"[{KEY}] {front_task.HERE if front_task.answers_here(view) else 'open'}", f" FOR YOU {len(self.asked)}"
+        way, count = f"[{KEY}] {front_task.HERE if front_task.answers_here(view) else 'open'}", f" FOR YOU {len(self.for_you)}"
         if columns < LEAST_FRAME[0] or rows < LEAST_FRAME[1]:
-            first = front_task.meant(view) or self.asked[0]
-            words = f"{self.asker(first, view).name} {_verb(first)}: {visible(first.text)}"
+            first = front_task.meant(view) or self.for_you[0]
+            words = f"{self.asker(first, view).name} {_verb(first)}: {visible(first.text)}" if first.is_open else f"{self.asker(first, view).name}: your answer {self._heard(first)}"
             return [_clickable(laid(columns, [(0, count, NEEDS_YOU), (len(count) + 3, clip(words, columns - len(count) - len(way) - 6), ""), (columns - len(way) - 1, way, BOLD)]), way)]
-        shown = self.asked[:MOST_ROWS]
-        rest = len(self.asked) - len(shown)
+        shown = self.for_you[:MOST_ROWS]
+        rest = len(self.for_you) - len(shown)
         more = f"  {rest} more in the list" if rest else ""
         head = laid(columns, [(0, count, NEEDS_YOU), (len(count), more, GREY), (columns - len(way) - 1, way, BOLD)])
         askers = [self.asker(task, view) for task in shown]
         name = min(max(width_of(asker.name) for asker in askers), MOST_NAME)
-        lines = [laid(columns, [(1, task.kind, NEEDS_YOU if task.asks else ""), (1 + KIND, clip(asker.name, name), ""), (3 + KIND + name, TOOLS.get(asker.tool, ""), GREY), (16 + KIND + name, f"{age(task.at(), now):>4}", GREY), (22 + KIND + name, visible(task.text), "")]) for task, asker in zip(shown, askers, strict=True)]
+        lines = [laid(columns, [(1, task.kind if task.is_open else _word(task), NEEDS_YOU if task.asks or not task.is_open else ""), (1 + KIND, clip(asker.name, name), ""), (3 + KIND + name, TOOLS.get(asker.tool, ""), GREY), (16 + KIND + name, f"{age(task.at(), now):>4}", GREY), (22 + KIND + name, visible(task.text) if task.is_open else f"your answer {self._heard(task)}", "")]) for task, asker in zip(shown, askers, strict=True)]
         return [_clickable(head, way), *lines]
 
 
@@ -686,6 +791,22 @@ def _draft(text: str = "", at: int = 0) -> Field:
 
 def _id(task: Task) -> Id:
     return task.key, task.number
+
+
+def _is_typed(task: Task) -> bool:
+    return person_answer.step(task)[0] == person_answer.OWN_SENDS
+
+
+def _looks_there(task: Task) -> bool:
+    return _is_typed(task) or person_answer.is_unproven(task)
+
+
+def _is_unsent(task: Task, answer: Answer) -> bool:
+    return person_answer.is_unproven(task) or (answer.own is not None and person_answer.step(task)[0] in ("", person_answer.OWN_SENDS))
+
+
+def _word(task: Task) -> str:
+    return YOUR_ANSWER if person_answer.is_read(task) else WAITS
 
 
 def _named(task: Task) -> str:

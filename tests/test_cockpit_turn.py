@@ -173,6 +173,11 @@ class Load(Turns):
         turn.run()
         self.assertEqual(self.loads, ["0.0.25"])
 
+    def test_nothing_loads_while_an_answer_of_the_person_waits(self):
+        self.assertEqual(self.load(answers=lambda: 1), words.ANSWER_WAITS)
+        self.assertEqual(self.loads, [])
+        self.assertIn("Ask again", words.WORDS[words.ANSWER_WAITS])
+
     def test_nothing_loads_when_the_key_would_load_nothing(self):
         self.assertIsNone(self.load(new=""))
         self.assertEqual([self.load(here=False), self.load(starts=True), self.load(sure=lambda: False), self.load(new="", sure=lambda: False)], [words.NO_TABS_HERE, words.STARTS, words.LOOKS, words.LOOKS])

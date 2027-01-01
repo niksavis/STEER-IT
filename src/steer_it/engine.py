@@ -48,6 +48,8 @@ VIEWERS = "#{window_active_clients}"
 COUNTS_AN_OPENING = f'set -wF {OPENINGS} "#{{e|+:#{{{OPENINGS}}},1}}"'
 OPENS_A_TAB = ("session-window-changed[8264]", "client-session-changed[8264]")
 COUNTS_A_DOCKING = f"#{{e|+:#{{{DOCKINGS}}},1}}"
+SEEN_SIGNS = re.compile("[\u2801-\u28ff]+")
+STANDS = "#{pane_id} #{pane_in_mode} #{cursor_x} #{cursor_y}"
 AS_OPENED = f"#{{window_id}}:#{{{OPENINGS}}}:#{{{DOCKINGS}}}"
 ABOVE = "@above"
 GUESS = "@guess"
@@ -660,8 +662,8 @@ class TmuxEngine:
 
     def start_behind(self, cockpit: list[str]) -> Behind:
         self.end_behind()
-        wide, high = self._must("display-message", "-p", "-t", f"{self._cockpit()}.0", "#{window_width} #{window_height}").split()
-        made = self._must("new-session", "-d", "-s", BEHIND, "-x", wide, "-y", high, "-P", "-F", "#{pane_id} #{pane_pid}", "--", *_moved_to(Path.cwd()), *cockpit)
+        wide, high = self.whole()
+        made = self._must("new-session", "-d", "-s", BEHIND, "-x", str(wide), "-y", str(high), "-P", "-F", "#{pane_id} #{pane_pid}", "--", *_moved_to(Path.cwd()), *cockpit)
         pane, _, pid = made.partition(" ")
         if not PANE_ID.fullmatch(pane) or not PROCESS_ID.fullmatch(pid):
             raise EngineError(f"tmux gave no pane id: {made}")
@@ -1120,6 +1122,10 @@ class TmuxEngine:
         across, down = cursor.split()
         return text, int(across), int(down)
 
+    def whole(self) -> tuple[int, int]:
+        columns, rows = self._must("display-message", "-p", "-t", f"{self._cockpit()}.0", "#{window_width} #{window_height}").split()
+        return int(columns), int(rows)
+
     def measured(self, pane: str) -> tuple[int, int]:
         columns, rows = self._must("display-message", "-p", "-t", pane, "#{pane_width} #{pane_height}").split()
         return int(columns), int(rows)
@@ -1163,6 +1169,25 @@ class TmuxEngine:
 
     def press_enter(self, pane: str, opened: str, across: int, down: int) -> bool:
         return self._if_unseen(pane, opened, f"send-keys -t {pane} Enter", _stands(across, down))
+
+    def type_at(self, pane: str, text: str, across: int, down: int, seen: str = "") -> bool:
+        if not text.isprintable():
+            raise EngineError("this text holds a sign that acts as a key")
+        named = f"steer-{secrets.token_hex(8)}"
+        self._must("set-buffer", "-b", named, "--", _one_word(text))
+        return self._if_still(pane, across, down, seen, f"paste-buffer -d -r -b {named} -t {pane}", f"delete-buffer -b {named}")
+
+    def _if_still(self, pane: str, across: int, down: int, seen: str, act: str, left: str = "") -> bool:
+        if not PANE_ID.fullmatch(pane):
+            raise EngineError(f"{pane!r} is not a pane id")
+        if seen and not SEEN_SIGNS.fullmatch(seen):
+            raise EngineError(f"{seen!r} is not a mark that STEER-IT looks for")
+        there = f"#{{!=:#{{C:{seen}}},0}}" if seen else "1"
+        still = f"#{{&&:#{{==:{STANDS},{pane} 0 {int(across)} {int(down)}}},{there}}}"
+        answer = self._must("if-shell", "-F", "-t", pane, still, f"{act} ; display-message -p did", f"{left} ; display-message -p left" if left else "display-message -p left")
+        if answer not in ("did", "left"):
+            raise NotJudged
+        return answer == "did"
 
     def _own_folder(self) -> None:
         for place in beside.steps(self.folder.parent):

@@ -288,8 +288,8 @@ def change(task: Task, waits: bool = True, **values: object) -> Task:
     with hold(task.key, waits) as is_held:
         if not is_held:
             raise SourceError(BUSY)
-        if os.path.lexists(root() / task.key / GIVEN / task.file) and not os.path.lexists(root() / task.key / READ / task.file) and person_answer.of(task):
-            raise SourceError(f"the person answered task {task.number} already. Read the answer first: steer ask --wait")
+        if why := person_answer.holds(task):
+            raise SourceError(why)
         return save(replace(task, **values))
 
 

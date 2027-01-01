@@ -1,15 +1,16 @@
 import json
 import os
 import re
+import tempfile
 import time
 from dataclasses import replace
 from datetime import timedelta
 from unittest import mock
 
-from steer_it import bring_kept, cockpit, live, mouse, person_answer, person_box, person_give, person_page, seen, watch
+from steer_it import bring_kept, cockpit, live, mouse, own_delivery, own_proof, person_answer, person_box, person_give, person_page, seen, watch
 from steer_it.person_answer import CHOSEN, DONE, REMOVED, WORDS
 from steer_it.person_box import ANSWER, DECIDE, DO, Task
-from steer_it.session import Group, Session
+from steer_it.session import Group, Kind, Session, SourceError
 from steer_it.start_panel import PASTED
 from tests.test_caller import STEER
 from tests.test_cockpit_state import Cockpit, InAWorkspace
@@ -275,7 +276,7 @@ class TakesAnswers(Page):
                 self.assertEqual(self.given(other.key), [])
                 self.press(DOWN, *keys)
                 self.assertEqual([one[0] for one in self.given(other.key)], [how])
-                person_give.take_back(self.page.task)
+                person_give.take_back(self.page.task, person_answer.of(self.page.task))
                 person_box.close(other, person_box.CLOSED)
 
     def test_words_that_are_typed_when_the_task_closes_stay_there_and_answer_nothing(self):
@@ -297,7 +298,7 @@ class TakesAnswers(Page):
                 self.assertTrue(self.page.open)
                 self.press(*([ENTER] if size[0] < person_page.BESIDE else []), "1", size=size)
                 self.assertEqual(self.given(other.key), [(CHOSEN, 1, "The small one")])
-                person_give.take_back(self.page.task)
+                person_give.take_back(self.page.task, person_answer.of(self.page.task))
                 person_box.close(other, person_box.CLOSED)
 
     def test_a_held_enter_opens_a_task_and_never_answers_it(self):
@@ -358,7 +359,7 @@ class TakesAnswers(Page):
                 self.clock += 1
                 self.press(ENTER)
                 self.assertEqual(self.given(key), [answer])
-                person_give.take_back(self.page.task)
+                person_give.take_back(self.page.task, person_answer.of(self.page.task))
                 person_box.close(self.page.task or task, person_box.CLOSED)
 
     def test_a_text_that_was_typed_for_the_task_before_its_change_is_not_sent_at_the_first_enter(self):
@@ -606,6 +607,88 @@ class TakesAnswers(Page):
         self.assertTrue(self.page.typing)
 
 
+class NotProven(Page):
+    def setUp(self):
+        super().setUp()
+        self.page = person_page.Tasks(has_tab=lambda session: session.name == "fern")
+
+    def read(self, key=FERN, task=FOLDER):
+        added = self.add(key, task)
+        person_give.give(added, WORDS, text="the blue one")
+        self.now += timedelta(seconds=person_answer.CAN_TAKE_BACK)
+        with person_answer.reading(key) as answers:
+            self.assertEqual(len(answers), 1)
+        return added
+
+    def tasks(self, key=FERN):
+        [task] = person_box.tasks(key)
+        return task
+
+    def test_an_answer_that_a_session_without_a_proof_read_stays_for_the_person_with_two_keys(self):
+        for key, name in ((FERN, "fern"), (CLOSED, "Copilot (closed)")):
+            with self.subTest(key), tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"XDG_STATE_HOME": home}):
+                self.page = person_page.Tasks(has_tab=lambda session: session.name == "fern")
+                self.read(key)
+                for size in SIZES:
+                    said = self.text(*size)
+                    self.assertIn("FOR YOU 1", said)
+                    self.assertIn(name, said)
+                    self.assertIn("not certain", said) if size[0] >= 110 else None
+                self.opens()
+                said = " ".join(self.press(ENTER, size=(80, 24)).replace(person_page.BORDER, " ").split())
+                for part in ("The session read your answer at", "does not see if it works with it", "[u] answer again", "[x] it arrived"):
+                    self.assertIn(part, said)
+
+    def test_a_key_says_that_it_arrived_and_the_task_leaves_the_list(self):
+        self.read()
+        self.opens()
+        said = self.press(ENTER, "x")
+        self.assertEqual(self.page.for_you, ())
+        self.assertRegex(said, r"The session has read it at \d\d:\d\d")
+        self.assertNotIn("it arrived", said)
+        self.assertFalse(self.tasks().is_open)
+
+    def test_a_key_opens_the_task_again_and_the_session_reads_the_second_answer(self):
+        self.read()
+        self.opens()
+        self.press(ENTER, "u")
+        self.assertTrue(self.tasks().is_open)
+        self.assertEqual(self.given(FERN), [])
+        self.assertIn("open again", self.page.told)
+        person_give.give(self.tasks(), WORDS, text="the red one")
+        self.now += timedelta(seconds=person_answer.CAN_TAKE_BACK)
+        with person_answer.reading(FERN) as answers:
+            self.assertEqual([dict(task.closed)["text"] for task in answers], ["the red one"])
+        self.assertTrue(person_answer.is_unproven(self.tasks()))
+
+    def test_enter_goes_to_the_tab_of_that_session_or_says_why_not(self):
+        for key, goes in ((FERN, "fern"), (CLOSED, None)):
+            with self.subTest(key), tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"XDG_STATE_HOME": home}):
+                self.page = person_page.Tasks(has_tab=lambda session: session.name == "fern")
+                self.read(key)
+                self.opens()
+                self.press(ENTER)
+                self.page.press(ENTER)
+                self.assertTrue(self.page.goes_on)
+                session = self.page.goes_to(self.view)
+                self.assertEqual(session.name if session else None, goes)
+                self.assertEqual(self.page.told, "" if goes else person_page.NO_TAB_TO_SEND)
+
+    def test_an_agent_cannot_say_that_it_arrived_and_cannot_open_it_again(self):
+        task = self.read()
+        with mock.patch.object(person_give, "only_a_person", side_effect=SourceError("no")):
+            for way in (person_give.has_arrived, person_give.asks_again):
+                with self.subTest(way.__name__), self.assertRaises(SourceError):
+                    way(task)
+        self.assertTrue(person_answer.is_unproven(self.tasks()))
+
+    def test_a_claude_code_session_that_read_its_answer_needs_no_key(self):
+        self.read(PLUM)
+        self.page.refresh()
+        self.assertEqual(self.page.for_you, ())
+        self.assertFalse(person_answer.is_unproven(self.tasks(PLUM)))
+
+
 class TakesBack(Page):
     def test_a_key_takes_the_answer_back_until_the_session_read_it(self):
         self.add(PLUM, RELEASE)
@@ -826,3 +909,175 @@ class InTheCockpit(InAWorkspace):
         running.press(ESCAPE)
         self.seen_by_a_person(lambda screen: screen["page"] != "tasks")
         self.assertEqual(running.quit(), 0)
+
+
+class OwnPrompt(Page):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.object(own_delivery.Bringer, "_works", lambda _: None))
+        self.view = view_of(Session(Group.WORKING, "claude", "plum", "/tmp", "reads the plan", self.wall - 60, id="plum-1", pid=os.getpid(), kind=Kind.BACKGROUND))
+        self.brings = self.page.brings = own_delivery.Bringer(mock.Mock(**{"whole.return_value": (188, 58)}), lambda: None)
+        self.key = self.add(PLUM, RELEASE)
+        self.opens()
+
+    def picture(self, *size):
+        self.page.refresh()
+        self.page.given(self.view)
+        return super().picture(*size)
+
+    def told(self):
+        return " ".join(self.text().replace("│", " ").split())
+
+    def answers(self):
+        self.press("1")
+        if not self.page.open:
+            self.opens()
+        return self.text()
+
+    def one(self):
+        [found] = self.brings.brought
+        return found
+
+    def test_one_press_and_the_page_tells_each_step_and_never_read_as_the_last_word(self):
+        self.assertIn("types this answer into the tab", self.text())
+        said = self.answers()
+        self.assertIn("Goes out in 5 s", said)
+        self.assertIn("[u]", said)
+        self.later()
+        self.one().why = own_delivery.WORKS
+        said = self.text()
+        self.assertIn("waits: the session works", said.lower())
+        self.assertIn("take it back", said)
+        at = time.mktime((2026, 12, 31, 18, 49, 0, 0, 0, -1))
+        for step, words in ((person_answer.OWN_GIVEN, "given to the session at 18:49"), (person_answer.OWN_WORKS, "the session works on it since 18:49")):
+            with self.subTest(step=step):
+                if step == person_answer.OWN_GIVEN:
+                    person_give.begin_own(self.key, self.one().answer, self.one().mark, self.one().prompt)
+                person_give.own_step(self.key, self.one().answer, step, at)
+                said = self.text()
+                self.assertIn(words, " ".join(said.lower().split()))
+                for gone in ("take it back", "has read it", "read it at"):
+                    self.assertNotIn(gone, said)
+
+    def test_the_answer_comes_back_with_u_also_while_it_waits(self):
+        self.answers()
+        self.later()
+        self.one().why = own_delivery.IN_FRONT
+        self.press(ESCAPE)
+        said = self.told()
+        self.assertRegex(said, "FOR YOU: 1 .*waits .*Which release first")
+        self.assertNotRegex(said, "> send ")
+        self.opens()
+        self.press("u")
+        self.assertEqual((self.brings.brought, person_answer.of(self.key), self.brings.waiting()), ([], None, 0))
+        self.assertIn(RELEASE.text, self.text())
+
+    def begins(self, **state):
+        self.answers()
+        self.later()
+        one = self.one()
+        person_give.begin_own(self.key, one.answer, one.mark, one.prompt)
+        one.name, one.on_its_way = "plum", True
+        for name, value in state.items():
+            setattr(one, name, value)
+        return one
+
+    def test_a_text_that_waits_for_enter_stays_under_for_you_with_what_is_left_to_do(self):
+        self.begins(stands=True)
+        said = self.told()
+        self.assertIn("Your answer stands in the input line of plum. Enter opens it, Enter there sends it. It is not sent yet.", said)
+        self.assertNotIn("take it back", said)
+        self.press(ESCAPE)
+        said = self.told()
+        self.assertRegex(said, "FOR YOU: 1 .*send .*Which release first")
+        self.assertEqual(([task.number for task in self.page.unsent], self.page.sent, self.page.asked), ([self.key.number], (), ()))
+        above = " ".join(line.text for line in self.page.above_the_keys(self.view, self.wall, 120, 40))
+        self.assertIn("FOR YOU 1", above)
+        self.assertIn("your answer not sent yet", above)
+        person_give.own_step(self.key, self.one().answer, person_answer.OWN_GIVEN, time.time())
+        self.page.refresh()
+        self.assertEqual((self.page.unsent, [task.number for task in self.page.sent]), ((), [self.key.number]))
+        self.assertEqual(self.page.above_the_keys(self.view, self.wall, 120, 40), [])
+
+    def test_an_answer_that_may_have_arrived_tells_the_person_to_look_and_u_opens_it_again(self):
+        self.begins(on_its_way=False)
+        said = self.told()
+        for words in ("not certain", "Look into its tab", "answer again", "it arrived"):
+            self.assertIn(words, said)
+        self.assertNotIn("take it back", said)
+        self.press("u")
+        self.assertIsNone(person_answer.of(self.key))
+        self.assertEqual((self.page.asked, self.page.unsent), ((self.key,), ()))
+
+    def test_x_says_that_an_uncertain_answer_arrived(self):
+        self.begins(on_its_way=False)
+        self.text()
+        self.press("x")
+        self.assertEqual(person_answer.step(self.key)[0], person_answer.OWN_TOLD)
+        said = self.told()
+        self.assertRegex(said, r"You said at \d\d:\d\d that it arrived")
+        self.assertNotIn("iven to the session", said)
+        self.assertEqual((self.page.unsent, [task.number for task in self.page.sent]), ((), [self.key.number]))
+
+    def test_u_asks_first_while_a_text_stands_in_the_line(self):
+        self.begins(on_its_way=False)
+        self.text()
+        with mock.patch.object(self.brings, "still_holds", return_value="plum"):
+            self.press("u")
+            self.assertIn("A text stands in the input line of plum. Clear it there first", self.told())
+            self.assertIsNotNone(person_answer.of(self.key))
+            self.clock -= 0.8
+            self.press("u")
+            self.assertIsNotNone(person_answer.of(self.key))
+            self.press("u")
+        self.assertIsNone(person_answer.of(self.key))
+
+    def test_a_changed_text_keeps_both_keys(self):
+        one = self.begins()
+        own_proof.heard(self.key.key, one.prompt.strip() + " now", True)
+        said = self.told()
+        for words in ("that is not exactly your answer, so it does not count", "answer again", "it arrived"):
+            self.assertIn(words, said)
+        self.assertEqual([task.number for task in self.page.unsent], [self.key.number])
+        self.press("x")
+        self.assertEqual(person_answer.step(self.key)[0], person_answer.OWN_TOLD)
+        said = self.told()
+        self.assertRegex(said, r"You said at \d\d:\d\d that it arrived")
+        self.assertNotIn("iven to the session", said)
+
+    def test_a_late_report_of_the_first_answer_shows_the_second_one_that_did_not_go_out(self):
+        one = self.begins(on_its_way=False)
+        self.text()
+        self.press("u")
+        person_give.give(self.key, WORDS, text="the blue one, please", own=(os.getpid(), 1))
+        for _ in range(2):
+            own_proof.heard(self.key.key, one.prompt.strip(), True)
+            said = self.told()
+            self.assertIn("Your second answer did not go out", said)
+            self.assertIn("the blue one, please", said)
+        self.assertEqual((person_answer.of(self.key), person_answer.step(self.key)[0]), (one.answer, person_answer.OWN_GIVEN))
+
+    def test_after_the_person_removed_the_text_the_page_says_so_and_takes_the_old_way(self):
+        one = self.begins(stands=True)
+        steps = self.brings._steps(one)
+        self.brings._opens(one, steps)
+        said = self.told()
+        self.assertIn("its text is not in the input line of plum any more", said)
+        self.assertNotIn("types this answer", said)
+        self.answers()
+        self.later()
+        self.assertEqual((self.given(PLUM), self.brings.removed), ([(CHOSEN, 1, "The small one")], set()))
+
+    def test_an_answer_that_a_closed_cockpit_left_is_a_question_again(self):
+        self.answers()
+        self.later()
+        self.brings.brought.clear()
+        said = self.told()
+        self.assertIn(own_delivery.RETURNED[:40], said)
+        self.assertIsNone(person_answer.of(self.key))
+
+    def test_without_the_tabs_of_steer_it_the_answer_takes_the_old_way(self):
+        self.brings.hosting = None
+        self.assertNotIn("types this answer", self.answers())
+        self.later()
+        self.assertEqual(self.given(PLUM), [(CHOSEN, 1, "The small one")])

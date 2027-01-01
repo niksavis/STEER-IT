@@ -36,6 +36,7 @@ class Newer(NamedTuple):
     sure: Callable[[], bool]
     new: str
     load: Callable[[], object]
+    answers: Callable[[], int] = lambda: 0
 
 
 def known(found: dict) -> bool:
@@ -77,6 +78,8 @@ def _load(newer: Newer) -> Turn | str | None:
         return words.NO_TABS_HERE
     if newer.starts:
         return words.STARTS
+    if newer.answers():
+        return words.ANSWER_WAITS
     if not newer.sure():
         return words.LOOKS
     return Turn(INSTALLED, f"loads STEER-IT {newer.new}", newer.load) if newer.new else None
