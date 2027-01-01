@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, cockpit, cockpit_state, codex, copilot, guess, keepalive, needs, order, own_prompt, privacy, transcript, wake
+from steer_it import claude, cockpit, cockpit_state, codex, copilot, guess, keepalive, needs, order, own_prompt, own_text, privacy, transcript, wake
 from steer_it.open_question import OpenQuestions
 from steer_it.person_answer import CHOSEN, DONE, REMOVED, WORDS, Answer
 from steer_it.person_box import Task
@@ -77,8 +77,8 @@ THE_PERSON = {
 }
 
 
-def own_answer(how: str = CHOSEN, text: str = "", number: int = 3) -> str:
-    return own_prompt.of(Task("box", number, "decide", SHED_ASKED, options=("Yes", "No")), Answer(how, 1, text), "⠋⠙⠹⠸")
+def own_answer(how: str = CHOSEN, text: str = "", number: int = 3, asked: str = SHED_ASKED, **more: object) -> str:
+    return own_prompt.of(Task("decide", asked, options=("Yes", "No"), number=number, **more), Answer(how, 1, text), "⠋⠙⠹⠸")
 
 
 def claude_text(path: Path) -> tuple[Group, str]:
@@ -314,6 +314,30 @@ class EachAlone(unittest.TestCase):
         for name, said in (("words of the person behind it", f"{ways[CHOSEN]}and water the ferns"), ("words before it", f"Wait. {ways[CHOSEN]}"), ("only the first half", ways[CHOSEN][:90])):
             with self.subTest(name):
                 self.assertEqual(self.asks(self.row(says(ASKS, 10), prompt(said, promptSource="typed", origin=HUMAN), CALL, group=Group.WORKING)), ())
+
+    def test_an_own_answer_takes_its_question_also_when_the_text_asked_it_after_the_press(self):
+        arrives = prompt(own_answer(), promptSource="typed", origin=HUMAN, timestamp=at(40))
+        given = {"group": Group.WORKING, "task_texts": [(SHED_ASKED, 20.0)]}
+        asked = (says(ASKS, 10), NOT_THE_PERSON["a hook"], says(SHED, 30))
+        self.assertEqual(self.asks(self.row(*asked, NOT_THE_PERSON["a hook"], CALL, **given)), (FERNS, SHED_ASKED))
+        self.assertEqual(self.asks(self.row(*asked, arrives, CALL, **given)), (FERNS,))
+        self.assertEqual(self.asks(self.row(*asked, arrives, says("I locked it.", 50), **given | {"group": Group.IDLE})), (FERNS,))
+        self.assertEqual(self.asks(self.row(*asked, arrives, says(SHED, 50), **given | {"group": Group.IDLE})), (FERNS, SHED_ASKED))
+        several = f"Two things are open.\n\n1. {SHED_ASKED}\n2. {FERNS}"
+        self.assertEqual(self.asks(self.row(says(several, 30), arrives, CALL, **given)), (f"2. {FERNS}",))
+
+    def test_an_own_answer_names_the_text_of_its_task(self):
+        many = {"commands": ("rake --all", "sweep"), "record": "garden-ab12"}
+        for asked in (SHED_ASKED, "Do we ask plum@orchard | or the shed?", "Is \\new the folder for the seeds?", "Shall I water | prune today?"):
+            for more in ({}, many):
+                for how, text in ((CHOSEN, ""), (WORDS, "All that follows\nis mine: The task: rake | Option 1: no"), (REMOVED, "")):
+                    with self.subTest(asked=asked, more=bool(more), how=how):
+                        said = own_answer(how, text, asked=asked, **more)
+                        self.assertTrue(guess.is_same(asked, own_text.answered_task(said)))
+                        self.assertFalse(guess.is_same("Shall I rake the whole path?", own_text.answered_task(said)))
+        for said in ("Shall I water the ferns?", f"{own_answer()} and more", ""):
+            with self.subTest(said=said):
+                self.assertEqual(own_text.answered_task(said), "")
 
     def test_an_answered_task_hides_no_question_that_came_after_its_answer(self):
         self.assertEqual(self.asks(self.two(task_texts=[(SHED, 20.0)])), (FERNS, SHED))

@@ -1,9 +1,13 @@
 import re
 
+MARK_LONG = 4
 PING = "[steer-it keepalive] reply with one word: ok"
 TICK = "steer-it overseer: cadence tick"
 ORDER = re.compile(r"Order to [^\n]+ on [^\n]+\.\nGoal: .+\nLimits: .+\nExpected proof: .+", re.DOTALL)
 ANSWER = re.compile(r"([\u2801-\u28ff]{4}) This is my own answer to your task \d+, which I gave in STEER-IT\. .*\1", re.DOTALL)
+TASK = re.compile(r" All that follows is the text of your task, which you wrote and I did not: The task: (.*?)(?: \| (?:Option \d+|Command \d+|Record): .*)? [\u2801-\u28ff]{4}", re.DOTALL)
+SIGN = re.compile(r"\\(?:\\|[nrt]|x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8})")
+SIGNS = " In that text, \\n and other signs that begin with \\ stand for signs that no line can show"
 PASTED = re.compile(r'<pasted_content id="([^"\n]*)">\n(.*)\n</pasted_content id="\1">', re.DOTALL)
 
 
@@ -14,6 +18,14 @@ def typed(text: str) -> bool:
 
 def answers_a_task(text: str) -> bool:
     return ANSWER.fullmatch(_bare(text)) is not None
+
+
+def answered_task(text: str) -> str:
+    said = _bare(text)
+    found = TASK.search(said) if answers_a_task(said) else None
+    if found is None or not said.endswith(found[0][-MARK_LONG:]):
+        return ""
+    return SIGN.sub(" ", found[1]) if SIGNS in said[: found.start()] else found[1]
 
 
 def _bare(text: str) -> str:

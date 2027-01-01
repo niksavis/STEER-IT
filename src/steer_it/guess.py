@@ -1,4 +1,5 @@
 import re
+from collections.abc import Iterable
 from dataclasses import replace
 
 from steer_it import settled
@@ -70,12 +71,20 @@ def _said(session: Session, told: dict) -> str:
 def _without_tasks(answer: Answer, at: float | None, told: dict) -> Answer | None:
     reported = told.get("question")
     texts = [text for text, until in told.get(TASKS, ()) if until is None or until > (at or 0)]
-    given = [_words(MORE.sub("", text)) for text in (*texts, *([reported] if isinstance(reported, str) else []))]
+    return without(answer, [MORE.sub("", text) for text in (*texts, *([reported] if isinstance(reported, str) else []))])
+
+
+def without(answer: Answer, tasks: Iterable[str]) -> Answer | None:
+    given = [*tasks]
     every = answer.each or (answer.line,)
-    left = tuple(one for one in every if not any(_same(_words(NUMBER.sub("", visible(one))), text) for text in given))
+    left = tuple(one for one in every if not any(is_same(one, task) for task in given))
     if len(left) == len(every):
         return answer
     return replace(answer, line=" ".join(left), question="\n".join(left), each=left) if left else None
+
+
+def is_same(asked: str, task: str) -> bool:
+    return _same(_words(NUMBER.sub("", visible(asked))), _words(task))
 
 
 def _words(text: str) -> str:

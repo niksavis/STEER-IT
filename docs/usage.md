@@ -47,7 +47,7 @@ To look at the session does not take `may ask` away. When the text is not a ques
 
 When you go to the tab of the session, the whole question [stands above it](guide.md#a-question-in-the-last-answer), with the text before it. It stays there also while the session works on, until you answer, press `Alt+5`, or press `Alt+0` to hide it in the tab only.
 
-A task of `steer ask` takes only its own question out of the text: when a session writes the same question into its answer and into a task, the task shows. Each other question of the session still shows `may ask`, also after STEER-IT gave your answer to that task to the session as your own message. When the two texts differ, both can show. STEER-IT tells each session that it starts with a first message to use `steer ask` for a question to you.
+A task of `steer ask` takes only its own question out of the text: when a session writes the same question into its answer and into a task, the task shows. Each other question of the session still shows `may ask`, also after STEER-IT gave your answer to that task to the session as your own message. That message takes away the question of its task, also when the session wrote it again before the message came, or saved it with `steer state set` in the same words. When the two texts differ, both can show. STEER-IT tells each session that it starts with a first message to use `steer ask` for a question to you.
 
 STEER-IT can miss a question in the text, for example when one more sentence stands behind it. A question that must reach you belongs in `steer ask`.
 

@@ -1,9 +1,10 @@
 import json
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from steer_it import own_text
+from steer_it import guess, own_text
+from steer_it.masking import masked_lines
 from steer_it.transcript import Answer, _newest_lines, asked_in, claude_folder, conversation, newest_records, part, time_of, together
 
 OTHERS = ("peer", "task-notification", "auto-continuation")
@@ -26,6 +27,7 @@ class _Read:
     typed_at: float | None = None
     searched: float | None = None
     stands: bool = False
+    given: list[tuple[str, float]] = field(default_factory=list)
 
 
 class OpenQuestions:
@@ -47,7 +49,7 @@ class OpenQuestions:
         read = self.reads.get(path)
         return answer, at, read is not None and (read.last is not None or read.stands)
 
-    def typed_after(self, identity: str, moment: float) -> bool:
+    def typed_after(self, identity: str, moment: float, question: str = "") -> bool:
         with self.lock:
             path = self.paths.get(identity)
             if path is None or not path.exists():
@@ -61,7 +63,9 @@ class OpenQuestions:
                     read.typed_at, read.searched = _typed_since(path, moment), moment
             except OSError:
                 return False
-            return read.typed_at is not None and read.typed_at > moment
+            if read.typed_at is not None and read.typed_at > moment:
+                return True
+            return any(at > moment and guess.is_same(question, task) for task, at in read.given)
 
     def _followed(self, path: Path) -> _Read:
         size, read = path.stat().st_size, self.reads.get(path)
@@ -138,6 +142,7 @@ def _follow(read: _Read, record: dict) -> None:
     if record.get("type") == "user" and any(block.get("type") == "tool_result" for block in blocks):
         read.last = None
     elif record.get("type") == "user" or (record.get("type") == "attachment" and queued.get("type") == "queued_command"):
+        said = _said(queued.get("prompt") if queued else content)
         if _typed(record):
             read.open = []
             read.typed_at = max(time_of(record) or 0, read.typed_at or 0) or None
@@ -145,6 +150,15 @@ def _follow(read: _Read, record: dict) -> None:
             read.open = [*(one for one in read.open if one.answer.line != last.answer.line), last][-MOST_OPEN:]
             read.stands = True
         read.last = None
+        if task := masked_lines(own_text.answered_task(said)):
+            _gives(read, task, time_of(record))
+
+
+def _gives(read: _Read, task: str, at: float | None) -> None:
+    newest = read.open[-1:]
+    read.open = [replace(one, answer=left) for one in read.open if (left := guess.without(one.answer, [task])) is not None]
+    read.stands = read.stands and [one.at for one in newest] == [one.at for one in read.open[-1:]]
+    read.given = [*read.given, *([(task, at)] if at is not None else [])][-MOST_OPEN:]
 
 
 def _said(prompt: object) -> str:
