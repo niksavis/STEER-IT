@@ -338,6 +338,22 @@ class ByAnAgent(Closed):
             self.assertEqual(control.start("plum", "claude", None), 0)
         self.assertEqual((self.here, self._keys(), claude.names()), (["steer_it.copilot", "steer_it.codex"] * 2, [], {"plum"}))
 
+    def test_codex_and_copilot_count_as_agents_when_the_tool_above_cannot_be_seen(self):
+        del os.environ["CLAUDECODE"]
+        self.hosting.start(["/bin/sleep", "600"])
+        for variable, tool, name in (("CODEX_THREAD_ID", "copilot", "fig"), ("COPILOT_AGENT_SESSION_ID", "codex", None)):
+            with self.subTest(variable), mock.patch.dict(os.environ, {variable: "t-1"}), self._in_a_terminal(below=None):
+                self.assertEqual(control.start(name, tool, None, here=True), 1)
+                self.assertEqual(control.start(name, tool, None), 0)
+        self.assertEqual((self.here, len(self._keys())), ([], 2))
+
+    def test_an_agent_with_a_closed_input_starts_as_an_agent(self):
+        with mock.patch.object(sys, "stdin", None), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(control.start("plum", "claude", None), 0)
+            self.assertEqual(control.start("fig", "copilot", None), 1)
+        self.assertIn("STEER-IT does not run with its tabs.", said.getvalue())
+        self.assertEqual((claude.names(), self.here), ({"plum"}, []))
+
     def test_a_person_with_the_variable_of_an_agent_gets_the_herdr_tab_as_before_and_no_full_access(self):
         self._herdr(MADE, 0)
         with self._in_a_terminal(below=None):

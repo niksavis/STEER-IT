@@ -27,6 +27,7 @@ HAS_A_TAB = "has a tab of STEER-IT already."
 FIRST_MESSAGES = "first-messages"
 FIRST_MESSAGE_KEPT = 3600
 NEEDS_A_TAB = "{tool} did not start: a session that an agent starts opens in a tab of STEER-IT. {why}"
+OPENS_THE_COCKPIT = "CLAUDECODE"
 NO_STEER_IT = "STEER-IT does not run with its tabs."
 OPEN_STEER_IT = "The Orchestrator can open it with: steer cockpit open. Then run the same command again."
 HERE_FOR_A_PERSON = "--here is for a person. While STEER-IT runs with its tabs, a session that an agent starts opens there. Run the same command without --here"
@@ -407,11 +408,12 @@ def _start_in_tab(
 
 
 def _by_an_agent() -> bool:
-    return any(variable in os.environ for variable in tracker.AGENTS) and not _typed_by_a_person()
+    given = [variable for variable in tracker.AGENTS if variable in os.environ]
+    return bool(given) and (given != [OPENS_THE_COCKPIT] or not _typed_by_a_person())
 
 
 def _typed_by_a_person() -> bool:
-    return sys.stdin.isatty() and not any(map(seen.vendor, lifecycle.ancestors(os.getpid())))
+    return sys.stdin is not None and sys.stdin.isatty() and not any(map(seen.vendor, lifecycle.ancestors(os.getpid())))
 
 
 def _tabs_for_an_agent(
