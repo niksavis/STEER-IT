@@ -28,7 +28,7 @@ LOG = ("git", "--literal-pathspecs", "log", "--follow", "--no-show-signature", f
 class Passage:
     kind: str
     date: str
-    writer: str
+    writer: str | None
     text: str
     more: dict[str, object] = field(default_factory=dict)
 
