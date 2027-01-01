@@ -71,6 +71,17 @@ class Choosing(unittest.TestCase):
                 self.acting.look()
                 self.assertEqual(self.acting.text(100), "")
 
+    def test_the_page_says_why_an_agent_closed_a_tab_when_there_is_room(self):
+        for who in (cockpit_log.LEAD, cockpit_log.AGENT):
+            self.now += 100
+            cockpit_log.keep({"action": "close", "who": who, "name": "plum", "reason": "its work\x1b[2J is merged"})
+            with mock.patch.object(cockpit_act.time, "strftime", return_value="12:40"):
+                self.acting.look()
+            told = f'{who} closed the tab "plum", 12:40'
+            self.assertTrue(self.acting.text(120).startswith(f"{told}, because: its work"))
+            self.assertNotIn("\x1b", self.acting.text(120))
+            self.assertEqual(self.acting.text(50), told)
+
     def test_the_line_of_an_action_stays_when_a_tab_was_opened_right_before_it(self):
         for number, (action, said) in enumerate((({"op": "show", "page": "goals"}, "opened the goals"), ({"op": "back"}, "closed the goals"), ({"name": "lime"}, 'chose "lime"'))):
             with self.subTest(action):

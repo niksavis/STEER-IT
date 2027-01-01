@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TextIO
 
-from steer_it import background_list, caller, claude, codex, copilot, copilot_list, engine, half_way, herdr, json_answer, lifecycle, resolver, restart, rests, role, role_choice, role_holder, room, seen, start_values, still_runs, tracker, up_tab, wall
+from steer_it import background_list, caller, claude, cockpit_log, codex, copilot, copilot_list, engine, half_way, herdr, json_answer, lifecycle, resolver, restart, rests, role, role_choice, role_holder, room, seen, start_values, still_runs, tracker, up_tab, wall
 from steer_it.session import FULL_ACCESS, LOOK, NAMES, OnlyPerson, SourceError, WrongUse, check_state_folder, private, prompt_text, state_folder
 
 DRIVERS = {"claude": claude, "codex": codex, "copilot": copilot}
@@ -563,12 +563,19 @@ def _close_at_rest(name: str, tool: str, who: caller.Caller, why: str, tab: int 
     print(f"Closed {name}. {back}.")
     if left:
         print(f"{left}.")
+    _show_why(who, f"{tool} {one.window.handle.removeprefix('@')}", why)
     _tell_kept(tool, one.session.id, place, why)
     room.stopped(holder, name, one.session.id, tool)
     if tool == "codex":
         _end_codex_record(chosen)
     else:
         _end_record(tool, name, one.session.id)
+
+
+def _show_why(who: caller.Caller, name: str, why: str) -> None:
+    leads = who.process is not None and role_holder.leads(who.process, claude._entries())
+    with contextlib.suppress(OSError):
+        cockpit_log.keep({"action": "close", "who": cockpit_log.LEAD if leads else cockpit_log.AGENT, "name": name, "reason": why})
 
 
 def _tell_kept(tool: str, conversation: str, place: Path, why: str) -> None:
@@ -609,6 +616,7 @@ def _stop(name: str, tool: str, reason: str | None = None, tab: int | None = Non
         _write(log, "stop", tool, ended, said=said)
     room.stopped(holder, name, ended, tool)
     if kept:
+        _show_why(who, name, why)
         _tell_kept(tool, *kept, why)
     if tool == "claude":
         half_way.forget(ended)

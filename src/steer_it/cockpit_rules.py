@@ -36,6 +36,7 @@ class Shown(NamedTuple):
     name: str
     at: str
     did: str = "chose"
+    why: str = ""
 
 
 class Rules:

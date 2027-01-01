@@ -7,7 +7,7 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
-from steer_it import caller, claude, control, engine, kept_tabs, processes, rests, role, role_holder, session, up_tab
+from steer_it import caller, claude, cockpit_log, control, engine, kept_tabs, person_box, processes, restart, rests, role, role_holder, session, up_tab
 from steer_it.session import Group, Session
 from tests.test_engine import wait_until
 from tests.test_host_start import Started
@@ -102,6 +102,8 @@ class Closing(Started):
                 self.assertIn("It had no turn", said)
                 record = json.loads(self.written()[-1])
                 self.assertEqual([record[key] for key in ("event", "tool", "id", "reason", "by", "by_session")], ["stop", tool, TALK, "its work is merged", "plum", OWN])
+                shown = cockpit_log.last()[-1]
+                self.assertEqual([shown[key] for key in ("action", "who", "name", "reason")], ["close", "An agent", f"{tool} {handle.removeprefix('@')}", "its work is merged"])
                 self.sessions.clear()
 
     def test_only_the_opener_and_the_orchestrator_close_a_tab(self):
@@ -149,6 +151,18 @@ class Closing(Started):
         self.refused("runs in tab 999", tab=999)
         self.assertEqual(self.stop(tab=int(numbers[1]))[0], 0)
         self.assertEqual((first in self.open_tabs(), second in self.open_tabs()), (True, False))
+
+    def test_the_close_takes_back_a_question_without_an_answer_and_names_files_without_a_commit(self):
+        self.tab()
+        asked = person_box.begin("codex", TALK).name
+        person_box.add(asked, person_box.Task("answer", "Which colour?", opened_at=person_box.stamp_now()))
+        (self.workspace / "new.txt").write_text("work")
+        with mock.patch.object(restart.readers, "git", return_value="?? new.txt\n"):
+            code, said = self.stop()
+        self.assertEqual(code, 0, said)
+        self.assertIn("1 question to the person that had no answer is taken back", said)
+        self.assertIn(f"1 changed file that no commit has stays in {self.workspace}", said)
+        self.assertEqual([each.is_open for each in person_box.tasks(asked)], [False])
 
     def test_an_agent_has_to_say_why_and_stays_in_the_workspace(self):
         self.tab()
