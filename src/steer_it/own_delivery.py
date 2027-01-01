@@ -10,7 +10,7 @@ from datetime import datetime
 from functools import partial
 
 from steer_it import bring_kept, claude, engine, host_tab, input_rows, opening, own_prompt, own_proof, person_answer, person_box, person_give, processes, seen, up_tab
-from steer_it.person_answer import OWN_GIVEN, OWN_SENDS, OWN_WORKS, Answer
+from steer_it.person_answer import OWN_GIVEN, OWN_SENDS, OWN_TOLD, OWN_WORKS, Answer
 from steer_it.person_box import Task
 from steer_it.session import Kind, Session, SourceError, visible
 
@@ -57,7 +57,7 @@ NOT_SURE = "not certain that it arrived"
 LOOK_THERE = "It is not certain that the session got this answer. Look into its tab. {keys}"
 KEYS = "If the text still stands in the input line, send it there or clear it. Then [x] says that the answer arrived, and [u] opens the task again. STEER-IT does not write it again by itself."
 NO_REPORT = "This session does not report to STEER-IT what it gets, so it is not certain that it got this answer. Look into its tab. {keys}"
-CAME_IN_A_TURN = "You sent this answer at {at} while the session worked, so it is not certain that the session took it as your answer. Look into its tab. {keys}"
+CAME_UNRESTED = "You sent this answer at {at}, and STEER-IT has no proof that the session rested then. A turn ran, or the last turn was stopped. So it is not certain that the session took it as your answer. Look into its tab. {keys}"
 CAME_CHANGED = "the session got a changed text at {at}"
 NOT_YOUR_TEXT = "The session got a text at {at} that is not exactly your answer, so it does not count. Look into its tab. {keys}"
 ONE_MORE = " Another text for this task still stands in the input line of {name}. Clear it there, and do not send it."
@@ -66,6 +66,7 @@ CLEAR_THERE = " A part of the text can stand in the input line of {other}. Clear
 RETURNED = "Your answer to this task did not go out before STEER-IT closed. Answer again."
 GIVEN_AT = "given to the session at {at}"
 WORKS_SINCE = "the session works on it since {at}"
+YOU_SAID = "you said at {at} that it arrived"
 TOO_LONG = "This answer and its task do not fit in the input line of the session, so they do not go there as your own message."
 
 
@@ -163,7 +164,7 @@ class Bringer:
                 return _unsure(task, answer)[0]
             return _standing(one)[0] if one else WAITS.format(why=OTHER_COCKPIT)
         if step:
-            return {OWN_GIVEN: GIVEN_AT, OWN_WORKS: WORKS_SINCE}[step].format(at=f"{datetime.fromtimestamp(at):%H:%M}")
+            return {OWN_GIVEN: GIVEN_AT, OWN_WORKS: WORKS_SINCE, OWN_TOLD: YOU_SAID}[step].format(at=f"{datetime.fromtimestamp(at):%H:%M}")
         if one is None:
             return WAITS.format(why=OTHER_COCKPIT)
         if not answer.is_ready():
@@ -212,7 +213,7 @@ class Bringer:
 
     def arrived(self, task: Task, answer: Answer) -> None:
         person_give.only_a_person()
-        person_give.own_step(task, answer, OWN_GIVEN, time.time())
+        person_give.own_step(task, answer, OWN_TOLD, time.time())
         self.forget(task)
 
     def keeps(self, task: Task, answer: Answer) -> None:
@@ -220,15 +221,15 @@ class Bringer:
             self.words[task.key, task.number] = answer.text
 
     def take_in(self, tasks: list[tuple[Task, Answer]]) -> bool:
-        with contextlib.suppress(SourceError, OSError):
-            person_give.only_a_person()
-            left = [(task, answer) for task, answer in tasks if answer.own and not person_answer.is_read(task) and self._of(task) is None and self._is_left(answer.own)]
-            for task, answer in left:
-                person_give.take_back(task)
+        found = False
+        left = [(task, answer) for task, answer in tasks if answer.own and not person_answer.is_read(task) and self._of(task) is None and self._is_left(answer.own)]
+        for task, answer in left:
+            with contextlib.suppress(SourceError, OSError):
+                person_give.take_back(task, answer)
                 self.keeps(task, answer)
                 self.returned[task.key, task.number] = RETURNED
-            return bool(left)
-        return False
+                found = True
+        return found
 
     def end(self) -> None:
         self._ends.set()
@@ -301,9 +302,10 @@ class Bringer:
         about = self._about(one)
         at = about.get("statusUpdatedAt")
         since = at / 1000 if isinstance(at, int | float) else 0.0
-        if since >= one.given - 1 and (about.get("status") == claude.BUSY or since > one.given + 1):
+        works = about.get("status") == claude.BUSY
+        if since >= one.given - 1 and (works or since > one.given + 1):
             with contextlib.suppress(OSError, SourceError):
-                person_give.own_step(one.task, one.answer, OWN_WORKS, max(min(since, time.time()), one.given))
+                person_give.own_step(one.task, one.answer, OWN_WORKS, max(min(since, time.time()), one.given) if works else one.given)
 
     def _about(self, one: Bringing) -> dict:
         known = processes.every().get(one.session.pid or 0)
@@ -522,8 +524,8 @@ def _unsure(task: Task, answer: Answer) -> tuple[str, str]:
     at = f"{datetime.fromtimestamp(moment):%H:%M}"
     if said == own_proof.CHANGED:
         return CAME_CHANGED.format(at=at), NOT_YOUR_TEXT.format(at=at, keys=KEYS)
-    if said:
-        return NOT_SURE, CAME_IN_A_TURN.format(at=at, keys=KEYS)
+    if said == own_proof.IN_A_TURN:
+        return NOT_SURE, CAME_UNRESTED.format(at=at, keys=KEYS)
     pid, began = person_box.process_of(task.key)
     known = processes.every().get(pid) if isinstance(pid, int) else None
     return NOT_SURE, (NO_REPORT if known and known.began == began and not bring_kept.has_hook(known.pid) else LOOK_THERE).format(keys=KEYS)

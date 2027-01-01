@@ -276,7 +276,7 @@ class TakesAnswers(Page):
                 self.assertEqual(self.given(other.key), [])
                 self.press(DOWN, *keys)
                 self.assertEqual([one[0] for one in self.given(other.key)], [how])
-                person_give.take_back(self.page.task)
+                person_give.take_back(self.page.task, person_answer.of(self.page.task))
                 person_box.close(other, person_box.CLOSED)
 
     def test_words_that_are_typed_when_the_task_closes_stay_there_and_answer_nothing(self):
@@ -298,7 +298,7 @@ class TakesAnswers(Page):
                 self.assertTrue(self.page.open)
                 self.press(*([ENTER] if size[0] < person_page.BESIDE else []), "1", size=size)
                 self.assertEqual(self.given(other.key), [(CHOSEN, 1, "The small one")])
-                person_give.take_back(self.page.task)
+                person_give.take_back(self.page.task, person_answer.of(self.page.task))
                 person_box.close(other, person_box.CLOSED)
 
     def test_a_held_enter_opens_a_task_and_never_answers_it(self):
@@ -359,7 +359,7 @@ class TakesAnswers(Page):
                 self.clock += 1
                 self.press(ENTER)
                 self.assertEqual(self.given(key), [answer])
-                person_give.take_back(self.page.task)
+                person_give.take_back(self.page.task, person_answer.of(self.page.task))
                 person_box.close(self.page.task or task, person_box.CLOSED)
 
     def test_a_text_that_was_typed_for_the_task_before_its_change_is_not_sent_at_the_first_enter(self):
@@ -963,6 +963,11 @@ class OwnPrompt(Page):
         self.answers()
         self.later()
         self.one().why = own_delivery.IN_FRONT
+        self.press(ESCAPE)
+        said = self.told()
+        self.assertRegex(said, "FOR YOU: 1 .*waits .*Which release first")
+        self.assertNotRegex(said, "> send ")
+        self.opens()
         self.press("u")
         self.assertEqual((self.brings.brought, person_answer.of(self.key), self.brings.waiting()), ([], None, 0))
         self.assertIn(RELEASE.text, self.text())
@@ -1008,7 +1013,10 @@ class OwnPrompt(Page):
         self.begins(on_its_way=False)
         self.text()
         self.press("x")
-        self.assertEqual(person_answer.step(self.key)[0], person_answer.OWN_GIVEN)
+        self.assertEqual(person_answer.step(self.key)[0], person_answer.OWN_TOLD)
+        said = self.told()
+        self.assertRegex(said, r"You said at \d\d:\d\d that it arrived")
+        self.assertNotIn("iven to the session", said)
         self.assertEqual((self.page.unsent, [task.number for task in self.page.sent]), ((), [self.key.number]))
 
     def test_u_asks_first_while_a_text_stands_in_the_line(self):
@@ -1032,7 +1040,22 @@ class OwnPrompt(Page):
             self.assertIn(words, said)
         self.assertEqual([task.number for task in self.page.unsent], [self.key.number])
         self.press("x")
-        self.assertEqual(person_answer.step(self.key)[0], person_answer.OWN_GIVEN)
+        self.assertEqual(person_answer.step(self.key)[0], person_answer.OWN_TOLD)
+        said = self.told()
+        self.assertRegex(said, r"You said at \d\d:\d\d that it arrived")
+        self.assertNotIn("iven to the session", said)
+
+    def test_a_late_report_of_the_first_answer_shows_the_second_one_that_did_not_go_out(self):
+        one = self.begins(on_its_way=False)
+        self.text()
+        self.press("u")
+        person_give.give(self.key, WORDS, text="the blue one, please", own=(os.getpid(), 1))
+        for _ in range(2):
+            own_proof.heard(self.key.key, one.prompt.strip(), True)
+            said = self.told()
+            self.assertIn("Your second answer did not go out", said)
+            self.assertIn("the blue one, please", said)
+        self.assertEqual((person_answer.of(self.key), person_answer.step(self.key)[0]), (one.answer, person_answer.OWN_GIVEN))
 
     def test_after_the_person_removed_the_text_the_page_says_so_and_takes_the_old_way(self):
         one = self.begins(stands=True)

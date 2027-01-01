@@ -324,7 +324,7 @@ class StaysSafe(Bringing):
         task = self.asks()
         self.answers(task, later=False)
         self.stays_out(task, "goes out in 5 s")
-        person_give.take_back(task)
+        person_give.take_back(task, person_answer.of(task))
         self.bringer.forget(task)
         self.later()
         time.sleep(0.1)
@@ -335,7 +335,7 @@ class StaysSafe(Bringing):
         task = self.asks()
         self.answers(task)
         self.stays_out(task, own_delivery.WORKS)
-        person_give.take_back(task)
+        person_give.take_back(task, person_answer.of(task))
         self.bringer.forget(task)
         self.room.becomes("idle")
         time.sleep(0.1)
@@ -437,7 +437,7 @@ class StaysSafe(Bringing):
                 with self.assertRaises(SourceError):
                     act(task, person_answer.of(task))
         self.bringer.arrived(task, person_answer.of(task))
-        self.assertIn("given to the session at", self.says(task))
+        self.assertIn("that it arrived", self.says(task))
 
     def test_only_exactly_the_whole_answer_counts_as_given(self):
         room = self.room
@@ -478,8 +478,40 @@ class StaysSafe(Bringing):
         self.room.becomes("busy")
         self.room.sends()
         self.until(own_delivery.NOT_SURE, task)
-        self.assertIn("while the session worked", self.tells(task))
+        self.assertIn("no proof that the session rested then. A turn ran, or the last turn was stopped", self.tells(task))
         self.assertTrue(self.bringer.is_unsure(task, person_answer.of(task)))
+
+    def test_the_time_since_the_session_works_is_the_begin_of_its_turn_and_never_the_end(self):
+        for status, after, since in (("busy", 20, 20), ("busy", 0, 0), ("idle", 300, 0), ("idle", 0, None)):
+            with self.subTest(status=status, after=after), mock.patch.object(self.bringer, "_works"):
+                task = self.asks()
+                answer = self.answers(task)
+                one = self.bringer._of(task)
+                person_give.begin_own(task, answer, one.mark, one.prompt)
+                one.given = float(int(time.time()) - 600)
+                person_give.own_step(task, answer, person_answer.OWN_GIVEN, one.given)
+                with mock.patch.object(self.bringer, "_about", return_value={"status": status, "statusUpdatedAt": (one.given + after) * 1000}):
+                    self.bringer._follow(one)
+                self.assertEqual(person_answer.step(task), (person_answer.OWN_GIVEN, one.given) if since is None else (person_answer.OWN_WORKS, one.given + since))
+                self.bringer.forget(task)
+
+    def test_the_session_hears_if_it_reported_the_answer_or_the_person_said_so(self):
+        task = self.asks()
+        self.answers(task)
+        self.is_sent(task)
+        self.assertIn(person_answer.CAME.partition("{at}")[0].format(number=task.number), self.ask("--wait"))
+        self.room.reports = False
+        self.room.becomes("idle")
+        other = self.asks()
+        self.answers(other)
+        self.stands(other)
+        self.room.sends()
+        self.until(own_delivery.NOT_SURE, other)
+        self.bringer.arrived(other, person_answer.of(other))
+        said = self.ask("--wait")
+        self.assertIn(f"the person said that the answer to your task {other.number} came", said)
+        self.assertNotIn(person_answer.CAME.partition("{at}")[0].format(number=other.number), said)
+        self.assertRegex(self.says(other), r"^you said at \d\d:\d\d that it arrived$")
 
     def test_a_late_report_closes_the_task_also_when_it_is_open_again(self):
         task = self.asks()
@@ -787,6 +819,53 @@ class Once(Bringing):
         self.assertNotIn("I chose", said)
         self.is_sent(task)
         self.assertEqual((person_answer.unread(FIG), len(self.room.entered)), ([], 1))
+
+    def changes_nothing(self, task, answer, told):
+        for words in (("--keep", str(task.number)), ("--close", str(task.number))):
+            with self.subTest(words=words):
+                self.assertIn(told.format(number=task.number), self.ask(*words, "--note", "not yet", code=1))
+                self.assertEqual((person_answer.of(task), replace(self.task(task.number), answered=False)), (answer, replace(task, answered=False)))
+
+    def test_the_session_cannot_change_a_task_whose_answer_can_still_arrive(self):
+        self.room.status = "busy"
+        task = self.asks()
+        answer = self.answers(task)
+        self.changes_nothing(task, answer, person_answer.COMES)
+        self.room.becomes("idle")
+        self.stands(task)
+        self.changes_nothing(task, answer, person_answer.CAN_COME)
+        self.room.sends()
+        self.until("works on it since", task)
+        self.assertEqual(dict(self.task(task.number).closed)["how"], person_answer.ANSWERED)
+        self.ask("--keep", str(task.number), "--note", "it failed")
+        self.assertTrue(self.task(task.number).is_open)
+
+    def test_the_session_cannot_change_a_task_whose_answer_is_not_certain(self):
+        self.room.reports = False
+        task = self.asks()
+        answer = self.answers(task)
+        self.stands(task)
+        prompt = self.room.line
+        self.room.sends()
+        self.until(own_delivery.NOT_SURE, task)
+        self.changes_nothing(task, answer, person_answer.CAN_COME)
+        own_proof.heard(FIG, prompt.strip(), True)
+        self.assertEqual(dict(self.task(task.number).closed)["how"], person_answer.ANSWERED)
+
+    def test_a_cockpit_with_an_old_list_removes_no_newer_answer(self):
+        task = self.asks()
+        me = processes.every()[os.getpid()]
+        person_give.give(task, WORDS, None, "the old one", (me.pid, me.began))
+        self.later()
+        old = person_answer.of(task)
+        person_give.take_back(task, old)
+        person_give.give(task, WORDS, None, "the new one", (me.pid, me.began))
+        self.later()
+        new = person_answer.of(task)
+        self.assertFalse(self.bringer.take_in([(task, old)]))
+        self.assertEqual((person_answer.of(task), self.bringer.words, self.bringer.returned), (new, {}, {}))
+        with self.assertRaisesRegex(SourceError, "another answer"):
+            person_give.take_back(task, old)
 
     def test_a_file_in_the_folder_given_never_becomes_a_prompt(self):
         task = self.asks()

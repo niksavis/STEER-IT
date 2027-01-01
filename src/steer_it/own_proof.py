@@ -23,6 +23,7 @@ class Sent:
     answer: Answer
     said: str = ""
     at: float = 0.0
+    second: Answer | None = None
 
 
 def begins(task: Task, answer: Answer, mark: str, prompt: str) -> None:
@@ -38,6 +39,10 @@ def not_begun(task: Task, mark: str) -> None:
 
 def said(task: Task, answer: Answer) -> tuple[str, float]:
     return next(((sent.said, sent.at) for sent in _of(task) if sent.answer == answer), ("", 0.0))
+
+
+def stopped(task: Task, answer: Answer) -> Answer | None:
+    return next((sent.second for sent in _of(task) if sent.answer == answer), None)
 
 
 def heard(name: str, text: str, rested: bool) -> None:
@@ -57,7 +62,9 @@ def has_mark(text: str) -> bool:
 
 
 def _hears(task: Task, sent: Sent, said: str) -> None:
-    now = time.time()
+    now, there = time.time(), person_answer.of(task)
+    if not task.closed and there not in (None, sent.answer) and not person_answer.is_read(task):
+        sent = replace(sent, second=there)
     if not task.closed:
         _counts(task, sent.answer, said == WHOLE, now)
     _write(replace(sent, said=said, at=now))
@@ -84,12 +91,13 @@ def _read(task: Task, place: Path) -> Sent | None:
     answer, digest, said, at = person_answer.fits(task, found), found.get("digest"), found.get("said"), found.get("said_at")
     if answer is None or not isinstance(digest, str):
         return None
+    second = found.get("second")
     is_heard = said in REPORTS and isinstance(at, int | float) and 0 <= at < person_answer.LAST_TIME
-    return Sent(place, digest, answer, *((str(said), float(at)) if is_heard else ()))
+    return Sent(place, digest, answer, *((str(said), float(at)) if is_heard else ("", 0.0)), person_answer.fits(task, second) if isinstance(second, dict) else None)
 
 
 def _write(sent: Sent) -> None:
-    person_box.write(sent.place, {**person_answer.raw(sent.answer), "v": seen.FORMAT, "digest": sent.digest, "said": sent.said, "said_at": sent.at})
+    person_box.write(sent.place, {**person_answer.raw(sent.answer), "v": seen.FORMAT, "digest": sent.digest, "said": sent.said, "said_at": sent.at, **({"second": person_answer.raw(sent.second)} if sent.second else {})})
 
 
 def _places(name: str) -> list[Path]:

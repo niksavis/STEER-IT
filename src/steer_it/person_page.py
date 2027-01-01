@@ -3,7 +3,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from steer_it import bring_kept, cockpit, front_task, own_delivery, person_answer, person_box, person_give, team
+from steer_it import bring_kept, cockpit, front_task, own_delivery, own_proof, person_answer, person_box, person_give, team
 from steer_it.cockpit import BOLD, GREY, NEEDS_YOU, RUNS, SELECTED_LINE, Bar, Line, Row, View, clip, width_of
 from steer_it.goal_form import Field
 from steer_it.needs import age, visible
@@ -41,8 +41,9 @@ IS_SENT = "You answered this task already. [u] takes the answer back until it is
 NOT_SENT = "This task has no answer that you can take back"
 OPEN_AGAIN = "The task is open again. Its first answer does not count any more, unless the session still reports it"
 STANDS_THERE = "A text stands in the input line of {name}. Clear it there first, or the session can get two answers. Press [u] once more to answer again all the same"
+NOT_OUT = "Your second answer did not go out, because the session got the first one after all. It was: {answer}"
 NOT_PROVEN = "The session read your answer at {at}. STEER-IT does not see if it works with it. Look into its tab. [x] says that the answer arrived, and [u] opens the task again."
-YOUR_ANSWER = "send"
+YOUR_ANSWER, WAITS = "send", "waits"
 IS_CLOSED = "The session closed this task, so it takes no answer"
 NO_GOOD = "The session recommends no option. Press the number of your choice, or select it with ↑ ↓"
 EXACTLY = "You decide on exactly this:"
@@ -458,7 +459,7 @@ class Tasks:
                 self.told, self.scroll = OPEN_AGAIN, 0
                 self._again()
                 return
-            person_give.take_back(task)
+            person_give.take_back(task, self.answers[_id(task)])
             if self.brings:
                 self.brings.forget(task)
                 self.brings.keeps(task, self.answers[_id(task)])
@@ -686,7 +687,7 @@ class Tasks:
         text = text if not answer or width_of(text) <= width - 18 - name else f"{_in_short(answer)}  {self._heard(task)}  {task.text}"
         waits = task in self.unsent
         colour = SELECTED_LINE if chosen else GREY if answer and not waits else ""
-        pieces: list[Piece] = [(1, ">" if chosen else " ", colour), (3, YOUR_ANSWER if waits else task.kind, colour or (NEEDS_YOU if task.asks or waits else "")), (3 + KIND, clip(called, name), colour), (4 + KIND + name, f"{age(since, now):>4}", GREY), (10 + KIND + name, visible(text), colour)]
+        pieces: list[Piece] = [(1, ">" if chosen else " ", colour), (3, _word(task) if waits else task.kind, colour or (NEEDS_YOU if task.asks or waits else "")), (3 + KIND, clip(called, name), colour), (4 + KIND + name, f"{age(since, now):>4}", GREY), (10 + KIND + name, visible(text), colour)]
         return replace(laid(width, pieces), keys=((0, width, f"{PICK}{_named(task)}"),))
 
     def _from(self, asker: Asker, task: Task, now: float) -> str:
@@ -729,7 +730,9 @@ class Tasks:
         if own := self._own_state(task):
             sure = self.brings.tells(task, answer) if self.brings else f"{own[:1].upper()}{own[1:]}."
             more = [] if person_answer.is_read(task) else [*team.wrapped("[u] takes it back. It is not sent yet.", width, 2), *team.wrapped(OWN_WAY, width, 5, GREY)]
-            return [*said, *team.wrapped(sure, width, 8, NEEDS_YOU if task in self.unsent else ""), *more]
+            second = own_proof.stopped(task, answer)
+            also = team.wrapped(NOT_OUT.format(answer=_in_short(second)), width, MOST_LINES, NEEDS_YOU) if second else []
+            return [*said, *team.wrapped(sure, width, 8, NEEDS_YOU if task in self.unsent else ""), *also, *more]
         if person_answer.is_unproven(task):
             at = person_box.moment_of(str(person_box.read(person_box.root() / task.key / person_box.READ / task.file).get("at", "")))
             return [*said, *team.wrapped(NOT_PROVEN.format(at=f"{at.astimezone():%H:%M}" if at else "a time that it did not note"), width, 6, NEEDS_YOU)]
@@ -759,7 +762,7 @@ class Tasks:
         head = laid(columns, [(0, count, NEEDS_YOU), (len(count), more, GREY), (columns - len(way) - 1, way, BOLD)])
         askers = [self.asker(task, view) for task in shown]
         name = min(max(width_of(asker.name) for asker in askers), MOST_NAME)
-        lines = [laid(columns, [(1, task.kind if task.is_open else YOUR_ANSWER, NEEDS_YOU if task.asks or not task.is_open else ""), (1 + KIND, clip(asker.name, name), ""), (3 + KIND + name, TOOLS.get(asker.tool, ""), GREY), (16 + KIND + name, f"{age(task.at(), now):>4}", GREY), (22 + KIND + name, visible(task.text) if task.is_open else f"your answer {self._heard(task)}", "")]) for task, asker in zip(shown, askers, strict=True)]
+        lines = [laid(columns, [(1, task.kind if task.is_open else _word(task), NEEDS_YOU if task.asks or not task.is_open else ""), (1 + KIND, clip(asker.name, name), ""), (3 + KIND + name, TOOLS.get(asker.tool, ""), GREY), (16 + KIND + name, f"{age(task.at(), now):>4}", GREY), (22 + KIND + name, visible(task.text) if task.is_open else f"your answer {self._heard(task)}", "")]) for task, asker in zip(shown, askers, strict=True)]
         return [_clickable(head, way), *lines]
 
 
@@ -800,6 +803,10 @@ def _looks_there(task: Task) -> bool:
 
 def _is_unsent(task: Task, answer: Answer) -> bool:
     return person_answer.is_unproven(task) or (answer.own is not None and person_answer.step(task)[0] in ("", person_answer.OWN_SENDS))
+
+
+def _word(task: Task) -> str:
+    return YOUR_ANSWER if person_answer.is_read(task) else WAITS
 
 
 def _named(task: Task) -> str:

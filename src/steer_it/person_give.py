@@ -15,6 +15,7 @@ ONLY_A_PERSON = "only a person answers a task, in the cockpit"
 IS_READ_NOW = "the session reads its answers at this moment. Try again"
 IS_OUT = "the session has this answer already, so it cannot be taken back"
 STANDS = "STEER-IT wrote this answer into the input line of the session already. To stop it, clear the text there, then this task opens again"
+ANOTHER = "this task has another answer now. Look at it again"
 CHANGED = "the session changed or closed this task. Look at it again"
 
 
@@ -31,9 +32,11 @@ def give(task: Task, how: str, option: int | None = None, text: str = "", own: t
     return answer
 
 
-def take_back(task: Task) -> None:
+def take_back(task: Task, answer: Answer) -> None:
     only_a_person()
     with _held(task) as folder:
+        if (there := person_answer.of(task)) and there != answer:
+            raise SourceError(ANOTHER)
         if is_read(task):
             raise SourceError(STANDS if person_answer.step(task)[0] == person_answer.OWN_SENDS else IS_OUT if person_answer.step(task)[0] else "the session read this answer already, so it cannot be taken back")
         try:
@@ -96,7 +99,7 @@ def own_step(task: Task, answer: Answer, step: str, since: float) -> None:
         if person_answer.of(task) != answer:
             raise SourceError(CHANGED)
         person_answer.put_step(task, step, since)
-        if step == person_answer.OWN_GIVEN:
+        if step in (person_answer.OWN_GIVEN, person_answer.OWN_TOLD):
             person_box.save(person_answer.told(task, answer))
 
 

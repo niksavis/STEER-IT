@@ -617,6 +617,16 @@ class Answered(Waits):
     def wall(self) -> float:
         return bring_wait.time.time()
 
+    def test_a_rest_from_before_a_turn_that_runs_for_longer_proves_nothing(self) -> None:
+        for ago, result in ((0.0, own_proof.WHOLE), (bring_wait.BEGINS_WITHIN + 0.5, own_proof.IN_A_TURN)):
+            with self.subTest(ago=ago), tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"XDG_STATE_HOME": home}):
+                person_box.make("claude-plum")
+                self.task = self.asks()
+                answer, prompt = self.sent()
+                self.rests()
+                self.submits(prompt.strip(), "busy", self.wall() - ago)
+                self.assertEqual(self.result(answer)[0], result)
+
     def test_a_shortened_answer_is_a_changed_one_and_no_report_leaves_the_step(self) -> None:
         answer, prompt = self.sent()
         self.assertEqual(self.result(answer), ("", person_answer.OWN_SENDS, False))
@@ -740,7 +750,7 @@ class Answered(Waits):
 
     def test_an_answer_that_was_taken_back_or_read_wakes_nobody(self) -> None:
         self.answers()
-        person_give.take_back(self.task)
+        person_give.take_back(self.task, person_answer.of(self.task))
         self.assertFalse(self.notices())
         self.answers()
         self.now += 10

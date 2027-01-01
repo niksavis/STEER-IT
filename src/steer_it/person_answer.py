@@ -16,13 +16,16 @@ CAN_TAKE_BACK = 5.0
 WAITS_FOR = timedelta(minutes=60)
 LOOKS = 1.0
 LAST_TIME = 1e11
-OWN_SENDS, OWN_GIVEN, OWN_WORKS = "sends", "given", "works"
-OWN_STEPS = (OWN_SENDS, OWN_GIVEN, OWN_WORKS)
+OWN_SENDS, OWN_GIVEN, OWN_WORKS, OWN_TOLD = "sends", "given", "works", "told"
+OWN_STEPS = (OWN_SENDS, OWN_GIVEN, OWN_WORKS, OWN_TOLD)
 OWN_TOOL = "claude-"
 SURE = "sure"
 COMES = "The person answered your task {number} in STEER-IT. STEER-IT writes the answer into the input line of this session when the session rests, and the person sends it from there as an own message. End your turn now. Do not wait for it with a command, and do not act before that message is here."
 CAME = "The answer of the person to your task {number} came to this session as an own message of the person at {at}."
-UNSURE = "STEER-IT wrote the answer of the person to your task {number} into the input line of this session at {at}. The person sends it from there, and it is not certain that this happened. If you got no such message, end your turn and wait for it. If none comes, ask the person again."
+TOLD = "At {at} the person said that the answer to your task {number} came to this session as an own message. STEER-IT has no proof of it. If you see no such message, ask again with steer ask --question."
+UNSURE = "STEER-IT wrote the answer of the person to your task {number} into the input line of this session at {at}. The person sends it from there, and it is not certain that this happened. If you got no such message, end your turn and wait for it. If none comes, ask the person again with steer ask --question."
+CAN_COME = "STEER-IT wrote the answer of the person to your task {number} into the input line of this session, and it can still arrive. So this task cannot change now. When you have the answer, act on it and leave the task as it is. For another question, run steer ask --question."
+READ_FIRST = "the person answered task {number} already. Read the answer first: steer ask --wait"
 TELLS_FOR = 600.0
 TELLS_UNSENT_FOR = 86_400.0
 NOTICE = "This is a notice of STEER-IT and no message of another session. The person answered a task of this session. The answer is not in this notice. To read it, run exactly this command: {command}"
@@ -67,7 +70,7 @@ def came(name: str) -> list[str]:
     for task in person_box.tasks(name):
         own, at = step(task) if task.answered else ("", 0.0)
         if own and 0 <= now() - at < (TELLS_UNSENT_FOR if own == OWN_SENDS else TELLS_FOR):
-            told.append((UNSURE if own == OWN_SENDS else CAME).format(number=task.number, at=f"{datetime.fromtimestamp(at):%H:%M}"))
+            told.append({OWN_SENDS: UNSURE, OWN_TOLD: TOLD}.get(own, CAME).format(number=task.number, at=f"{datetime.fromtimestamp(at):%H:%M}"))
     return told
 
 
@@ -146,6 +149,13 @@ def is_read(task: Task) -> bool:
 
 def is_unproven(task: Task) -> bool:
     return person_box.read(person_box.root() / task.key / READ / task.file).get(SURE) is False
+
+
+def holds(task: Task) -> str:
+    answer = of(task)
+    if answer is None or (is_read(task) and step(task)[0] != OWN_SENDS):
+        return ""
+    return (CAN_COME if is_read(task) else COMES if answer.own else READ_FIRST).format(number=task.number)
 
 
 def told(task: Task, answer: Answer) -> Task:

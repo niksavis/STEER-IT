@@ -127,7 +127,7 @@ The red box at the top of the front page shows the open question of a session wh
 
 Two presses answer: `f` opens this question, and its number chooses the option. On the front page, `1` to `9` only select a session. When the box shows no question and no task, `f` opens the task of the selected session.
 
-Press `f`, or `F8` from a tab. Without a question on the front page, the list opens. The list has the open tasks of all sessions, also of sessions that do not run now. An answer that still waits for your `Enter` in the tab of its session, or that did not surely arrive, stays here with the word `send`. Under them, `SENT` holds your 5 newest other answers that no session has read yet or that are from the last 24 hours. In a window of at least 100 columns, the selected task shows beside the list. When the session closes the task that you look at, no key answers another task until you select one.
+Press `f`, or `F8` from a tab. Without a question on the front page, the list opens. The list has the open tasks of all sessions, also of sessions that do not run now. An answer that still waits for your `Enter` in the tab of its session, or that did not surely arrive, stays here with the word `send`. An answer that STEER-IT did not write into the tab yet stays here with the word `waits`, and you have nothing to do for it. Under them, `SENT` holds your 5 newest other answers that no session has read yet or that are from the last 24 hours. In a window of at least 100 columns, the selected task shows beside the list. When the session closes the task that you look at, no key answers another task until you select one.
 
 | Key | What it does |
 | --- | --- |
@@ -158,12 +158,13 @@ An answer counts only when the end of the task was on the screen for half a seco
 | `Given to the session at` a time | The session reported that it got exactly this answer, and it rested at that moment. |
 | `The session works on it since` a time | The session got the answer, and a turn started with it. |
 | `The session got a text` at a time `that is not exactly your answer` | You changed the text before you sent it, so it does not count as your answer. |
-| `You sent this answer` at a time `while the session worked` | The session got the answer during a turn, so it can take it for a part of that work. |
+| `You sent this answer` at a time, `and STEER-IT has no proof that the session rested then` | The session got the answer during a turn, so it can take it for a part of that work. Or you stopped its last turn with `Esc`, or that turn ended with an error: Claude Code then does not report that the session rests. |
+| `You said` at a time `that it arrived` | You pressed `x`. STEER-IT has no proof from the session. |
 | `This session does not report to STEER-IT what it gets` | The text left the input line, and the session runs without the message hooks of STEER-IT, which report it. |
 | `It is not certain that the session got this answer` | The text left the input line and no report came, for example because the cockpit closed or you deleted the text. |
 | `The session read your answer at` a time. `STEER-IT does not see if it works with it` | A Codex or Copilot session printed the answer. These tools do not report what the session does with it. |
 
-In the last five rows, the task stays under `FOR YOU` until you press a key. Look into the tab of the session. When the whole text still stands in its input line, you can send it. `x` says that the answer arrived. `u` opens the task again, so that you can answer once more: clear a text that still stands in the input line first. STEER-IT never writes an answer a second time by itself. When the session reports the first answer after all, that answer counts, and a second answer that did not go out yet is not sent.
+In the last six rows, except `You said`, the task stays under `FOR YOU` until you press a key. Look into the tab of the session. When the whole text still stands in its input line, you can send it. `x` says that the answer arrived. `u` opens the task again, so that you can answer once more: clear a text that still stands in the input line first. STEER-IT never writes an answer a second time by itself. When the session reports the first answer after all, that answer counts, and a second answer that did not go out yet is not sent. The page then shows that second answer, so that you do not lose its words.
 
 The report comes from a hook that Claude Code runs when you send a message. STEER-IT compares the message with the answer that waits for this session and keeps the result and the time, never the text of the message. A message of another session never counts as your answer. What STEER-IT sees on the screen alone never counts as given.
 
