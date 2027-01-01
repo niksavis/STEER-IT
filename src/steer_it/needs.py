@@ -9,8 +9,8 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steer_it import brief, claude, codex, copilot, goal, half_way, present, privacy, question, resolver, state
-from steer_it.guess import ASKS_YOU, HAS_TASK, MAY_ASK, waits, word
+from steer_it import brief, claude, codex, copilot, goal, guess, half_way, present, privacy, question, resolver, state
+from steer_it.guess import ASKS_YOU, HAS_TASK, MAY_ASK, TASKS, questions, waits, word
 from steer_it.masking import masked_lines
 from steer_it.session import Group, Session, SourceError, is_trial, newest_first, visible
 
@@ -26,7 +26,8 @@ ORCHESTRATOR = "orchestrator"
 WORKSPACE_WORKER = "dev"
 CODEX = "codex-"
 BEGUN = "in_progress"
-GUESSES = f"{MAY_ASK.upper()} (a guess: the last answer ends with a question)"
+GUESSES = f"{MAY_ASK.upper()} (a guess: an answer ended with a question that nobody answered)"
+WORKS_ON = "works on, asked: "
 UNPROVEN, NAMED = "says an agent", 40
 VAULT, LEDGER = ".basicly-tracker.toml", Path(".basicly") / "ledger"
 
@@ -34,7 +35,7 @@ VAULT, LEDGER = ".basicly-tracker.toml", Path(".basicly") / "ledger"
 def run() -> int:
     sessions, problems = collect(TOOLS, every=True)
     known = _with_tasks(Context(state.reported(), {}, None, []))
-    shown, notes = privacy.hide([session for session in sessions if not _busy_claude(session) or waits(session, _told(session, known))])
+    shown, notes = privacy.hide([session for session in sessions if not _busy_claude(session) or word(session, _told(session, known))])
     if len(problems) < len(TOOLS):
         width = shutil.get_terminal_size((WIDTH_WITHOUT_TERMINAL, 0)).columns
         print(report(newest_first(shown), time.time(), width, known))
@@ -70,6 +71,7 @@ class Context:
     worked: dict[str, float] = field(default_factory=dict)
     open_tasks: dict[str, tuple[str, float | None]] = field(default_factory=dict)
     with_a_task: frozenset[str] = frozenset()
+    task_texts: dict[str, list[tuple[str, float | None]]] = field(default_factory=dict)
 
 
 type Led = tuple[str | None, dict[str, str], list[str]]
@@ -84,12 +86,12 @@ def context(start: Path, sessions: list[Session] | None = None, led: Led | None 
 
 
 def _with_tasks(known: Context) -> Context:
-    return replace(known, open_tasks=question.open_by(moves=False), with_a_task=question.with_a_task())
+    return replace(known, open_tasks=question.open_by(moves=False), with_a_task=question.with_a_task(), task_texts=question.texts_by())
 
 
 def _told(session: Session, known: Context) -> dict:
     asks = known.open_tasks.get(session.id) if session.id else None
-    return {"question": asks[0] if asks else question_of(session, known), "open": bool(asks), "now": now_of(session, known), HAS_TASK: session.id in known.with_a_task}
+    return {"question": asks[0] if asks else question_of(session, known), "open": bool(asks), "now": now_of(session, known), HAS_TASK: session.id in known.with_a_task, TASKS: known.task_texts.get(session.id, ())}
 
 
 def unreported(sessions: list[Session], told: dict[tuple[str, str], dict]) -> bool:
@@ -313,6 +315,7 @@ def _fields(session: Session, known: Context) -> dict:
         "pid": session.pid,
         **about(session, known),
         "asks": word(session, _told(session, known)),
+        "may_ask": list(questions(session, _told(session, known))) or None,
         "trial": is_trial(session),
         **({"waits": False} if is_trial(session) else {}),
     }
@@ -420,9 +423,14 @@ def report(sessions: list[Session], now: float, width: int, known: Context | Non
     sessions = [session for session in sessions if not (is_trial(session) and waits(session, _told(session, known)))]
     asks = [word(session, _told(session, known)) for session in sessions]
     rows = [
-        (Group.WAITING.value if said == ASKS_YOU else GUESSES if said else session.group.value, age(session.since, now), *map(visible, (session.tool, session.name, session.folder, text_of(session))))
+        (Group.WAITING.value if said == ASKS_YOU else session.group.value, age(session.since, now), *map(visible, (session.tool, session.name, session.folder, text_of(session))))
         for session, said in zip(sessions, asks, strict=True)
+        if said != MAY_ASK
     ]
+    for session in sessions:
+        for at, asked in enumerate(questions(session, _told(session, known))):
+            first = (age(guess.asked_at(session), now), *map(visible, (session.tool, session.name, session.folder))) if at == 0 else ("", "", "", "")
+            rows.append((GUESSES, *first, f"{WORKS_ON}{asked}" if at == 0 and session.group is Group.WORKING else asked))
     widths = [max((len(row[column]) for row in rows), default=0) for column in (1, 2, 3, 4)]
     room = max(width - sum(widths) - 10, TEXT_AT_LEAST)
     blocks = []

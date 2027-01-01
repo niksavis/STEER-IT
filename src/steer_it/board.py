@@ -3,7 +3,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from steer_it import attention, letters, listing, lower, scrolling, signs, team, timeline
-from steer_it.cockpit import ASKED, GUESSED, OTHER, TOOL_COLOURS, Key, Row, asked, clip, middle, state_of, tool_of, width_of
+from steer_it.cockpit import ASKED, GUESSED, OTHER, TOOL_COLOURS, WORKS_ON, Key, Row, asked, clip, in_chat, middle, state_of, tool_of, width_of, works_on
 from steer_it.counts import head
 from steer_it.frames import FRAME, HALF, HOT, NOW, PICK, SOFT, TEXT, USED, WHITE, Canvas, strong
 from steer_it.guess import ASKS_YOU, MAY_ASK
@@ -117,13 +117,13 @@ def _grid(stage: Stage) -> Grid:
 
 def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
     waiting = stage.waiting
-    asking = [row for row in stage.view.rows if asked(row)]
+    asking = sorted((row for row in stage.view.rows if in_chat(row)), key=lambda row: -(stage.asks_for(row) or 0))
     if not waiting:
         canvas.box(0, 1, right, PANEL, FRAME)
         said, size, _ = signs.large(stage.view, right - LEAST_BESIDE_SIGN)
         at = letters.draw(canvas, 2, 3, said, signs.tone(stage.view), size) + 4 if said else 3
         if asking and signs.calm(stage.view):
-            _listed(canvas, at, right, sorted(asking, key=lambda row: -(stage.lasted(row) or 0)), stage)
+            _listed(canvas, at, right, [(row, in_chat(row)) for row in asking], stage)
             return []
         for line, text in enumerate(wrap(signs.why(stage.view), right - 2 - at, PANEL - 2), 2):
             canvas.put(line, at, clip(text, right - 2 - at), TEXT)
@@ -132,7 +132,7 @@ def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
     canvas.title(1, 0, right, [(f"! {signs.words(stage.view, right - 8)}", strong(HOT))])
     large = signs.large(stage.view, right // 2)[0] or signs.large(stage.view, right - LEAST_BESIDE_SIGN)[0]
     at = letters.draw(canvas, 2, 3, large, HOT, 1) + 3 if large else 3
-    every = [*waiting, *asking]
+    every = [*((row, "") for row in waiting), *((row, in_chat(row)) for row in asking)]
     if len(every) == 1:
         return _one(canvas, at, right, waiting[0], stage)
     shown, listed = _listed(canvas, at, right, every, stage), every[: PANEL - 3]
@@ -143,12 +143,13 @@ def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
     return shown
 
 
-def _listed(canvas: Canvas, at: int, right: int, rows: list[Row], stage: Stage) -> list[str]:
+def _listed(canvas: Canvas, at: int, right: int, rows: list[tuple[Row, str]], stage: Stage) -> list[str]:
     shown, listed = [], rows[: PANEL - 3]
-    names = min(max(width_of(team.called(row)) for row in listed), 26)
-    for line, row in enumerate(listed, 2):
+    names = min(max(width_of(team.called(row)) for row, _ in listed), 26)
+    for line, (row, guess) in enumerate(listed, 2):
         canvas.places[line].append((1, right, row.number))
-        guess, ago = asked(row), lasts(stage.lasted(row))
+        ago = lasts(stage.asks_for(row) if guess else stage.lasted(row))
+        ago = f"{WORKS_ON}  {ago}" if guess and row.session.group is Group.WORKING else ago
         style, asks = GUESSED if guess else strong(HOT), f"{MAY_ASK}: {guess}" if guess else team.asks(row)
         canvas.put(line, at, f"{number(row):>3}", style)
         canvas.put(line, at + 5, middle(team.called(row), names), style)
@@ -187,9 +188,10 @@ def _state(stage: Stage, row: Row) -> list[tuple[str, str]]:
     ago, still = lasts(stage.lasted(row)), stage.still(row)
     if row.waits:
         works = [("● works on", NOW)] if row.session.group in (Group.WORKING, Group.UNKNOWN) else []
-        return [(f"! {state_of(row)[1].upper()}", strong(HOT)), (f"  {ago}", strong(HOT)), *works]
+        also = [(f"? {MAY_ASK}", GUESSED)] if in_chat(row) else []
+        return [(f"! {state_of(row)[1].upper()}", strong(HOT)), (f"  {ago}", strong(HOT)), *also, *works]
     if asked(row):
-        return [(f"? {MAY_ASK}", GUESSED), (f"  {ago}", SOFT)]
+        return [(f"? {MAY_ASK}", GUESSED), (f"  {ago}", SOFT), *([(WORKS_ON, NOW)] if works_on(row) else [])]
     if row.session.fault:
         return [("▲ error", strong(ASKED)), (f"  {ago}", SOFT)]
     if still is not None:
@@ -302,7 +304,7 @@ def _cell(canvas: Canvas, line: int, high: int, grid: Grid, row: Row, stage: Sta
     words, colour = _task(stage, row)
     for place, text in enumerate(wrap(words, room, high - 2), 1):
         canvas.put(top + place, grid.name + 2, text, colour)
-    for place, (text, tone) in enumerate(_state(stage, row)):
+    for place, (text, tone) in enumerate(_state(stage, row)[: high - 1]):
         sign, _, rest = text.partition(" ")
         if sign == "●":
             canvas.put(top + place, canvas.put(top + place, grid.state + 2, "● ", strong(NOW)), rest, tone)
@@ -346,7 +348,7 @@ def _lines(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> int:
         if count := stage.view.progress.done.get(row.project):
             said = f"{count[0]} of {count[1]}"
             canvas.put(line, at["state"] - 1 - width_of(said), said, SOFT)
-        state = " ".join(text.strip() for text, _ in _state(stage, row)).replace(f"{ASKS_YOU.upper()} ", "").replace(f"{MAY_ASK} ", "").replace("no signal ", "")
+        state = " ".join(text.strip() for text, _ in _state(stage, row)).replace(f" {WORKS_ON}", " ●").replace(f" ? {MAY_ASK}", " ?").replace(f"{ASKS_YOU.upper()} ", "").replace(f"{MAY_ASK} ", "").replace("no signal ", "")
         sign, _, rest = state.partition(" ")
         canvas.put(line, at["state"] + 2, f"{sign} {rest}", strong(HOT) if row.waits else _state(stage, row)[0][1], STATE - 2)
         if sign == "●":

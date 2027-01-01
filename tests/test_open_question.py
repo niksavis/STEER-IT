@@ -100,9 +100,15 @@ class Open(unittest.TestCase):
             saved.writelines(json.dumps(record) + "\n" for record in records)
 
     def asked(self, idle: bool = False) -> str:
+        return self.asked_at(idle)[0]
+
+    def asked_at(self, idle: bool = False) -> tuple[str, float | None]:
         found = self.open.of(self.path, idle)
         self.assertEqual(found, OpenQuestions().of(self.path, idle))
-        return found[0]
+        return found[0].line if found[0] else "", found[1]
+
+    def whole(self, idle: bool = False) -> transcript.Answer | None:
+        return self.open.of(self.path, idle)[0]
 
     def test_a_question_stays_open_in_a_turn_that_the_person_did_not_start(self):
         for source, record in NOT_THE_PERSON.items():
@@ -112,7 +118,7 @@ class Open(unittest.TestCase):
                 self.add(prompt(origin=HUMAN), says(ASKS, 40))
                 self.assertEqual(self.asked(idle=True), "Shall I also water the ferns?")
                 self.add(record)
-                self.assertEqual(self.open.of(self.path, False), ("Shall I also water the ferns?", 40.0))
+                self.assertEqual(self.asked_at(), ("Shall I also water the ferns?", 40.0))
                 self.add(CALL, RESULT, says("The gate is green."))
                 self.assertEqual(self.asked(), "Shall I also water the ferns?")
                 self.assertEqual(self.asked(idle=True), "Shall I also water the ferns?")
@@ -125,14 +131,13 @@ class Open(unittest.TestCase):
                 self.open = OpenQuestions()
                 self.add(prompt(origin=HUMAN), says(long, 40))
                 self.asked(idle=True)
-                whole = self.open.whole(self.path, True)
+                whole = self.whole(idle=True)
                 self.assertEqual(whole.before[0], "I read the notes.")
                 self.add(record, CALL, RESULT, says("The gate is green."))
                 self.assertEqual(self.asked(idle=True), "or the shared one?")
-                self.assertEqual(self.open.whole(self.path, True), whole)
-                self.assertIsNone(self.open.whole(self.path, False))
+                self.assertEqual([self.whole(idle=True), self.whole()], [whole, whole])
                 self.add(prompt(origin=HUMAN), says("I keep one."))
-                self.assertEqual((self.asked(idle=True), self.open.whole(self.path, True)), ("", None))
+                self.assertEqual((self.asked(idle=True), self.whole(idle=True)), ("", None))
 
     def test_the_banner_shows_the_question_that_stands_when_a_wait_has_no_reason(self):
         self.path = Path(self.path.parent) / "projects" / "orchard" / "tree.jsonl"
@@ -160,7 +165,7 @@ class Open(unittest.TestCase):
                 view = view_of([(session, {})])
                 self.assertEqual(cockpit.question(view.rows[0]), wanted)
                 self.assertIn(wanted, "\n".join(texts(drawn(view, 160, 30))))
-                self.assertNotIn("ferns", session.text + repr(session))
+                self.assertNotIn("ferns", session.text + repr(replace(session, question="")))
 
     def test_a_saved_question_stands_before_a_long_one_of_the_conversation(self):
         self.path = Path(self.path.parent) / "projects" / "orchard" / "tree.jsonl"
@@ -181,9 +186,41 @@ class Open(unittest.TestCase):
                 self.add(record)
                 self.assertEqual([self.asked(), self.asked(idle=True)], ["", ""])
 
-    def test_a_later_question_replaces_the_first_one(self):
+    def test_a_later_question_stands_with_the_one_before_it(self):
         self.add(says(ASKS, 1), NOT_THE_PERSON["another session"], says("Is the shed locked?", 9), NOT_THE_PERSON["a hook"])
-        self.assertEqual(self.open.of(self.path, False), ("Is the shed locked?", 9.0))
+        self.assertEqual(self.asked_at(), ("Is the shed locked? (+1 more)", 9.0))
+        found = self.whole()
+        self.assertEqual((found.question, found.each), ("Asked before: Shall I also water the ferns?\nIs the shed locked?", ("Shall I also water the ferns?", "Is the shed locked?")))
+        self.add(prompt(origin=HUMAN))
+        self.assertIsNone(self.whole())
+
+    def test_the_same_question_in_a_later_answer_stands_once(self):
+        self.add(says(ASKS, 1), NOT_THE_PERSON["another session"], says(ASKS, 9), NOT_THE_PERSON["a hook"])
+        self.assertEqual(self.asked_at(), ("Shall I also water the ferns?", 9.0))
+
+    def test_each_of_several_numbered_questions_stands_with_its_number(self):
+        lead = "I need four answers:"
+        four = ("1. Which bed is first?", "2. Shall I prune the hedge?", "3. Who has the key of the shed?", "4. May I sell the old rake?")
+        for case, message, wanted in (
+            ("a list", lead + "\n\n" + "\n".join(four).replace("hedge?", "hedge? I would say yes."), four),
+            ("a list with empty lines", lead + "\n\n" + "\n\n".join(four), four),
+            ("a lead that asks too", "Please answer these?\n\n" + "\n".join(four), None),
+        ):
+            with self.subTest(case=case):
+                self.path.write_text("")
+                self.open = OpenQuestions()
+                self.add(prompt(origin=HUMAN), says(message, 40), NOT_THE_PERSON["a scheduled prompt"])
+                found = self.whole()
+                said = "\n".join((*found.before, found.question, *found.after))
+                self.assertEqual([one for one in four if one not in said], [])
+                if wanted:
+                    self.assertEqual(found.each, wanted)
+
+    def test_a_new_start_finds_a_question_far_behind_the_end_of_a_long_conversation(self):
+        row = {**RESULT, "message": {"content": [{"type": "tool_result", "tool_use_id": "a", "content": "x" * 200_000}]}}
+        self.add(prompt(origin=HUMAN), says(ASKS, 40), NOT_THE_PERSON["a scheduled prompt"], *[CALL, row] * 12)
+        self.assertGreater(self.path.stat().st_size, 2 << 20)
+        self.assertEqual(self.asked_at(), ("Shall I also water the ferns?", 40.0))
 
     def test_a_question_before_the_next_call_of_the_same_turn_is_not_open(self):
         self.add(prompt(origin=HUMAN), says("Is the shed locked?"), CALL, RESULT, NOT_THE_PERSON["another session"])
@@ -202,7 +239,7 @@ class Open(unittest.TestCase):
     def test_a_deeply_nested_line_hides_no_line_before_or_after_it(self):
         self.add(says(ASKS, 5))
         self.nested()
-        self.assertEqual([self.asked(idle=True), self.open.standing(self.path)], ["Shall I also water the ferns?"] * 2)
+        self.assertEqual([self.asked(idle=True), self.open.standing(self.path)[0].line], ["Shall I also water the ferns?"] * 2)
         self.nested()
         self.add(NOT_THE_PERSON["another session"])
         self.assertEqual(self.asked(), "Shall I also water the ferns?")
@@ -222,7 +259,7 @@ class Open(unittest.TestCase):
         self.add(says("Shall I use password=hunter2secret now?"))
         self.assertNotIn("hunter2secret", self.asked(idle=True))
         self.assertTrue(self.asked(idle=True))
-        self.assertEqual(self.open.of(self.path.with_name("none.jsonl"), True), ("", None))
+        self.assertEqual(self.open.of(self.path.with_name("none.jsonl"), True), (None, None))
 
 
 def idle_with(text: str) -> cockpit.Row:

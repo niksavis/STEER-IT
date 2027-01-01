@@ -4,7 +4,7 @@ from dataclasses import replace
 from steer_it import front_task, guess, guess_page, keys, live, team
 from steer_it.attention import NEXT, acted, enters
 from steer_it.cells import width_of
-from steer_it.cockpit import GOALS, PRESSED, STOP, TOOL_COLOURS, Bar, Row, asked, clicked, clip, kept_keys, middle
+from steer_it.cockpit import GOALS, NOT_ASKED, PRESSED, STOP, TOOL_COLOURS, Bar, Row, clicked, clip, in_chat, kept_keys, middle
 from steer_it.frames import DIM, NAME, NEED, NOW, PICK, RULE, SOFT, TEXT, USED, WARM, WHITE, Canvas, strong
 from steer_it.lanes import Event
 from steer_it.live import Meter
@@ -88,8 +88,8 @@ def _block(canvas: Canvas, at: int, bottom: int, width: int, stage: Stage, row: 
 
 
 def _longest_question(stage: Stage, width: int, least: int = 1) -> int:
-    asks = (asked(row) or (team.question(row) if row.waits and not row.prompts else "") for row in stage.view.rows)
-    return max((len(folded(words, max(width, 8))) for words in asks if words), default=least)
+    asks = ((in_chat(row), team.question(row) if row.waits and not row.prompts else "") for row in stage.view.rows)
+    return max((lines for texts in asks if (lines := sum(len(folded(words, max(width, 8))) for words in texts if words))), default=least)
 
 
 def limits(stage: Stage) -> list[tuple[str, str, Meter | str]]:
@@ -147,7 +147,7 @@ def _facts(stage: Stage, row: Row) -> list[Fact]:
     said = {name: f"{value}{acted(row, stage)}" if last and value == last else value for name, value in said.items()}
     said.pop("Task", "")
     goal, state = said.pop("Goal", ""), said.pop("State", "")
-    if (question := asked(row)) and question not in said.get("Asked", ""):
+    if (question := in_chat(row)) and question not in said.get("Asked", ""):
         said = {name: value for name, value in said.items() if value != question} | {"Asked": question}
     facts = [(name, said.pop(name)) for name in ("Asks", "Asked", "Error") if name in said]
     title = team.task(stage.view, row)[1]
@@ -493,7 +493,7 @@ def last_line(canvas: Canvas, row: int, stage: Stage) -> None:
     wide, following = canvas.columns >= 110, view.next_wait()
     way = view.way_of(chosen.session) if chosen else None
     found = front_task.key(view)
-    answers = found[1] != front_task.HERE and chosen is not None and (chosen.waits or bool(guess.stands(chosen.session, chosen.told)))
+    answers = found[1] != front_task.HERE and chosen is not None and (chosen.waits or bool(guess.in_text(chosen.session, chosen.told)))
     bar = [("y", "approval page")] if "y" in works else []
     if stage.mode == READ:
         bar += [*([("Tab", "answer" if answers else "write")] if way and "Tab" in works else []), ("Esc", team.back(view))]
@@ -504,6 +504,8 @@ def last_line(canvas: Canvas, row: int, stage: Stage) -> None:
     if way:
         bar.append(("Enter", "see why" if way.failed else "open" if way.hosted else "go to it"))
         bar += [("x", "close its tab")] if way.failed else []
+    if chosen and in_chat(chosen):
+        bar.append(NOT_ASKED)
     if stage.mode != READ:
         bar += [("Tab", "answer here" if answers else "write")] if way and "Tab" in works else []
         bar += [("Space", "board")] if view.big and view.rows and not view.board else []

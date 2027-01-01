@@ -3,7 +3,7 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 
 from steer_it import scrolling, stage, team, timeline
-from steer_it.cockpit import ASKED, GUESSED, Key, Row, asked, clip, middle, state_of, tool_of, width_of
+from steer_it.cockpit import ASKED, GUESSED, WORKS_ON, Key, Row, asked, clip, in_chat, middle, state_of, tool_of, width_of, works_on
 from steer_it.frames import FRAME, IDLE, NEED, NOW, PICK, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.guess import MAY_ASK
 from steer_it.needs import visible
@@ -258,9 +258,13 @@ def state_words(stage: Stage, row: Row, room: int) -> list[tuple[str, str]]:
     lasted = span(stage.lasted(row) if still is None else still)
     time_of = lasted if width_of(lasted) + 13 <= room or not row.waits or asked(row) else lasted.partition(" ")[0]
     if asked(row):
-        return [(f"? {MAY_ASK}", GUESSED), (time_of, SOFT)]
+        asks, works = (f"? {MAY_ASK}", GUESSED), works_on(row)
+        forms = [[asks, (time_of, SOFT), (WORKS_ON, NOW)], [asks, (WORKS_ON, NOW)], [asks, ("●", NOW)]] if works else [[asks, (time_of, SOFT)]]
+        return next((form for form in forms if sum(width_of(text) + 1 for text, _ in form) <= room + 1), forms[-1])
     if row.waits:
-        return [(f"! {state_of(row)[1].upper()}", strong(NEED)), (time_of, strong(NEED))]
+        also = [[(f"? {MAY_ASK}", GUESSED)], [("?", GUESSED)]] if in_chat(row) else [[]]
+        said = [(f"! {state_of(row)[1].upper()}", strong(NEED)), (time_of, strong(NEED))]
+        return next(([*said, *more] for more in also if sum(width_of(text) + 1 for text, _ in [*said, *more]) <= room + 1), [*said, *also[-1]])
     if row.session.fault:
         return [("▲ error", ASKED), (time_of, ASKED)]
     if still is not None:

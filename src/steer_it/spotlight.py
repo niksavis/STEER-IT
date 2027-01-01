@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from steer_it import attention, board, cockpit, front_task, guess_page, letters, live, lower, scrolling, signs, team, timeline
 from steer_it.board import lasts
 from steer_it.cells import coloured, width_of
-from steer_it.cockpit import BUSY, GUESSED, Key, Row, asked, clip, middle, tool_of, works_on
+from steer_it.cockpit import BUSY, GUESSED, WORKS_ON, Key, Row, asked, clip, in_chat, middle, tool_of, works_on
 from steer_it.counts import head, sign
 from steer_it.frames import HALF, HOT, HOUR, IDLE, NOW, PICK, RULE, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.guess import ASKS_YOU, MAY_ASK
@@ -821,7 +821,7 @@ def _full_card(canvas: Canvas, at: int, top: int, room: int, bottom: int, row: R
     canvas.put(top, end, middle(team.called(row), at + own - end), named(row))
     end = canvas.put(top + 1, at, f"{sign_of} {word}", strong(tone)) + 2
     end = canvas.put(top + 1, end, lasts(stage.lasted(row)), strong(tone) if row.waits else TEXT) + 2
-    if row.waits and row.session.group is Group.WORKING:
+    if works_on(row):
         end = canvas.put(top + 1, end, "works on", NOW) + 2
     elif not row.waits and row.session.group is Group.UNKNOWN and end + width_of(UNTIMED) <= at + own:
         canvas.put(top + 1, end, UNTIMED, SOFT)
@@ -841,13 +841,13 @@ def _full_card(canvas: Canvas, at: int, top: int, room: int, bottom: int, row: R
         line += 1
         canvas.put(line, at, middle(begun, own), SOFT)
     line += 2
-    if asks := asked(row):
+    if asks := in_chat(row):
         for text in _asks(asks, own, 4)[0]:
             canvas.put(line, at, text, GUESSED)
             line += 1
         line += 1
     latest = row.session.latest
-    said = [visible(text) for text in (latest.said if latest else (() if asked(row) or row.session.group is not Group.IDLE else (row.session.text,))) if text]
+    said = [visible(text) for text in (latest.said if latest else (() if in_chat(row) or row.session.group is not Group.IDLE else (row.session.text,))) if text]
     if split:
         canvas.down(at + own + 1, top, bottom, HALF)
         _said(canvas, line, bottom, at, own, said, latest)
@@ -936,7 +936,7 @@ def _card(canvas: Canvas, at: int, top: int, room: int, bottom: int, row: Row, t
     tool, ago = tool_of(row, 7), lasts(stage.lasted(row)).replace(" days", "d")
     end = canvas.put(top + 3, at, ago, strong(tone) if row.waits else TEXT)
     _right(canvas, top + 3, at + room, tool if end + 1 + width_of(tool) <= at + room else "", SOFT)
-    also = works_on(row)
+    also, asks = works_on(row), in_chat(row)
     works = "● works on" if also else ""
     is_tight = also and bottom - top < 8 and width_of(f"{mark} {word} {works}") <= room
     if is_tight:
@@ -944,11 +944,11 @@ def _card(canvas: Canvas, at: int, top: int, room: int, bottom: int, row: Row, t
     else:
         _fill(canvas, top + 2, filled, at + room, row)
         canvas.put(top + 4, at, works, NOW)
-    head_at = top + 5 + (also and not is_tight) - (bool(asked(row)) and bottom - top < 7)
+    head_at = top + 5 + (also and not is_tight) - (bool(asks) and bottom - top < 7)
     most = 3 if bottom - top < 20 else 4
     free = bottom - head_at + 1
-    calls, is_whole = _asks(asked(row), room, min(most, free - 2)) if asked(row) else ([], True)
-    is_whole = is_whole and not (asked(row) and guess_page.tells_more(row))
+    calls, is_whole = _asks(asks, room, min(most, free - 2)) if asks else ([], True)
+    is_whole = is_whole and not (asks and guess_page.tells_more(row))
     done = next((words for words in _finishes(stage, row) if width_of(words) <= room - 2), "")
     task, style = board._task(stage, row)
     lines = wrap(task, room, max(free - (len(calls) + 2 if calls else 0), 1))[: max(free - len(calls) - 1, 0) if calls else None]
@@ -961,7 +961,7 @@ def _card(canvas: Canvas, at: int, top: int, room: int, bottom: int, row: Row, t
         calls = short(_call(stage, row), room, min(most, left))
     if calls:
         line += line + len(calls) < bottom
-        canvas.put(line, at, MAY_ASK if asked(row) else "last step", SOFT)
+        canvas.put(line, at, MAY_ASK if asks else "last step", SOFT)
         if not is_whole:
             _read_all(canvas, line, at + width_of(MAY_ASK) + 1, at + room, row, stage)
         for text in calls:
@@ -1006,12 +1006,13 @@ def _low_card(canvas: Canvas, at: int, top: int, room: int, bottom: int, row: Ro
     word, brief = word if row.waits else word.lower(), span(stage.lasted(row))
     task, style = board._task(stage, row)
     free = max(bottom - top - 3, 1)
-    calls, is_whole = _asks(asked(row), room, min(free - 1, 3)) if asked(row) else (short(_call(stage, row), room, 3), True)
+    asks = in_chat(row)
+    calls, is_whole = _asks(asks, room, min(free - 1, 3)) if asks else (short(_call(stage, row), room, 3), True)
     works = "● works" if works_on(row) else ""
     said = next((text for text in (f"{mark} {word} {ago}", f"{mark} {word} {brief}", f"{mark} {word} {brief.partition(' ')[0]}", f"{mark} {word}", f"{mark} {ago}") if width_of(text) <= width), mark)
     filled = canvas.put(top + 1, at, said, named(row))
     _fill(canvas, top + 1, filled, at + width, row)
-    lines = wrap(task, room, max(free - len(calls), 1))[: free - len(calls)] if asked(row) else wrap(task, room, free)
+    lines = wrap(task, room, max(free - len(calls), 1))[: free - len(calls)] if asks else wrap(task, room, free)
     calls = calls if len(lines) + len(calls) <= free else []
     edge = at + width if is_whole else _read_all(canvas, top + 2, at + width_of(tool_of(row, width)) + 1, at + width, row, stage) - 1
     end = canvas.put(top + 2, at, tool_of(row, width) if at + width_of(tool_of(row, width)) <= edge else "", SOFT)
@@ -1022,7 +1023,7 @@ def _low_card(canvas: Canvas, at: int, top: int, room: int, bottom: int, row: Ro
         line += 1
     line += len(lines) + len(calls) + 1 <= free
     for words in calls:
-        canvas.put(line, at, words, TEXT if asked(row) else SOFT)
+        canvas.put(line, at, words, TEXT if asks else SOFT)
         line += 1
 
 
@@ -1115,7 +1116,7 @@ def _table_row(canvas: Canvas, line: int, left: int, plot: timeline.Plot, marks:
     canvas.put(line, 8, *beside_name(stage, row))
     canvas.put(line, 10, middle(team.called(row), 23), named(row))
     canvas.put(line, 36, tool_of(row, 7), SOFT)
-    task, style = (f"{MAY_ASK}: {asked(row)}", GUESSED) if asked(row) and not hot else board._task(stage, row)
+    task, style = (f"{f'{WORKS_ON}, ' if works_on(row) else ''}{MAY_ASK}: {asks}", GUESSED) if (asks := in_chat(row)) else board._task(stage, row)
     canvas.put(line, 46, "".join(told(task, left - 11 - 47)), strong(WHITE) if hot else style)
     canvas.put(line, left - 9, mark, strong(tone))
     canvas.put(line, left - 7, lasts(stage.lasted(row)).replace(" days", "d"), strong(tone) if hot else tone if asked(row) else TEXT)

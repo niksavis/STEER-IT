@@ -16,7 +16,7 @@ from tests import test_cockpit_state
 from tests.test_above import OPTIONS, WHY
 from tests.test_caller import STEER
 from tests.test_cockpit_state import Agent
-from tests.test_open_question import prompt, says
+from tests.test_open_question import CALL, NOT_THE_PERSON, prompt, says
 
 ASK = (*STEER, "ask", "--json", "--question", "Which names do we use?", "--options", "|".join(OPTIONS), "--recommend", "2", "--why", WHY)
 SHOW = os.environ.get("STEER_SHOW")
@@ -363,15 +363,41 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.press("M-0")
         self.sees("atlas is at work", without=("atlas may ask you", ASKED))
         self.press("F12")
-        self.sees("SESSION", "idle", without=("atlas is at work",))
+        self.sees("SESSION", "may ask", without=("atlas is at work",))
         self.press("Enter")
         self.sees("atlas is at work", without=("atlas may ask you", ASKED))
         self.press("F12")
-        self.sees("SESSION", "idle", without=("atlas is at work",))
+        self.sees("SESSION", "may ask", without=("atlas is at work",))
         self.press("d")
         self.sees("┃", ASKED)
         self.press("Enter")
         self.shows(self.sees("atlas may ask you", ASKED, "atlas is at work"))
+
+    def test_a_question_stays_after_its_tab_was_open_while_the_session_works_on_and_after_a_new_start(self):
+        self.guesses(120, 30)
+        self.press("F12")
+        self.shows(self.sees("SESSION", "may ask", without=("atlas is at work",)))
+        self.says(NOT_THE_PERSON["a scheduled prompt"], CALL)
+        self.is_now("busy")
+        self.shows(self.sees("SESSION", "may ask", "works on", ASKED))
+        self.ends()
+        self.begins(120, 30)
+        self.sees("SESSION", "may ask", "works on", ASKED, "[n] not a question")
+        self.press("n")
+        self.shows(self.sees("taken away as not a question", without=("may ask",)))
+        time.sleep(1.2)
+        self.press("n")
+        self.sees("the question is back", "may ask")
+        self.press("Enter")
+        self.sees("atlas may ask you and works on", ASKED, "[Alt+5] not a question", "atlas is at work")
+        self.takes_keys()
+        self.press("M-5")
+        self.shows(self.sees("atlas is at work", without=("atlas may ask you", ASKED)))
+        self.press("o", "k", "Enter")
+        self.until(lambda: (self.root / "typed").read_text(), "the session read no line")
+        self.assertEqual((self.root / "typed").read_text(), "ok\n")
+        self.press("F12")
+        self.sees("SESSION", without=("may ask", "atlas is at work"))
 
     def given(self):
         return sorted(place for place in self.root.rglob("given/*") if place.is_file())

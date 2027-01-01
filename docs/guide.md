@@ -71,8 +71,9 @@ The table is for the newest state of the repository. The keys with `Alt` and a l
 | `Alt+K`, `Alt+PgUp` or `F9` | The previous tab. In a Codex tab, `F9` does not mute the voice |
 | `Alt+J`, `Alt+PgDn` or `F10` | The next tab. The keys for the tabs do not reach the session |
 | `f` `F8` | Answer [the questions and tasks that sessions have for you](#tasks-for-you). On the front page, `[f] answer here` opens the question or the task that the red box shows. Without one there and on the selected session, it opens the list, and the bottom line names `f` with the number of tasks. `F8` works from a tab too, so it does not reach the session: in a Codex tab, it does not turn the voice on or off |
-| `Alt+1` to `Alt+4`, `Alt+0` | While [a question stands above a session](#a-question-above-its-session): answer it, or hide it. In the 3 seconds after the question went away, these keys do nothing. At every other time they go to the session. While [the end of the last answer](#a-question-in-the-last-answer) stands there, only `Alt+0` belongs to STEER-IT |
+| `Alt+1` to `Alt+4`, `Alt+0` | While [a question stands above a session](#a-question-above-its-session): answer it, or hide it. In the 3 seconds after the question went away, these keys do nothing. At every other time they go to the session. While [the end of the last answer](#a-question-in-the-last-answer) stands there, only `Alt+5` and `Alt+0` belong to STEER-IT |
 | `F7` or the wheel | In a tab: show the earlier output. See [Scroll back and copy](#scroll-back-and-copy) |
+| `n` | Say that the text beside [`may ask`](usage.md#asks-you-and-may-ask) of the selected session is not a question. It goes away. Press it again to bring it back |
 | `h` | Show or hide idle Codex helpers. A helper that has work or a question stays visible |
 | `w` | The same as `F6` in the list |
 | `d` | Details of each session, and back. `Esc` also goes back |
@@ -167,14 +168,15 @@ The session keeps at least 8 rows. In a window that is too low for that and the 
 
 A session can also ask only in the text of its answer. STEER-IT then guesses that it asks: the cockpit shows `may ask`. When you go to the tab of such a session, the end of that answer stands above the session: the whole question in white behind a thick edge, and in grey the paragraphs before it that say what it is about. Passwords and tokens are masked.
 
-Type your answer into the session right below, as always. STEER-IT types nothing there, and it offers no options: a list in the text is only text. The keyboard stays in the session, and `Alt+1` to `Alt+4` go to its tool.
+Type your answer into the session right below, as always. STEER-IT types nothing there, and it offers no options: a list in the text is only text. The keyboard stays in the session, and `Alt+1` to `Alt+4` go to its tool. When the answer ended with several numbered questions, each stands there with its number. Older questions that you did not answer stand before the newest one, after the words `Asked before:`.
 
 | Key | What it does |
 | --- | --- |
+| `Alt+5` or a click on its name in the last row | Say that this is not a question. It goes away here and on the front page, and the next open question of the session takes its place. `n` on the front page brings it back |
 | `Alt+0` | Hide the text until the next answer of this session, or until you press `Enter` on its page in the cockpit |
 | The wheel on the text | Show the rest of the text: what the answer said before, and what stands below the question |
 
-The text goes away when the session works again and when it asks for a permission. When the session has a question of `steer ask`, that question stands there and not the text. The text takes at most half of the window, and more only for a long question. The session keeps at least 8 rows. When a question is longer than its place, you see its end, `…` marks the cut, and the last row names the wheel for the rest. In a very low window, the session shows alone.
+The text goes away when you type a message into the session. It stays while the session works on for another reason, such as a schedule or a message of another session, and the first row then says `and works on`. While the session asks for a permission, has a question of `steer ask` or has not read your last answer yet, that comes first, and the text stands there again after it. In a Codex or Copilot session, the text goes away with the next turn. The text takes at most half of the window, and more only for a long question. The session keeps at least 8 rows. When a question is longer than its place, you see its end, `…` marks the cut, and the last row names the wheel for the rest. In a very low window, the session shows alone.
 
 In the cockpit, the page of the selected session (`d`) shows the same text. When it does not fit there, `[Enter] read it all` opens the session with the text above it. `Tab` puts the keyboard into the session below the list, and `Enter` opens its tab.
 
@@ -279,6 +281,7 @@ STEER-IT sends nothing over the internet. It has no telemetry and no server on t
 - To change your answer, run one of these commands, or press `a` in the cockpit. An agent can turn it off, but only a person in a terminal can turn it on. In a cockpit that an agent session started, `a` only turns it off. After "off", STEER-IT stops the reads at its next refresh.
 - If STEER-IT cannot save an off in `config.toml`, it writes the file `~/.local/state/steer-it/read-sessions-off`, and every STEER-IT process stops the reads. `steer activity on` removes that file. If STEER-IT cannot write that file either, it says that the reads could not be stopped.
 - The cockpit keeps the number of each session, the names of Claude Code sessions, the titles of their tasks and the color of each project in three files in `~/.local/state/steer-it`: `cockpit-numbers.json`, `cockpit-titles.json` and `cockpit-colours.json`. It never saves the name of a Codex or Copilot session, because that name can repeat your first message.
+- When you take a question away as not a question, or a session takes its questions back, STEER-IT keeps that in `settled-questions.json` in the same folder. The file holds only digests and times, no text and no name.
 - Without a terminal, STEER-IT does not ask. Until you have answered, it opens no session file.
 - Some text of an agent reaches STEER-IT without a session file. The table below names it: the reason that Claude Code gives for a wait, the tool input of a permission request, and the visible screen of a Herdr pane, for `steer send --deliver` and for the session that you select in a cockpit with tabs, the title and screen of a hosted Codex or Copilot tab, to see if it asks you something, and the screens of the tabs of STEER-IT, to find a Claude Code session and its input line.
 
@@ -332,7 +335,7 @@ These reads happen only after your yes:
 | File | What STEER-IT takes from it |
 | --- | --- |
 | `~/.claude/projects/*/SESSION.jsonl`, the Claude Code conversation | the last line of the last answer, and the tool in use with its short description or file name |
-| the same file, only after your yes to the second level | while a session waits for you: the whole command, file path or address of the open call, or the text of the question. With one to three running sessions: also the last lines of the last answer, and the last calls, each with its short description or file name, its time and how long it took. For each session: the question at the end of an answer that you did not reply to yet, with the text of that answer before it and the choices below it, 4,000 characters at most and only in memory, and who started each turn, to know when you replied. For a question that a session saved with `steer state set`, also of a session that ended: if you typed a message after it. To recognize a prompt that STEER-IT typed itself, it compares the words of the prompt with its own texts and keeps nothing of them. Passwords and tokens are masked. Only the cockpit shows these texts, not `steer needs`, the page or a log |
+| the same file, only after your yes to the second level | while a session waits for you: the whole command, file path or address of the open call, or the text of the question. With one to three running sessions: also the last lines of the last answer, and the last calls, each with its short description or file name, its time and how long it took. For each session: each question at the end of an answer that you did not reply to yet, read back to your last message and at most 64 MB, with the text of that answer before it and the choices below it, 4,000 characters at most and only in memory, and who started each turn, to know when you replied. For a question that a session saved with `steer state set`, also of a session that ended: if you typed a message after it. To recognize a prompt that STEER-IT typed itself, it compares the words of the prompt with its own texts and keeps nothing of them. Passwords and tokens are masked. Only the cockpit shows these texts, not the page or a log. `steer needs` shows the questions, without the text around them |
 | the conversation file that the Claude Code hook names | the session title |
 | `~/.codex/sessions/**/rollout-*.jsonl`, the Codex conversation | the folder, who started the conversation, the last line of the last answer, the start and end times, and the usage limits. While the session is idle and that answer ends with a question: the text of the answer up to that question, 4,000 characters at most, only in memory. Passwords and tokens are masked. Only [the block above the session](#a-question-in-the-last-answer) and the page of the session in the cockpit show it, not `steer needs`, the page or a log |
 | `~/.codex/session_index.jsonl` | the session name |
@@ -393,13 +396,13 @@ Both still share the computer, your usage limits and your settings of the coding
 | Group | Sessions in it |
 | --- | --- |
 | ASKS YOU | Running sessions with an open prompt, and the kind of prompt, or with an open question of `steer ask` |
-| MAY ASK | Idle sessions whose last answer ends with a question. This is a guess: see [Asks you and may ask](usage.md#asks-you-and-may-ask) |
+| MAY ASK | Sessions with a question at the end of an answer that you did not answer yet, also while they work on. One line for each question. This is a guess: see [Asks you and may ask](usage.md#asks-you-and-may-ask) |
 | WORKS, OR WAITS FOR YOU | Running Codex and Copilot sessions in the middle of a turn. Their files do not always show that they wait |
 | WORKS | Running Codex and Copilot sessions that work, when the Herdr terminal reports it |
 | IDLE | The other running sessions that ended their turn. After your yes (see [Privacy](#privacy)), with the last line of their last message |
 | NO LONGER RUNS | Claude Code background sessions whose process ended while they waited for you, or while they held a task that they saved with `steer state set` |
 
-`steer needs --json` prints the same list as one JSON object for another program. The field `asks` of each session is `asks you`, `may ask` or `null`.
+`steer needs --json` prints the same list as one JSON object for another program. The field `asks` of each session is `asks you`, `may ask` or `null`. The field `may_ask` is the list of the questions in the text of its answers, or `null`.
 
 ## `steer`
 

@@ -22,6 +22,9 @@ MOST_SHOWN, MOST_AFTER, WRAPPED = 4000, 1000, 60
 CLOSES = ")]}\"'”’»`"
 HEADING = re.compile(r"^#+\s+")
 CUT = "… "
+ITEM = re.compile(r"^(?P<lead>[\s>]*)(?:#+\s+|[*+-]\s+)?[*_]*(?:q|question\s)?\(?(?P<number>\d{1,2})[.):](?=[\s*_]|$)", re.IGNORECASE)
+ASKS = re.compile(r"[?？][\"'”’»*_)\]`]*(?=\s|$)")
+CLOSING_LINES = 2
 
 
 @dataclass(frozen=True)
@@ -30,6 +33,7 @@ class Answer:
     before: tuple[str, ...] = field(default=(), repr=False)
     question: str = field(default="", repr=False)
     after: tuple[str, ...] = field(default=(), repr=False)
+    each: tuple[str, ...] = field(default=(), repr=False)
 
 
 def claude_folder() -> Path:
@@ -93,14 +97,74 @@ def shown_question(message: str) -> str:
 def asked_in(message: object) -> Answer | None:
     written = message.splitlines() if isinstance(message, str) else []
     at = _question_at(written)
-    if at is None:
+    several = _numbered(written, at)
+    if at is None and not several:
         return None
     masked = masked_lines("\n".join(written)).split("\n")
-    first = _starts_at(written, at)
-    question = _from_the_end((" ".join(filter(None, map(_plain, masked[first : at + 1]))) or "***",), MOST_SHOWN)[0]
-    after = _from_the_start(_without_fences(masked[at + 1 :]), min(MOST_AFTER, MOST_SHOWN - len(question)))
+    if several:
+        first, end = several[0][0], several[-1][1]
+        each = tuple(_up_to_the_question(" ".join(filter(None, map(_plain, masked[start:stop])))) or "***" for start, stop in several)
+        line = " ".join(each)
+        question = "\n".join(filter(str.strip, _without_fences(masked[first:end])))
+        question = _from_the_end((question if question and len(question) <= MOST_SHOWN else line,), MOST_SHOWN)[0]
+    else:
+        first, end = _starts_at(written, at), at + 1
+        each, line = (), last_line(masked[at]) or "***"
+        question = _from_the_end((" ".join(filter(None, map(_plain, masked[first:end]))) or "***",), MOST_SHOWN)[0]
+    after = _from_the_start(_without_fences(masked[end:]), min(MOST_AFTER, MOST_SHOWN - len(question)))
     before = _from_the_end(_without_fences(masked[:first]), MOST_SHOWN - len(question) - sum(map(len, after)))
-    return Answer(last_line(masked[at]) or "***", before, question, after)
+    return Answer(line, before, question, after, each)
+
+
+def _numbered(written: list[str], at: int | None) -> list[tuple[int, int]]:
+    last = next((place for place in range(len(written) - 1, -1, -1) if ITEM.match(written[place])), None)
+    if last is None or (at is not None and at < last and _item_of(written, at) is None):
+        return []
+    end = _ends_at(written, last)
+    beyond = [place for place in range(end, len(written)) if written[place].strip()]
+    if len([place for place in beyond if at is None or place <= at]) > CLOSING_LINES:
+        return []
+    starts = _items_up_from(written, last)
+    spans = [(start, stop) for start, stop in zip(starts, [*starts[1:], end], strict=True) if any(map(ASKS.search, written[start:stop]))]
+    if len(spans) < 2 or (at is not None and at < spans[0][0]):
+        return []
+    return [*spans, (_starts_at(written, at), at + 1)] if at is not None and at >= end else spans
+
+
+def _item_of(written: list[str], at: int) -> int | None:
+    return next((place for place in range(at, -1, -1) if ITEM.match(written[place])), None)
+
+
+def _items_up_from(written: list[str], last: int) -> list[int]:
+    found = ITEM.match(written[last])
+    starts, number, depth = [last], int(found["number"]), len(found["lead"])
+    for place in range(last - 1, -1, -1):
+        above = ITEM.match(written[place])
+        if above is None or len(above["lead"]) > depth + 1:
+            continue
+        if number < 2 or int(above["number"]) != number - 1:
+            if len(above["lead"]) < depth:
+                starts, number, depth = [place], int(above["number"]), len(above["lead"])
+                continue
+            break
+        starts.insert(0, place)
+        number -= 1
+    return starts
+
+
+def _ends_at(written: list[str], start: int) -> int:
+    end = start + 1
+    for place in range(start + 1, len(written)):
+        line = written[place]
+        if line.strip() and not line[:1].isspace() and not written[place - 1].strip():
+            break
+        end = place + 1 if line.strip() else end
+    return end
+
+
+def _up_to_the_question(said: str) -> str:
+    asks = list(ASKS.finditer(said))
+    return said[: asks[-1].end()] if asks else said
 
 
 def _starts_at(written: list[str], at: int) -> int:

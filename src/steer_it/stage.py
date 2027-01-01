@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from functools import cached_property
 
-from steer_it import cockpit, live
+from steer_it import cockpit, guess, live
 from steer_it.cockpit import Row, View
 from steer_it.cells import coloured
 from steer_it.frames import HOT, NOW, SOFT, strong
@@ -59,6 +59,10 @@ class Stage:
     def still(self, row: Row) -> float | None:
         helped = any(one.session.kind is Kind.STARTED and one.session.group is Group.WORKING and one.session.parent == row.name for one in [*self.view.rows, *self.view.hidden] if row.name)
         return None if helped or row.waits else quiet(row.session, self.now)
+
+    def asks_for(self, row: Row) -> float | None:
+        at = guess.asked_at(row.session)
+        return None if at is None else max(self.now - at, 0.0)
 
     def lasted(self, row: Row) -> float | None:
         if row.session.question_at is not None and cockpit.asked(row):
