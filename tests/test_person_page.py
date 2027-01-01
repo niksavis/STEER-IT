@@ -7,7 +7,7 @@ from dataclasses import replace
 from datetime import timedelta
 from unittest import mock
 
-from steer_it import bring_kept, cockpit, live, mouse, own_delivery, own_proof, person_answer, person_box, person_give, person_page, seen, watch
+from steer_it import bring_kept, cockpit, controls, live, mouse, own_delivery, own_proof, person_answer, person_box, person_give, person_page, seen, watch
 from steer_it.person_answer import CHOSEN, DONE, REMOVED, WORDS
 from steer_it.person_box import ANSWER, DECIDE, DO, Task
 from steer_it.session import Group, Kind, Session
@@ -657,6 +657,82 @@ class NotProven(Page):
                 self.press(key)
                 self.assertEqual((person_answer.of(before), self.tasks().is_open, self.page.for_you), (answer, False, ()))
 
+    def test_the_list_of_the_keys_says_what_x_and_u_do_with_an_answer(self):
+        rows = {row.name: row for row in controls.ACTIONS}
+        remove, back = rows["task-remove"], rows["task-take-back"]
+        for name, read, x, u in (("open", None, REMOVED, None), ("sent", False, WORDS, None), ("read", True, WORDS, WORDS)):
+            for row, left in ((remove, x), (back, u)):
+                with self.subTest(name, key=row.keys), tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"XDG_STATE_HOME": home}):
+                    self.page = person_page.Tasks()
+                    task = self.read() if read else self.add(FERN, FOLDER)
+                    if read is False:
+                        person_give.give(task, WORDS, text="the blue one")
+                    self.opens()
+                    self.press(ENTER, *row.keys)
+                    answer = person_answer.of(task)
+                    self.assertEqual(answer.how if answer else None, left)
+        self.assertEqual((remove.does, back.does, back.when), ("remove the task without an answer; the session hears that you removed it", "take your answer back; the task is open again", "the answer is not with the session yet"))
+
+    def keeps(self, note="Now it is about the other folder", key=FERN):
+        self.box = key
+        self.ask("--keep", "1", "--note", note)
+
+    def test_when_the_session_changed_the_question_the_old_words_stand_there_as_a_draft(self):
+        for is_confirmed in (False, True):
+            for is_new in (False, True):
+                with self.subTest(confirmed=is_confirmed, new_cockpit=is_new), tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"XDG_STATE_HOME": home}):
+                    self.page = person_page.Tasks()
+                    self.read()
+                    self.box = FERN
+                    if is_confirmed:
+                        self.ask("--close", "1", "--note", "took it over")
+                    self.page.refresh()
+                    self.keeps()
+                    self.page = person_page.Tasks() if is_new else self.page
+                    self.opens()
+                    said = self.press(ENTER)
+                    for part in ("Still open: Now it is about the other folder", "Your answer, not sent", "the blue one"):
+                        self.assertIn(part, said)
+                    self.assertEqual([task.number for task in self.page.for_you], [1])
+                    self.press("c", ENTER)
+                    self.assertEqual((self.given(FERN), self.page.told), ([], person_page.CHANGED))
+                    self.press(ENTER)
+                    self.assertEqual(self.given(FERN), [(WORDS, None, "the blue one")])
+
+    def test_a_draft_of_old_words_comes_once_and_only_from_the_last_answer(self):
+        self.read()
+        self.keeps()
+        self.opens()
+        self.press(ENTER, "c", "\x15", ESCAPE)
+        self.page.refresh()
+        self.assertNotIn("the blue one", self.text())
+        self.press("c")
+        self.assertEqual(self.page.told, person_page.CHANGED)
+        self.press("c", *"red", ENTER)
+        self.assertEqual(self.given(FERN), [(WORDS, None, "red")])
+        self.later()
+        self.ask("--list")
+        self.keeps("Which red?")
+        said = self.text()
+        self.assertIn("red", said[said.index("not sent"):])
+        self.assertNotIn("the blue one", said)
+        self.press("x", "x")
+        self.assertEqual(self.given(FERN), [(REMOVED, None, "")])
+        self.later()
+        self.ask("--list")
+        self.keeps("It is needed after all")
+        self.assertNotIn("not sent", self.text())
+        self.assertEqual((self.page.drafts, self.page.lost), ({}, []))
+
+    def test_old_words_that_nobody_changed_are_no_lost_text_when_the_session_closes_the_task(self):
+        self.read()
+        self.keeps()
+        self.page.refresh()
+        self.assertEqual(len(self.page.drafts), 1)
+        self.ask("--close", "1", "--note", "not needed")
+        self.page.refresh()
+        self.assertEqual((self.page.drafts, self.page.lost), ({}, []))
+
     def test_after_the_receipt_of_the_session_the_page_names_no_doubt(self):
         task = self.read()
         self.box = FERN
@@ -1059,6 +1135,21 @@ class OwnPrompt(Page):
         self.assertIn(own_delivery.CAME_BACK.format(answer="the blue one"), said)
         self.assertIn("the blue one", said)
         self.assertEqual((self.page.for_you, person_answer.of(self.key)), ((self.key,), None))
+
+    def test_words_that_the_session_got_stand_there_again_when_it_changed_the_question(self):
+        self.press("c", *"the blue one", ENTER)
+        self.later()
+        one = self.one()
+        person_give.begin_own(self.key, one.answer, one.mark, one.prompt)
+        person_give.own_step(self.key, one.answer, person_answer.OWN_GIVEN, person_answer.now())
+        self.brings.brought.clear()
+        self.page.refresh()
+        self.assertEqual(self.page.for_you, ())
+        self.box = PLUM
+        self.ask("--keep", str(self.key.number), "--note", "Which blue one?")
+        said = self.told()
+        for part in ("Still open: Which blue one?", "Your answer, not sent. [c] goes on", "the blue one"):
+            self.assertIn(part, said)
 
     def test_without_the_tabs_of_steer_it_the_answer_takes_the_old_way(self):
         self.brings.hosting = None

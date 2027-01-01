@@ -469,15 +469,20 @@ class Tasks:
 
     def _keep_drafts(self) -> None:
         for one in self.drafts.keys() - {_id(task) for task in self.asked}:
-            if (field := self._drop(one)) and field.text.strip():
+            if (field := self._drop(one)) and field.text.strip() and all(field.text != text for _, text in person_answer.earlier(*one)):
                 self.lost.append(field)
             if one == self.chosen:
                 self._show(LIST if self.open else self._stands, self.chosen, again=True)
 
     def _keep_words(self) -> None:
-        for task in self.asked if self.brings else ():
-            if _id(task) not in self.drafts and (text := self.brings.words.pop(_id(task), "")):
-                self.drafts[_id(task)], self._meant[_id(task)] = _draft(text, len(text)), _digest(task)
+        for task in self.asked:
+            if _id(task) in self.drafts:
+                continue
+            text, file = self.brings.words.pop(_id(task), "") if self.brings else "", task.file
+            if not text and task.again and (given := person_answer.earlier(*_id(task))):
+                file, text = given[-1]
+            if text:
+                self.drafts[_id(task)], self._meant[_id(task)] = _draft(text, len(text)), f"{task.key}/{file}"
 
     def _to_the_list(self) -> None:
         self.told, self.scroll = "", 0

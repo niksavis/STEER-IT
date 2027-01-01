@@ -84,6 +84,16 @@ def of(task: Task) -> Answer | None:
     return fits(task, person_box.read(person_box.root() / task.key / GIVEN / task.file))
 
 
+def earlier(key: str, number: int) -> list[tuple[str, str]]:
+    found = []
+    for place in (person_box.root() / key / GIVEN).glob(f"{number}-*.json"):
+        said = person_box.read(place)
+        how, text, at = (said.get(field) for field in ("how", "text", "at"))
+        if how in (CHOSEN, WORDS, DONE, REMOVED) and isinstance(text, str) and isinstance(at, int | float) and 0 <= at < LAST_TIME:
+            found.append((at, place.name, text if how == WORDS else ""))
+    return [(name, text) for _, name, text in sorted(found)]
+
+
 def fits(task: Task, found: dict) -> Answer | None:
     how, option, text, at = (found.get(name) for name in ("how", "option", "text", "at"))
     if how not in FITS[task.kind] or not isinstance(at, int | float) or not 0 <= at < LAST_TIME or not isinstance(text, str):
