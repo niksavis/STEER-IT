@@ -10,7 +10,7 @@ In one pull request, write the new number in `pyproject.toml` and in the `steer-
 
 ```sh
 set -euo pipefail
-version=0.0.34
+version=0.0.35
 commit=FULL_COMMIT_ID
 repo=niksavis/STEER-IT
 ```
