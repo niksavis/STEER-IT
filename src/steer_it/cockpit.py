@@ -444,7 +444,7 @@ class View:
                 self.helpers = not self.helpers
             else:
                 self.said = "No idle helper is hidden."
-        elif key == "u":
+        elif key == "z":
             self.usage = not self.usage
         elif key == "d":
             self.details = not self.lists

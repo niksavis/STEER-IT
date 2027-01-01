@@ -1,7 +1,6 @@
 import contextlib
 import math
 import os
-import shutil
 import subprocess
 import threading
 import time
@@ -10,7 +9,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
 
-from steer_it import claude, engine, host_tab, opening, own_prompt, person_answer, person_box, person_give, processes, seen, up_tab
+from steer_it import claude, engine, host_tab, input_rows, opening, own_prompt, person_answer, person_box, person_give, processes, seen, up_tab
 from steer_it.person_answer import OWN_GIVEN, OWN_SENDS, OWN_WORKS, Answer
 from steer_it.person_box import Task
 from steer_it.session import Kind, Session, SourceError, visible
@@ -32,7 +31,7 @@ IN_FRONT = "the tab of the session is in front of you"
 NOT_BY_ID = "the tab that shows this session was not opened for exactly this session. Close that tab, then STEER-IT opens its own"
 NOT_SEEN = "STEER-IT does not see the input line of the session in its tab. The tab still opens, or it shows the list of sessions, another session or a menu. Go to that tab and look"
 IN_A_LIST_TAB = "another tab with claude agents can show this session. Close that tab, then STEER-IT opens its own"
-NARROW = "its tab is too narrow to show the whole message. Make the window wider"
+NARROW = "its tab is too small to show the whole message. Make the window larger"
 ELSEWHERE = "another terminal shows this session too. Close it there"
 IN_A_LIST = "{why}, or an open list of claude agents shows it in another size"
 NO_TABS = "the tabs of STEER-IT do not answer now"
@@ -116,10 +115,16 @@ class Bringer:
     def can(self, session: Session | None) -> bool:
         return self.hosting is not None and self.me is not None and session is not None and session.tool == "claude" and session.kind is Kind.BACKGROUND and bool(session.id and session.pid)
 
+    def _has_room(self, prompt: str) -> bool:
+        try:
+            return self.hosting is not None and input_rows.fits(prompt, *self.hosting.whole())
+        except (engine.EngineError, ValueError):
+            return False
+
     def give(self, task: Task, how: str, option: int | None, text: str, session: Session) -> bool:
         mark = own_prompt.new_mark()
         prompt = own_prompt.of(task, person_give.fitting(task, how, option, text), mark)
-        if not prompt or not own_prompt.fits(prompt, shutil.get_terminal_size().columns):
+        if not prompt or not self._has_room(prompt):
             return False
         answer = person_give.give(task, how, option, text, self.me)
         self.returned.pop((task.key, task.number), None)
@@ -338,7 +343,7 @@ class Bringer:
         if why := host_tab.quiet(tab, name):
             return (IN_A_LIST if _has_list(windows) else "{why}").format(why=_first(why))
         text = self.hosting.drawn(tab.pane)[0]
-        if not own_prompt.fits(one.prompt, _columns(text, name)) or _name_in(text, name).endswith("…"):
+        if not input_rows.fits(one.prompt, *self.hosting.measured(tab.pane)) or _name_in(text, name).endswith("…"):
             return NARROW
         if _name_in(text, name) != name:
             return NOT_SEEN
@@ -489,11 +494,6 @@ def _name_in(text: str, name: str) -> str:
 def _another(text: str, name: str) -> str:
     drawn = host_tab._shown(text, name)
     return visible(drawn) if drawn and drawn != name else ""
-
-
-def _columns(text: str, name: str) -> int:
-    plain, *_ = host_tab._frame(text, name)
-    return len(plain[-1])
 
 
 def _is_elsewhere(windows: list[list[str]], name: str, one: Bringing) -> bool:

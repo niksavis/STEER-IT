@@ -54,7 +54,7 @@ Changing the tool clears both choices. Changing the model resets effort. A tool 
 
 ## Cockpit keys
 
-The table is for the newest state of the repository. The keys with `Alt` and a letter, `Home`, `End`, `PgUp` or `PgDn` are not in version 0.0.29 or older. Version 0.0.3 has no `F6`: there, `w` selects the first session that needs you, and `1` to `9` also switch tabs.
+The table is for the newest state of the repository. The keys with `Alt` and a letter, `Home`, `End`, `PgUp` or `PgDn` are not in version 0.0.29 or older. The key `z` for the usage is not in version 0.0.30 or older: there, it is `u`. Version 0.0.3 has no `F6`: there, `w` selects the first session that needs you, and `1` to `9` also switch tabs.
 
 | Key | What it does |
 | --- | --- |
@@ -77,7 +77,7 @@ The table is for the newest state of the repository. The keys with `Alt` and a l
 | `w` | The same as `F6` in the list |
 | `d` | Details of each session, and back. `Esc` also goes back |
 | `t` | Open or close the timeline in words: the last changes of all sessions. `Esc` also closes it. In version 0.0.3, `t` gives the mouse back to the terminal |
-| `u` | Hide or show the usage of each tool |
+| `z` | Hide or show the usage of each tool |
 | `e` | Show or hide sessions that ended. `Esc` also hides them |
 | `s` | Start a session: Claude Code, Codex or Copilot. Or open a [terminal tab](#open-a-terminal-tab) |
 | `x` or `Del` | Ask to stop the selected session. Wait for the prompt, then press `y` to confirm or `n` to cancel. For a hosted Codex session, this closes its tab and keeps the conversation unarchived. |

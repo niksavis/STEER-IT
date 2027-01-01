@@ -30,9 +30,16 @@ class Room:
         self.before_type = self.after_type = lambda: None
         self.shift, self.height, self.key = 0, 99, "claude:abcd1234"
         self.since, self.unlocked = time.time() - 60, 0
+        self.size = self.window = None
 
     def about(self, *_):
         return {"sessionId": NAME, "kind": "bg", "name": NAME, "jobId": "abcd1234", "status": self.status, "statusUpdatedAt": self.since * 1000} if self.status else {}
+
+    def whole(self):
+        return self.window or (WIDE, 50)
+
+    def measured(self, _pane):
+        return self.size or (WIDE, 50)
 
     def becomes(self, status):
         self.status, self.since = status, time.time()
@@ -569,16 +576,26 @@ class StaysSafe(Bringing):
 
     def test_a_text_that_does_not_fit_in_the_window_takes_the_old_way(self):
         task = self.asks()
-        with mock.patch.dict(os.environ, {"COLUMNS": "40"}):
-            self.assertFalse(self.bringer.give(task, CHOSEN, 1, "", self.session))
-        self.assertIsNone(person_answer.of(task))
+        for self.room.window in ((40, 24), (80, 13)):
+            with self.subTest(self.room.window):
+                self.assertFalse(self.bringer.give(task, CHOSEN, 1, "", self.session))
+            self.assertIsNone(person_answer.of(task))
 
-    def test_a_tab_that_is_too_narrow_for_the_text_gets_nothing(self):
-        with mock.patch.object(own_delivery, "_columns", return_value=40):
-            task = self.asks()
-            self.answers(task)
-            self.stays_out(task, own_delivery.NARROW)
-        self.is_sent(task)
+    def test_the_low_strip_of_the_cockpit_below_a_tab_does_not_count_as_the_window(self):
+        with mock.patch.dict(os.environ, {"COLUMNS": "40", "LINES": "4"}):
+            self.answers(self.asks())
+
+    def test_a_tab_that_is_too_small_for_the_text_gets_nothing(self):
+        for small in ((40, 22), (WIDE, 11)):
+            with self.subTest(small):
+                self.room.__init__()
+                self.room.size = small
+                task = self.asks()
+                self.answers(task)
+                self.stays_out(task, own_delivery.NARROW)
+                self.room.size = None
+                self.is_sent(task)
+                self.bringer.forget(task)
 
     def test_another_terminal_that_opens_during_the_pause_holds_a_whole_text_back(self):
         room = self.room
@@ -623,7 +640,7 @@ class StaysSafe(Bringing):
         self.assertEqual(self.room.entered[0].split()[-1], self.room.pieces[0])
 
     def test_no_sign_of_a_hostile_task_is_a_key_and_the_words_stay_apart(self):
-        self.enterContext(mock.patch.dict(os.environ, {"COLUMNS": "160"}))
+        self.enterContext(mock.patch.dict(os.environ, {"COLUMNS": "160", "LINES": "50"}))
         self.enterContext(mock.patch(f"{__name__}.WIDE", 160))
         with mock.patch.object(person_box.seen, "clean", lambda text, _: text), mock.patch.object(person_box, "is_plain", lambda _: True):
             task = self.asks(HOSTILE)

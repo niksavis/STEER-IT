@@ -2703,9 +2703,9 @@ esac""",
         self.addCleanup(server.shutdown)
         self.fake_claude(json.dumps([session(self.stand_in.pid, "fig", status="busy", sessionId="plum")]))
         _, reader, _, _ = self.watch(columns=120)
-        self.assertNotIn("NOTHING WAITING", self.screen_until(reader, "1 not checked", "fig"))
+        self.assertNotIn("nothing waits", self.screen_until(reader, "1 not checked", "fig"))
         (place / "socket").unlink()
-        while "not checked" in self.screen_until(reader, "1 session"):
+        while "not checked" in self.screen_until(reader, "● 1 work"):
             continue
 
     def held_call(self, book, command, session_id="plum"):
@@ -2748,7 +2748,7 @@ esac""",
                 over.set()
                 thread.join(5)
                 self.assertEqual(decided, ["deny"])
-                closed = self.screen_until(reader, "STEER-IT!   front page   NOTHING WAITING   1 session   ● 1 work ")
+                closed = self.screen_until(reader, "STEER-IT!   nothing waits for you   ● 1 work ")
                 self.assertNotIn("nobody", closed.lower())
                 self.assertIsNotNone(self.prompts_listed()[-1]["closed_at"])
 
@@ -3284,8 +3284,8 @@ esac""",
         rollout = self.codex_session("lime", {"type": "task_complete", "last_agent_message": "Pruned."})
         fcntl.flock(rollout, fcntl.LOCK_EX)
         _, reader, _, _ = self.watch(columns=120, TMUX="1")
-        shown = self.screen_until(reader, "2 sessions", "1 idle", "fig")
-        self.assertNotIn("nobody", shown.lower())
+        shown = self.screen_until(reader, "1 not checked", "1 idle", "fig")
+        self.assertNotRegex(shown.lower(), "nobody|nothing waits")
         self.assertNotIn("north or south", shown)
 
     def test_watch_keeps_the_waiting_sessions_in_a_small_pane(self):
@@ -3297,7 +3297,7 @@ esac""",
         ]
         large = drawn(sessions, [], now, 80, 24)
         self.assertRegex("\n".join(large[:4]), r"2 waiting.*\n.*garden +9m +permission prompt.*\n.*orchard +2m +Bash: npm publish --dry-run")
-        self.assertRegex("\n".join(large), r"32 sessions +○ 30 idle ")
+        self.assertRegex("\n".join(large), r"2 waiting .*○ 30 idle ")
         self.assertEqual(sum(line.count("○ tree-") for line in large), 30)
         small = drawn(sessions, [], now, 44, 5)
         self.assertEqual([line.split()[0] for line in small], ["!", "▶█", "█", "↓", "[l]"])

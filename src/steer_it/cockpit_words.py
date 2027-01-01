@@ -6,7 +6,7 @@ ONLY_LEAD, NOBODY, TWO, HIDDEN, NO_WAIT, NO_LEAD, HELD, LOG = "only-lead", "nobo
 ROOM, AWAY, EMPTY, NO_ENDED, NO_HELPER, NO_IDLE = "room", "away", "empty", "no-ended", "no-helper", "no-idle"
 NO_LIST, NO_TABS, NO_TMUX, CRASHED, NOT_OPEN, OTHER_FOLDERS = "no-list", "no-tabs", "no-tmux", "crashed", "not-open", "other-folders"
 NO_SESSION, NO_TAB, TWO_TABS, OTHER_TAB, OPENS, IN_FRONT, NOT_FREE = "no-session", "no-tab", "two-tabs", "other-tab", "opens", "in-front", "not-free"
-BUSY, TYPED, TEXT = "busy-session", "typed", "text"
+BUSY, TYPED, TEXT, LONG = "busy-session", "typed", "text", "long"
 SEEN, OF_A_PERSON, HAS_TABS, STILL_RUNS = "seen", "of-a-person", "has-tabs", "still-runs"
 NO_PAGE, NO_WORKSPACE = "no-page", "no-workspace"
 NO_TABS_HERE, STARTS, LOOKS, OLD_AGAIN, ANSWER_WAITS = "no-tabs-here", "starts", "looks", "old-again", "answer-waits"
@@ -60,6 +60,7 @@ WORDS = {
     BUSY: "the session does not rest. It takes a text when it is idle",
     TYPED: "not known: the text was typed, and STEER-IT did not see that the session took it. Look at the tab before you try again: steer cockpit read NAME",
     TEXT: "the text must be one line of 1 to 2000 characters and must not start with / ! # @ or &",
+    LONG: "the text is too long for this tab: it may not stand whole in the input line, and then STEER-IT could not check it before the Enter. Nothing was typed. Send it with steer mail send NAME TEXT, or write it into a file and name the file here",
     SEEN: "busy: a terminal shows the cockpit",
     OF_A_PERSON: "a person opened this cockpit, so only a person closes it",
     HAS_TABS: "the cockpit still has open tabs. Close them first",

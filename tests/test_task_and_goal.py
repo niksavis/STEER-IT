@@ -243,26 +243,19 @@ class TaskAndGoal(unittest.TestCase):
         for row in working:
             self.assertIn(str(row.told["task"]), on_card(stage, row.number))
 
-    def test_the_first_screen_shows_the_whole_task_and_goal_of_the_chosen_session(self):
+    def test_the_lines_under_the_cards_say_no_task_and_no_goal_and_the_details_say_both_whole(self):
         for columns, rows in SIZES:
             for count, projects, waiting in CROWDS:
                 stage = told(test_areas.staged(count, projects, columns, rows, waiting))
-                places = set()
                 for row in stage.view.rows:
                     with self.subTest(size=(columns, rows), sessions=count, projects=projects, waiting=waiting, chosen=row.number):
                         stage.view.choose(row.number)
+                        stage.view.details = False
+                        self.assertFalse([line for line in drawn(stage) if re.match(r" ▌.* (Task|Goal)  ", line)])
+                        stage.view.details = True
                         lines = drawn(stage)
                         self.assertEqual(told_beside(lines, "Task"), row.told["task"])
                         self.assertEqual(told_beside(lines, "Goal"), stage.view.goals[row.project])
-                        places.add(max(place for place, line in enumerate(lines) if re.match(r" ▌.* Task  ", line)))
-                self.assertEqual(len(places), 1)
-
-    def test_a_new_wait_does_not_move_the_task_and_the_goal(self):
-        for columns, rows in SIZES:
-            with self.subTest(size=(columns, rows)):
-                found = [[place for place, line in enumerate(drawn(told(test_areas.staged(9, 3, columns, rows, waiting)))) if re.match(r" ▌.* (Task|Goal)  ", line)] for waiting in (0, 1)]
-                self.assertEqual(len(found[0]), 2)
-                self.assertEqual(*found)
 
     def test_the_details_show_the_whole_task_and_goal_of_the_chosen_session(self):
         for columns, rows in ((120, 40), *SIZES):
@@ -337,10 +330,9 @@ class TaskAndGoal(unittest.TestCase):
         for columns, rows in SIZES:
             for count, projects in ((9, 6), (9, 3), (3, 3)):
                 with self.subTest(size=(columns, rows), sessions=count, projects=projects):
-                    stage = told(test_areas.staged(count, projects, columns, rows), goal=" ".join([GOAL] * 20))
+                    stage = told(test_areas.staged(count, projects, columns, rows), goal=" ".join([GOAL] * 60))
                     for project, goal in in_frames(stage).items():
                         self.assertRegex(goal, "^The baker knows .*…$", project)
-                    self.assertRegex(told_beside(drawn(stage), "Goal"), "^The baker knows .*…$")
                     stage.view.details = True
                     self.assertRegex(told_beside(drawn(stage), "Goal"), "^The baker knows .*…$")
 

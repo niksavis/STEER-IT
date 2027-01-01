@@ -1,12 +1,12 @@
 from steer_it import away, front_task, letters, team
 from steer_it.cells import width_of
 from steer_it.cockpit import ASKED, Row, View, answer_not_read, middle
-from steer_it.frames import HOT, SOFT, WHITE
+from steer_it.frames import HOT, SOFT, WHITE, strong
 from steer_it.guess import ASKS_YOU
 from steer_it.needs import visible
 from steer_it.session import Group
 
-NOTHING = "NOTHING WAITING"
+NOTHING, NOTHING_SHORT = "nothing waits for you", "nothing waits"
 OWN = "STEER-IT"
 LEAST_NAME = 6
 
@@ -27,8 +27,21 @@ def words(view: View, room: int | None = None) -> str:
     return _shorter(view, room) or next((said for said in ways if width_of(said) <= room), ways[-1])
 
 
+def leads(view: View, room: int) -> list[str]:
+    said = words(view, room)
+    if calm(view):
+        return [said, NOTHING_SHORT] if said else []
+    if view.unseen() and not view.failed:
+        names = [visible(team.called(row)) for row in view.unchecked()]
+        for count in range(len(names), 0, -1):
+            named = f"{said}: {', '.join(names[:count])}{f', +{len(names) - count} more' if count < len(names) else ''}"
+            if width_of(named) <= room // 2:
+                return [named, said]
+    return [said]
+
+
 def large(view: View, room: int, most: int = 1, beside: int = 0) -> tuple[str, int, bool]:
-    ways = _ways(view)
+    ways = [] if calm(view) else _ways(view)
     named = bool(one(view))
     for place, said in enumerate(ways):
         for size in range(most, 0, -1):
@@ -45,6 +58,10 @@ def tone(view: View) -> str:
     return WHITE if view.unseen() else SOFT
 
 
+def look(view: View) -> str:
+    return SOFT if calm(view) else strong(tone(view))
+
+
 def calm(view: View) -> bool:
     return not (known(view) or view.for_you or view.unseen())
 
@@ -58,6 +75,13 @@ def why(view: View) -> str:
     for row in view.unchecked():
         (unread if answer_not_read(row) and not view.unheard else silent).append(visible(team.called(row)))
     return (there + " ".join(f"{said}: {', '.join(names)}." for said, names in (("No signal", silent), ("Answer not read", unread)) if names)).strip()
+
+
+def says_all(view: View, line: str) -> bool:
+    rows = view.unchecked()
+    if view.failed or view.for_you or view.waits_elsewhere or any(answer_not_read(row) and not view.unheard for row in rows):
+        return False
+    return all(visible(team.called(row)) in line for row in rows)
 
 
 def known(view: View) -> int:
@@ -80,7 +104,7 @@ def _unread(view: View) -> list[str]:
 def _ways(view: View) -> list[str]:
     here = len(waiting(view)) + bool(view.asks)
     if calm(view):
-        return [NOTHING] if any(row.session.group is not Group.STOPPED for row in view.rows) else []
+        return [NOTHING, NOTHING_SHORT] if any(row.session.group is not Group.STOPPED for row in view.rows) else []
     single = one(view)
     there = [view.in_another()] if view.waits_elsewhere else []
     first = [" ".join(single)] if single else [f"{here} waiting"] if here else []

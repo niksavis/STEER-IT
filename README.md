@@ -31,7 +31,7 @@ sudo pacman -S bubblewrap tmux       # Arch
 ```
 
 ```sh
-uv tool install --compile-bytecode https://github.com/niksavis/STEER-IT/releases/download/v0.0.29/steer_it-0.0.29-py3-none-any.whl
+uv tool install --compile-bytecode https://github.com/niksavis/STEER-IT/releases/download/v0.0.31/steer_it-0.0.31-py3-none-any.whl
 ```
 
 If your terminal then does not find `steer`, run `uv tool update-shell` and open a new terminal.

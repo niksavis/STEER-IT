@@ -55,7 +55,7 @@ class QuestionOfSteerIt(unittest.TestCase):
         "more": (consent.QUESTION_MORE, ("[a] yes", "[n] no, only what it reads now")),
         "later": ("STEER-IT has a question for you.  [Esc] close this first", ("[Esc] close this first",)),
     }
-    CALM = re.compile("nothing waiting|nobody", re.IGNORECASE)
+    CALM = re.compile("nothing wait(?:s|ing)|nobody", re.IGNORECASE)
 
     def screen(self, count: int, waiting: int, columns: int, rows: int, asks: str, **state: bool) -> list[str]:
         view = crowds.view_of(crowds.crowd(count, waiting)) if count else View()
@@ -85,8 +85,8 @@ class QuestionOfSteerIt(unittest.TestCase):
     def test_without_a_question_of_steer_it_the_counts_are_back(self):
         for columns, rows in ((80, 24), (120, 40), (168, 59)):
             lines = self.screen(7, 0, columns, rows, "")
-            self.assertRegex(lines[0], r"^ +(?:STEER-IT! +)?front page +1 not checked +(?:7 sessions|● 3 work)")
-            self.assertNotRegex("\n".join(lines), "(?i)nothing waiting")
+            self.assertRegex(lines[0], r"^ +(?:STEER-IT! +)?1 not checked(?:: \S+)? +● 3 work")
+            self.assertNotRegex("\n".join(lines), "(?i)nothing wait(?:s|ing)")
             self.assertRegex(self.screen(7, 0, columns, rows, "", failed=True)[0], "sessions not checked")
 
 
@@ -154,46 +154,47 @@ class Attention(unittest.TestCase):
                                 self.assertRegex(first, r"\S asks(?: you)?, |(?<!\d)1 waiting, ")
                             if view.unchecked():
                                 self.assertIn(f"{len(view.unchecked())} not checked", first)
-                            if view.rows and "ESTION" not in first:
-                                self.assertRegex(first, rf"(?<!\d){len(view.rows)} sessions?\b|…")
+                            counts = re.findall(r"[●○·] (\d+) (?:work|idle|no signal)", first)
+                            if view.rows and "…" not in first:
+                                self.assertTrue(counts, first)
 
-    def test_a_wait_in_another_steer_it_stands_before_the_page(self):
+    def test_a_wait_in_another_steer_it_stands_before_the_counts(self):
         stage = staged(4, 0, 80, 24)
         view = stage.view
         view.asks, view.elsewhere, view.waits_elsewhere = consent.QUESTION, 2, 2
-        self.assertRegex(crowds.texts(crowds.drawn(view, 80, 24))[0], "STEER-IT asks, 2 waiting in another STEER-IT .* front page ")
+        self.assertRegex(crowds.texts(crowds.drawn(view, 80, 24))[0], "STEER-IT asks, 2 waiting in another STEER-IT .*(?:● \\d+ work|…)")
 
     def test_a_count_that_has_no_room_leaves_a_sign(self):
         first = drawn(staged(12, 3, 72, 24))[0][0]
-        self.assertRegex(first, r"front page .*…   \d\d:\d\d")
+        self.assertRegex(first, r"● \d work.*   (?:· \d no signal|…)   \d\d:\d\d")
 
     def test_a_calm_screen_has_no_frame_and_a_question_has_its_own_line(self):
         made = crowds.crowd(6, 0)
         made[-1] = (replace(made[-1][0], group=Group.IDLE, name="tide", text="Shall I go on with the pages?"), {})
         stage = Stage(crowds.view_of(made), crowds.feed_of(View()), crowds.NOW, 120, 40)
         first, asked = drawn(stage)[0]
-        self.assertRegex(first, r"^ front page   (?:NOTHING WAITING|\d not checked)   6 sessions   ● \d work   .* +\d\d:\d\d $")
+        self.assertRegex(first, r"^ (?:nothing waits for you|\d not checked(?:: [^●]+)?)   ● \d work   .* +\d\d:\d\d $")
         self.assertRegex(asked, r"^ \? 6  tide may ask  \d+m  Shall I go on with the pages\? +$")
         stage = staged(6, 0, 120, 40)
-        self.assertRegex(*drawn(stage)[0], r"^ front page   (?:NOTHING WAITING|\d not checked)   6 sessions   ● \d work   .* +\d\d:\d\d $")
+        self.assertRegex(*drawn(stage)[0], r"^ (?:nothing waits for you|\d not checked(?:: [^●]+)?)   ● \d work   .* +\d\d:\d\d $")
         stage.view.failed = True
         self.assertIn("sessions not checked", drawn(stage)[0][0])
         self.assertIn("No session runs now. [s] starts one.", drawn(staged(0, 0, 120, 40))[0][0])
 
-    def test_a_window_without_a_session_cuts_no_word_beside_the_name_of_the_page(self):
+    def test_a_window_without_a_session_cuts_no_word(self):
         for columns in (80, 100, 120):
             for elsewhere in (0, 1, 9, 12):
                 stage = staged(0, 0, columns, 24)
                 stage.view.elsewhere = elsewhere
                 first = drawn(stage)[0][0]
                 with self.subTest(columns=columns, elsewhere=elsewhere):
-                    self.assertRegex(first, rf"front page   No session runs {f'here, {elsewhere} in another STEER-IT' if elsewhere else 'now'}\.")
+                    self.assertRegex(first, rf"^ +No session runs {f'here, {elsewhere} in another STEER-IT' if elsewhere else 'now'}\.")
                     self.assertNotIn("…", first)
 
     def test_one_waiting_session_stands_large_with_its_question_and_keys(self):
         lines, _ = drawn(staged(9, 1, 168, 59, chosen=4))
         self.assertIn("┏━ 1 waiting, 1 not checked ━", lines[0])
-        self.assertRegex(lines[0], r"━ front page   9 sessions   ● 4 work   ○ 3 idle   · 1 no signal   \d\d:\d\d ━┓$")
+        self.assertRegex(lines[0], r"━ ● 4 work   ○ 3 idle   · 1 no signal   \d\d:\d\d ━┓$")
         self.assertIn("3  fix-login   asks you 1 minute   claude in shop", lines[1])
         self.assertIn("Run the database migration now?", lines[2])
         self.assertIn("[3] choose   [Enter] open 3 to answer", lines[3])

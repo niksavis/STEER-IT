@@ -58,10 +58,11 @@ class UnseenTab(test_cockpit_tab.TabOfASession):
         return mock.patch.object(engine.TmuxEngine, name, moved)
 
     def after_the_text(self, *places):
-        def typed(hosting, pane, text):
-            REAL["type_text"](hosting, pane, text)
+        def typed(hosting, *words):
+            done = REAL["type_text"](hosting, *words)
             for place in places:
                 self.goes(place)
+            return done
 
         return mock.patch.object(engine.TmuxEngine, "type_text", typed)
 
@@ -74,6 +75,16 @@ class UnseenTab(test_cockpit_tab.TabOfASession):
                 self.away()
                 self.hosting.tmux("send-keys", "-t", self.pane, "C-u")
                 wait_until(lambda: "pear" not in self.text(self.handle), "the empty input")
+
+    def test_no_text_goes_into_a_tab_that_the_person_opens_in_the_step_before_it(self):
+        for places in (("own",), ("docked",), ("own", "away")):
+            with self.subTest(places), self.before("type_text", lambda places=places: [self.goes(place) for place in places]):
+                answer = self.told(cockpit_tab.send, NAME, "pear")
+                self.assertEqual((answer["code"], self.taken()), (cockpit_words.NOT_FREE, ""))
+                self.assertIn(cockpit_tab.CAME, answer["reason"])
+                self.assertNotIn("pear", self.text(self.handle))
+                self.assertEqual(self.hosting.tmux("list-buffers").stdout, "")
+            self.away()
 
     def test_no_enter_goes_into_a_tab_that_the_person_opened_and_left_after_the_text(self):
         with self.after_the_text("docked", "away"):
@@ -126,7 +137,7 @@ class UnseenTab(test_cockpit_tab.TabOfASession):
         with mock.patch.object(engine.TmuxEngine, "_with_holder", slow):
             self.goes("docked")
         self.away()
-        self.assertEqual((self.hosting.press_enter(self.pane, opened[0]), self.hosting.close_unseen(self.handle, self.pane, opened[0]), self.taken()), (False, False, ""))
+        self.assertEqual((self.hosting.press_enter(self.pane, opened[0], *self.hosting.drawn(self.pane)[1:]), self.hosting.close_unseen(self.handle, self.pane, opened[0]), self.taken()), (False, False, ""))
 
     def presses(self, keys, seen):
         os.write(self.person, keys)
@@ -136,11 +147,12 @@ class UnseenTab(test_cockpit_tab.TabOfASession):
         self.hosting.tmux("set", "-g", "mouse", "on")
         click = b"\x1b[<0;14;24M\x1b[<0;14;24m"
         for keys in (b"\x1b[21~", b"\x1b[20~", click):
-            def typed(hosting, pane, text, keys=keys):
-                REAL["type_text"](hosting, pane, text)
+            def typed(hosting, *words, keys=keys):
+                done = REAL["type_text"](hosting, *words)
                 self.presses(keys, "1")
                 self.presses(b"plum", "1")
                 self.presses(b"\x1b[24~", "0")
+                return done
 
             with self.subTest(keys), mock.patch.object(engine.TmuxEngine, "type_text", typed):
                 answer = self.told(cockpit_tab.send, NAME, "pear")
@@ -153,19 +165,21 @@ class UnseenTab(test_cockpit_tab.TabOfASession):
     def test_the_text_goes_in_when_the_person_opens_another_tab_after_it(self):
         other = self.hosting.tmux("new-window", "-d", "-P", "-F", "#{window_id}", "-t", "=steer-it:", "cat").stdout.strip()
 
-        def typed(hosting, pane, text):
-            REAL["type_text"](hosting, pane, text)
+        def typed(hosting, *words):
+            done = REAL["type_text"](hosting, *words)
             self.hosting.tmux("select-window", "-t", other)
             self.hosting.show_cockpit()
+            return done
 
         with mock.patch.object(engine.TmuxEngine, "type_text", typed):
             self.assertIsNone(self.told(cockpit_tab.send, NAME, "pear")["code"])
 
     def test_no_enter_goes_into_a_tab_that_a_new_terminal_showed_after_the_text(self):
-        def typed(hosting, pane, text):
-            REAL["type_text"](hosting, pane, text)
+        def typed(hosting, *words):
+            done = REAL["type_text"](hosting, *words)
             self.joins()
             self.leaves()
+            return done
 
         self.leaves()
         self.hosting.tmux("select-window", "-t", self.handle)
@@ -208,7 +222,7 @@ class UnseenTab(test_cockpit_tab.TabOfASession):
             def step(hosting, *words):
                 said = REAL["tmux"](hosting, *words)
                 if hosting is self.hosting:
-                    steps.append((REAL["press_enter"](pressing, self.pane, opened), REAL["close_unseen"](pressing, self.handle, self.pane, opened)))
+                    steps.append((REAL["press_enter"](pressing, self.pane, opened, *pressing.drawn(self.pane)[1:]), REAL["close_unseen"](pressing, self.handle, self.pane, opened)))
                 return said
 
             with self.subTest(end), mock.patch.object(engine.TmuxEngine, "tmux", step):
@@ -220,10 +234,9 @@ class UnseenTab(test_cockpit_tab.TabOfASession):
     def test_nothing_happens_when_tmux_does_not_say_who_sees_the_tab(self):
         with mock.patch.object(engine, "VIEWERS", "#{no_such_name}"):
             answer = self.told(cockpit_tab.send, NAME, "pear")
-            self.assertEqual((answer["code"], self.taken()), (cockpit_words.TYPED, ""))
+            self.assertEqual((answer["code"], self.taken()), (cockpit_words.NOT_FREE, ""))
             self.assertIn("tmux does not say", answer["reason"])
-            self.hosting.tmux("send-keys", "-t", self.pane, "C-u")
-            wait_until(lambda: "pear" not in self.text(self.handle), "the empty input")
+            self.assertNotIn("pear", self.text(self.handle))
             self.refused(cockpit_words.NO_TABS, cockpit_tab.close, NAME)
 
     def test_each_read_during_a_move_gives_the_process_of_the_session(self):

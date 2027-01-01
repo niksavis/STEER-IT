@@ -833,7 +833,7 @@ class OwnPrompt(Page):
         super().setUp()
         self.enterContext(mock.patch.object(own_delivery.Bringer, "_works", lambda _: None))
         self.view = view_of(Session(Group.WORKING, "claude", "plum", "/tmp", "reads the plan", self.wall - 60, id="plum-1", pid=os.getpid(), kind=Kind.BACKGROUND))
-        self.brings = self.page.brings = own_delivery.Bringer(mock.Mock(), lambda: None)
+        self.brings = self.page.brings = own_delivery.Bringer(mock.Mock(**{"whole.return_value": (188, 58)}), lambda: None)
         self.key = self.add(PLUM, RELEASE)
         self.opens()
 

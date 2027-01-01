@@ -433,6 +433,23 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.press("y")
         self.sees("steer exited 0", without=("Stop atlas?", "to stop atlas."))
 
+    def test_a_number_key_that_comes_after_its_question_went_leaves_a_stop_question_open(self):
+        self.enterContext(mock.patch.object(watch, "SEEN_FOR", 3.0))
+        self.questions(rows=56)
+        for key in (*map(engine.alt, range(5)), *(f"\x1b{number}" for number in range(5))):
+            with self.subTest(key=key):
+                self.press("x")
+                self.sees("Stop atlas?")
+                self.reads_late(key)
+                self.reads_late("y")
+                self.sees("Press y again to stop atlas.")
+                self.press("n")
+                self.sees(LIST, "the stop question was cancelled; nothing changed", without=("Stop atlas?", "to stop atlas."))
+
+    def reads_late(self, keys):
+        cockpit = self.hosting.tmux("show-options", "-gqv", "@cockpit").stdout.strip()
+        self.assertEqual(self.hosting.tmux("send-keys", "-t", f"{cockpit}.0", "-H", *keys.encode().hex(" ").split()).returncode, 0)
+
     def test_a_yes_counts_only_after_the_cockpit_was_on_the_screen_again(self):
         self.enterContext(mock.patch.object(watch, "SEEN_FOR", 3.0))
         self.questions(rows=56)

@@ -68,7 +68,7 @@ ACTIONS = (
     Action("ask-stop", "sessions", ("x", "Del"), "ask if the selected session must stop; for a session that did not start, close its tab", "steer stop NAME"),
     Action("goals-open", "sessions", ("b",), "open the page of goals and tasks", "steer cockpit show goals"),
     Action("tasks-open", "sessions", ("f", "F8"), "answer the questions and tasks that sessions have for you: open the one that the front page shows, else their list", PERSON, why=ANSWERS),
-    Action("usage", "sessions", ("u",), "show or hide the usage of each tool", "steer cockpit set usage STATE", part=("steer pace",)),
+    Action("usage", "sessions", ("z",), "show or hide the usage of each tool", "steer cockpit set usage STATE", part=("steer pace",)),
     Action("details", "sessions", ("d",), "show or hide the details of each session; when the ended sessions show, hide them", "steer cockpit set details STATE", part=("steer status",)),
     Action("changes", "sessions", ("t",), "show or hide the last changes in words", "steer cockpit set changes STATE"),
     Action("ended", "sessions", ("e",), "show or hide the sessions that ended", "steer cockpit set ended STATE"),

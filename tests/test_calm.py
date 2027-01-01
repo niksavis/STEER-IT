@@ -103,13 +103,15 @@ class Calm(unittest.TestCase):
         stage = Stage(view, Feed(NOW), NOW, 160, 48)
         front, panel = picture(stage), frames.Canvas(160, 48)
         board.draw(panel, 46, stage)
-        self.assertEqual((front.inks[1, 1][1], panel.inks[1, 0][1]), (spotlight.SOFT, frames.FRAME))
+        for canvas in (front, panel):
+            at = "".join(glyph or " " for glyph in canvas.glyphs[0]).index(words)
+            self.assertEqual({style.removeprefix("1;") for style in canvas.styles[0][at : at + len(words)]}, {spotlight.SOFT if words == NOTHING else frames.WHITE.removeprefix("1;")})
         self.assertFalse(GREENS & set(solid(front, head_of(front))))
         top = {style.removeprefix("1;") for line in panel.styles[1 : board.PANEL + 1] for style in line}
         self.assertFalse(GREENS & top)
 
     def test_an_idle_list_shows_the_counts_and_that_nothing_waits(self):
-        self.quiet(viewed([rests("plum"), rests("fig"), rests("lime")]), "3 sessions", "3 idle")
+        self.quiet(viewed([rests("plum"), rests("fig"), rests("lime")]), "3 idle")
         self.quiet(viewed([session("plum"), rests(), session("run", kind=Kind.RUN), session("lime", pid=12)], elsewhere=(12,)), "1 in another STEER-IT", "1 work", "1 idle")
 
     def test_an_idle_session_whose_last_answer_is_not_read_or_not_classed_is_not_checked(self):
@@ -141,7 +143,7 @@ class Calm(unittest.TestCase):
         ):
             with self.subTest(case=case):
                 self.assertEqual((one.group, cockpit.asked(viewed([one]).rows[0])), (Group.IDLE, ""))
-                self.quiet(viewed([one]), "1 session", "1 idle")
+                self.quiet(viewed([one]), "1 idle")
 
     def test_an_idle_helper_without_an_answer_is_not_counted(self):
         view = viewed([session("plum"), rests(tool="codex", kind=Kind.STARTED, text="")])
@@ -252,24 +254,24 @@ class Counts(unittest.TestCase):
 
     def test_the_words_push_no_count_out_of_the_first_row(self):
         mixes = {
-            ("work",): ("1 session", "1 work"),
-            ("work", "idle"): ("2 sessions", "1 work", "1 idle"),
-            ("silent", "silent"): ("2 sessions", "2 no signal"),
-            ("work", "silent"): ("2 sessions", "1 work", "1 no signal"),
+            ("work",): ("1 work",),
+            ("work", "idle"): ("1 work", "1 idle"),
+            ("silent", "silent"): ("2 no signal",),
+            ("work", "silent"): ("1 work", "1 no signal"),
         }
         for (names, wanted), state, (columns, rows) in product(mixes.items(), ("unheard", "failed"), SIZES):
             said = UNREAD if state == "failed" else f"{len(names)} not checked"
             first = view_first(self.of(names, state), columns, rows)
             with self.subTest(names=names, state=state, size=(columns, rows)):
                 self.assertIn(said, first)
-                for count in wanted[columns == 80 :]:
+                for count in wanted:
                     self.assertIn(count, first)
 
     def test_a_large_window_counts_the_ended_sessions_beside_the_words(self):
         for state, (columns, rows) in product(("unheard", "failed"), ((150, 46), (160, 48))):
             first = view_first(self.of(("work", "idle", "silent", "ended", "ended"), state), columns, rows)
             with self.subTest(state=state, size=(columns, rows)):
-                for count in ("3 not checked" if state == "unheard" else UNREAD, "3 sessions", "1 work", "1 idle", "1 no signal", "2 ended"):
+                for count in ("3 not checked" if state == "unheard" else UNREAD, "1 work", "1 idle", "1 no signal", "2 ended"):
                     self.assertIn(count, first)
 
     def test_a_session_of_another_steer_it_is_counted_beside_ended_ones(self):
@@ -310,7 +312,7 @@ class Counts(unittest.TestCase):
         for columns, rows in ((120, 40), (150, 46), (160, 48)):
             first = view_first(self.of(("work", "ended"), "asked"), columns, rows)
             with self.subTest(size=(columns, rows)):
-                for count in ("1 waiting in another STEER-IT", "2 sessions", "1 work", *(["1 ended"] if columns >= 150 else [])):
+                for count in ("1 waiting in another STEER-IT", "1 work", *(["? 1 may ask", "1 ended"] if columns >= 150 else [])):
                     self.assertIn(count, first)
 
 
