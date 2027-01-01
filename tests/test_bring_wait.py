@@ -590,16 +590,16 @@ class Answered(Waits):
     def rests(self) -> None:
         self.event("Stop", lives=0)
 
-    def test_the_hook_proves_an_answer_only_with_the_whole_text_and_after_a_rest(self) -> None:
+    def test_the_hook_proves_an_answer_only_with_the_whole_text_and_also_in_a_turn(self) -> None:
         for name, text, status, rests, result in (
             ("the whole text", "{}", "idle", True, (own_proof.WHOLE, person_answer.OWN_GIVEN, True)),
             ("the whole text, and the turn begins", "{}", "busy", True, (own_proof.WHOLE, person_answer.OWN_GIVEN, True)),
-            ("in a turn", "{}", "busy", False, (own_proof.IN_A_TURN, person_answer.OWN_SENDS, False)),
-            ("rest in the list without a stop", "{}", "idle", False, (own_proof.IN_A_TURN, person_answer.OWN_SENDS, False)),
-            ("a question is open", "{}", "waiting", True, (own_proof.IN_A_TURN, person_answer.OWN_SENDS, False)),
-            ("a word before", "no {}", "idle", True, (own_proof.CHANGED, person_answer.OWN_SENDS, False)),
-            ("a word after", "{} now", "idle", True, (own_proof.CHANGED, person_answer.OWN_SENDS, False)),
-            ("in a pasted part", "see {} there", "idle", True, (own_proof.CHANGED, person_answer.OWN_SENDS, False)),
+            ("in a turn", "{}", "busy", False, (own_proof.WHOLE, person_answer.OWN_GIVEN, True)),
+            ("rest in the list without a stop", "{}", "idle", False, (own_proof.WHOLE, person_answer.OWN_GIVEN, True)),
+            ("a question is open", "{}", "waiting", True, (own_proof.WHOLE, person_answer.OWN_GIVEN, True)),
+            ("a word before", "no {}", "idle", True, (own_proof.CHANGED, person_answer.OWN_CHANGED, False)),
+            ("a word after", "{} now", "idle", True, (own_proof.CHANGED, person_answer.OWN_CHANGED, False)),
+            ("in a pasted part", "see {} there", "idle", True, (own_proof.CHANGED, person_answer.OWN_CHANGED, False)),
             ("a message of another session", '<cross-session-message from="x">\n{}\n</cross-session-message>', "idle", True, ("", person_answer.OWN_SENDS, False)),
             ("a message of another session in words", "Another Claude session sent a message:\n{}", "idle", True, ("", person_answer.OWN_SENDS, False)),
             ("another text", "go on", "idle", True, ("", person_answer.OWN_SENDS, False)),
@@ -617,22 +617,13 @@ class Answered(Waits):
     def wall(self) -> float:
         return bring_wait.time.time()
 
-    def test_a_rest_from_before_a_turn_that_runs_for_longer_proves_nothing(self) -> None:
-        for ago, result in ((0.0, own_proof.WHOLE), (bring_wait.BEGINS_WITHIN + 0.5, own_proof.IN_A_TURN)):
-            with self.subTest(ago=ago), tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"XDG_STATE_HOME": home}):
-                person_box.make("claude-plum")
-                self.task = self.asks()
-                answer, prompt = self.sent()
-                self.rests()
-                self.submits(prompt.strip(), "busy", self.wall() - ago)
-                self.assertEqual(self.result(answer)[0], result)
-
-    def test_a_shortened_answer_is_a_changed_one_and_no_report_leaves_the_step(self) -> None:
+    def test_a_part_of_the_answer_goes_by_the_list_and_no_report_leaves_the_step(self) -> None:
         answer, prompt = self.sent()
         self.assertEqual(self.result(answer), ("", person_answer.OWN_SENDS, False))
         self.rests()
         self.submits(prompt[:40])
-        self.assertEqual(self.result(answer), (own_proof.CHANGED, person_answer.OWN_SENDS, False))
+        self.assertEqual(self.result(answer), (own_proof.PART, person_answer.OWN_LEFT, False))
+        self.assertIn(answer, [each for _, each in person_answer.unread("claude-plum")])
         self.rests()
         self.submits(prompt.strip())
         self.assertEqual(self.result(answer), (own_proof.WHOLE, person_answer.OWN_GIVEN, True))
@@ -642,7 +633,7 @@ class Answered(Waits):
         self.rests()
         self.event("UserPromptSubmit", lives=0, prompt=prompt.strip(), agent_id="x")
         self.assertEqual(self.result(answer)[0], "")
-        own_proof.heard("claude-fig", prompt.strip(), True)
+        own_proof.heard("claude-fig", prompt.strip())
         self.assertEqual(self.result(answer)[0], "")
 
     def test_the_folder_keeps_no_text_that_the_session_got(self) -> None:
@@ -656,10 +647,10 @@ class Answered(Waits):
         sent = []
         for number in range(1, 8):
             mark = "".join(chr(0x2800 + number + place) for place in range(4))
-            answer = person_give.give(self.task, person_answer.WORDS, text=f"word {number}", own=(os.getpid(), 1))
+            answer = person_answer.Answer(person_answer.WORDS, self.now, None, f"word {number}", (os.getpid(), 1))
             prompt = own_prompt.of(self.task, answer, mark)
-            person_give.begin_own(self.task, answer, mark, prompt)
-            person_give.open_again(self.task, answer)
+            person_answer.put(self.task, answer)
+            own_proof.begins(self.task, answer, mark, prompt)
             sent.append((answer, prompt))
             self.now += 1
         self.assertEqual(len(list(person_box.root().rglob("*.own"))), own_proof.MOST)

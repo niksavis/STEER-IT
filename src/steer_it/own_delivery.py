@@ -19,7 +19,7 @@ LOOK_EVERY, HEAVY_EVERY = 0.2, 1.0
 PIECE = 300
 DRAWN_WITHIN, GONE_WITHIN, ENDS_WITHIN = 2.0, 5.0, 12.0
 WORKS_WITHIN, NEXT_AFTER = 60.0, 10.0
-SETTLES, SHOWS_WITHIN, COMES_BACK_WITHIN = 5.0, 10.0, 600.0
+SETTLES, SHOWS_WITHIN, STUCK_FOR, COMES_BACK_WITHIN = 5.0, 10.0, 60.0, 600.0
 WHOLE, CHANGED, SENT, GONE, HIDDEN = "whole", "changed", "sent", "gone", "hidden"
 TAKEN = "another answer is the one that counts"
 ENDED = "this session does not run now"
@@ -59,6 +59,7 @@ GIVEN_AT = "given to the session at {at}"
 CHANGED_AT = "the session got it with your own changes at {at}"
 WORKS_SINCE = "the session works on it since {at}"
 YOU_SAID = "you said at {at} that it arrived"
+STUCK = (NOT_KNOWN, SAME_NAME, SEVERAL, NOT_BY_ID, NOT_SEEN, IN_A_LIST_TAB, NARROW, ELSEWHERE, NO_COUNT, NO_TABS)
 TOO_LONG = "This answer and its task do not fit in the input line of the session, so they do not go there as your own message."
 
 
@@ -79,6 +80,7 @@ class Bringing:
     settled: float = 0.0
     entered: bool = False
     ended: float = 0.0
+    stuck: float = 0.0
     given: float = 0.0
     looks_at: float = 0.0
     job: str = ""
@@ -189,7 +191,7 @@ class Bringer:
         written = person_answer.step(task)[0] == OWN_SENDS
         if session is not None and self.can(session):
             self._gone.pop((task.key, task.number), None)
-            return self._goes_on(task, answer, session, written)
+            return self._goes_on(task, answer, session) if written else self._goes_by_list(task, answer)
         lives = session is not None or _lives(task)
         since = self._gone.setdefault((task.key, task.number), time.monotonic())
         if time.monotonic() - since < (0 if session else SHOWS_WITHIN if lives or written else COMES_BACK_WITHIN):
@@ -198,22 +200,22 @@ class Bringer:
         if written:
             person_give.leaves(task, answer)
         elif lives:
-            person_give.takes_over(task, answer, None)
+            return self._goes_by_list(task, answer)
         else:
             return self._comes_back(task, answer)
         return True
 
-    def _goes_on(self, task: Task, answer: Answer, session: Session, written: bool) -> bool:
-        sent = own_proof.sent_of(task, answer) if written else None
-        mark = sent.mark if sent else own_prompt.new_mark()
-        prompt = own_prompt.of(task, answer, mark)
-        if written and not (sent and own_proof.is_same(sent, prompt)):
+    def _goes_on(self, task: Task, answer: Answer, session: Session) -> bool:
+        sent = own_proof.sent_of(task, answer)
+        prompt = own_prompt.of(task, answer, sent.mark) if sent else ""
+        if sent is None or not own_proof.is_same(sent, prompt):
             person_give.leaves(task, answer)
             return True
-        if not written and not (prompt and self._has_room(prompt)):
-            person_give.takes_over(task, answer, None)
-            return True
-        self._adds(Bringing(task, person_give.takes_over(task, answer, self.me), session, prompt, mark, goes_on=written, entered=sent is not None and sent.entered))
+        self._adds(Bringing(task, person_give.takes_over(task, answer, self.me), session, prompt, sent.mark, goes_on=True, entered=sent.entered))
+        return True
+
+    def _goes_by_list(self, task: Task, answer: Answer) -> bool:
+        person_give.takes_over(task, answer, None)
         return True
 
     def _comes_back(self, task: Task, answer: Answer) -> bool:
@@ -268,6 +270,8 @@ class Bringer:
         if one.given:
             return person_answer.step(one.task)[0] != OWN_GIVEN or time.time() - one.given > WORKS_WITHIN
         step = person_answer.step(one.task)[0]
+        if not step and person_answer.is_read(one.task):
+            return True
         return one.typing is None and (bool(step) and not (one.goes_on and step == OWN_SENDS) or person_answer.of(one.task) != one.answer)
 
     def _look(self, one: Bringing, first: set[tuple[str, int]]) -> None:
@@ -298,6 +302,10 @@ class Bringer:
         one.ended = (one.ended or time.monotonic()) if one.why == ENDED else 0.0
         if one.ended and time.monotonic() - one.ended > COMES_BACK_WITHIN:
             self._comes_back(one.task, one.answer)
+        one.stuck = (one.stuck or time.monotonic()) if one.typing is None and _is_stuck(one.why) else 0.0
+        if one.answer.own and one.stuck and time.monotonic() - one.stuck > STUCK_FOR:
+            with contextlib.suppress(SourceError, OSError):
+                one.answer = person_give.takes_over(one.task, one.answer, None)
 
     def _follow(self, one: Bringing) -> None:
         about = self._about(one)
@@ -334,7 +342,12 @@ class Bringer:
         return SAME_NAME if claude.shares_name(one.session.id, str(about.get("name")), _drawn) else ""
 
     def _steps(self, one: Bringing) -> Steps:
-        return Steps(partial(person_give.begin_own, one.task, one.answer, one.mark, one.prompt), partial(person_give.not_begun, one.task, one.mark), partial(_said, one), partial(_enters, one), partial(person_give.leaves, one.task, one.answer))
+        return Steps(partial(self._starts, one), partial(person_give.not_begun, one.task, one.mark), partial(_said, one), partial(_enters, one), partial(_leaves, one))
+
+    def _starts(self, one: Bringing) -> None:
+        if one.answer.own is None:
+            one.answer = person_give.takes_over(one.task, one.answer, self.me)
+        person_give.begin_own(one.task, one.answer, one.mark, one.prompt)
 
     def carry(self, one: Bringing, steps: Steps) -> str:
         if one.typing is None and (why := self._begins(one, steps)):
@@ -472,7 +485,9 @@ class Bringer:
         while why := self._holds_back(one, tab, name):
             if why == ENDED or steps.said():
                 return None
+            one.on_its_way = False
             yield why
+        one.on_its_way = True
         return None if steps.said() else self._written(tab, name, done)
 
     def _holds_back(self, one: Bringing, tab: host_tab.Tab, name: str) -> str:
@@ -508,6 +523,10 @@ class Bringer:
         return found if is_whole(found[0], name, done) else None
 
 
+def _is_stuck(why: str) -> bool:
+    return why in STUCK or why.startswith(FAULT.partition("(")[0])
+
+
 def _others(own: int) -> list[list[str]]:
     return [words for pid in processes.every() if pid != own and (words := host_tab._of_claude(host_tab._words(pid))) and "--json" not in words]
 
@@ -525,6 +544,10 @@ def _said(one: Bringing) -> str:
 
 def _enters(one: Bringing, entered: bool) -> None:
     own_proof.enters(one.task, one.answer, entered)
+
+
+def _leaves(one: Bringing) -> None:
+    person_give.leaves(one.task, one.answer)
 
 
 def _lives(task: Task) -> bool:

@@ -84,14 +84,12 @@ def has_mark(text: str) -> bool:
 
 
 def _hears(task: Task, sent: Sent, said: str, at: float) -> None:
-    if not task.closed and (said != PART or person_answer.of(task) == sent.answer):
+    if not task.closed and person_answer.of(task) == sent.answer:
         _counts(task, sent.answer, said, at)
     _write(replace(sent, said=said, at=at))
 
 
 def _counts(task: Task, answer: Answer, said: str, at: float) -> None:
-    if person_answer.of(task) != answer:
-        person_answer.put(task, answer)
     person_answer.put_step(task, {WHOLE: OWN_GIVEN, CHANGED: OWN_CHANGED, PART: OWN_LEFT}[said], at)
     if said == WHOLE:
         person_box.save(person_answer.told(task, answer))

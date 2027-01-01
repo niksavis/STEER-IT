@@ -385,7 +385,7 @@ class Stands(Tabs):
         self.assertEqual((self.tasks.chosen, self.tasks.entered), ((task.key, task.number), True))
         shown = "\n".join(line.text for line in self.tasks.opened(self.view, time.time()).fill(110, 40))
         self.assertIn(person_page.NO_HOOK[:60], shown)
-        self.assertIn("option 1 | To take it over", shown)
+        self.assertIn("[u] takes it back", shown)
         self.tasks.leave()
         self.assertIsNone(self.above.just_answered())
 
