@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import control, copilot, privacy
+from steer_it import control, copilot, privacy, tracker
 from steer_it.session import Group, Session
 
 AT = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
@@ -171,6 +171,8 @@ class CopilotStart(unittest.TestCase):
         ):
             patch.start()
             self.addCleanup(patch.stop)
+        for variable in tracker.AGENTS:
+            os.environ.pop(variable, None)
 
     def said(self, model, inside):
         state = tempfile.TemporaryDirectory()
