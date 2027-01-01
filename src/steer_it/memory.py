@@ -6,7 +6,7 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from steer_it import facts, memory_door, memory_entries, memory_index, memory_place, memory_sources, resolver
+from steer_it import facts, memory_door, memory_entries, memory_index, memory_names, memory_place, memory_sources, resolver
 from steer_it.memory_entries import ENTRIES
 from steer_it.memory_index import CODE, phrase, storable
 from steer_it.memory_sources import COMMITS, GOALS, LESSONS, NOTES, RECORDS, Item, NotThere, Passage
@@ -34,6 +34,7 @@ class _Read:
     removed: int = 0
     age: float | None = None
     projects: set[str] = field(default_factory=set)
+    roots: list[Path] = field(default_factory=list)
 
     def take(self, source: str, read: Callable[[], list[Item]], whose: str = "") -> None:
         if (found := self.reached(source, read, whose)) is not None:
@@ -65,7 +66,8 @@ class _Hit:
         title = {"title": item.title} if item.title else {}
         missing = {"words_missing": list(self.missing)} if self.missing else {}
         more = {name: value for name, value in item.more.items() if name != passage.kind}
-        origin = {} if item.source == CODE else {"date": passage.date, "writer": passage.writer}
+        writer = {"writer": passage.writer} if passage.writer is not None else {}
+        origin = {} if item.source == CODE else {"date": passage.date, **writer}
         return {"source": item.source, "id": item.id, "kind": passage.kind, **origin, **title, **more, **passage.more, "text": passage.text or item.title, **missing}
 
 
@@ -80,7 +82,7 @@ def ask(words: list[str], file: str | None = None, all_projects: bool = False, p
         in_code = _code(read, wanted, refused, wide or all_projects and not refused)
         if not code:
             _read(read, file, all_projects, private, refused, wide)
-        hits = _joined(_ranked(read.items, wanted), in_code)
+        hits = _joined(_ranked(_without_names(read) if refused else read.items, wanted), in_code)
     except SourceError as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
@@ -118,6 +120,7 @@ def _read(read: _Read, file: str | None, every: bool, private: bool, refused: bo
         found = memory_sources.read_tracker(one.root, not refused and (every or len(one.names) > 1))
         own = [entry for entry in found["records"] if memory_sources.project(entry) == one.prefix] if one.prefix else found["records"]
         held[one.root] = {**found, "records": own}
+        read.roots.append(one.root)
         if found["age"] is not None:
             read.age = max(read.age or 0, found["age"])
         if damaged := found["damaged"]:
@@ -242,6 +245,15 @@ def _notes(read: _Read, store: str) -> list[Item]:
     if damaged:
         read.fail(NOTES, f"damaged lines of the notes, left out: {damaged}")
     read.removed += memory_sources.removed_notes(store)
+    return found
+
+
+def _without_names(read: _Read) -> list[Item]:
+    if not read.items:
+        return []
+    names = memory_names.of([Path.cwd(), *read.roots])
+    found = names.without(read.items)
+    read.left_out |= {source: memory_names.LEFT_OUT.format(count=count) for source, count in names.left_out.items()}
     return found
 
 
