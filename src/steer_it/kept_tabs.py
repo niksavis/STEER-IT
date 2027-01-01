@@ -75,6 +75,7 @@ class Tab:
     handle: str = ""
     seen: tuple[str, ...] = ()
     stuck: bool = False
+    by: str = ""
 
 
 @dataclass(frozen=True, repr=False)
@@ -240,7 +241,7 @@ def _double(source: Path, target: Path) -> None:
 def _sound(one: object) -> Tab | None:
     try:
         tab = Tab(**{**one, "seen": tuple(one.get("seen", [])) if isinstance(one.get("seen", []), list) else None})
-        words = (tab.tool, tab.name, tab.key, tab.place, tab.id, tab.handle)
+        words = (tab.tool, tab.name, tab.key, tab.place, tab.id, tab.handle, tab.by)
         fits = all(isinstance(word, str) and len(word) <= LONGEST for word in words) and isinstance(tab.full, bool) and isinstance(tab.stuck, bool) and all(isinstance(each, str) and ID.fullmatch(each) for each in tab.seen)
         known = tab.tool in ("", *TOOLS) and (not tab.id or ID.fullmatch(tab.id)) and (not tab.key or engine.KEY.fullmatch(tab.key))
         return replace(tab, name=engine.printable(tab.name) or engine.NO_NAME) if fits and known and (not tab.handle or engine.WINDOW_ID.fullmatch(tab.handle)) else None
@@ -272,7 +273,7 @@ def _write(running: str, tabs: list[Tab], turns: dict[str, str] | None = None) -
 
 def _entry(tab: Tab) -> dict:
     entry = asdict(tab)
-    return {name: value for name, value in entry.items() if value or name not in ("seen", "stuck")}
+    return {name: value for name, value in entry.items() if value or name not in ("seen", "stuck", "by")}
 
 
 def forget() -> None:
@@ -389,6 +390,9 @@ class Tabs:
                     self.said.append(NOT_OPENED.format(name=tab.name, reason=error))
                 self.refused.add(tab.name)
                 continue
+            if tab.by:
+                with contextlib.suppress(engine.EngineError):
+                    self.hosting.opened_by(handle, tab.by)
             tab = replace(tab, handle=handle, stuck=argv[: len(SAYS)] == list(SAYS) or argv[: len(PROGRAM) + 2] == _told_by(LIST))
             self.tabs[at] = opened[handle] = replace(tab, full=False)
             self.returned.add(handle)
@@ -434,7 +438,7 @@ class Tabs:
             if window is not None:
                 self.missing.pop(tab.handle, None)
                 if tab.id or tab.seen or tab.stuck or not window.ended:
-                    tabs.append(_with(tab, held.get(tab.handle, [])))
+                    tabs.append(_with(replace(tab, by=window.by), held.get(tab.handle, [])))
             elif not tab.handle or now - self.missing.setdefault(tab.handle, now) < GONE_AFTER:
                 tabs.append(tab)
         tabs += [_found(window, held.get(window.handle, [])) for window in there.values() if not window.ended]
@@ -496,7 +500,7 @@ def _told_by(*words: str) -> list[str]:
 
 def _found(window: engine.Window, held: list[tuple[str, str, int]]) -> Tab:
     tool = window.key.partition(":")[0]
-    return _with(Tab(tool if tool in TOOLS else "", window.name, window.key, handle=window.handle), held)
+    return _with(Tab(tool if tool in TOOLS else "", window.name, window.key, handle=window.handle, by=window.by), held)
 
 
 def _shown(place: str) -> str:

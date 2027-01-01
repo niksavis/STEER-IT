@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from steer_it import appoint, asked, background_list, boxes, caller, claude, delivery, entries, half_way, host_tab, idle, job_count, json_answer, lifecycle, move, other_list, own_tab, processes, readers, ready, resolver, role, role_holder, seat, seen, start_values, take_over, turn_end
+from steer_it import appoint, asked, background_list, boxes, caller, claude, delivery, entries, half_way, host_tab, idle, job_count, json_answer, lifecycle, move, other_list, own_tab, processes, readers, ready, resolver, rests, role, role_holder, seat, seen, start_values, take_over, turn_end
 from steer_it.session import Group, OnlyPerson, Session, SourceError, environment, state_folder, tokens
 
 FOLDER = half_way.FOLDER
@@ -235,8 +235,33 @@ def _by_an_agent(session_id: str) -> None:
         seen._replace(state_folder() / BY_AGENTS, _by_agents() | {session_id: time.time()})
 
 
-def may_stop(name: str, tool: str, who: caller.Caller) -> None:
+def may_close(name: str, tool: str, who: caller.Caller, by: str) -> None:
+    if by and not who.codex_or_copilot and who.process and role_holder.named(who.process, claude._entries(move.QUICK_SECONDS))[1] == by:
+        return
     _caller(name if tool == "claude" else f"{name} --tool {tool}", who, "stop")
+
+
+def _opened_by(name: str) -> str:
+    try:
+        attached = str(claude._background(name).get("id") or "")
+        windows = rests.tabs().windows() if attached else []
+    except (SourceError, rests.Stays, *rests.FAILED):
+        return ""
+    found = [window.by for window in windows if window.key == f"claude:{attached}" and not window.ended]
+    return found[0] if len(found) == 1 else ""
+
+
+def may_end(name: str, tool: str, folder: Path) -> None:
+    if not folder.resolve().is_relative_to(resolver.workspace(Path.cwd())):
+        raise OnlyPerson(f"{name} runs outside this workspace. Only a person in a terminal can stop it: steer stop {name} --tool {tool}")
+
+
+def uncommitted(folder: Path) -> str:
+    return _unsaved(folder)
+
+
+def may_stop(name: str, tool: str, who: caller.Caller) -> None:
+    may_close(name, tool, who, _opened_by(name) if tool == "claude" else "")
     if tool != "claude":
         raise OnlyPerson(f"{name} did not stop: STEER-IT cannot see what a session of this tool would lose. A person can decide it in a terminal: steer stop {name} --tool {tool}")
     entry = claude._background(name)

@@ -40,6 +40,7 @@ NO_NAME = "session"
 DEAD_LINE = "Pane is dead ("
 LAUNCHER = ("env", "-u", "TMUX", "-u", "TMUX_PANE")
 KEY_OPTION = "@steer_key"
+OPENED_BY = "@steer_opened_by"
 RESTARTS = "@steer_restarts"
 LOCKS = "@steer_locks"
 DOCKED = "@docked"
@@ -72,7 +73,7 @@ PROCESS = re.compile(r"([1-9][0-9]{0,9}):([0-9]{1,20})")
 DOCK_SHARE = "60%"
 HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP; exec tail -f /dev/null")
 PANE_FIELDS = "#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
-WINDOW_FIELDS = f"#{{window_id}}\t{PANE_FIELDS}\t#{{{KEY_OPTION}}}\t#{{pane_pid}}\t#{{window_name}}"
+WINDOW_FIELDS = f"#{{window_id}}\t{PANE_FIELDS}\t#{{{KEY_OPTION}}}\t#{{pane_pid}}\t#{{{OPENED_BY}}}\t#{{window_name}}"
 IN_COCKPIT = f"docked #{{{DOCKED}}}"
 STATES = f"#{{pane_id}}\t{PANE_FIELDS}\t#{{pane_pid}}"
 PANES = f"#{{pane_id}}\t#{{window_id}}\t#{{{RESTARTS}}}\t#{{pane_dead}}\t#{{pane_pid}}"
@@ -247,7 +248,9 @@ PANE_ID = re.compile(r"%[0-9]+")
 LEFT_ALONE = re.compile(r"left [0-9]+")
 OPENED_SO_FAR = re.compile(r"@[0-9]+:[0-9]*:[0-9]*")
 KEY = re.compile(r"[A-Za-z0-9._:-]{1,120}")
-ROW = re.compile(r"(@[0-9]+)\t([01])\t([0-9]*)\t([0-9]*)\t([A-Za-z0-9._:-]*)\t([0-9]*)\t(.*)")
+ROW = re.compile(r"(@[0-9]+)\t([01])\t([0-9]*)\t([0-9]*)\t([A-Za-z0-9._:-]*)\t([0-9]*)\t([^\t]*)\t(.*)")
+SESSION_ID = re.compile(r"[0-9a-fA-F-]{8,64}")
+DRAWING = re.compile(r"([0-9]+) ([0-9]+) ([01]) ([0-9]*) ?(.*)")
 
 
 class EngineError(Exception):
@@ -274,6 +277,16 @@ class Window:
     signal: int | None
     key: str = ""
     pane_pid: int | None = None
+    by: str = ""
+
+
+@dataclass(frozen=True)
+class Drawing:
+    title: str
+    across: int
+    down: int
+    types: bool
+    lines: list[str]
 
 
 @dataclass(frozen=True)
@@ -354,6 +367,7 @@ class Engine(Protocol):
     def show_cockpit(self) -> None: ...
     def mark_waiting(self, handle: Handle, waiting: bool) -> None: ...
     def note(self, handle: Handle, words: str) -> None: ...
+    def opened_by(self, handle: Handle, session: str) -> None: ...
     def count_waiting(self, count: int) -> None: ...
     def say(self, words: str) -> None: ...
     def shown(self) -> Handle | None: ...
@@ -827,6 +841,20 @@ class TmuxEngine:
             self._must("set", "-w", "-t", handle, "remain-on-exit", "off")
         return handle
 
+    def opened_by(self, handle: Handle, session: str) -> None:
+        if not WINDOW_ID.fullmatch(handle) or not SESSION_ID.fullmatch(session):
+            raise EngineError("a tab is opened by one session with an id")
+        self._must("set", "-w", "-t", handle, OPENED_BY, session)
+
+    def drawing(self, pane: str) -> Drawing:
+        if not PANE_ID.fullmatch(pane):
+            raise EngineError(f"{pane!r} is not a pane id")
+        about = "#{cursor_x} #{cursor_y} #{cursor_flag} #{pane_in_mode} #{pane_title}"
+        first, *lines = self._must("display-message", "-p", "-t", pane, about, ";", "capture-pane", "-e", "-p", "-t", pane).split("\n")
+        if not (found := DRAWING.fullmatch(first)):
+            raise EngineError("tmux does not say where the cursor of the tab stands")
+        return Drawing(found[5], int(found[1]), int(found[2]), found[3] == "1" and found[4] in ("", "0"), lines)
+
     def close(self, handle: Handle) -> None:
         if self.docked() == handle:
             self.undock()
@@ -1092,7 +1120,7 @@ class TmuxEngine:
         lines = said.stdout.splitlines()
         rows = [ROW.fullmatch(line) for line in lines]
         found = [
-            Window(Handle(row[1]), row[7], row[2] == "1", _number(row[3]), _number(row[4]), row[5], _number(row[6]) if row[2] == "0" else None)
+            Window(Handle(row[1]), row[8], row[2] == "1", _number(row[3]), _number(row[4]), row[5], _number(row[6]) if row[2] == "0" else None, row[7] if SESSION_ID.fullmatch(row[7]) else "")
             for row in rows if row
         ]
         docked = _in_cockpit(lines)

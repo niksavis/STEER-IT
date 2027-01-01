@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TextIO
 
-from steer_it import background_list, caller, claude, codex, copilot, copilot_list, engine, half_way, herdr, json_answer, lifecycle, resolver, restart, role, role_choice, role_holder, room, seen, start_values, still_runs, tracker, up_tab, wall
+from steer_it import background_list, caller, claude, codex, copilot, copilot_list, engine, half_way, herdr, json_answer, lifecycle, resolver, restart, rests, role, role_choice, role_holder, room, seen, start_values, still_runs, tracker, up_tab, wall
 from steer_it.session import FULL_ACCESS, LOOK, NAMES, OnlyPerson, SourceError, WrongUse, check_state_folder, private, prompt_text, state_folder
 
 DRIVERS = {"claude": claude, "codex": codex, "copilot": copilot}
@@ -168,9 +168,9 @@ def _attach(name: str, tool: str, sandbox: str | None) -> None:
     attach(name, sandbox, **({"opens": copilot_list.again(name)} if tool == "copilot" else {}))
 
 
-def stop(name: str, tool: str, reason: str | None = None) -> int:
+def stop(name: str, tool: str, reason: str | None = None, tab: int | None = None) -> int:
     reap()
-    return _refusable(_stop, name, tool, reason)
+    return _refusable(_stop, name, tool, reason, tab)
 
 
 def reap() -> None:
@@ -535,9 +535,57 @@ def _end_kept(prompt: str | None) -> None:
             Path(prompt).unlink()
 
 
-def _stop(name: str, tool: str, reason: str | None = None) -> None:
+def _close_at_rest(name: str, tool: str, who: caller.Caller, why: str, tab: int | None) -> None:
+    try:
+        hosting = rests.tabs()
+        one = rests.find(hosting, name, tool, tab)
+    except rests.Stays as error:
+        restart.may_close(name, tool, who, error.by)
+        raise _stays(name, tool, error) from None
+    restart.may_close(name, tool, who, one.window.by)
+    place = one.folder
+    restart.may_end(name, tool, place)
+    if not why:
+        raise SourceError(f"{name} did not stop: an agent says why it closes a session. Run: steer stop {name} --tool {tool} --reason TEXT", next_step=f"steer stop {name} --tool {tool} --reason TEXT")
+    own, by = role_holder.named(who.process, claude._entries())
+    chosen = _codex_record(one.pid) if tool == "codex" else None
+    back = rests.way_back(one, place)
+    try:
+        left = rests.close(hosting, one, lambda: restart.may_close(name, tool, who, one.window.by))
+    except rests.Stays as error:
+        raise _stays(name, tool, error) from None
+    with _event_log() as log:
+        _write(log, "stop", tool, one.session.id, said={"by": seen.clean(own or by, 64), "by_session": by, "reason": why, "name": name})
+    print(f"Closed {name}. {back}.")
+    if left:
+        print(f"{left}.")
+    if changed := restart.uncommitted(place):
+        print(f"Files that are not committed stay in {place}: {changed}.")
+    if taken := rests.take_back(tool, one.session.id, why):
+        print(f"{taken} {'question' if taken == 1 else 'questions'} to the person that had no answer {'is' if taken == 1 else 'are'} taken back.")
+    if tool == "codex":
+        _end_codex_record(chosen)
+    else:
+        _end_record(tool, name, one.session.id)
+
+
+def _stays(name: str, tool: str, why: Exception) -> OnlyPerson:
+    return OnlyPerson(f"{name} did not stop: {why}. A person can decide it in a terminal: steer stop {name} --tool {tool}")
+
+
+def _stop(name: str, tool: str, reason: str | None = None, tab: int | None = None) -> None:
     end = _action(tool, "stop")
     who, why = caller.find(), seen.clean(reason or "", REASON)
+    if tab is not None and tool not in rests.READERS:
+        raise WrongUse("--tab is for a session of Codex or Copilot")
+    if not who.person and tool in rests.READERS:
+        _close_at_rest(name, tool, who, why, tab)
+        return
+    if tab is not None:
+        try:
+            name = rests.find(rests.tabs(), name, tool, tab).session.id
+        except rests.Stays as error:
+            raise SourceError(f"{name} did not stop: {error}") from None
     by = {"by": A_PERSON} if who.person else _agent(name, tool, who, why)
     said = {**by, **({"reason": why} if why else {}), "name": name}
     tab, session = herdr.find(name, tool, codex.tabs() if tool == "codex" else {}) or (None, "")
