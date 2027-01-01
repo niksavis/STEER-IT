@@ -9,8 +9,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, cockpit, cockpit_state, codex, copilot, guess, keepalive, needs, order, privacy, transcript, wake
+from steer_it import claude, cockpit, cockpit_state, codex, copilot, guess, keepalive, needs, order, own_prompt, privacy, transcript, wake
 from steer_it.open_question import OpenQuestions
+from steer_it.person_answer import CHOSEN, DONE, REMOVED, WORDS, Answer
+from steer_it.person_box import Task
 from steer_it.question import _withdraw_chat
 from steer_it.session import Group, Session
 from tests.test_team import drawn, texts, view_of
@@ -20,6 +22,7 @@ PEER, HUMAN = {"kind": "peer", "name": "orchard"}, {"kind": "human"}
 ORDER = order.text("tree", "garden-ab12", "prune the hedge\nand rake the path", "no engine", "a picture of the hedge")
 PASTED = '\n\n<pasted_content id="b2d0">\n{}\n</pasted_content id="b2d0">\n'
 
+SHED_ASKED = "Is the shed locked for the whole night?"
 NESTED = '{"message": ' + "[" * 200_000 + "\n"
 
 
@@ -72,6 +75,10 @@ THE_PERSON = {
     "words beside a pasted order": prompt("Yes, and pass this on:" + PASTED.format(ORDER), promptSource="typed", origin=HUMAN),
     "words about a ping": prompt(f"Why do I see {keepalive.TEXT}", promptSource="typed", origin=HUMAN),
 }
+
+
+def own_answer(how: str = CHOSEN, text: str = "", number: int = 3) -> str:
+    return own_prompt.of(Task("box", number, "decide", SHED_ASKED, options=("Yes", "No")), Answer(how, 1, text), "⠋⠙⠹⠸")
 
 
 def claude_text(path: Path) -> tuple[Group, str]:
@@ -263,7 +270,7 @@ class Open(unittest.TestCase):
         self.assertEqual(self.open.of(self.path.with_name("none.jsonl"), True), (None, None))
 
 
-FERNS, SHED = "Shall I also water the ferns?", "Is the shed locked for the whole night?"
+FERNS, SHED = "Shall I also water the ferns?", SHED_ASKED
 LIST = "I need two answers:\n\n1. Shall the old gate stay?\n2. Is Monday right for the harvest?"
 
 
@@ -295,6 +302,18 @@ class EachAlone(unittest.TestCase):
         self.assertEqual(self.asks(self.two(task_texts=[(FERNS, 20.0)])), (SHED,))
         row = self.two(task_texts=[(FERNS, 20.0)])
         self.assertEqual((cockpit.in_chat(row), guess.whole(row.session, row.told).question, guess.asked_at(row.session, row.told)), (SHED, SHED, 30.0))
+
+    def test_an_answer_that_arrives_as_the_own_message_of_the_person_takes_only_its_own_question(self):
+        ways = {how: own_answer(how, "behind the hut" if how == WORDS else "") for how in (CHOSEN, WORDS, DONE, REMOVED)}
+        for how, said in ways.items() | {("pasted", PASTED.format(ways[CHOSEN]).strip())}:
+            for sent in (prompt(said, promptSource="typed", origin=HUMAN), queued(commandMode="prompt", origin=HUMAN, prompt=said)):
+                with self.subTest(how=how, kind=sent["type"]):
+                    self.assertTrue(said)
+                    row = self.row(says(ASKS, 10), NOT_THE_PERSON["a hook"], says(SHED, 20), sent, CALL, group=Group.WORKING, task_texts=[(SHED, 30.0)])
+                    self.assertEqual(self.asks(row), (FERNS,))
+        for name, said in (("words of the person behind it", f"{ways[CHOSEN]}and water the ferns"), ("words before it", f"Wait. {ways[CHOSEN]}"), ("only the first half", ways[CHOSEN][:90])):
+            with self.subTest(name):
+                self.assertEqual(self.asks(self.row(says(ASKS, 10), prompt(said, promptSource="typed", origin=HUMAN), CALL, group=Group.WORKING)), ())
 
     def test_an_answered_task_hides_no_question_that_came_after_its_answer(self):
         self.assertEqual(self.asks(self.two(task_texts=[(SHED, 20.0)])), (FERNS, SHED))

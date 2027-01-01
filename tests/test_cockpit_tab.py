@@ -227,17 +227,19 @@ class TabOfASession(test_host_tab.InATab):
 
     def test_a_text_that_the_input_line_cannot_show_whole_is_refused_before_it_is_typed(self):
         self.opens()
+        self.hosting.tmux("resize-window", "-t", self.handle, "-x", "80", "-y", "22")
         for text in ("pear " * 200, "\u68a8" * 300, "x" * 500, f"pear{' ' * 600}plum", " ".join("pear"[each] * long for each, long in enumerate((20, 140, 100, 140)))):
             with self.subTest(text[:5]):
                 self.refused(cockpit_words.LONG, cockpit_tab.send, NAME, text)
                 self.assertNotIn(text[:4], self.text(self.handle))
 
-    def test_a_low_tab_takes_a_text_of_one_row_only(self):
+    def test_a_low_tab_takes_only_as_many_rows_as_it_shows(self):
         self.opens()
         self.hosting.tmux("resize-window", "-t", self.handle, "-x", "80", "-y", "13")
-        self.refused(cockpit_words.LONG, cockpit_tab.send, NAME, "pear " * 30)
+        self.refused(cockpit_words.LONG, cockpit_tab.send, NAME, "pear " * 46)
         self.assertNotIn("pear", self.text(self.handle))
-        self.assertIsNone(self.told(cockpit_tab.send, NAME, "pear")["code"])
+        self.assertEqual(self.told(cockpit_tab.send, NAME, "pear " * 44)["code"], cockpit_words.TYPED)
+        self.assertIn("pear", self.text(self.handle))
 
     def test_a_tab_that_ends_after_the_text_was_typed_is_told_as_typed(self):
         self.opens()

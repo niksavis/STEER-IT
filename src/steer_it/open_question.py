@@ -153,7 +153,7 @@ def _said(prompt: object) -> str:
 
 
 def _by_the_person(record: dict, queued: dict, said: str) -> bool:
-    if own_text.typed(said) or said.lstrip().startswith(NO_MESSAGE):
+    if own_text.typed(said) or own_text.answers_a_task(said) or said.lstrip().startswith(NO_MESSAGE):
         return False
     about = queued or record
     kind = part(about, "origin").get("kind")

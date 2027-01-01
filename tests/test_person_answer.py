@@ -64,7 +64,7 @@ class Give(Answers):
         for marker in goal_yes.MARKERS:
             with self.subTest(marker), mock.patch.dict(os.environ, {marker: "1"}):
                 self.assertRaisesRegex(SourceError, "only a person", person_give.give, asked, CHOSEN, 1)
-                self.assertRaisesRegex(SourceError, "only a person", person_give.take_back, asked)
+                self.assertRaisesRegex(SourceError, "only a person", person_give.take_back, asked, person_answer.of(asked))
         self.assertEqual(list((self.root / FIG / person_box.GIVEN).iterdir()), [])
 
     def test_a_task_that_changed_after_the_person_saw_it_takes_no_answer(self):
@@ -126,7 +126,7 @@ class Read(Answers):
                 asked = person_box.add(FIG, task)
                 person_give.give(asked, how, text=said)
                 self.later()
-                self.assertIn(words, question._answered(person_answer._told(*person_answer.unread(FIG)[0])))
+                self.assertIn(words, question._answered(person_answer.told(*person_answer.unread(FIG)[0])))
                 found = json.loads(self.ask("--list", "--json"))["tasks"]
                 self.assertEqual([(one["closed"]["how"], one["closed"]["answer"], one["closed"]["text"]) for one in found], [("answered", how, said.strip())])
                 self.assertEqual(self.task(asked.number).how, "answered")
@@ -143,20 +143,20 @@ class Read(Answers):
         person_give.give(asked, CHOSEN, 2)
         self.later()
         self.ask("--list")
-        self.assertRaisesRegex(SourceError, "read this answer already", person_give.take_back, asked)
+        self.assertRaisesRegex(SourceError, "read this answer already", person_give.take_back, asked, person_answer.of(asked))
 
     def test_a_receipt_that_is_a_dead_link_counts_as_read(self):
         asked = person_box.add(FIG, ASKED)
         person_give.give(asked, CHOSEN, 1)
         os.symlink("nowhere", person_box.root() / FIG / person_box.READ / asked.file)
-        self.assertRaisesRegex(SourceError, "read this answer already", person_give.take_back, asked)
+        self.assertRaisesRegex(SourceError, "read this answer already", person_give.take_back, asked, person_answer.of(asked))
 
     def test_an_answer_that_was_taken_back_is_never_read_and_the_task_waits_again(self):
         asked = person_box.add(FIG, ASKED)
         person_give.give(asked, CHOSEN, 2)
         self.later(60)
-        person_give.take_back(asked)
-        self.assertRaisesRegex(SourceError, "no answer", person_give.take_back, asked)
+        person_give.take_back(asked, person_answer.of(asked))
+        self.assertRaisesRegex(SourceError, "no answer", person_give.take_back, asked, person_answer.of(asked))
         self.assertNotIn("answered", self.ask("--list"))
         person_give.give(self.task(), CHOSEN, 1)
         self.later()
@@ -168,9 +168,9 @@ class Read(Answers):
         self.later()
         with person_answer.reading(FIG) as found:
             self.assertEqual(len(found), 1)
-            self.assertRaisesRegex(SourceError, "at this moment", person_give.take_back, asked)
+            self.assertRaisesRegex(SourceError, "at this moment", person_give.take_back, asked, person_answer.of(asked))
             self.assertRaisesRegex(SourceError, "at this moment", person_give.give, other, CHOSEN, 1)
-        self.assertRaisesRegex(SourceError, "already", person_give.take_back, asked)
+        self.assertRaisesRegex(SourceError, "already", person_give.take_back, asked, person_answer.of(asked))
 
     def test_a_task_that_is_opened_again_does_not_meet_its_old_answer(self):
         person_give.give(person_box.add(FIG, ASKED), CHOSEN, 2)
@@ -207,7 +207,7 @@ class Read(Answers):
         self.later()
         code = f"import os\nfrom steer_it import person_box\nwith person_box.hold({FIG!r}):\n    os._exit(0)"
         subprocess.run([sys.executable, "-c", code], check=True, timeout=30, env={**os.environ, "PYTHONPATH": "src"})
-        person_give.take_back(asked)
+        person_give.take_back(asked, person_answer.of(asked))
 
 
 class Wait(Answers):
@@ -237,7 +237,7 @@ class Wait(Answers):
 
     def test_an_answer_that_is_taken_back_in_time_does_not_end_it(self):
         asked = person_box.add(FIG, ASKED)
-        said = self.wait(lambda: person_give.give(asked, CHOSEN, 1), lambda: person_give.take_back(asked), lambda: person_give.give(asked, CHOSEN, 2))
+        said = self.wait(lambda: person_give.give(asked, CHOSEN, 1), lambda: person_give.take_back(asked, person_answer.of(asked)), lambda: person_give.give(asked, CHOSEN, 2))
         self.assertIn("option 2", said)
         self.assertNotIn("option 1,", said)
 

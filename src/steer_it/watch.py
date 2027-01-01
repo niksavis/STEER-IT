@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import above as above_page, asked, cells, claude, cockpit, cockpit_act, cockpit_load, cockpit_press, cockpit_state, cockpit_turn, codex, consent, copilot, engine, exchange_notice, front_task, goal, goal_form, goal_page, goal_propose, goal_yes, goals as goal_records, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, person_box, person_page, privacy, progress, prompts, resolver, room_notice, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, version, version_notice, visibility
+from steer_it import above as above_page, asked, cells, claude, cockpit, cockpit_act, cockpit_load, cockpit_press, cockpit_state, cockpit_turn, codex, consent, copilot, engine, exchange_notice, front_task, goal, goal_form, goal_page, goal_propose, goal_yes, goals as goal_records, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, own_delivery, passkey_notice, person_box, person_page, privacy, progress, prompts, resolver, room_notice, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, version, version_notice, visibility
 from steer_it.cockpit_rules import Place
 from steer_it.guess import HAS_TASK, TASKS
 from steer_it.keys import ALWAYS, COCKPIT, WAITING, Keys, now as bound_keys
@@ -69,6 +69,7 @@ LISTS_OTHERS = frozenset("deh")
 SWALLOW_FOR = 2.0
 ASK = "? y/n"
 AGAIN = "press y again to stop"
+ANSWER_WAITS = "an answer of yours did not reach its session yet. When you press the key again, STEER-IT loads the new version, and you answer that task again"
 STARTS_NOW = "a session starts now, so nothing changed; press the key again in a moment"
 ANSWERS = ("y", "n")
 JOBS = {"Overseer": "the session that guards the workers", "Orchestrator": "the session that directs the projects"}
@@ -152,6 +153,8 @@ def _show_until_quit(before: list, feed: live.Feed, strips: Path, told: str = ""
     try:
         return _watch(before, told, opener, starter, feed, strips, listener, partial(last_workspace.follow, seen, None), gate, carried, loads)
     finally:
+        if starter.brings:
+            starter.brings.end()
         gate.stop()
         listener.close()
         opener.say("")
@@ -193,6 +196,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     signal.signal(signal.SIGWINCH, lambda *_: _wake(waker))
     goals = openings.Goals()
     tasks = person_page.Tasks(lambda: opener.hosting is not None and opening.of_an_agent(opener.hosting), opener.on_screen, opener.has_tab)
+    warned = 0.0
+    brings = tasks.brings = starter.brings = own_delivery.of(opener.by_agent, opener.hosting, partial(_wake, waker))
     above = above_page.Above(opener, tasks, _key_waits)
     presses = Presses()
     tasks.pressed_at = starter.pressed_at = sizing.pressed_at = presses.at
@@ -316,7 +321,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             kept.keep_tints(coloured)
         _first_look(starter, opener, view.selected() if reading else None)
         tasks.refresh()
-        view.for_you, view.questions, view.tasks = len(tasks.asked), sum(task.asks for task in tasks.asked), tasks.given(view)
+        view.for_you, view.questions, view.tasks = len(tasks.for_you), sum(task.asks for task in tasks.asked), tasks.given(view)
         if not carried and above.look(view, columns):
             docking, fitted, drawn = opener.docked(), None, []
         if docking and not above.on:
@@ -374,8 +379,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         front = screen.page if opened is None else front
         if not privacy.own_view():
             opener.text_gone()
-        shows = cockpit_state.picture(view, _page(tasks.open, goals.open, typing, docking, reading, front), _box(starter, asks, digits.typed), mice.on, columns, rows, cockpit_turn.part(view, goals), len(tasks.asked))
-        public = _picture(cockpit_press.public(view), loud, columns, rows, cockpit_press.without_tasks(bottom, for_you, len(tasks.asked)), feed, acting.text(note_room) or visible(starter.told), opened) if opener.by_agent else screen
+        shows = cockpit_state.picture(view, _page(tasks.open, goals.open, typing, docking, reading, front), _box(starter, asks, digits.typed), mice.on, columns, rows, cockpit_turn.part(view, goals), len(tasks.for_you))
+        public = _picture(cockpit_press.public(view), loud, columns, rows, cockpit_press.without_tasks(bottom, for_you, len(tasks.for_you)), feed, acting.text(note_room) or visible(starter.told), opened) if opener.by_agent else screen
         listener.publish(shows, sessions, cockpit_press.told(public.lines, shows) if opener.by_agent and not above.on else None)
         acting.drawn(view, shows)
         digits.paint(view.numbers_now(), time.monotonic())
@@ -584,6 +589,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     if starter.starts:
                         starter.told = STARTS_NOW
                         break
+                    if brings and brings.warns(starter.told == ANSWER_WAITS and presses.at() - warned >= person_page.HELD_FOR):
+                        starter.told, warned = ANSWER_WAITS, presses.at()
+                        break
                     return cockpit_load.carry(view, tasks, reading, mice)
                 if key in (person_page.KEY, cockpit.FOR_YOU):
                     if docking:
@@ -673,10 +681,10 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     _keep(key, view, was_away)
         in_a_box = tasks.open or goals.open and not acting.own_goals or _box(starter, asks, digits.typed) is not None
         pressing = cockpit_press.Page(view, goals, opener, _page(tasks.open, goals.open, typing, docking, reading, front), "docked" if above.on else "room" if sizing.text else _box(starter, asks, digits.typed), reading)
-        turns = partial(cockpit_turn.plan, view=view, goals=goals, columns=columns, rows=rows, newer=cockpit_turn.Newer(loads, bool(starter.starts), newer.sure, newer.new, ordered.set))
+        turns = partial(cockpit_turn.plan, view=view, goals=goals, columns=columns, rows=rows, newer=cockpit_turn.Newer(loads, bool(starter.starts), newer.sure, newer.new, ordered.set, brings.waiting if brings else int))
         acting.take(view, lambda: Place(in_a_box, docking, note_room < cockpit_act.LEAST_ROOM, opener.keyboard_here(), opener.tab_rests(), reading), partial(cockpit_press.plan, page=pressing, others=turns))
         reading = pressing.reading
-        if ordered.is_set():
+        if ordered.is_set() and not (brings and brings.waiting()):
             return cockpit_load.carry(view, tasks, reading, mice, acting.leaves())
 
 
@@ -1222,6 +1230,7 @@ class Starter:
         self.showing: Session | None = None
         self.acted = False
         self.wake: Callable[[], None] = lambda: None
+        self.brings: own_delivery.Bringer | None = None
         self.stopping_tab: opening.CodexTab | None = None
         self.stopping_id = ""
         self.asked_at = 0.0

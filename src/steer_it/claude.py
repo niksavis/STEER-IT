@@ -10,7 +10,7 @@ from glob import escape
 from itertools import islice
 from pathlib import Path
 
-from steer_it import asked, beside, beside_build, bring, consent, facts, json_answer, settled, state as saved_state
+from steer_it import asked, beside, beside_build, bring, consent, facts, json_answer, processes, settled, state as saved_state
 from steer_it.masking import masked_lines
 from steer_it.open_question import OpenQuestions
 from steer_it.session import LOOK, Call, Group, Kind, Latest, Session, SourceError, WrongUse, environment, not_started, prompt_text, run_as_itself, run_tool, tokens
@@ -22,6 +22,8 @@ TIMEOUT_SECONDS = 20
 LISTED_WITHIN = 10
 LATEST_MS = 253_402_214_400_000
 BUSY = "busy"
+RESTS = ("idle", "shell")
+OPEN_BOX = "waiting"
 UNSAID = "open the session to see why, no reason given"
 WAITS_FOR_A_SCRIPT = "Poll"
 PERMISSION, INPUT = "permission prompt", "input needed"
@@ -298,6 +300,19 @@ def _saved(pid: object) -> dict:
     except (OSError, ValueError, RecursionError):
         return {}
     return _with_real_time(found, "statusUpdatedAt") if isinstance(found, dict) else {}
+
+
+def in_background_as(session_id: str) -> list[tuple[int, int, dict]]:
+    known = processes.every()
+    found = [(int(path.stem), about) for path in (_config() / "sessions").glob("*.json") if path.stem.isdecimal() and (about := _saved(path.stem)).get("sessionId") == session_id]
+    return [(pid, known[pid].began, about) for pid, about in found if pid in known and of_process(pid, known[pid].began)]
+
+
+def shares_name(session_id: str, name: str, drawn: Callable[[str], list[str]]) -> bool:
+    known, wanted = processes.every(), drawn(name)
+    saved = ((int(path.stem), _saved(path.stem)) for path in (_config() / "sessions").glob("*.json") if path.stem.isdecimal())
+    others = [pid for pid, about in saved if about.get("sessionId") != session_id and drawn(str(about.get("name") or "")) == wanted]
+    return any(pid in known and of_process(pid, known[pid].began) for pid in others)
 
 
 def running(session_id: str) -> dict | None:

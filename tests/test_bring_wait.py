@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Iterator
 from dataclasses import asdict, replace
@@ -13,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import bring, bring_kept, bring_wait, engine, goal_yes, host_tab, idle, mail, person_answer, person_box, person_give, processes, role
+from steer_it import bring, bring_kept, bring_wait, engine, goal_yes, host_tab, idle, mail, own_prompt, own_proof, person_answer, person_box, person_give, processes, role
 from steer_it.session import SourceError, state_folder
 from tests.test_mail import Boxes
 
@@ -541,6 +542,9 @@ class Again(Waits):
         self.assertFalse(bring_kept.read(OWNER).again)
 
 
+MARK = "\u2801\u2802\u2803\u2804"
+
+
 class Answered(Waits):
     def setUp(self) -> None:
         super().setUp()
@@ -568,6 +572,109 @@ class Answered(Waits):
     def reads_it(self) -> None:
         with person_answer.reading("claude-plum") as found:
             self.assertTrue(found)
+
+    def sent(self) -> tuple[person_answer.Answer, str]:
+        answer = person_give.give(self.task, person_answer.CHOSEN, 2, own=(os.getpid(), 1))
+        prompt = own_prompt.of(self.task, answer, MARK)
+        person_give.begin_own(self.task, answer, MARK, prompt)
+        return answer, prompt
+
+    def submits(self, text: str, status: str = "idle", since: float = 0.0) -> None:
+        self.about |= {"status": status, "statusUpdatedAt": since * 1000}
+        self.event("UserPromptSubmit", lives=0, prompt=text)
+
+    def result(self, answer: person_answer.Answer) -> tuple[str, str, bool]:
+        [task] = person_box.tasks("claude-plum")
+        return own_proof.said(task, answer)[0], person_answer.step(task)[0], bool(task.closed)
+
+    def rests(self) -> None:
+        self.event("Stop", lives=0)
+
+    def test_the_hook_proves_an_answer_only_with_the_whole_text_and_after_a_rest(self) -> None:
+        for name, text, status, rests, result in (
+            ("the whole text", "{}", "idle", True, (own_proof.WHOLE, person_answer.OWN_GIVEN, True)),
+            ("the whole text, and the turn begins", "{}", "busy", True, (own_proof.WHOLE, person_answer.OWN_GIVEN, True)),
+            ("in a turn", "{}", "busy", False, (own_proof.IN_A_TURN, person_answer.OWN_SENDS, False)),
+            ("rest in the list without a stop", "{}", "idle", False, (own_proof.IN_A_TURN, person_answer.OWN_SENDS, False)),
+            ("a question is open", "{}", "waiting", True, (own_proof.IN_A_TURN, person_answer.OWN_SENDS, False)),
+            ("a word before", "no {}", "idle", True, (own_proof.CHANGED, person_answer.OWN_SENDS, False)),
+            ("a word after", "{} now", "idle", True, (own_proof.CHANGED, person_answer.OWN_SENDS, False)),
+            ("in a pasted part", "see {} there", "idle", True, (own_proof.CHANGED, person_answer.OWN_SENDS, False)),
+            ("a message of another session", '<cross-session-message from="x">\n{}\n</cross-session-message>', "idle", True, ("", person_answer.OWN_SENDS, False)),
+            ("a message of another session in words", "Another Claude session sent a message:\n{}", "idle", True, ("", person_answer.OWN_SENDS, False)),
+            ("another text", "go on", "idle", True, ("", person_answer.OWN_SENDS, False)),
+        ):
+            with self.subTest(name), tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"XDG_STATE_HOME": home}):
+                person_box.make("claude-plum")
+                self.task = self.asks()
+                answer, prompt = self.sent()
+                bring_wait._change(OWNER, lambda _: bring.Kept())
+                if rests:
+                    self.rests()
+                self.submits(text.format(prompt.strip()), status, self.wall())
+                self.assertEqual(self.result(answer), result)
+
+    def wall(self) -> float:
+        return bring_wait.time.time()
+
+    def test_a_rest_from_before_a_turn_that_runs_for_longer_proves_nothing(self) -> None:
+        for ago, result in ((0.0, own_proof.WHOLE), (bring_wait.BEGINS_WITHIN + 0.5, own_proof.IN_A_TURN)):
+            with self.subTest(ago=ago), tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"XDG_STATE_HOME": home}):
+                person_box.make("claude-plum")
+                self.task = self.asks()
+                answer, prompt = self.sent()
+                self.rests()
+                self.submits(prompt.strip(), "busy", self.wall() - ago)
+                self.assertEqual(self.result(answer)[0], result)
+
+    def test_a_shortened_answer_is_a_changed_one_and_no_report_leaves_the_step(self) -> None:
+        answer, prompt = self.sent()
+        self.assertEqual(self.result(answer), ("", person_answer.OWN_SENDS, False))
+        self.rests()
+        self.submits(prompt[:40])
+        self.assertEqual(self.result(answer), (own_proof.CHANGED, person_answer.OWN_SENDS, False))
+        self.rests()
+        self.submits(prompt.strip())
+        self.assertEqual(self.result(answer), (own_proof.WHOLE, person_answer.OWN_GIVEN, True))
+
+    def test_a_subagent_and_another_box_prove_nothing(self) -> None:
+        answer, prompt = self.sent()
+        self.rests()
+        self.event("UserPromptSubmit", lives=0, prompt=prompt.strip(), agent_id="x")
+        self.assertEqual(self.result(answer)[0], "")
+        own_proof.heard("claude-fig", prompt.strip(), True)
+        self.assertEqual(self.result(answer)[0], "")
+
+    def test_the_folder_keeps_no_text_that_the_session_got(self) -> None:
+        answer, prompt = self.sent()
+        self.rests()
+        self.submits(f"{prompt} and my own secret words")
+        self.assertEqual(self.result(answer)[0], own_proof.CHANGED)
+        self.assertFalse([place for place in person_box.root().rglob("*") if place.is_file() and b"secret words" in place.read_bytes()])
+
+    def test_a_task_that_is_sent_again_and_again_keeps_its_five_newest_texts(self) -> None:
+        sent = []
+        for number in range(1, 8):
+            mark = "".join(chr(0x2800 + number + place) for place in range(4))
+            answer = person_give.give(self.task, person_answer.WORDS, text=f"word {number}", own=(os.getpid(), 1))
+            prompt = own_prompt.of(self.task, answer, mark)
+            person_give.begin_own(self.task, answer, mark, prompt)
+            person_give.open_again(self.task, answer)
+            sent.append((answer, prompt))
+            self.now += 1
+        self.assertEqual(len(list(person_box.root().rglob("*.own"))), own_proof.MOST)
+        for place, name in ((0, ""), (-1, own_proof.WHOLE)):
+            self.rests()
+            self.submits(sent[place][1].strip())
+            self.assertEqual(self.result(sent[place][0])[0], name)
+
+    def test_a_fault_in_the_proof_stops_no_other_work_of_the_hook(self) -> None:
+        answer, prompt = self.sent()
+        self.rests()
+        with mock.patch.object(own_proof, "heard", side_effect=ValueError):
+            self.submits(prompt.strip())
+        self.assertIsNone(bring_kept.read(OWNER).rests_since)
+        self.assertEqual(self.result(answer)[0], "")
 
     def test_an_answer_wakes_the_session_after_the_time_to_take_it_back_and_the_notice_does_not_hold_it(self) -> None:
         self.calls = [lambda: None, self.answers]
@@ -643,7 +750,7 @@ class Answered(Waits):
 
     def test_an_answer_that_was_taken_back_or_read_wakes_nobody(self) -> None:
         self.answers()
-        person_give.take_back(self.task)
+        person_give.take_back(self.task, person_answer.of(self.task))
         self.assertFalse(self.notices())
         self.answers()
         self.now += 10

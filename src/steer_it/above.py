@@ -12,11 +12,12 @@ LEAST_SESSION, LEAST_QUESTION = 8, 4
 WHOLE = engine.alt(0)
 NOT_ASKED = engine.alt(engine.NOT_ASKED)
 NUMBERS = tuple(engine.alt(number) for number in range(1, 5))
-SENT = "You answered {name}. Under F8 you can take it back until it is read"
+SENT = "You answered {name}. Under F8 you can take it back until the session has it"
 CLOSE_FIRST = "Close the open form in the cockpit first"
 SHOWS_FOR = 60
 LET_GO_FOR = 2.2
 CLICKS_AGAIN = 1.0
+NOT_SENT = "Your answer to {name} is not sent yet. F8 shows when it waits for your Enter"
 LET_GO = "Read this question, then press again after 2 seconds"
 FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
 
@@ -71,7 +72,7 @@ class Above:
         for task in self.tasks.asked:
             if task.asks and (row := self.tasks.asker(task, view).row) and (handle := self.opener.running(row.session)):
                 found.setdefault(handle, task)
-        unread = {conversation for task in self.tasks.sent if not person_answer.is_read(task) for conversation in self.tasks.owners.get(task.key, [])}
+        unread = {conversation for task in (*self.tasks.unsent, *self.tasks.sent) if (task in self.tasks.unsent and not person_answer.is_unproven(task)) or not person_answer.is_read(task) for conversation in self.tasks.owners.get(task.key, [])}
         for row in (*view.rows, *view.hidden, *view.beyond):
             if row.session.id not in unread and (guess := guess_page.of(row)) and (handle := self.opener.running(row.session)):
                 found.setdefault(handle, guess)
@@ -174,7 +175,7 @@ class Above:
             return
         self.held_at = time.monotonic()
         self.answered = task, self.held_at
-        self.say(SENT.format(name=asker.name))
+        self.say((NOT_SENT if any((one.key, one.number) == (task.key, task.number) for one in self.tasks.unsent) else SENT).format(name=asker.name))
 
     def clicks_again(self) -> bool:
         return not self.on and self.held_at is not None and self.tasks.pressed_at() - self.held_at < CLICKS_AGAIN
