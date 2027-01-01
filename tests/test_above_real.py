@@ -179,6 +179,12 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         [place] = self.until(lambda: [place for place in self.given() if place.name.startswith(f"{task}-")], "no answer is saved", 12)
         saved = json.loads(place.read_text())
         self.assertEqual({key: saved.get(key) for key in ("how", *more)}, {"how": how, **more})
+        if how == person_answer.DONE:
+            said = self.until(lambda: next((said for said in [self.ask(*STEER, "ask", "--list")] if "Answer: done." in said), ""), "the session does not hear that the task is done", 12)
+            self.shows(said)
+            self.assertNotIn(person_answer.COMES.format(number=task), said)
+            self.assertEqual((self.root / "typed").read_text(), "")
+            return
         said = self.ask(*STEER, "ask", "--list")
         self.shows(said)
         self.assertIn(person_answer.COMES.format(number=task), said)
@@ -204,7 +210,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         time.sleep(person_page.SEEN_FOR + 0.2)
         self.press("M-1")
         begun = time.monotonic()
-        self.shows(self.sees("Delete the old backups?", "Delete all of them", "Your answer to atlas is not sent yet", without=("Which names do we use?",)))
+        self.shows(self.sees("Delete the old backups?", "Delete all of them", "You answered atlas", without=("Which names do we use?",)))
         self.assertLess(time.monotonic() - begun, engine.TOLD_FOR / 2)
         for _ in range(12):
             self.press("M-1")
@@ -219,7 +225,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
     def test_f_on_the_front_page_opens_the_question_of_the_box_right_after_an_answer_above_the_tab(self):
         self.in_the_tab()
         self.press("M-1")
-        self.sees("Your answer to atlas is not sent yet")
+        self.sees("You answered atlas")
         self.press("F12")
         self.sees(LIST, without=("atlas is at work",))
         self.ask(*STEER, "ask", "--json", "--question", "Delete the old backups?", "--options", "Delete all of them|Keep them", "--why", WHY)
@@ -230,7 +236,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
     def test_a_first_answer_can_be_taken_back_and_own_words_go_over_f8_after_the_tab_was_closed(self):
         self.in_the_tab()
         self.press("M-1")
-        self.sees("Your answer to atlas is not sent yet")
+        self.sees("You answered atlas")
         self.press("F8")
         self.shows(self.sees("Which names do we use?", OPTIONS[0], "[u] takes it back"))
         self.press("u")
@@ -273,6 +279,7 @@ class InTheCockpit(test_cockpit_state.InAWorkspace):
         self.assertNotIn("asks you", shown)
         self.press("Enter")
         self.sees("atlas is at work", without=("Start the export again",))
+        self.until(lambda: self.hosting.tmux("list-clients", "-F", "#{client_key_table}").stdout.strip() == "root", "the session does not take the keys")
         self.press("F12")
         self.sees("Start the export again")
         self.press("f")
@@ -774,7 +781,7 @@ exec {shutil.which("tmux", path=os.defpath)} "$@"
             time.sleep(above.LET_GO_FOR)
             self.press("M-1")
             self.until(lambda: len(self.given()) == 2, "the answer")
-            self.sees("Your answer to atlas is not sent yet", without=(question,))
+            self.sees("You answered atlas", without=(question,))
             self.takes_keys()
             self.press("Escape")
             self.until(lambda: "1" not in self.hosting.tmux("list-panes", "-a", "-F", "#{pane_in_mode}").stdout, "the end of the earlier output")
