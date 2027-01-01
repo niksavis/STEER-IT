@@ -67,7 +67,7 @@ class OpenQuestions:
                 return True
             given = [task for tasks, at in read.given if at > moment for task in tasks]
             asked = masked_lines(question) if given else ""
-            return any(guess.is_same(asked, task) or guess.holds(asked, task) for task in given)
+            return any(guess.is_same(asked, task) for task in given)
 
     def _followed(self, path: Path) -> _Read:
         size, read = path.stat().st_size, self.reads.get(path)
@@ -158,8 +158,7 @@ def _follow(read: _Read, record: dict) -> None:
 
 def _gives(read: _Read, tasks: tuple[str, ...], at: float | None) -> None:
     newest = read.open[-1:]
-    for task in tasks:
-        read.open = [replace(one, answer=left) for one in read.open if (left := guess.answered(one.answer, task)) is not None]
+    read.open = [replace(one, answer=left) for one in read.open if (left := guess.without(one.answer, tasks)) is not None]
     read.stands = read.stands and [one.at for one in newest] == [one.at for one in read.open[-1:]]
     read.given = [*read.given, *([(tasks, at)] if at is not None else [])][-MOST_OPEN:]
 

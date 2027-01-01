@@ -272,6 +272,14 @@ class Open(unittest.TestCase):
 
 FERNS, SHED = "Shall I also water the ferns?", SHED_ASKED
 PUBLISH = "Shall I publish the page now?"
+OTHER_QUESTIONS = (
+    ("Shall I delete the old backups?", "How shall I delete the old backups of the spring, by hand or by a job?"),
+    ("Which one do you want?", "Which one do you want for the label: red or blue?"),
+    ("Shall I use C++ for the new parser?", "Shall I use C for the new parser?"),
+    ("Shall I start it with -f today?", "Shall I start it with f today?"),
+    ("Shall I rotate the token *** now?", "Shall I rotate the token now?"),
+    ("The page is built. Shall I publish the page now?", "Shall I publish the page now?"),
+)
 LIST = "I need two answers:\n\n1. Shall the old gate stay?\n2. Is Monday right for the harvest?"
 
 
@@ -350,48 +358,19 @@ class EachAlone(unittest.TestCase):
         self.assertEqual(self.after_the_answer(asked, asked, WORDS, "ask @plum"), ())
         self.assertEqual(self.after_the_answer(SHED, asked, WORDS, "ask @plum"), (SHED,))
 
-    def test_an_own_answer_takes_a_line_that_tells_something_and_then_asks_its_question(self):
-        for written in (f"The page is built. {PUBLISH}", f"{PUBLISH} I am for it.", f"The page is built.\nIt has two parts. {PUBLISH}", f"All is well.\n\nThe page is built. {PUBLISH}\n\nThis is fast."):
-            with self.subTest(written=written):
-                self.assertEqual(self.after_the_answer(written), ())
-        self.assertEqual(self.after_the_answer(f"1. The page is built. {PUBLISH}\n2. {FERNS}"), (f"2. {FERNS}",))
+    def test_a_task_hides_no_other_question_that_has_some_of_its_words(self):
+        for line, task in OTHER_QUESTIONS:
+            with self.subTest(line=line):
+                self.assertEqual(self.asks(self.row(says(line, 10), task_texts=[(task, None)], has_task=True)), (line,))
+                self.assertEqual(self.asks(self.row(says(line, 10), task_texts=[(task, 20.0)])), (line,))
+                self.assertEqual(self.after_the_answer(line, task), (line,))
+        both = self.row(says("1. Shall I use C++ for the new parser?\n2. Shall I use C for the new parser?", 10), task_texts=[("Shall I use C for the new parser?", None)], has_task=True)
+        self.assertEqual(self.asks(both), ("1. Shall I use C++ for the new parser?",))
 
-    def test_an_own_answer_takes_no_line_that_holds_its_question_only_as_a_part(self):
-        for asked, line in (
-            ("Go?", "Shall I let it go?"),
-            ("Go?", "The page is built. Go?"),
-            ("Let the page go live?", "Shall I let the page go live?"),
-            (PUBLISH, f"The plum asks: {PUBLISH}"),
-            (PUBLISH, "The page is built. Shall I publish the page now or on Monday?"),
-            (PUBLISH, "The page is built. Shall I publish the page now and tell the plum?"),
-        ):
-            with self.subTest(asked=asked, line=line):
-                self.assertEqual(self.after_the_answer(line, asked), (line,))
-
-    def test_an_own_answer_takes_no_line_that_asks_for_something_more(self):
-        for more in ("Is the shed locked?", "Tell me also which name you want.", "The name is still open.", "I need the name.", "The plum waits for your word.", "Name the day.", "Sag mir auch den Namen.", "It starts when you say so."):
-            for line in (f"{more} {PUBLISH}", f"{PUBLISH} {more}", f"The page is built. {more} {PUBLISH}"):
-                with self.subTest(line=line):
-                    before = self.asks(self.row(says(line, 10), NOT_THE_PERSON["a hook"]))
-                    self.assertEqual(self.after_the_answer(line), before)
-        for written in (f"Is the shed locked?\nThe page is built. {PUBLISH}", f"Is the shed locked?\n\nThe page is built. {PUBLISH}", f"The page is built. {PUBLISH}\n\nName the day."):
-            with self.subTest(written=written):
-                self.assertEqual(self.after_the_answer(written), (f"The page is built. {PUBLISH}",))
-        listed = f"1. The page is built. {PUBLISH} Tell me also the name.\n2. {FERNS}"
-        self.assertEqual(self.after_the_answer(listed), (f"1. The page is built. {PUBLISH}", f"2. {FERNS}"))
-
-    def test_a_list_loses_only_the_item_that_holds_the_answered_question(self):
-        self.assertEqual(self.after_the_answer(f"1. The page is built. {PUBLISH}\n2. The page is built?\n3. {FERNS}"), ("2. The page is built?", f"3. {FERNS}"))
-
-    def test_a_line_that_the_session_writes_after_the_answer_is_a_new_question(self):
-        line = f"The page is built. {PUBLISH}"
-        arrives = prompt(own_answer(asked=PUBLISH), promptSource="typed", origin=HUMAN, timestamp=at(40))
-        self.assertEqual(self.asks(self.row(says(line, 10), NOT_THE_PERSON["a hook"], arrives, says(line, 50))), (line,))
-        self.assertEqual(self.asks(self.row(arrives, says(line, 50), NOT_THE_PERSON["a hook"], CALL, group=Group.WORKING)), (line,))
-
-    def test_an_open_task_takes_no_line_that_only_holds_its_question(self):
-        line = f"The page is built. {PUBLISH}"
-        self.assertEqual(self.asks(self.row(says(line, 10), task_texts=[(PUBLISH, None)], has_task=True)), (line,))
+    def test_a_task_hides_the_question_that_stands_in_it_as_a_whole_sentence(self):
+        for task in (PUBLISH, f"The page is built. {PUBLISH}", f"{PUBLISH} A or B.", f"Which name? {PUBLISH} I am for it.", "SHALL I publish the page - now"):
+            with self.subTest(task=task):
+                self.assertEqual(self.asks(self.row(says(f"**{PUBLISH}**", 10), task_texts=[(task, None)], has_task=True)), ())
 
     def test_an_answered_task_hides_no_question_that_came_after_its_answer(self):
         self.assertEqual(self.asks(self.two(task_texts=[(SHED, 20.0)])), (FERNS, SHED))

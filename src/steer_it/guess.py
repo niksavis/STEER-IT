@@ -11,17 +11,11 @@ HAS_TASK, TASKS = "has_task", "task_texts"
 MAY_STAND = (Group.IDLE, Group.WORKING, Group.WAITING)
 ENOUGH_WORDS, MOST_SENTENCES = 4, 12
 ASKING = ("?", "？")
-NO_WORD = re.compile(r"[\W_]+")
+SENTENCE = re.compile(r"(?<=[.!?？])\s+")
+HIDDEN, DASHES = "***", "-–—"
+OPENS, CLOSES = "*`\"'“”„‘’«»([", "*`\"'“”‘’«»)],;:.!?？…"
 NUMBER = re.compile(r"^\W*(?:q|question\s)?\d{1,2}[.):]\s*", re.IGNORECASE)
 MORE = re.compile(r" \(\+\d+ more\)$")
-SENTENCE = re.compile(r"(?<=[.!?？])\s+")
-TELLS = re.compile(r"(?:the|this|these|that|it|i|we|all|both|everything|there)\b", re.IGNORECASE)
-MAY_WANT = re.compile(
-    r"\b(?:you|your|yours|us|please|tell|say|name|names|choose|choice|pick|select|give|send|show|let|ask|asks|asking|answer|reply|confirm|approve|approval|permission|decide|decision|"
-    r"question|questions|which|what|who|whom|whose|where|when|why|how|whether|if|or|need|needs|needed|want|wants|wait|waits|waiting|wonder|know|prefer|depends|input|"
-    r"can|could|would|should|may|might|must|open|unclear|unknown|unsure|missing|still|left|remains|until|unless|without|no|not|t)\b",
-    re.IGNORECASE,
-)
 
 
 def waits(session: Session, told: dict) -> bool:
@@ -85,48 +79,30 @@ def _without_tasks(answer: Answer, at: float | None, told: dict) -> Answer | Non
 
 def without(answer: Answer, tasks: Iterable[str]) -> Answer | None:
     given = [*tasks]
-    return _only(answer, [one for one in answer.each or (answer.line,) if not any(is_same(one, task) for task in given)])
-
-
-def _only(answer: Answer, left: list[str]) -> Answer | None:
-    if len(left) == len(answer.each or (answer.line,)):
+    every = answer.each or (answer.line,)
+    left = tuple(one for one in every if not any(is_same(one, task) for task in given))
+    if len(left) == len(every):
         return answer
-    return replace(answer, line=" ".join(left), question="\n".join(left), each=tuple(left)) if left else None
+    return replace(answer, line=" ".join(left), question="\n".join(left), each=left) if left else None
 
 
 def is_same(asked: str, task: str) -> bool:
-    return _same(_words(NUMBER.sub("", visible(asked))), _words(task))
-
-
-def answered(answer: Answer, task: str) -> Answer | None:
-    left = without(answer, [task])
-    if left is None or any(sign in line for line in left.before for sign in ASKING) or not all(map(_only_tells, left.after)):
-        return left
-    if not left.each:
-        return None if holds(left.question or left.line, task) else left
-    if _words(left.question) != _words(" ".join(left.each)):
-        return left
-    return _only(left, [one for one in left.each if not holds(one, task)])
-
-
-def holds(said: str, task: str) -> bool:
-    parts, wanted = SENTENCE.split(NUMBER.sub("", visible(said)).strip()), _words(task)
-    if wanted.count(" ") + 1 < ENOUGH_WORDS or len(parts) > MOST_SENTENCES:
+    said = NUMBER.sub("", visible(asked)).strip()
+    wanted, parts = _plain(said), SENTENCE.split(visible(task).strip())
+    words = sum(any(map(str.isalnum, word)) for word in wanted.split())
+    if not words or wanted == _plain(task):
+        return words > 0
+    if words < ENOUGH_WORDS or len(parts) > MOST_SENTENCES or not any(sign in said[-3:] for sign in ASKING):
         return False
-    runs = [(start, end) for end in range(1, len(parts) + 1) if parts[end - 1].endswith(ASKING) for start in range(end)]
-    return any(_words(" ".join(parts[start:end])) == wanted and all(map(_only_tells, parts[:start] + parts[end:])) for start, end in runs)
+    return any(_plain(" ".join(parts[start:end])) == wanted for end in range(1, len(parts) + 1) for start in range(end))
 
 
-def _only_tells(said: str) -> bool:
-    return not any(sign in said for sign in ASKING) and all(TELLS.match(one) and not MAY_WANT.search(one) for one in SENTENCE.split(said.strip()) if one)
+def _plain(text: str) -> str:
+    return " ".join(filter(None, map(_bare, text.casefold().split())))
 
 
-def _words(text: str) -> str:
-    return " ".join(NO_WORD.sub(" ", text.casefold()).split())
-
-
-def _same(asked: str, task: str) -> bool:
-    return bool(asked) and (asked == task or (asked.count(" ") + 1 >= ENOUGH_WORDS and f" {asked} " in f" {task} "))
+def _bare(word: str) -> str:
+    return HIDDEN if HIDDEN in word and not word.replace("*", "").strip(OPENS + CLOSES) else word.strip(DASHES) and word.lstrip(OPENS).rstrip(CLOSES)
 
 
 def whole(session: Session, told: dict) -> Answer | None:

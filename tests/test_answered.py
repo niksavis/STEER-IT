@@ -137,7 +137,7 @@ class Answered(unittest.TestCase):
     def test_an_own_answer_to_a_task_closes_only_the_saved_question_with_the_same_words(self):
         for asked, question, closes in (
             ("Shall the shed stay open?", "Shall the shed stay open?", True),
-            ("Shall the shed stay open?", "The roof is dry. Shall the shed stay open?", True),
+            ("Shall the shed stay open?", "The roof is dry. Shall the shed stay open?", False),
             ("Shall the shed stay open?", "Which name? Shall the shed stay open?", False),
             ("Shall the shed stay open?", "north or south?", False),
             ("Shall I rotate the garden token now?", "Shall I rotate the garden token now?", True),
