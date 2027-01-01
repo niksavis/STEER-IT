@@ -193,6 +193,29 @@ class Back(Kept):
                 kept_tabs.forget()
                 self._cockpit()
 
+    def test_open_codex_tabs_that_share_a_name_get_a_number_that_stays_after_a_restart(self):
+        for name, key in (("codex", "codex:entry:0:"), ("codex", "codex:entry:0.2:"), ("pear", "copilot:name:pear"), ("pear", "codex:entry:0.3:"), ("codex orchard", "codex:entry:0.4:"), ("codex orchard", "codex:entry:0.5:")):
+            self.hosting.open(name, ["/bin/sleep", "600"], {}, key, self.orchard)
+        handles = [window.handle for window in self.hosting.windows()]
+        opener = self._opener()
+        new = ["codex", "codex-2", "pear", "pear-2", "codex orchard", "codex orchard 2"]
+        self.assertEqual(self._names(), new)
+        self.assertEqual([window.handle for window in self.hosting.windows()], handles)
+        self._refresh(opener)
+        self.assertEqual([tab.name for tab in opener.kept.tabs], new)
+        self._opener()
+        self.assertEqual(self._names(), new)
+
+    def test_a_made_name_comes_back_after_a_crash_and_takes_no_name_of_an_open_tab(self):
+        opener = self._opener()
+        self._saved(THREAD)
+        self._start(opener, "codex", "codex orchard", self._writer(THREAD), False)
+        self._refresh(opener)
+        self._crash()
+        self.hosting.open("codex orchard", ["/bin/sleep", "600"], {}, "codex:entry:0:", self.orchard)
+        self._opener()
+        self.assertEqual(sorted(self._names()), ["codex orchard", "codex orchard 2"])
+
     def test_a_codex_session_at_work_is_named_whoever_began_its_conversation(self):
         self._consents(True)
         for source in ("cli", "exec"):

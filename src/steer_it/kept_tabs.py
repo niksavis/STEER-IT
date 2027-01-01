@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
-from steer_it import codex, copilot, engine, entries, half_way, keys, seat, terminal, wall
+from steer_it import codex, copilot, engine, entries, half_way, keys, seat, tab_name, terminal, wall
 from steer_it.masking import masked_lines
 from steer_it.session import Group, Session, SourceError, process_folder, state_folder, visible
 
@@ -371,6 +371,7 @@ class Tabs:
         known = {tab.handle for tab in self.tabs}
         there = {conversation: handle for handle, held in _conversations(windows).items() if handle not in known for _, conversation, _ in held}
         opened: dict[str, Tab] = {}
+        names = {window.name for window in windows if not window.ended}
         for at, tab in enumerate(self.tabs):
             if tab.handle:
                 continue
@@ -383,6 +384,8 @@ class Tabs:
                 [known] = tab.seen if len(tab.seen) == 1 else [""] if tab.seen else [tab.id]
                 tab = replace(tab, id=known if known and KEEPS[tab.tool].saved(known) else "")
             argv, folder = _again(tab)
+            if tab.tool == "codex":
+                tab = replace(tab, name=tab_name.free(tab.name, names))
             try:
                 handle = self.hosting.open(tab.name, argv, {}, tab.key, folder)
             except engine.EngineError as error:
@@ -396,6 +399,7 @@ class Tabs:
             tab = replace(tab, handle=handle, stuck=argv[: len(SAYS)] == list(SAYS) or argv[: len(PROGRAM) + 2] == _told_by(LIST))
             self.tabs[at] = opened[handle] = replace(tab, full=False)
             self.returned.add(handle)
+            names.add(tab.name)
             if (turn := self.turns.pop(tab.id, "")) and not tab.stuck and not lives(turn):
                 self.cut.append(tab.name)
             self._save()
@@ -438,7 +442,7 @@ class Tabs:
             if window is not None:
                 self.missing.pop(tab.handle, None)
                 if tab.id or tab.seen or tab.stuck or not window.ended:
-                    tabs.append(_with(replace(tab, by=window.by), held.get(tab.handle, [])))
+                    tabs.append(_with(replace(tab, by=window.by, name=window.name or tab.name), held.get(tab.handle, [])))
             elif not tab.handle or now - self.missing.setdefault(tab.handle, now) < GONE_AFTER:
                 tabs.append(tab)
         tabs += [_found(window, held.get(window.handle, [])) for window in there.values() if not window.ended]

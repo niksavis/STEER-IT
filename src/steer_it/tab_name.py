@@ -20,8 +20,8 @@ def free(name: str, taken: Collection[str]) -> str:
     return next(one for number in range(2, len(taken) + 3) if (one := f"{base}{joint}{number}") not in taken)
 
 
-def doubled(names: list[str]) -> dict[int, str]:
-    taken, seen, new = set(names), set(), {}
+def doubled(names: list[str], fixed: Collection[str] = ()) -> dict[int, str]:
+    taken, seen, new = {*names, *fixed}, set(fixed), {}
     for place, name in enumerate(names):
         if name in seen:
             new[place] = name = free(name, taken)

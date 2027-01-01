@@ -107,6 +107,7 @@ class Opener:
         self.kept: kept_tabs.Tabs | None = None
         self.keeps = False
         self.by_agent = False
+        self.numbered = False
 
     def come_back(self) -> None:
         if self.hosting is not None:
@@ -122,6 +123,9 @@ class Opener:
             self.come_back()
         if self.kept is None:
             return
+        if not self.numbered:
+            self.numbered = True
+            self._number()
         opened = self.kept.open_due(list(self.windows.values()))
         self.begun |= {engine.Handle(handle): self._began(tab) for handle, tab in opened.items() if tab.tool != terminal.TERMINAL}
         if opened:
@@ -129,6 +133,16 @@ class Opener:
         there = {window.handle for window in self.windows.values()}
         self.begun |= {engine.Handle(tab.handle): self._began(tab) for tab in self.kept.tabs if tab.stuck and tab.handle in there and tab.handle not in self.begun}
         self.kept.look([window for handle in self.order for window in self.windows.values() if window.handle == handle])
+
+    def _number(self) -> None:
+        live = [window for window in sorted(self.windows.values(), key=lambda window: self.order.index(window.handle)) if not window.ended]
+        named = [window for window in live if names_codex(window)]
+        new = tab_name.doubled([window.name for window in named], {window.name for window in live if not names_codex(window)})
+        if self.hosting is not None and new:
+            for at, name in new.items():
+                with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError):
+                    self.hosting.rename(named[at].handle, name)
+            self._read_windows()
 
     def _began(self, tab: kept_tabs.Tab) -> Begun:
         return Begun(tab.tool or "session", tab.name, tab.key, time.time(), self.started[tab.key])

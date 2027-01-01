@@ -164,8 +164,8 @@ class StartInHost(Started):
         self._outer("resize-window", "-t", "outer", "-x", "140", "-y", "52")
         other = self._hosted("orchard", "exec sleep 600")
         program = "import fcntl, sys, time; lock = open(sys.argv[1], 'w'); fcntl.flock(lock, fcntl.LOCK_EX); print('CODEX-PREVIEW', flush=True); time.sleep(600)"
-        hosted = self.hosting.open("orchard", [sys.executable, "-c", program, str(locks / "private-thread.lock")], {})
-        wait_until(lambda: self._shows(cockpit, " orchard "), "the row of the Codex tab")
+        hosted = self.hosting.open("orchard-2", [sys.executable, "-c", program, str(locks / "private-thread.lock")], {})
+        wait_until(lambda: self._shows(cockpit, " orchard-2 "), "the row of the Codex tab")
         if look:
             self._press("Space")
         return cockpit, hosted, other
@@ -194,14 +194,14 @@ class StartInHost(Started):
         cockpit, hosted, _ = self._codex_pair(look=False)
         self._three_wait()
         self._outer("resize-window", "-t", "outer", "-x", "80", "-y", "24")
-        wait_until(lambda: self._shows(cockpit, "3 waiting") and self._matches(cockpit, r"\borchard +(?:· )?no signal\b") and self._shows(cockpit, "Show what each agent is doing?"), "all four sessions and the question")
+        wait_until(lambda: self._shows(cockpit, "3 waiting") and self._matches(cockpit, r"\borchard-2 +(?:· )?no signal\b") and self._shows(cockpit, "Show what each agent is doing?"), "all four sessions and the question")
         self._press("Home")
-        wait_until(lambda: self._chosen(cockpit, "orchard"), "the first row")
+        wait_until(lambda: self._chosen(cockpit, "orchard-2"), "the first row")
         self._press("Down")
         wait_until(lambda: self._chosen(cockpit, "wait0"), "the row of wait0")
         for boxed in (False, True):
             with self.subTest(boxed=boxed):
-                for key, place in (("Down", "wait1"), ("Down", "wait2"), ("Up", "wait1"), ("Up", "wait0"), ("Up", "orchard")):
+                for key, place in (("Down", "wait1"), ("Down", "wait2"), ("Up", "wait1"), ("Up", "wait0"), ("Up", "orchard-2")):
                     self._press(key)
                     wait_until(lambda place=place: self._chosen(cockpit, place), f"the row of {place}")
                 self._press("Tab")
@@ -217,7 +217,7 @@ class StartInHost(Started):
                     wait_until(lambda: self._shows(f"{cockpit}.0", "ALL KEYS"), "the list of the keys")
                 self._press("F12")
                 wait_until(lambda: self.hosting.docked() is None, "one F12 to close the panel")
-                wait_until(lambda: self._chosen(cockpit, "orchard") and self._shows(cockpit, "  orchard ──"), "the whole cockpit")
+                wait_until(lambda: self._chosen(cockpit, "orchard-2") and self._shows(cockpit, "  orchard-2 ──"), "the whole cockpit")
                 self.assertFalse(self._shows(cockpit, "ALL KEYS"))
                 self._press("Down")
                 wait_until(lambda: self._chosen(cockpit, "wait0"), "the row of wait0")
@@ -239,15 +239,15 @@ class StartInHost(Started):
 
     def test_delete_closes_only_the_confirmed_codex_tab(self):
         cockpit, hosted, other = self._codex_pair()
-        wait_until(lambda: self._shows(cockpit, "orchard  you only read here"), "the Codex tab")
+        wait_until(lambda: self._shows(cockpit, "orchard-2  you only read here"), "the Codex tab")
         self._press("x")
-        wait_until(lambda: self._shows(cockpit, "Close Codex tab orchard?"), "confirmation for x")
+        wait_until(lambda: self._shows(cockpit, "Close Codex tab orchard-2?"), "confirmation for x")
         self.assertNotIn("private-thread", self._engine("capture-pane", "-p", "-t", cockpit))
         self._press("n")
-        wait_until(lambda: not self._shows(cockpit, "Close Codex tab orchard?"), "cancel")
+        wait_until(lambda: not self._shows(cockpit, "Close Codex tab orchard-2?"), "cancel")
         self.assertEqual([window.handle for window in self.hosting.windows()], [other, hosted])
         self._press("DC")
-        wait_until(lambda: self._shows(cockpit, "Close Codex tab orchard?"), "confirmation for Delete")
+        wait_until(lambda: self._shows(cockpit, "Close Codex tab orchard-2?"), "confirmation for Delete")
         time.sleep(watch.SEEN_FOR + 0.1)
         self._press("y")
         wait_until(lambda: [window.handle for window in self.hosting.windows()] == [other], "only the selected tab to close")
@@ -256,7 +256,7 @@ class StartInHost(Started):
 
     def test_codex_uses_its_own_tab_for_preview_docking_and_enter(self):
         cockpit, hosted, _ = self._codex_pair()
-        wait_until(lambda: self._shows(cockpit, "orchard  you only read here") and self._shows(cockpit, "CODEX-PREVIEW"), "the screen of the Codex tab under its name")
+        wait_until(lambda: self._shows(cockpit, "orchard-2  you only read here") and self._shows(cockpit, "CODEX-PREVIEW"), "the screen of the Codex tab under its name")
         screen = self._engine("capture-pane", "-p", "-t", cockpit)
         self.assertIn("CODEX-PREVIEW", screen)
         self.assertNotIn("private-thread", screen)

@@ -33,6 +33,7 @@ class Names(unittest.TestCase):
     def test_each_later_tab_with_a_shared_name_gets_a_number_that_no_tab_has(self):
         self.assertEqual(tab_name.doubled(["codex", "fig", "codex", "codex-2", "codex"]), {2: "codex-3", 4: "codex-4"})
         self.assertEqual(tab_name.doubled(["codex", "fig"]), {})
+        self.assertEqual(tab_name.doubled(["fig", "fig-2"], {"fig"}), {0: "fig-3"})
 
 
 if __name__ == "__main__":
