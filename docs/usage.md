@@ -64,7 +64,7 @@ Claude Code, Codex and Copilot also ask questions of their own: if you trust a f
 ```
 
 - You answer in the tab: `Enter` opens it. The front page only shows the options.
-- When STEER-IT cannot read the question for certain, it says so and shows the last lines of the tab as they stand. It is certain only when it finds where the question starts. A command that is taller than the tab, or a question of Codex with a first line that STEER-IT does not know, therefore shows its last lines. STEER-IT knows the first lines of Codex 0.180.0 for trust in a folder, new hooks, a command, a change of files, network access, the folder of an opened conversation, an update and a new model.
+- When STEER-IT cannot read the question for certain, it says so and shows the last lines of the tab as they stand. It is certain only when it finds where the question starts. A command that is taller than the tab, or a question of Codex with a first line that STEER-IT does not know, therefore shows its last lines. STEER-IT knows the first lines of Codex 0.180.0 for trust in a folder, new hooks, a command, a change of files, network access, the folder of an opened conversation, an update and the usual announcement of a new model. A form that another server sends through Codex always shows its last lines.
 - When the space is too small, a mark says how many lines are missing. In a small window, the row shows the start of the question.
 - The words stay in memory. They go into no file, and `steer needs --json` names only that the session asks you.
 - This works for the tabs of STEER-IT. For a session outside them, the front page shows what the tool says about its wait.

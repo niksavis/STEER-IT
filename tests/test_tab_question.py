@@ -80,6 +80,7 @@ class Reading(unittest.TestCase):
             ("Folder access", "Open restricted"),
             ("Hooks need review", "Review hooks"),
             ("Working directory · resume", "Use session directory (/srv/garden)"),
+            ("Working directory · fork", "Use session directory"),
             ("Update available · 0.180.0 → 0.181.0", "Update now (runs `npm install -g @openai/codex`)"),
             ("Codex just got an upgrade. Introducing", "Try new model"),
         ):
@@ -88,12 +89,23 @@ class Reading(unittest.TestCase):
                     found = read("", [*above, f"  {start}", "  More about it", "", f"› 1. {first}", "  2. Skip", "", "  enter continue · esc skip"])
                     self.assertEqual((found.certain, found.words, found.options), (True, (start, "More about it"), ((first,), ("Skip",))))
 
-    def test_a_question_below_the_conversation_is_certain_by_its_first_line(self):
-        for start, first in (("Action required", "Open link"), ("Codex cannot display this form from orchard.", "Decline and continue")):
-            for above, certain in (([ANSWER, ""], True), ([""], False)):
-                with self.subTest(start, above=above):
-                    found = read("", [*above, f"  {start}", "", "  Server: orchard", "", f"› 1. {first}", "  2. Back", "  enter select · esc close"])
-                    self.assertEqual(found.certain, certain)
+    def test_a_form_of_a_server_is_never_certain(self):
+        for form in ("Field 1/1", "Field 1/2 (1 required unanswered)", "No fields", "Question 1/1 (1 unanswered)", "Action required", "Codex cannot display this form from orchard."):
+            for inside in ("Confirm the order.", "Action required", "Would you like to pay?", "Hooks need review"):
+                with self.subTest(form, inside=inside):
+                    found = read("", [ANSWER, "", f"  {form}", "  The order costs 300 euro.", f"  {inside}", "  › 1. Allow   Run it", "    2. Cancel", "  enter to submit | esc to cancel"])
+                    self.assertEqual((found.certain, found.options), (False, ()))
+                    self.assertIn("  The order costs 300 euro.", found.words)
+
+    def test_an_error_below_the_options_of_the_folder_question_is_not_lost(self):
+        whole = screen("codex-folder")
+        foot = next(place for place, line in enumerate(whole) if "enter continue" in line)
+        for error in (["", "  The trust was not saved."], ["  The trust was not saved."], ["", "  The trust was", "  not saved."]):
+            with self.subTest(error):
+                found = read("", [*whole[: foot - 1], *error, "", *whole[foot:]])
+                self.assertFalse(found.certain)
+                self.assertIn(error[-1], found.words)
+        self.assertTrue(read("", whole[: foot - 1], waits=True).certain)
 
     def test_the_answer_above_a_question_is_not_a_part_of_it(self):
         above = ["• I looked at the garden and", "  found two gates.", ""]
