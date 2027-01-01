@@ -122,7 +122,7 @@ Each action takes a list of up to four keys: `Alt+` and a letter; `Alt+`, `Ctrl+
 
 ### Tasks for you
 
-A session can give you a task with [`steer ask`](usage.md#give-the-person-a-task). While one is open, the cockpit shows `FOR YOU` and the number of tasks above the key line. In a window of at least 120 columns and 40 rows, it shows up to 5 of them.
+A session can give you a task with [`steer ask`](usage.md#give-the-person-a-task). When a Claude Code session that STEER-IT started ends its answer with a question that is not a task yet, STEER-IT tells it once in that turn to make one. This needs your yes to the second level of reading, and it costs one short model call. While one is open, the cockpit shows `FOR YOU` and the number of tasks above the key line. In a window of at least 120 columns and 40 rows, it shows up to 5 of them.
 
 The red box at the top of the front page shows the open question of a session whole: its text, the reason and each option with its number. The note of a task that stays open and its record show there too. `recommended` stands behind the option that the session recommends. When several sessions wait, the box shows the question of the selected session, or else the one that waits longest. When no session waits for you, it shows a task to do with its commands. What has no room is counted, as in `2 more lines`. When a session waits with a prompt of its own tool, that prompt keeps its line in the box.
 
@@ -353,6 +353,7 @@ These reads happen with or without your yes:
 | a certificate file that a variable such as `SSL_CERT_FILE` or your Git settings name | at the start of such a session, a copy for it, when the file holds no key |
 | the event that the Claude Code hook receives | the session id, folder and title; for a permission request, the tool and its input |
 | the event that the message hooks of a Claude Code session that STEER-IT started receive | the session id; the text of each prompt, only to see if it is a message that STEER-IT brought, a text of another program or your own; the text of each prompt that the session schedules, to know it again; and if the command `echo STEER-IT receipt` ran or opened a permission dialog. STEER-IT saves no word of a prompt, only a hash of each of the last 50 scheduled ones |
+| the event at the end of a turn of a Claude Code session with the hook `steer hook --state`, such as each one that STEER-IT started | only after your yes to the second level: the last answer, to see if it ends with a question that is not a task yet. STEER-IT saves no word of it |
 | the tabs of STEER-IT, while a message waits for a Claude Code session, and before STEER-IT restarts or moves one | the visible screen, to find the session and to see if its input line is empty |
 | the Claude Code settings files | the hook commands and `disableAllHooks`, only for `steer doctor` |
 | `~/.local/state/basicly/usage-snapshots/` | the Claude Code usage percent and reset time that the basicly status line writes |

@@ -7,7 +7,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from steer_it import asked, background_list, claude, own_box, pane, prompts, role_holder, seen, start_steps, start_values, turn_end
+from steer_it import asked, background_list, chat_question, claude, own_box, pane, prompts, role_holder, seen, start_steps, start_values, turn_end
 from steer_it.masking import masked
 
 INPUT_SECONDS = 2
@@ -27,6 +27,9 @@ def run(label: bool = False, state: bool = False) -> int:
     except Exception:
         return 0
     if not isinstance(event, dict):
+        return 0
+    if state and (again := _asks_in_chat(event)):
+        print(again, flush=True)
         return 0
     if state:
         for keep in (seen.write, role_holder.at_event, own_box.at_event, background_list.at_event, start_values.at_event, turn_end.at_event):
@@ -51,6 +54,13 @@ def run(label: bool = False, state: bool = False) -> int:
     except Exception:
         pass
     return 0
+
+
+def _asks_in_chat(event: dict) -> str:
+    try:
+        return chat_question.at_event(event)
+    except Exception:
+        return ""
 
 
 def _input() -> dict:

@@ -37,7 +37,7 @@ def standing(session: Session, told: dict) -> list[settled.Part]:
     if session.group not in MAY_STAND or session.fault or (session.group is Group.WAITING and session.question):
         return []
     every = settled.left(session.tool, session.id, _parts(session, told))
-    return [(asked, at) for answer, at in every if (asked := _without_tasks(answer, at, told)) is not None]
+    return [(asked, at) for answer, at in every if (asked := without_tasks(answer, at, told)) is not None]
 
 
 def questions(session: Session, told: dict) -> tuple[str, ...]:
@@ -72,7 +72,7 @@ def _said(session: Session, told: dict) -> str:
     return said if ends_with_a_question(said) else ""
 
 
-def _without_tasks(answer: Answer, at: float | None, told: dict) -> Answer | None:
+def without_tasks(answer: Answer, at: float | None, told: dict) -> Answer | None:
     reported = told.get("question")
     texts = [text for text, until in told.get(TASKS, ()) if until is None or until > (at or 0)]
     return without(answer, [MORE.sub("", text) for text in (*texts, *([reported] if isinstance(reported, str) else []))])
